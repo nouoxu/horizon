@@ -44,16 +44,20 @@ export class HorizonClient {
     });
   }
 
-  async call(method, params = {}) {
+  async rawCall(method, params = {}) {
     if (this._closed) {
       throw new Error(`Horizon process already closed (${method})`);
     }
     const id = this._nextId++;
     const payload = JSON.stringify({ id, method, params }) + "\n";
-    const resp = await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       this._waiters.set(id, { resolve, reject });
       this.proc.stdin.write(payload);
     });
+  }
+
+  async call(method, params = {}) {
+    const resp = await this.rawCall(method, params);
     if (!resp.ok) {
       throw new Error(`RPC ${method} failed: ${JSON.stringify(resp)}`);
     }
@@ -179,6 +183,31 @@ async function main() {
     const unl = await cli.call("unload_extension", { name: "horizon-sample-ext" });
     assert.equal(unl.unloaded, true);
     assert.equal((await cli.call("list_extensions")).extensions.length, 0);
+
+    // M36/M37 standard CDP & W3C WebDriver BiDi adapter smoke checks
+    const cdpVer = await cli.rawCall("Browser.getVersion");
+    assert.equal(cdpVer.result.product, "Horizon/0.20.0");
+    const cdpEv = await cli.rawCall("Runtime.evaluate", { expression: "20 + 22" });
+    assert.equal(cdpEv.result.result.value, 42);
+    const cdpDoc = await cli.rawCall("DOM.getDocument");
+    const cdpQ = await cli.rawCall("DOM.querySelector", { nodeId: cdpDoc.result.root.nodeId, selector: "body" });
+    assert.equal(cdpQ.result.nodeId > 0, true);
+    const cdpAx = await cli.rawCall("Accessibility.getFullAXTree");
+    assert.equal(Array.isArray(cdpAx.result.nodes) && cdpAx.result.nodes.length >= 1, true);
+    await cli.call("load_html", { url: "app://rpc/v040", html: "<!doctype html><html><body><input id='up' type='file'><button aria-label='Go'>x</button></body></html>" });
+    const cdpAxQ = await cli.rawCall("Accessibility.queryAXTree", { role: "button", accessibleName: "Go" });
+    assert.equal(cdpAxQ.result.nodes.length, 1);
+    const cdpSf = await cli.rawCall("DOM.setFileInputFiles", { selector: "#up", files: [{ name: "note.txt", mimeType: "text/plain", content: "hi" }] });
+    assert.equal("error" in cdpSf, false);
+    assert.equal((await cli.call("eval_js", { code: "document.getElementById('up').files[0].name" })).result, "note.txt");
+
+    const bidiSt = await cli.rawCall("session.status");
+    assert.equal(bidiSt.type, "success");
+    assert.equal(bidiSt.result.ready, true);
+    const bidiEv = await cli.rawCall("script.evaluate", { expression: "7 * 6" });
+    assert.equal(bidiEv.result.result.value, 42);
+    const bidiLoc = await cli.rawCall("browsingContext.locateNodes", { locator: { type: "css", value: "body" } });
+    assert.equal(bidiLoc.result.nodes.length >= 1, true);
   } finally {
     rc = await cli.close();
   }

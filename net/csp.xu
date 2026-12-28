@@ -1,6 +1,9 @@
 @"github.com/xulang-org/horizon/net"
 
 hcore #"github.com/xulang-org/horizon/core"
+#crypto/sha256
+#crypto/sha512
+#encoding/base64
 #strings
 
 pub struct BrCspPolicy {
@@ -19,6 +22,10 @@ pub struct BrCspPolicy {
     pub frame_src []string
     pub has_object bool
     pub object_src []string
+    pub require_trusted_types bool
+    pub has_trusted_types bool
+    pub trusted_types []string
+    pub allow_tt_duplicates bool
 }
 
 pub fn br_csp_empty() BrCspPolicy {
@@ -30,7 +37,10 @@ pub fn br_csp_empty() BrCspPolicy {
         has_img: false, img_src: []string{},
         has_connect: false, connect_src: []string{},
         has_frame: false, frame_src: []string{},
-        has_object: false, object_src: []string{}
+        has_object: false, object_src: []string{},
+        require_trusted_types: false,
+        has_trusted_types: false, trusted_types: []string{},
+        allow_tt_duplicates: false
     }
 }
 
@@ -42,6 +52,7 @@ pub fn br_csp_clone(p &BrCspPolicy) BrCspPolicy {
     $cn := []string{}
     $fr := []string{}
     $ob := []string{}
+    $tt := []string{}
     for i in 0:p.default_src.len { d.push(p.default_src[i] + "") }
     for i in 0:p.script_src.len { sc.push(p.script_src[i] + "") }
     for i in 0:p.style_src.len { st.push(p.style_src[i] + "") }
@@ -49,6 +60,7 @@ pub fn br_csp_clone(p &BrCspPolicy) BrCspPolicy {
     for i in 0:p.connect_src.len { cn.push(p.connect_src[i] + "") }
     for i in 0:p.frame_src.len { fr.push(p.frame_src[i] + "") }
     for i in 0:p.object_src.len { ob.push(p.object_src[i] + "") }
+    for i in 0:p.trusted_types.len { tt.push(p.trusted_types[i] + "") }
     << BrCspPolicy{
         active: p.active,
         has_default: p.has_default, default_src: d,
@@ -57,7 +69,10 @@ pub fn br_csp_clone(p &BrCspPolicy) BrCspPolicy {
         has_img: p.has_img, img_src: im,
         has_connect: p.has_connect, connect_src: cn,
         has_frame: p.has_frame, frame_src: fr,
-        has_object: p.has_object, object_src: ob
+        has_object: p.has_object, object_src: ob,
+        require_trusted_types: p.require_trusted_types,
+        has_trusted_types: p.has_trusted_types, trusted_types: tt,
+        allow_tt_duplicates: p.allow_tt_duplicates
     }
 }
 
@@ -115,6 +130,28 @@ pub fn br_csp_parse(raw &string) BrCspPolicy {
             pol.has_object = true
             pol.active = true
             br_csp_push_srcs($&pol.object_src, &toks)
+        } else if name == "require-trusted-types-for" {
+            for ti in 1:toks.len {
+                tk := hcore.br_to_lower_ascii(&strings.trim_space(&toks[ti]))
+                if tk == "'script'" || tk == "script" {
+                    pol.require_trusted_types = true
+                    pol.active = true
+                }
+            }
+        } else if name == "trusted-types" && !pol.has_trusted_types {
+            pol.has_trusted_types = true
+            pol.active = true
+            for ti in 1:toks.len {
+                tk := strings.trim_space(&toks[ti])
+                tkl := hcore.br_to_lower_ascii(&tk)
+                if tkl == "'allow-duplicates'" {
+                    pol.allow_tt_duplicates = true
+                } else if tkl == "'none'" {
+                    // Explicit empty allowlist
+                } else if tk.len > 0 {
+                    pol.trusted_types.push(tk + "")
+                }
+            }
         }
     }
     << pol
@@ -238,6 +275,70 @@ pub fn br_csp_allows_inline(pol &BrCspPolicy, directive string) bool {
     for i in 0:list.len {
         if list[i] == "'none'" { << false }
         if list[i] == "'unsafe-inline'" { << true }
+    }
+    << false
+}
+
+fn br_sri_token_strength(tok &string, out_b64 $&string) int {
+    $t := *tok + ""
+    q := hcore.br_index_of(&t, "?", 0)
+    if q >= 0 { t = t[0:q] }
+    dash := hcore.br_index_of(&t, "-", 0)
+    if dash <= 0 || dash + 1 >= t.len { << 0 }
+    alg := hcore.br_to_lower_ascii(&t[0:dash])
+    *out_b64 = t[dash + 1 : t.len]
+    if alg == "sha256" { << 1 }
+    if alg == "sha384" { << 2 }
+    if alg == "sha512" { << 3 }
+    << 0
+}
+
+pub fn br_verify_sri_integrity(body &string, integrity_attr &string) bool {
+    tr := strings.trim_space(integrity_attr)
+    if tr.len == 0 { << true }
+    $alg_strs := []int{}
+    $alg_b64s := []string{}
+    $max_st := 0
+    $i := 0
+    while i < tr.len {
+        while i < tr.len {
+            b := tr[i] & 255
+            if b != 32 && b != 9 && b != 10 && b != 13 { <- }
+            i += 1
+        }
+        if i >= tr.len { <- }
+        $j := i
+        while j < tr.len {
+            b := tr[j] & 255
+            if b == 32 || b == 9 || b == 10 || b == 13 { <- }
+            j += 1
+        }
+        tok := tr[i:j]
+        i = j
+        $b64_part := ""
+        st := br_sri_token_strength(&tok, $&b64_part)
+        if st > 0 {
+            alg_strs.push(st)
+            alg_b64s.push(b64_part)
+            if st > max_st { max_st = st }
+        }
+    }
+    if max_st == 0 { << true }
+    $raw_d := ""
+    if max_st == 1 { raw_d = sha256.sum256_bytes(*body + "") }
+    else if max_st == 2 { raw_d = sha512.sum384(*body + "") }
+    else { raw_d = sha512.sum512(*body + "") }
+    exp_std := base64.encode_to_string(raw_d + "")
+    exp_raw := base64.encode_raw(raw_d + "")
+    exp_url := base64.encode_url(raw_d + "")
+    exp_raw_url := base64.encode_raw_url(raw_d + "")
+    for ti in 0:alg_strs.len {
+        if alg_strs[ti] == max_st {
+            cand := &alg_b64s[ti]
+            if *cand == exp_std || *cand == exp_raw || *cand == exp_url || *cand == exp_raw_url {
+                << true
+            }
+        }
     }
     << false
 }

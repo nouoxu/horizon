@@ -23,7 +23,7 @@ pub fn js_vm_bare() JsVm {
         console_logs: []string{}, ls_keys: []string{}, ls_vals: []string{},
         ss_keys: []string{}, ss_vals: []string{}, hist_len: 0, hist_obj: -1,
         hist_urls: []string{}, hist_states: []JsVal{}, hist_idx: 0,
-        dom_ready_fns: []int{}, load_fns: []int{}, scripts_ran: 0,
+        dom_ready_fns: []int{}, load_fns: []int{}, gc_pin_objs: []int{}, func_alloc_seq: 0, frame_alloc_seq: 0, scripts_ran: 0,
         sig: JS_SIG_NONE, sig_val: jv_undef(), steps: 0, depth: 0, eval_depth: 0, last_err: "",
         step_budget_grace: 0,
         pending_nav: "", pending_clip: "", pending_alert: "", pending_open_url: "", pending_print: false, clip_text: "", dialog_logs: []string{}, ev_prevented: false, ev_stopped: false, loc_obj: -1,
@@ -199,7 +199,100 @@ pub fn js_vm_bare() JsVm {
         host_msg_channels: []string{},
         host_msg_payloads: []string{},
         bridge_batch_commits: 0,
-        bridge_batched_ops: 0
+        bridge_batched_ops: 0,
+        cur_iframe_nid: -1,
+        path2ds: []JsPath2D{},
+        ime_composing: false,
+        ime_text: "",
+        ime_target_nid: -1,
+        ime_base_val: "",
+        ime_base_pos: 0,
+        imap_keys: []string{},
+        imap_vals: []string{},
+        imap_scope_pfxs: []string{},
+        imap_scope_keys: []string{},
+        imap_scope_vals: []string{},
+        shared_workers: []JsSharedWorkerRec{},
+        clip_mimes: []string{},
+        clip_payloads: []string{},
+        waapi_oids: []int{},
+        opfs_entries: []JsOpfsEntry{},
+        opfs_persisted: false,
+        lock_reqs: []JsLockReq{},
+        next_lock_id: 1,
+        nav_api_oid: -1,
+        nav_keys: []string{},
+        nav_ids: []string{},
+        next_nav_seq: 1,
+        css_highlights_oid: -1,
+        paint_worklet_oid: -1,
+        paint_names: []string{},
+        paint_ctors: []JsVal{},
+        paint_ver: 0,
+        paint_synced_ver: 0,
+        video_frames: []JsVideoFrame{},
+        audio_datas: []JsAudioDataBuf{},
+        trusted_types_oid: -1,
+        tt_policy_names: []string{},
+        tt_default_oid: -1,
+        report_entries: []JsReportEntry{},
+        report_obs_oids: []int{},
+        webauthn_creds: []JsWebAuthnCred{},
+        webauthn_enabled: true,
+        close_watchers: []int{},
+        pip_elem_nid: -1,
+        pip_win_oid: -1,
+        speech_queue: []int{},
+        speech_speaking: false,
+        speech_paused: false,
+        gamepads: []JsGamepadState{},
+        geo_has_override: false,
+        geo_lat: 0.0,
+        geo_lon: 0.0,
+        geo_acc: 10.0,
+        geo_err_code: 0,
+        next_geo_watch_id: 1,
+        visual_vp_oid: -1,
+        sched_tasks: []JsSchedTask{},
+        next_sched_id: 1,
+        idle_cbs: []JsIdleCb{},
+        next_idle_id: 1,
+        revoked_blob_ids: []int{},
+        push_sub_oid: -1,
+        sync_tags: []string{},
+        app_badge_count: 0,
+        app_badge_set: false,
+        fullscreen_nid: -1,
+        doc_hidden: false,
+        fonts_set_oid: -1,
+        mql_oids: []int{},
+        media_session_oid: -1,
+        eyedropper_hex: "#1e293b",
+        speech_rec_oids: []int{},
+        net_conn_oid: -1,
+        virtual_kb_oid: -1,
+        wco_oid: -1,
+        doc_pip_oid: -1,
+        is_webdriver: false,
+        pressure_obs_oids: []int{},
+        idle_det_oids: []int{},
+        idle_user_state: "active",
+        idle_screen_state: "unlocked",
+        pointer_lock_nid: -1,
+        picker_file_names: []string{},
+        picker_file_data: []string{},
+        sw_periodic_tags: []string{},
+        sw_bg_fetch_ids: []string{},
+        sw_content_ids: []string{},
+        sw_content_titles: []string{},
+        sw_nav_preload_on: false,
+        sw_nav_preload_hdr: "true",
+        doc_prerendering: false,
+        activation_start_ms: 0.0,
+        aw_proc_names: []string{},
+        aw_proc_ctors: []JsVal{},
+        contact_names: []string{},
+        contact_emails: []string{}
     }
 }
 
@@ -231,7 +324,7 @@ pub fn js_vm_new(url string, html &string, page_dark bool) JsVm {
 }
 
 pub fn js_vm_new_ex(url string, html &string, page_dark bool, is_private bool) JsVm {
-    << js_vm_new_ex_quota(url, html, page_dark, is_private, 32768, 256)
+    << js_vm_new_ex_quota(url, html, page_dark, is_private, hcore.aq_sel_i(xu_target_os() == 6, 32768, 393216), 256)
 }
 
 pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private bool, max_dom_nodes int, max_tree_depth int) JsVm {
@@ -239,12 +332,12 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
         asts: []JsAst{}, objs: []JsObj{}, arrs: []JsArr{}, funcs: []JsFunc{}, envs: []JsEnv{},
         env_free: []int{}, env_free_len: 0,
         global_env: 0, window_obj: -1, doc_obj: -1,
-        dom: hdom.js_dom_parse_html_quota(html, max_dom_nodes, max_tree_depth, 256, 16777216),
+        dom: hdom.js_dom_parse_html_quota(html, max_dom_nodes, max_tree_depth, 256, hcore.aq_sel_i(xu_target_os() == 6, 16777216, 33554432)),
         url: url + "", page_dark: page_dark,
         console_logs: []string{}, ls_keys: []string{}, ls_vals: []string{},
         ss_keys: []string{}, ss_vals: []string{}, hist_len: 1, hist_obj: -1,
         hist_urls: [url + ""], hist_states: [jv_null()], hist_idx: 0,
-        dom_ready_fns: []int{}, load_fns: []int{}, scripts_ran: 0,
+        dom_ready_fns: []int{}, load_fns: []int{}, gc_pin_objs: []int{}, func_alloc_seq: 0, frame_alloc_seq: 0, scripts_ran: 0,
         sig: JS_SIG_NONE, sig_val: jv_undef(), steps: 0, depth: 0, eval_depth: 0, last_err: "",
         step_budget_grace: 0,
         pending_nav: "", pending_clip: "", pending_alert: "", pending_open_url: "", pending_print: false, clip_text: "", dialog_logs: []string{}, ev_prevented: false, ev_stopped: false, loc_obj: -1,
@@ -424,7 +517,100 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
         host_msg_channels: []string{},
         host_msg_payloads: []string{},
         bridge_batch_commits: 0,
-        bridge_batched_ops: 0
+        bridge_batched_ops: 0,
+        cur_iframe_nid: -1,
+        path2ds: []JsPath2D{},
+        ime_composing: false,
+        ime_text: "",
+        ime_target_nid: -1,
+        ime_base_val: "",
+        ime_base_pos: 0,
+        imap_keys: []string{},
+        imap_vals: []string{},
+        imap_scope_pfxs: []string{},
+        imap_scope_keys: []string{},
+        imap_scope_vals: []string{},
+        shared_workers: []JsSharedWorkerRec{},
+        clip_mimes: []string{},
+        clip_payloads: []string{},
+        waapi_oids: []int{},
+        opfs_entries: []JsOpfsEntry{},
+        opfs_persisted: false,
+        lock_reqs: []JsLockReq{},
+        next_lock_id: 1,
+        nav_api_oid: -1,
+        nav_keys: ["nav-k-0"],
+        nav_ids: ["nav-id-0"],
+        next_nav_seq: 1,
+        css_highlights_oid: -1,
+        paint_worklet_oid: -1,
+        paint_names: []string{},
+        paint_ctors: []JsVal{},
+        paint_ver: 0,
+        paint_synced_ver: 0,
+        video_frames: []JsVideoFrame{},
+        audio_datas: []JsAudioDataBuf{},
+        trusted_types_oid: -1,
+        tt_policy_names: []string{},
+        tt_default_oid: -1,
+        report_entries: []JsReportEntry{},
+        report_obs_oids: []int{},
+        webauthn_creds: []JsWebAuthnCred{},
+        webauthn_enabled: true,
+        close_watchers: []int{},
+        pip_elem_nid: -1,
+        pip_win_oid: -1,
+        speech_queue: []int{},
+        speech_speaking: false,
+        speech_paused: false,
+        gamepads: []JsGamepadState{},
+        geo_has_override: false,
+        geo_lat: 0.0,
+        geo_lon: 0.0,
+        geo_acc: 10.0,
+        geo_err_code: 0,
+        next_geo_watch_id: 1,
+        visual_vp_oid: -1,
+        sched_tasks: []JsSchedTask{},
+        next_sched_id: 1,
+        idle_cbs: []JsIdleCb{},
+        next_idle_id: 1,
+        revoked_blob_ids: []int{},
+        push_sub_oid: -1,
+        sync_tags: []string{},
+        app_badge_count: 0,
+        app_badge_set: false,
+        fullscreen_nid: -1,
+        doc_hidden: false,
+        fonts_set_oid: -1,
+        mql_oids: []int{},
+        media_session_oid: -1,
+        eyedropper_hex: "#1e293b",
+        speech_rec_oids: []int{},
+        net_conn_oid: -1,
+        virtual_kb_oid: -1,
+        wco_oid: -1,
+        doc_pip_oid: -1,
+        is_webdriver: false,
+        pressure_obs_oids: []int{},
+        idle_det_oids: []int{},
+        idle_user_state: "active",
+        idle_screen_state: "unlocked",
+        pointer_lock_nid: -1,
+        picker_file_names: []string{},
+        picker_file_data: []string{},
+        sw_periodic_tags: []string{},
+        sw_bg_fetch_ids: []string{},
+        sw_content_ids: []string{},
+        sw_content_titles: []string{},
+        sw_nav_preload_on: false,
+        sw_nav_preload_hdr: "true",
+        doc_prerendering: false,
+        activation_start_ms: 0.0,
+        aw_proc_names: []string{},
+        aw_proc_ctors: []JsVal{},
+        contact_names: []string{},
+        contact_emails: []string{}
     }
     vm.perf_entries.push(JsPerfEntry{
         name: url + "", entry_type: "navigation", start_time: 0.0, duration: 0.0, detail: jv_null()
@@ -506,6 +692,7 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     vm.objs[obj_proto].is_proto = true
     vm.obj_proto_obj = obj_proto
     js_obj_set($&vm, obj_proto, "toString", jv_native("Object.proto.toString", 0))
+    js_obj_set($&vm, obj_proto, "toLocaleString", jv_native("Object.proto.toLocaleString", 0))
     js_obj_set($&vm, obj_proto, "valueOf", jv_native("Object.proto.valueOf", 0))
     js_obj_set($&vm, obj_proto, "hasOwnProperty", jv_native("Object.proto.hasOwn", 0))
     js_obj_set($&vm, obj_proto, "isPrototypeOf", jv_native("Object.proto.isPrototypeOf", 0))
@@ -721,13 +908,14 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_obj_set($&vm, ss, "removeItem", jv_native("ss.removeItem", 0))
     js_obj_set($&vm, ss, "clear", jv_native("ss.clear", 0))
 
-    // CSSOM
+    // CSSOM & Houdini (Typed OM, Custom Highlights, Paint Worklet)
     css_obj := js_new_obj($&vm, -1)
     reg_props_arr := js_new_arr($&vm, []JsVal{})
     js_obj_set($&vm, css_obj, "supports", jv_native("CSS.supports", 0))
     js_obj_set($&vm, css_obj, "escape", jv_native("CSS.escape", 0))
     js_obj_set($&vm, css_obj, "__reg_props", jv_arr(reg_props_arr))
     js_obj_set($&vm, css_obj, "registerProperty", jv_native("CSS.registerProperty", css_obj))
+    js_v050_init_css($&vm, css_obj)
 
     // History API
     hist := js_new_obj($&vm, -1)
@@ -775,11 +963,15 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_obj_set($&vm, scr, "availHeight", jv_num(760.0))
     js_obj_set($&vm, scr, "colorDepth", jv_num(24.0))
     js_obj_set($&vm, scr, "pixelDepth", jv_num(24.0))
+    scr_ori := js_v050_make_screen_orientation($&vm)
+    js_obj_set($&vm, scr, "orientation", jv_obj(scr_ori))
 
     // navigator + HTML5Test device/platform APIs
     clip := js_new_obj($&vm, -1)
     js_obj_set($&vm, clip, "writeText", jv_native("clip.writeText", 0))
     js_obj_set($&vm, clip, "readText", jv_native("clip.readText", 0))
+    js_obj_set($&vm, clip, "write", jv_native("clip.write", 0))
+    js_obj_set($&vm, clip, "read", jv_native("clip.read", 0))
     geo := js_new_obj($&vm, -1)
     js_obj_set($&vm, geo, "getCurrentPosition", jv_native("noop", 0))
     js_obj_set($&vm, geo, "watchPosition", jv_native("noop", 0))
@@ -789,9 +981,18 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_obj_set($&vm, mdev, "getDisplayMedia", jv_native("mdevices.getDisplayMedia", 0))
     js_obj_set($&vm, mdev, "enumerateDevices", jv_native("mdevices.enumerate", 0))
     perms := js_new_obj($&vm, -1)
-    js_obj_set($&vm, perms, "query", jv_native("Promise.resolve", 0))
+    js_obj_set($&vm, perms, "query", jv_native("v5n.perms.query", 0))
     n_stor := js_new_obj($&vm, -1)
-    js_obj_set($&vm, n_stor, "estimate", jv_native("Promise.resolve", 0))
+    js_obj_set($&vm, n_stor, "estimate", jv_native("v5n.stor.estimate", 0))
+    js_obj_set($&vm, n_stor, "getDirectory", jv_native("v5n.stor.getDirectory", 0))
+    js_obj_set($&vm, n_stor, "persist", jv_native("v5n.stor.persist", 0))
+    js_obj_set($&vm, n_stor, "persisted", jv_native("v5n.stor.persisted", 0))
+    n_locks := js_new_obj($&vm, -1)
+    js_obj_set($&vm, n_locks, "__ctor", jv_str("LockManager"))
+    js_obj_set($&vm, n_locks, "request", jv_native("v5n.locks.request", 0))
+    js_obj_set($&vm, n_locks, "query", jv_native("v5n.locks.query", 0))
+    n_wake := js_new_obj($&vm, -1)
+    js_obj_set($&vm, n_wake, "request", jv_native("v5n.wake.request", 0))
     nav := js_new_obj($&vm, -1)
     js_obj_set($&vm, nav, "userAgent", jv_str("XUBrowser/2.0 (XUOS; x86_64; Pure-Xu JS/WASM/CSS3)"))
     js_obj_set($&vm, nav, "platform", jv_str("MacIntel"))
@@ -809,6 +1010,8 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_obj_set($&vm, nav, "mediaDevices", jv_obj(mdev))
     js_obj_set($&vm, nav, "permissions", jv_obj(perms))
     js_obj_set($&vm, nav, "storage", jv_obj(n_stor))
+    js_obj_set($&vm, nav, "locks", jv_obj(n_locks))
+    js_obj_set($&vm, nav, "wakeLock", jv_obj(n_wake))
     js_obj_set($&vm, nav, "sendBeacon", jv_native("nav.sendBeacon", 0))
     js_obj_set($&vm, nav, "vibrate", jv_native("nav.sendBeacon", 0))
     js_obj_set($&vm, nav, "getBattery", jv_native("Promise.resolve", 0))
@@ -1042,7 +1245,8 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_bind_global($&vm, win, genv, "CSSStyleSheet", jv_native("CSSStyleSheet", 0))
     js_bind_global($&vm, win, genv, "StyleSheet", jv_native("StyleSheet", 0))
     js_bind_global($&vm, win, genv, "MediaList", jv_native("MediaList", 0))
-    js_bind_global($&vm, win, genv, "Path2D", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "Path2D", jv_native("Path2D", 0))
+    js_bind_global($&vm, win, genv, "CompositionEvent", jv_native("CompositionEvent", 0))
     js_bind_global($&vm, win, genv, "eval", jv_native("eval", 0))
     js_bind_global($&vm, win, genv, "Function", jv_native("Function", 0))
     js_bind_global($&vm, win, genv, "isFinite", jv_native("isFinite", 0))
@@ -1052,7 +1256,16 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_bind_global($&vm, win, genv, "unescape", jv_native("decodeURIComponent", 0))
     js_bind_global($&vm, win, genv, "File", jv_native("File", 0))
     js_bind_global($&vm, win, genv, "FileList", jv_native("FileList", 0))
-    js_bind_global($&vm, win, genv, "SharedWorker", jv_native("Worker", 0))
+    js_bind_global($&vm, win, genv, "DataTransfer", jv_native("DataTransfer", 0))
+    js_bind_global($&vm, win, genv, "DragEvent", jv_native("DragEvent", 0))
+    js_bind_global($&vm, win, genv, "ClipboardEvent", jv_native("ClipboardEvent", 0))
+    js_bind_global($&vm, win, genv, "ClipboardItem", jv_native("ClipboardItem", 0))
+    js_bind_global($&vm, win, genv, "KeyframeEffect", jv_native("KeyframeEffect", 0))
+    js_bind_global($&vm, win, genv, "Animation", jv_native("Animation", 0))
+    js_bind_global($&vm, win, genv, "CookieChangeEvent", jv_native("CookieChangeEvent", 0))
+    ck_store_oid := js_init_cookie_store($&vm)
+    js_bind_global($&vm, win, genv, "cookieStore", jv_obj(ck_store_oid))
+    js_bind_global($&vm, win, genv, "SharedWorker", jv_native("SharedWorker", 0))
     js_bind_global($&vm, win, genv, "EventSource", jv_native("EventSource", 0))
     js_bind_global($&vm, win, genv, "Request", jv_native("Request", 0))
     js_bind_global($&vm, win, genv, "Response", jv_native("Response", 0))
@@ -1069,7 +1282,9 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_bind_global($&vm, win, genv, "createImageBitmap", jv_native("createImageBitmap", 0))
     js_bind_global($&vm, win, genv, "ViewTransition", jv_native("ViewTransition", 0))
     js_bind_global($&vm, win, genv, "MediaSource", jv_native("MediaSource", 0))
-    js_bind_global($&vm, win, genv, "MediaRecorder", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "MediaRecorder", jv_native("MediaRecorder", 0))
+    js_bind_global($&vm, win, genv, "BlobEvent", jv_native("BlobEvent", 0))
+    js_v050_bind_globals($&vm, win, genv)
     js_bind_global($&vm, win, genv, "RTCPeerConnection", jv_native("RTCPeerConnection", 0))
     js_bind_global($&vm, win, genv, "webkitRTCPeerConnection", jv_native("RTCPeerConnection", 0))
     js_bind_global($&vm, win, genv, "RTCSessionDescription", jv_native("RTCSessionDescription", 0))
@@ -1112,7 +1327,6 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_bind_global($&vm, win, genv, "PointerEvent", jv_native("Event", 4))
     js_bind_global($&vm, win, genv, "HTMLPictureElement", jv_native("Event", 0))
     js_bind_global($&vm, win, genv, "PaymentRequest", jv_native("Event", 0))
-    js_bind_global($&vm, win, genv, "ClipboardEvent", jv_native("Event", 0))
     js_bind_global($&vm, win, genv, "DeviceOrientationEvent", jv_native("Event", 0))
     js_bind_global($&vm, win, genv, "DeviceMotionEvent", jv_native("Event", 0))
     js_bind_global($&vm, win, genv, "SpeechRecognition", jv_native("Event", 0))
@@ -1192,6 +1406,10 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_obj_set($&vm, intl_o, "NumberFormat", jv_native("Intl.NumberFormat", 0))
     js_obj_set($&vm, intl_o, "Collator", jv_native("Intl.Collator", 0))
     js_obj_set($&vm, intl_o, "RelativeTimeFormat", jv_native("Intl.RelativeTimeFormat", 0))
+    js_obj_set($&vm, intl_o, "Segmenter", jv_native("Intl.Segmenter", 0))
+    js_obj_set($&vm, intl_o, "PluralRules", jv_native("Intl.PluralRules", 0))
+    js_obj_set($&vm, intl_o, "ListFormat", jv_native("Intl.ListFormat", 0))
+    js_obj_set($&vm, intl_o, "DisplayNames", jv_native("Intl.DisplayNames", 0))
     js_bind_global($&vm, win, genv, "Intl", jv_obj(intl_o))
     refl_o := js_new_obj($&vm, -1)
     js_obj_set($&vm, refl_o, "get", jv_native("Reflect.get", 0))
@@ -1219,6 +1437,13 @@ pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private b
     js_bind_global($&vm, win, genv, "open", jv_native("win.open", 0))
     js_bind_global($&vm, win, genv, "print", jv_native("win.print", 0))
     js_bind_global($&vm, win, genv, "structuredClone", jv_native("structuredClone", 0))
+    js_v060_init_globals($&vm, win, genv, nav, geo, subtle)
+    js_v070_init_globals($&vm, win, genv, nav, subtle)
+    js_v080_init_globals($&vm, win, genv, nav, subtle)
+    js_v090_init_globals($&vm, win, genv, nav, intl_o)
+    js_v100_init_globals($&vm, win, genv, nav)
+    js_v110_init_globals($&vm, win, genv, nav)
+    js_v012_init_globals($&vm, win, genv, nav, subtle)
     js_env_define($&vm, genv, "NaN", jv_num(math.nan()))
     js_env_define($&vm, genv, "Infinity", jv_num(math.inf(1)))
     js_env_define($&vm, genv, "undefined", jv_undef())
@@ -1620,7 +1845,7 @@ pub fn js_vm_clone(src &JsVm) JsVm {
         console_logs: clogs, ls_keys: lsk, ls_vals: lsv,
         ss_keys: ssk, ss_vals: ssv, hist_len: src.hist_len, hist_obj: src.hist_obj,
         hist_urls: hu_c, hist_states: hs_c, hist_idx: src.hist_idx,
-        dom_ready_fns: drf, load_fns: lf, scripts_ran: src.scripts_ran,
+        dom_ready_fns: drf, load_fns: lf, gc_pin_objs: []int{}, func_alloc_seq: src.func_alloc_seq, frame_alloc_seq: src.frame_alloc_seq, scripts_ran: src.scripts_ran,
         sig: src.sig, sig_val: jv_clone(&src.sig_val), steps: src.steps, depth: src.depth, eval_depth: src.eval_depth,
         step_budget_grace: src.step_budget_grace,
         last_err: src.last_err + "", pending_nav: src.pending_nav + "", pending_clip: src.pending_clip + "",
@@ -1799,7 +2024,100 @@ pub fn js_vm_clone(src &JsVm) JsVm {
         host_msg_channels: []string{},
         host_msg_payloads: []string{},
         bridge_batch_commits: src.bridge_batch_commits,
-        bridge_batched_ops: src.bridge_batched_ops
+        bridge_batched_ops: src.bridge_batched_ops,
+        cur_iframe_nid: src.cur_iframe_nid,
+        path2ds: []JsPath2D{},
+        ime_composing: false,
+        ime_text: "",
+        ime_target_nid: -1,
+        ime_base_val: "",
+        ime_base_pos: 0,
+        imap_keys: []string{},
+        imap_vals: []string{},
+        imap_scope_pfxs: []string{},
+        imap_scope_keys: []string{},
+        imap_scope_vals: []string{},
+        shared_workers: []JsSharedWorkerRec{},
+        clip_mimes: []string{},
+        clip_payloads: []string{},
+        waapi_oids: []int{},
+        opfs_entries: []JsOpfsEntry{},
+        opfs_persisted: false,
+        lock_reqs: []JsLockReq{},
+        next_lock_id: 1,
+        nav_api_oid: -1,
+        nav_keys: ["nav-k-0"],
+        nav_ids: ["nav-id-0"],
+        next_nav_seq: 1,
+        css_highlights_oid: -1,
+        paint_worklet_oid: -1,
+        paint_names: []string{},
+        paint_ctors: []JsVal{},
+        paint_ver: 0,
+        paint_synced_ver: 0,
+        video_frames: []JsVideoFrame{},
+        audio_datas: []JsAudioDataBuf{},
+        trusted_types_oid: -1,
+        tt_policy_names: []string{},
+        tt_default_oid: -1,
+        report_entries: []JsReportEntry{},
+        report_obs_oids: []int{},
+        webauthn_creds: []JsWebAuthnCred{},
+        webauthn_enabled: true,
+        close_watchers: []int{},
+        pip_elem_nid: -1,
+        pip_win_oid: -1,
+        speech_queue: []int{},
+        speech_speaking: false,
+        speech_paused: false,
+        gamepads: []JsGamepadState{},
+        geo_has_override: false,
+        geo_lat: 0.0,
+        geo_lon: 0.0,
+        geo_acc: 10.0,
+        geo_err_code: 0,
+        next_geo_watch_id: 1,
+        visual_vp_oid: -1,
+        sched_tasks: []JsSchedTask{},
+        next_sched_id: 1,
+        idle_cbs: []JsIdleCb{},
+        next_idle_id: 1,
+        revoked_blob_ids: []int{},
+        push_sub_oid: -1,
+        sync_tags: []string{},
+        app_badge_count: 0,
+        app_badge_set: false,
+        fullscreen_nid: -1,
+        doc_hidden: false,
+        fonts_set_oid: -1,
+        mql_oids: []int{},
+        media_session_oid: -1,
+        eyedropper_hex: "#1e293b",
+        speech_rec_oids: []int{},
+        net_conn_oid: -1,
+        virtual_kb_oid: -1,
+        wco_oid: -1,
+        doc_pip_oid: -1,
+        is_webdriver: false,
+        pressure_obs_oids: []int{},
+        idle_det_oids: []int{},
+        idle_user_state: "active",
+        idle_screen_state: "unlocked",
+        pointer_lock_nid: -1,
+        picker_file_names: []string{},
+        picker_file_data: []string{},
+        sw_periodic_tags: []string{},
+        sw_bg_fetch_ids: []string{},
+        sw_content_ids: []string{},
+        sw_content_titles: []string{},
+        sw_nav_preload_on: false,
+        sw_nav_preload_hdr: "true",
+        doc_prerendering: false,
+        activation_start_ms: 0.0,
+        aw_proc_names: []string{},
+        aw_proc_ctors: []JsVal{},
+        contact_names: []string{},
+        contact_emails: []string{}
     }
 }
 
@@ -1849,7 +2167,7 @@ fn js_is_arr_builtin_method(k &string) bool {
        *k == "keys" || *k == "values" || *k == "entries" || *k == "forEach" || *k == "map" || *k == "filter" ||
        *k == "reduce" || *k == "reduceRight" || *k == "some" || *k == "every" || *k == "find" || *k == "findIndex" ||
        *k == "findLast" || *k == "findLastIndex" || *k == "toReversed" || *k == "with" || *k == "sort" ||
-       *k == "toSorted" || *k == "toString"
+       *k == "toSorted" || *k == "toString" || *k == "toLocaleString"
 }
 
 fn js_is_str_builtin_method(k &string) bool {
@@ -2640,8 +2958,137 @@ fn js_cs_raw_own_prop_inner(vm $&JsVm, nid int, prop_kebab &string, out_found $&
     << best_v
 }
 
+fn js_cs_extract_font_shorthand(font_sh &string, prop_kebab &string) string {
+    if font_sh.len == 0 || *font_sh == "inherit" || *font_sh == "initial" || *font_sh == "unset" {
+        << ""
+    }
+    ftoks := hcore.br_css_split_top_level_ws(font_sh)
+    $size_found := false
+    $size_ti := -1
+    $f_style := "normal"
+    $f_weight := "400"
+    $f_size_px := 0.0
+    $f_lh := ""
+    for ti in 0:ftoks.len {
+        ft_raw := strings.trim_space(&ftoks[ti])
+        ftt := hcore.br_to_lower_ascii(&ft_raw)
+        if ftt.len == 0 { -> }
+        if !size_found {
+            if ftt == "italic" || ftt == "oblique" {
+                f_style = ftt + ""
+                ->
+            }
+            if ftt == "bold" {
+                f_weight = "700"
+                ->
+            }
+            if ftt == "bolder" {
+                f_weight = "700"
+                ->
+            }
+            if ftt == "normal" {
+                ->
+            }
+            if ftt == "lighter" {
+                f_weight = "300"
+                ->
+            }
+            if ftt == "100" || ftt == "200" || ftt == "300" || ftt == "400" || ftt == "500" || ftt == "600" || ftt == "700" || ftt == "800" || ftt == "900" {
+                f_weight = ftt + ""
+                ->
+            }
+            if ftt == "small-caps" || ftt == "ultra-condensed" || ftt == "extra-condensed" || ftt == "condensed" || ftt == "semi-condensed" || ftt == "semi-expanded" || ftt == "expanded" || ftt == "extra-expanded" || ftt == "ultra-expanded" {
+                ->
+            }
+            $sl := -1
+            $pd_f := 0
+            for si_f in 0:ft_raw.len {
+                ch_f := ft_raw[si_f] & 255
+                if ch_f == 40 { pd_f += 1 }
+                else if ch_f == 41 && pd_f > 0 { pd_f -= 1 }
+                else if ch_f == 47 && pd_f == 0 {
+                    sl = si_f
+                    <-
+                }
+            }
+            $sz_raw := ft_raw + ""
+            $lh_raw := ""
+            if sl > 0 {
+                sz_raw = strings.trim_space(&ft_raw[0:sl])
+                lh_raw = strings.trim_space(&ft_raw[sl + 1 : ft_raw.len])
+            }
+            sz_lo := hcore.br_to_lower_ascii(&sz_raw)
+            $px_v := 0.0
+            if hcore.aq_ends_with(&sz_lo, "px") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 2])
+            } else if hcore.aq_ends_with(&sz_lo, "rem") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 3]) * 16.0
+            } else if hcore.aq_ends_with(&sz_lo, "em") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 2]) * 16.0
+            } else if hcore.aq_ends_with(&sz_lo, "pt") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 2]) * 1.3333
+            } else if sz_lo.len > 0 {
+                $ch0 := sz_lo[0] & 255
+                if (ch0 >= 48 && ch0 <= 57) || ch0 == 46 {
+                    px_v = hcore.br_css_parse_f64(&sz_lo)
+                }
+            }
+            if px_v > 0.0 && px_v <= 1000.0 {
+                size_found = true
+                size_ti = ti
+                f_size_px = px_v
+                f_lh = lh_raw + ""
+            }
+        }
+    }
+    if !size_found { << "" }
+    if *prop_kebab == "font-size" {
+        if f_size_px == f64(int(f_size_px)) { << str(int(f_size_px)) + "px" }
+        << str(int(f_size_px + 0.5)) + "px"
+    }
+    if *prop_kebab == "font-weight" { << f_weight }
+    if *prop_kebab == "font-style" { << f_style }
+    if *prop_kebab == "line-height" {
+        if f_lh.len == 0 || f_lh == "normal" { << "normal" }
+        lh_lo := hcore.br_to_lower_ascii(&f_lh)
+        if hcore.aq_ends_with(&lh_lo, "px") || hcore.aq_ends_with(&lh_lo, "rem") || hcore.aq_ends_with(&lh_lo, "em") {
+            << f_lh
+        }
+        lh_m := hcore.br_css_parse_f64(&lh_lo)
+        if lh_m > 0.0 {
+            lh_px := f_size_px * lh_m
+            << str(int(lh_px + 0.5)) + "px"
+        }
+        << f_lh
+    }
+    if *prop_kebab == "font-family" && size_ti + 1 < ftoks.len {
+        $fam := ""
+        for ti in (size_ti + 1):ftoks.len {
+            if fam.len > 0 { fam.push_byte(32) }
+            fam.push_str(ftoks[ti])
+        }
+        << fam
+    }
+    << ""
+}
+
 fn js_cs_raw_own_prop(vm $&JsVm, nid int, prop_kebab &string, out_found $&bool) string {
     res := js_cs_raw_own_prop_inner(vm, nid, prop_kebab, out_found)
+    if !*out_found && (*prop_kebab == "font-size" || *prop_kebab == "line-height" || *prop_kebab == "font-family" || *prop_kebab == "font-weight" || *prop_kebab == "font-style") {
+        $f_found := false
+        font_sh := js_cs_raw_own_prop_inner(vm, nid, &"font", $&f_found)
+        if f_found && font_sh.len > 0 {
+            $exp := js_cs_extract_font_shorthand(&font_sh, prop_kebab)
+            if exp.len == 0 && hcore.br_index_of(&font_sh, "var(", 0) >= 0 {
+                res_sh := js_cs_resolve_vars(vm, nid, &font_sh, 0)
+                exp = js_cs_extract_font_shorthand(&res_sh, prop_kebab)
+            }
+            if exp.len > 0 {
+                *out_found = true
+                << exp
+            }
+        }
+    }
     if *out_found && hcore.aq_starts_with(prop_kebab, "--") {
         $inh := true
         $syn := "*"
@@ -2837,7 +3284,7 @@ fn js_dom_estimate_dim(vm $&JsVm, nid int, is_w bool, depth int) f64 {
     << -1.0
 }
 
-fn js_compute_style_prop(vm $&JsVm, nid int, prop_kebab &string) string {
+pub fn js_compute_style_prop(vm $&JsVm, nid int, prop_kebab &string) string {
     $raw_v := ""
     $found := false
     if nid >= 0 && nid < vm.dom.nodes.len && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
@@ -2876,7 +3323,42 @@ fn js_compute_style_prop(vm $&JsVm, nid int, prop_kebab &string) string {
                 par := vm.dom.nodes[nid].parent
                 if par > 0 { << js_compute_style_prop(vm, par, prop_kebab) }
             }
-            if raw_v.len > 0 { << raw_v }
+            if raw_v.len > 0 {
+                if *prop_kebab == "transform" {
+                    rl_l := hcore.br_to_lower_ascii(&raw_v)
+                    if hcore.br_index_of(&rl_l, "rotatex", 0) >= 0 || hcore.br_index_of(&rl_l, "rotatey", 0) >= 0 ||
+                       hcore.br_index_of(&rl_l, "rotate3d", 0) >= 0 || hcore.br_index_of(&rl_l, "translatez", 0) >= 0 ||
+                       hcore.br_index_of(&rl_l, "translate3d", 0) >= 0 || hcore.br_index_of(&rl_l, "scale3d", 0) >= 0 ||
+                       hcore.br_index_of(&rl_l, "perspective", 0) >= 0 || hcore.br_index_of(&rl_l, "matrix3d", 0) >= 0 {
+                        $tr := hstyle.br_empty_rule("")
+                        hstyle.br_parse_css_transform(&raw_v, vm.vp_w, vm.vp_h, $&tr)
+                        if tr.has_3d_tx {
+                            rad_f := 3.141592653589793 / 180.0
+                            cx := math.cos(tr.rot_x_deg * rad_f)
+                            sx := math.sin(tr.rot_x_deg * rad_f)
+                            cy := math.cos(tr.rot_y_deg * rad_f)
+                            sy := math.sin(tr.rot_y_deg * rad_f)
+                            cz := math.cos(tr.rotate_deg * rad_f)
+                            sz := math.sin(tr.rotate_deg * rad_f)
+                            m00 := cy * cz * tr.scale_x
+                            m01 := (sx * sy * cz + cx * sz) * tr.scale_x
+                            m02 := (-cx * sy * cz + sx * sz) * tr.scale_x
+                            m10 := -cy * sz * tr.scale_y
+                            m11 := (-sx * sy * sz + cx * cz) * tr.scale_y
+                            m12 := (cx * sy * sz + sx * cz) * tr.scale_y
+                            m20 := sy * tr.scale_z
+                            m21 := -sx * cy * tr.scale_z
+                            m22 := cx * cy * tr.scale_z
+                            m23 := hcore.aq_sel_f(tr.tx_persp_px > 0.0, -1.0 / tr.tx_persp_px, 0.0)
+                            << "matrix3d(" + js_format_num(m00) + ", " + js_format_num(m01) + ", " + js_format_num(m02) + ", 0, " +
+                                js_format_num(m10) + ", " + js_format_num(m11) + ", " + js_format_num(m12) + ", 0, " +
+                                js_format_num(m20) + ", " + js_format_num(m21) + ", " + js_format_num(m22) + ", " + js_format_num(m23) + ", " +
+                                js_format_num(f64(tr.tx_dx)) + ", " + js_format_num(f64(tr.tx_dy)) + ", " + js_format_num(tr.tx_dz) + ", 1)"
+                        }
+                    }
+                }
+                << raw_v
+            }
         }
     }
     if *prop_kebab == "width" || *prop_kebab == "height" {
@@ -2913,7 +3395,13 @@ fn js_compute_style_prop(vm $&JsVm, nid int, prop_kebab &string) string {
         << "rgba(0, 0, 0, 0)"
     }
     if *prop_kebab == "font-size" { << "14px" }
-    if *prop_kebab == "transform" || *prop_kebab == "animation-name" { << "none" }
+    if *prop_kebab == "transform" || *prop_kebab == "animation-name" || *prop_kebab == "perspective" { << "none" }
+    if *prop_kebab == "transform-style" { << "flat" }
+    if *prop_kebab == "backface-visibility" || *prop_kebab == "-webkit-backface-visibility" { << "visible" }
+    if *prop_kebab == "direction" {
+        if hdom.js_dom_effective_dir(&vm.dom, nid) == 2 { << "rtl" }
+        << "ltr"
+    }
     if *prop_kebab == "animation-duration" || *prop_kebab == "animation-delay" || *prop_kebab == "transition-duration" || *prop_kebab == "transition-delay" { << "0s" }
     if *prop_kebab == "animation-play-state" { << "running" }
     if *prop_kebab == "transition-property" { << "all" }
@@ -2955,10 +3443,14 @@ pub fn js_set_viewport_size(vm $&JsVm, vw int, vh int) {
     if vm.window_obj < 0 || vm.window_obj >= vm.objs.len || vm.global_env < 0 || vm.global_env >= vm.envs.len { << }
     w_v := f64(hcore.aq_max_i(320, vw))
     h_v := f64(hcore.aq_max_i(80, vh))
+    vm.vp_w = int(w_v)
+    vm.vp_h = int(h_v)
     js_bind_global(vm, vm.window_obj, vm.global_env, "innerWidth", jv_num(w_v))
     js_bind_global(vm, vm.window_obj, vm.global_env, "innerHeight", jv_num(h_v))
     js_bind_global(vm, vm.window_obj, vm.global_env, "outerWidth", jv_num(w_v))
     js_bind_global(vm, vm.window_obj, vm.global_env, "outerHeight", jv_num(h_v))
+    js_v070_sync_visual_viewport_size(vm, vw, vh)
+    js_v080_notify_mql_changes(vm)
 }
 
 pub fn js_set_scroll_pos(vm $&JsVm, sx int, sy int) {
@@ -2971,6 +3463,7 @@ pub fn js_set_scroll_pos(vm $&JsVm, sx int, sy int) {
     js_bind_global(vm, vm.window_obj, vm.global_env, "scrollY", jv_num(f64(ny)))
     js_bind_global(vm, vm.window_obj, vm.global_env, "pageXOffset", jv_num(f64(nx)))
     js_bind_global(vm, vm.window_obj, vm.global_env, "pageYOffset", jv_num(f64(ny)))
+    js_v070_sync_visual_viewport_scroll(vm, nx, ny)
 }
 
 pub fn js_set_dpr(vm $&JsVm, dpr f64) {
@@ -2978,6 +3471,12 @@ pub fn js_set_dpr(vm $&JsVm, dpr f64) {
     vm.dpr = ed
     if vm.window_obj < 0 || vm.window_obj >= vm.objs.len || vm.global_env < 0 || vm.global_env >= vm.envs.len { << }
     js_bind_global(vm, vm.window_obj, vm.global_env, "devicePixelRatio", jv_num(ed))
+}
+
+pub fn js_set_page_dark(vm $&JsVm, dark bool) {
+    if vm.page_dark == dark { << }
+    vm.page_dark = dark
+    js_v080_notify_mql_changes(vm)
 }
 
 fn js_maybe_run_dynamic_script(vm $&JsVm, parent_nid int, cid int) {
@@ -3141,8 +3640,8 @@ fn js_build_cssom_rules(vm $&JsVm, css_txt &string, depth int) []JsVal {
             js_obj_set(vm, ro, "cssRules", jv_clone(&sub_arr))
             js_obj_set(vm, ro, "rules", sub_arr)
             js_obj_set(vm, ro, "conditionText", jv_str(hdr + ""))
-            js_obj_set(vm, ro, "insertRule", jv_native("noop", 0))
-            js_obj_set(vm, ro, "deleteRule", jv_native("noop", 0))
+            js_obj_set(vm, ro, "insertRule", jv_native("v7o.cssg.insertRule", ro))
+            js_obj_set(vm, ro, "deleteRule", jv_native("v7o.cssg.deleteRule", ro))
             if ctor == "CSSMediaRule" {
                 ml := js_new_obj(vm, -1)
                 js_obj_set(vm, ml, "__ctor", jv_str("MediaList"))
@@ -3159,13 +3658,26 @@ fn js_build_cssom_rules(vm $&JsVm, css_txt &string, depth int) []JsVal {
             sub_kf := js_build_cssom_rules(vm, &body, depth + 1)
             for ki in 0:sub_kf.len {
                 if sub_kf[ki].kind == JS_OBJ && sub_kf[ki].id >= 0 && sub_kf[ki].id < vm.objs.len {
-                    js_obj_set(vm, sub_kf[ki].id, "__ctor", jv_str("CSSKeyframeRule"))
+                    kfo := sub_kf[ki].id
+                    js_obj_set(vm, kfo, "__ctor", jv_str("CSSKeyframeRule"))
+                    kt_raw := js_obj_get(vm, kfo, &"selectorText")
+                    if kt_raw.kind == JS_STR && kt_raw.s.len > 0 {
+                        js_obj_set(vm, kfo, "keyText", jv_str(kt_raw.s + ""))
+                    } else {
+                        ct_s := js_obj_get(vm, kfo, &"cssText").s
+                        bi_k := hcore.br_index_of(&ct_s, "{", 0)
+                        if bi_k > 0 {
+                            js_obj_set(vm, kfo, "keyText", jv_str(strings.trim_space(&ct_s[0:bi_k])))
+                        } else {
+                            js_obj_set(vm, kfo, "keyText", jv_str(""))
+                        }
+                    }
                 }
             }
             js_obj_set(vm, ro, "cssRules", jv_arr(js_new_arr(vm, sub_kf)))
-            js_obj_set(vm, ro, "appendRule", jv_native("noop", 0))
-            js_obj_set(vm, ro, "deleteRule", jv_native("noop", 0))
-            js_obj_set(vm, ro, "findRule", jv_native("noop", 0))
+            js_obj_set(vm, ro, "appendRule", jv_native("v7o.csskf.appendRule", ro))
+            js_obj_set(vm, ro, "deleteRule", jv_native("v7o.csskf.deleteRule", ro))
+            js_obj_set(vm, ro, "findRule", jv_native("v7o.csskf.findRule", ro))
         } else if ctor == "CSSImportRule" {
             js_obj_set(vm, ro, "href", jv_str(hdr + ""))
         } else if ctor == "CSSNamespaceRule" {
@@ -3176,6 +3688,32 @@ fn js_build_cssom_rules(vm $&JsVm, css_txt &string, depth int) []JsVal {
         } else {
             if ctor == "CSSStyleRule" || ctor == "CSSPageRule" {
                 js_obj_set(vm, ro, "selectorText", jv_str(hdr + ""))
+            }
+            if ctor == "CSSPositionTryRule" {
+                js_obj_set(vm, ro, "name", jv_str(hdr + ""))
+            }
+            if ctor == "CSSViewTransitionRule" {
+                $vt_nav := "none"
+                if hcore.br_index_of(&body, "auto", 0) >= 0 { vt_nav = "auto" }
+                js_obj_set(vm, ro, "navigation", jv_str(vt_nav))
+                $vt_types := []JsVal{}
+                tp_idx := hcore.br_index_of(&body, "types", 0)
+                if tp_idx >= 0 {
+                    col_i := hcore.br_index_of(&body, ":", tp_idx)
+                    if col_i >= 0 {
+                        $end_i := hcore.br_index_of(&body, ";", col_i)
+                        if end_i < 0 { end_i = body.len }
+                        raw_t := strings.trim_space(&body[(col_i + 1):end_i])
+                        $ti := 0
+                        while ti < raw_t.len {
+                            while ti < raw_t.len && (raw_t[ti] & 255) <= 32 { ti += 1 }
+                            t0 := ti
+                            while ti < raw_t.len && (raw_t[ti] & 255) > 32 { ti += 1 }
+                            if ti > t0 { vt_types.push(jv_str(raw_t[t0:ti])) }
+                        }
+                    }
+                }
+                js_obj_set(vm, ro, "types", jv_arr(js_new_arr(vm, vt_types)))
             }
             if ctor == "CSSPropertyRule" {
                 js_obj_set(vm, ro, "name", jv_str(hdr + ""))
@@ -3251,6 +3789,53 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
                 << js_call_val(vm, tr, jv_clone(&vm.proxies[pid].handler), &[tgt, kv, receiver])
             }
             << js_get_prop_recv(vm, tgt, key, receiver)
+        }
+        if obj.id >= 0 && obj.id < vm.objs.len && !js_is_internal_non_sym_key(key) {
+            ifn_v := js_obj_get(vm, obj.id, &"__iframe_nid")
+            if ifn_v.kind == JS_NUM {
+                if_nid := int(ifn_v.n)
+                is_so := js_subdoc_is_same_origin(vm, if_nid)
+                if !is_so {
+                    allowed_xo := *key == "postMessage" || *key == "closed" || *key == "frames" || *key == "length" ||
+                                  *key == "top" || *key == "parent" || *key == "window" || *key == "self" ||
+                                  *key == "opener" || *key == "blur" || *key == "focus" || *key == "close" || *key == "then"
+                    if !allowed_xo {
+                        << js_throw_dom_exc(vm, "SecurityError", 18, "Blocked a frame from accessing a cross-origin frame.")
+                    }
+                    if *key == "then" { << jv_undef() }
+                } else {
+                    if *key == "document" {
+                        sd_id := js_ensure_subdoc(vm, if_nid)
+                        if sd_id >= 0 { << jv_dom(sd_id) }
+                        << jv_null()
+                    }
+                    if *key == "location" {
+                        sd_id := js_ensure_subdoc(vm, if_nid)
+                        $du := "about:blank"
+                        if sd_id >= 0 {
+                            s_eoid := js_dom_find_exp(vm, sd_id)
+                            if s_eoid >= 0 {
+                                duv := js_obj_get(vm, s_eoid, &"__doc_url")
+                                if duv.kind == JS_STR && duv.s.len > 0 { du = duv.s + "" }
+                            }
+                        }
+                        vm_base_u := vm.url + ""
+                        << js_make_url_obj(vm, &du, &vm_base_u)
+                    }
+                    if *key == "getComputedStyle" {
+                        << jv_native("getComputedStyle", 0)
+                    }
+                }
+            }
+            if obj.id == vm.window_obj && *key == "frames" {
+                $fr_arr := []JsVal{}
+                for fi in 1:vm.dom.nodes.len {
+                    if !vm.dom.nodes[fi].is_text && vm.dom.nodes[fi].tag == "iframe" && hdom.js_dom_is_connected(&vm.dom, fi) {
+                        fr_arr.push(jv_obj(js_ensure_iframe_window(vm, fi)))
+                    }
+                }
+                << jv_arr(js_new_arr(vm, fr_arr))
+            }
         }
         if *key == "size" && obj.id >= 0 && obj.id < vm.objs.len {
             ct := js_obj_get(vm, obj.id, &"__ctor")
@@ -3359,6 +3944,14 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
                 if fnid >= 0 { << jv_dom(fnid) }
                 << jv_null()
             }
+            ei_aria := js_aria_prop_to_attr(key)
+            if ei_aria.len > 0 {
+                ea_k := "__xjs_ei_" + ei_aria
+                if hdom.js_dom_has_attr(&vm.dom, enid, ea_k + "") {
+                    << jv_str(hdom.js_dom_get_attr(&vm.dom, enid, ea_k))
+                }
+                << jv_null()
+            }
         }
         if obj.id >= 0 && obj.id < vm.objs.len && vm.objs[obj.id].cs_nid >= 0 && !js_is_internal_key(key) && *key != "getPropertyValue" {
             cs_nid := vm.objs[obj.id].cs_nid
@@ -3418,7 +4011,7 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
 
     if obj.kind == JS_NUM {
         if *key == "constructor" { << jv_native("Number", 0) }
-        if *key == "toString" || *key == "toFixed" || *key == "toExponential" || *key == "toPrecision" || *key == "valueOf" {
+        if *key == "toString" || *key == "toLocaleString" || *key == "toFixed" || *key == "toExponential" || *key == "toPrecision" || *key == "valueOf" {
             << JsVal{kind: JS_NATIVE, b: false, n: obj.n, s: "num." + *key, extra: "", id: 0, aux: 0}
         }
         << jv_undef()
@@ -3441,6 +4034,9 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
     if obj.kind == JS_BIGINT {
         if *key == "toString" {
             << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "bi.toString", extra: obj.s + "", id: 0, aux: 0}
+        }
+        if *key == "toLocaleString" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "bi.toLocaleString", extra: obj.s + "", id: 0, aux: 0}
         }
         if *key == "valueOf" {
             << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "bi.valueOf", extra: obj.s + "", id: 0, aux: 0}
@@ -3550,8 +4146,20 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             if *key == "prototype" { << jv_obj(vm.iter_proto_obj) }
             if *key == "from" { << jv_native("Iterator.from", 0) }
         }
-        if obj.kind == JS_NATIVE && obj.s == "Document" && *key == "parseHTMLUnsafe" {
-            << jv_native("Document.parseHTMLUnsafe", 0)
+        if obj.kind == JS_NATIVE && obj.s == "Document" {
+            if *key == "parseHTMLUnsafe" { << jv_native("Document.parseHTMLUnsafe", 0) }
+            if *key == "parseHTML" { << jv_native("Document.parseHTML", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "PublicKeyCredential" {
+            if *key == "isUserVerifyingPlatformAuthenticatorAvailable" { << jv_native("PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable", 0) }
+            if *key == "isConditionalMediationAvailable" { << jv_native("PublicKeyCredential.isConditionalMediationAvailable", 0) }
+            if *key == "parseCreationOptionsFromJSON" { << jv_native("PublicKeyCredential.parseCreationOptionsFromJSON", 0) }
+            if *key == "parseRequestOptionsFromJSON" { << jv_native("PublicKeyCredential.parseRequestOptionsFromJSON", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Notification" {
+            if *key == "permission" { << jv_str("granted") }
+            if *key == "maxActions" { << jv_num(2.0) }
+            if *key == "requestPermission" { << jv_native("Notification.requestPermission", 0) }
         }
         if obj.kind == JS_NATIVE && obj.s == "AbortSignal" {
             if *key == "abort" { << jv_native("AbortSignal.abort", 0) }
@@ -3565,8 +4173,21 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             if *key == "json" { << jv_native("Response.json", 0) }
             if *key == "error" { << jv_native("Response.error", 0) }
         }
+        if obj.kind == JS_NATIVE && obj.s == "TaskSignal" && *key == "any" {
+            << jv_native("TaskSignal.any", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DeviceOrientationEvent" && *key == "requestPermission" {
+            << jv_native("DeviceOrientationEvent.requestPermission", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DeviceMotionEvent" && *key == "requestPermission" {
+            << jv_native("DeviceMotionEvent.requestPermission", 0)
+        }
         if obj.kind == JS_NATIVE && obj.s == "Observer" && obj.aux == 3 && *key == "supportedEntryTypes" {
-            << jv_arr(js_new_arr(vm, [jv_str("navigation"), jv_str("mark"), jv_str("measure")]))
+            << jv_arr(js_new_arr(vm, [
+                jv_str("navigation"), jv_str("mark"), jv_str("measure"),
+                jv_str("paint"), jv_str("longtask"), jv_str("largest-contentful-paint"),
+                jv_str("layout-shift"), jv_str("resource")
+            ]))
         }
         if obj.kind == JS_NATIVE && *key == "prototype" {
             if obj.s == "Error" || obj.s == "TypeError" || obj.s == "ReferenceError" ||
@@ -3609,10 +4230,51 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
         }
         if obj.kind == JS_NATIVE && obj.s == "URL" {
             if *key == "createObjectURL" { << jv_native("URL.createObjectURL", 0) }
-            if *key == "revokeObjectURL" { << jv_native("noop", 0) }
+            if *key == "revokeObjectURL" { << jv_native("URL.revokeObjectURL", 0) }
+            if *key == "parse" { << jv_native("URL.parse", 0) }
+            if *key == "canParse" { << jv_native("URL.canParse", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ReadableStream" && *key == "from" {
+            << jv_native("ReadableStream.from", 0)
+        }
+        if obj.kind == JS_NATIVE && (obj.s == "DOMPoint" || obj.s == "DOMPointReadOnly") && *key == "fromPoint" {
+            << jv_native(obj.s + ".fromPoint", 0)
+        }
+        if obj.kind == JS_NATIVE && (obj.s == "DOMRect" || obj.s == "DOMRectReadOnly") && *key == "fromRect" {
+            << jv_native(obj.s + ".fromRect", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DOMQuad" && (*key == "fromRect" || *key == "fromQuad") {
+            << jv_native("DOMQuad." + *key, 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ImageDecoder" && *key == "isTypeSupported" {
+            << jv_native("ImageDecoder.isTypeSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "HTMLScriptElement" && *key == "supports" {
+            << jv_native("HTMLScriptElement.supports", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "IdleDetector" && *key == "requestPermission" {
+            << jv_native("IdleDetector.requestPermission", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "PressureObserver" && *key == "knownSources" {
+            << jv_arr(js_new_arr(vm, [jv_str("cpu")]))
+        }
+        if obj.kind == JS_NATIVE && (obj.s == "DOMMatrix" || obj.s == "DOMMatrixReadOnly") &&
+           (*key == "fromMatrix" || *key == "fromFloat32Array" || *key == "fromFloat64Array") {
+            << jv_native(obj.s + "." + *key, 0)
         }
         if obj.kind == JS_NATIVE && obj.s == "MediaSource" && *key == "isTypeSupported" {
             << jv_native("MediaSource.isTypeSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "MediaRecorder" && *key == "isTypeSupported" {
+            << jv_native("MediaRecorder.isTypeSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "CSSStyleValue" {
+            if *key == "parse" { << jv_native("CSSStyleValue.parse", 0) }
+            if *key == "parseAll" { << jv_native("CSSStyleValue.parseAll", 0) }
+        }
+        if obj.kind == JS_NATIVE && (*key == "isConfigSupported") &&
+           (obj.s == "VideoEncoder" || obj.s == "VideoDecoder" || obj.s == "AudioEncoder" || obj.s == "AudioDecoder") {
+            << jv_native(obj.s + ".isConfigSupported", 0)
         }
         if obj.kind == JS_NATIVE && obj.s == "Number" {
             if *key == "isNaN" { << jv_native("Number.isNaN", 0) }
@@ -3725,6 +4387,9 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             if *key == "TIMEOUT_ERR" { << jv_num(23.0) }
             if *key == "INVALID_NODE_TYPE_ERR" { << jv_num(24.0) }
             if *key == "DATA_CLONE_ERR" { << jv_num(25.0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ClipboardItem" && *key == "supports" {
+            << jv_native("ClipboardItem.supports", 0)
         }
         if obj.s == "WebGLRenderingContext" || obj.s == "WebGL2RenderingContext" {
             wc := js_webgl_static_const(key, obj.s == "WebGL2RenderingContext")
@@ -3856,8 +4521,8 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
                 << jv_str("complete")
             }
             if *key == "compatMode" { << jv_str("CSS1Compat") }
-            if *key == "visibilityState" { << jv_str("visible") }
-            if *key == "hidden" { << jv_bool(false) }
+            if *key == "visibilityState" { << jv_str(hcore.aq_sel_s(vm.doc_hidden, "hidden", "visible")) }
+            if *key == "hidden" { << jv_bool(vm.doc_hidden) }
             if *key == "characterSet" || *key == "charset" || *key == "inputEncoding" {
                 if vm.doc_charset.len > 0 { << jv_str(vm.doc_charset + "") }
                 << jv_str("UTF-8")
@@ -3877,7 +4542,30 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
                 << jv_str(vm.url + "")
             }
             if *key == "defaultView" { << jv_obj(vm.window_obj) }
+            if *key == "timeline" && nid == 0 { << js_make_doc_timeline(vm) }
             if *key == "fullscreenEnabled" || *key == "webkitFullscreenEnabled" { << jv_bool(true) }
+            if *key == "fullscreenElement" || *key == "webkitFullscreenElement" {
+                if vm.fullscreen_nid >= 0 && vm.fullscreen_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.fullscreen_nid)
+                }
+                << jv_null()
+            }
+            if *key == "fullscreen" { << jv_bool(vm.fullscreen_nid >= 0) }
+            if *key == "prerendering" && nid == 0 { << jv_bool(vm.doc_prerendering) }
+            if *key == "pointerLockElement" {
+                if vm.pointer_lock_nid >= 0 && vm.pointer_lock_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.pointer_lock_nid)
+                }
+                << jv_null()
+            }
+            if *key == "pictureInPictureEnabled" { << jv_bool(true) }
+            if *key == "pictureInPictureElement" {
+                if vm.pip_elem_nid >= 0 && vm.pip_elem_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.pip_elem_nid)
+                }
+                << jv_null()
+            }
+            if *key == "exitPictureInPicture" { << jv_native("v6n.doc.exitPiP", 0) }
             if *key == "fonts" { << js_make_fonts_obj(vm) }
             if *key == "implementation" {
                 imp := js_new_obj(vm, -1)
@@ -3970,7 +4658,71 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
         }
         if *key == "id" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "id")) }
         if *key == "className" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "class")) }
-        if *key == "href" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "href")) }
+        if *key == "href" {
+            raw_href := hdom.js_dom_get_attr(&vm.dom, nid, "href")
+            tg_h := vm.dom.nodes[nid].tag
+            if raw_href.len > 0 && (tg_h == "a" || tg_h == "area" || tg_h == "link" || tg_h == "base") {
+                eff_b := hdom.js_dom_extract_base_href(&vm.dom, &vm.url)
+                << jv_str(hcore.br_resolve_url(&eff_b, &raw_href))
+            }
+            << jv_str(raw_href)
+        }
+        if (*key == "hash" || *key == "search" || *key == "pathname" || *key == "origin" || *key == "protocol" || *key == "host" || *key == "hostname" || *key == "port") &&
+           (vm.dom.nodes[nid].tag == "a" || vm.dom.nodes[nid].tag == "area") {
+            raw_href := hdom.js_dom_get_attr(&vm.dom, nid, "href")
+            if raw_href.len == 0 { << jv_str("") }
+            eff_b := hdom.js_dom_extract_base_href(&vm.dom, &vm.url)
+            resolved := hcore.br_resolve_url(&eff_b, &raw_href)
+            $frag_u := ""
+            no_frag := hcore.br_split_frag(&resolved, $&frag_u)
+            if *key == "hash" {
+                if frag_u.len > 0 { << jv_str("#" + frag_u) }
+                << jv_str("")
+            }
+            $srch_u := ""
+            qm_u := hcore.br_index_of(&no_frag, "?", 0)
+            if qm_u >= 0 {
+                srch_u = no_frag[qm_u : no_frag.len]
+            }
+            if *key == "search" {
+                if srch_u.len > 1 { << jv_str(srch_u) }
+                << jv_str("")
+            }
+            if *key == "origin" {
+                << jv_str(hcore.br_url_origin(&resolved))
+            }
+            $is_tls_u := false
+            $host_u := ""
+            $port_u := 80
+            $path_q_u := "/"
+            res_lo := hcore.br_to_lower_ascii(&resolved)
+            if hcore.aq_starts_with(&res_lo, "file://") {
+                if *key == "protocol" { << jv_str("file:") }
+                if *key == "host" || *key == "hostname" || *key == "port" { << jv_str("") }
+                if *key == "pathname" {
+                    $fp_u := no_frag[7 : no_frag.len]
+                    if qm_u >= 7 { fp_u = no_frag[7 : qm_u] }
+                    << jv_str(fp_u)
+                }
+            } else if hcore.br_parse_net_url(&resolved, $&is_tls_u, $&host_u, $&port_u, $&path_q_u) {
+                if *key == "protocol" { << jv_str(hcore.aq_sel_s(is_tls_u, "https:", "http:")) }
+                if *key == "hostname" { << jv_str(host_u) }
+                if *key == "port" {
+                    is_def := (is_tls_u && port_u == 443) || (!is_tls_u && port_u == 80)
+                    << jv_str(hcore.aq_sel_s(is_def, "", str(port_u)))
+                }
+                if *key == "host" {
+                    is_def := (is_tls_u && port_u == 443) || (!is_tls_u && port_u == 80)
+                    << jv_str(hcore.aq_sel_s(is_def, host_u, host_u + ":" + str(port_u)))
+                }
+                if *key == "pathname" {
+                    pq_qm := hcore.br_index_of(&path_q_u, "?", 0)
+                    if pq_qm >= 0 { << jv_str(path_q_u[0 : pq_qm]) }
+                    << jv_str(path_q_u)
+                }
+            }
+            << jv_str("")
+        }
         if *key == "src" {
             raw_src := hdom.js_dom_get_attr(&vm.dom, nid, "src")
             if raw_src.len > 0 && vm.dom.nodes[nid].tag == "script" {
@@ -3980,6 +4732,7 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             << jv_str(raw_src)
         }
         if *key == "lang" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "lang")) }
+        if *key == "dir" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "dir")) }
         if *key == "title" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "title")) }
         if *key == "name" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "name")) }
         if *key == "value" {
@@ -4098,18 +4851,8 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             << jv_null()
         }
         if *key == "contentWindow" && vm.dom.nodes[nid].tag == "iframe" {
-            if !js_subdoc_is_same_origin(vm, nid) { << jv_null() }
-            sd_id := js_ensure_subdoc(vm, nid)
-            if sd_id >= 0 {
-                cw := js_new_obj(vm, -1)
-                js_obj_set(vm, cw, "document", jv_dom(sd_id))
-                js_obj_set(vm, cw, "parent", jv_obj(vm.window_obj))
-                js_obj_set(vm, cw, "top", jv_obj(vm.window_obj))
-                js_obj_set(vm, cw, "self", jv_obj(cw))
-                js_obj_set(vm, cw, "getComputedStyle", jv_native("getComputedStyle", 0))
-                << jv_obj(cw)
-            }
-            << jv_null()
+            if !hdom.js_dom_is_connected(&vm.dom, nid) { << jv_null() }
+            << jv_obj(js_ensure_iframe_window(vm, nid))
         }
         if vm.dom.nodes[nid].tag == "!doctype" {
             if *key == "name" {
@@ -4249,6 +4992,19 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             }
         }
         if *key == "width" || *key == "height" {
+            if vm.dom.nodes[nid].tag == "canvas" {
+                for ci in 0:vm.canvases.len {
+                    if vm.canvases[ci].dom_nid == nid {
+                        << jv_num(f64(hcore.aq_sel_i(*key == "width", vm.canvases[ci].w, vm.canvases[ci].h)))
+                    }
+                }
+                av_c := hdom.js_dom_get_attr(&vm.dom, nid, *key + "")
+                if av_c.len > 0 {
+                    cv_n := hcore.aq_clamp_i(hcore.aq_parse_int(&av_c), 1, hcore.aq_sel_i(*key == "width", js_canvas_max_w(), js_canvas_max_h()))
+                    << jv_num(f64(cv_n))
+                }
+                << jv_num(hcore.aq_sel_f(*key == "width", 300.0, 150.0))
+            }
             av := hdom.js_dom_get_attr(&vm.dom, nid, *key + "")
             if av.len > 0 { << jv_num(f64(hcore.aq_parse_int(&av))) }
             if vm.dom.nodes[nid].tag == "img" {
@@ -4265,6 +5021,21 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
                 << jv_num(0.0)
             }
             << jv_num(hcore.aq_sel_f(*key == "width", 300.0, 150.0))
+        }
+        if *key == "currentSrc" && vm.dom.nodes[nid].tag == "img" {
+            << jv_str(js_v060_img_current_src(vm, nid))
+        }
+        if *key == "decode" && vm.dom.nodes[nid].tag == "img" {
+            << jv_native("v6n.img.decode", nid)
+        }
+        if *key == "disablePictureInPicture" && vm.dom.nodes[nid].tag == "video" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "disablepictureinpicture"))
+        }
+        if *key == "requestPictureInPicture" && vm.dom.nodes[nid].tag == "video" {
+            << jv_native("v6n.video.requestPiP", nid)
+        }
+        if *key == "setHTML" {
+            << jv_native("v6n.dom.setHTML", nid)
         }
         if *key == "paused" || *key == "ended" || *key == "currentTime" || *key == "duration" ||
            *key == "volume" || *key == "muted" || *key == "loop" || *key == "autoplay" ||
@@ -4822,6 +5593,9 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             << jv_num(0.0)
         }
         if *key == "offsetHeight" || *key == "clientHeight" {
+            if *key == "clientHeight" && nid == vm.dom.html_id {
+                << jv_num(f64(hcore.aq_max_i(1, vm.vp_h)))
+            }
             $base_h := js_dom_estimate_dim(vm, nid, false, 0)
             if base_h <= 0.0 {
                 if vm.dom.nodes[nid].tag == "details" && hdom.js_dom_has_attr(&vm.dom, nid, "open") { base_h = 44.0 }
@@ -4838,6 +5612,9 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
             << jv_num(base_h)
         }
         if *key == "offsetWidth" || *key == "clientWidth" {
+            if *key == "clientWidth" && nid == vm.dom.html_id {
+                << jv_num(f64(hcore.aq_max_i(1, vm.vp_w)))
+            }
             $base_w := js_dom_estimate_dim(vm, nid, true, 0)
             if base_w <= 0.0 {
                 if vm.dom.nodes[nid].tag == "canvas" { base_w = 640.0 }
@@ -4888,11 +5665,41 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
         if *key == "track" && vm.dom.nodes[nid].tag == "track" {
             << jv_obj(js_new_obj(vm, -1))
         }
+        if *key == "computedRole" {
+            cr := hdom.js_dom_computed_role(&vm.dom, nid)
+            if cr.len == 0 { << jv_null() }
+            << jv_str(cr)
+        }
+        if *key == "computedName" {
+            << jv_str(hdom.js_dom_computed_name(&vm.dom, nid))
+        }
+        if *key == "attributeStyleMap" {
+            << js_v050_make_style_prop_map(vm, nid, false)
+        }
+        dom_aria := js_aria_prop_to_attr(key)
+        if dom_aria.len > 0 {
+            if hdom.js_dom_has_attr(&vm.dom, nid, dom_aria) {
+                << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, dom_aria))
+            }
+            << jv_null()
+        }
+        if *key == "draggable" {
+            if hdom.js_dom_has_attr(&vm.dom, nid, "draggable") {
+                dv := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, nid, "draggable")))
+                if dv == "true" { << jv_bool(true) }
+                if dv == "false" { << jv_bool(false) }
+            }
+            tg_d := &vm.dom.nodes[nid].tag
+            << jv_bool(*tg_d == "img" || (*tg_d == "a" && hdom.js_dom_has_attr(&vm.dom, nid, "href")))
+        }
         if *key == "files" {
-            fl_o := js_new_obj(vm, -1)
-            js_obj_set(vm, fl_o, "__ctor", jv_str("FileList"))
-            js_obj_set(vm, fl_o, "length", jv_num(0.0))
-            << jv_obj(fl_o)
+            fl_eoid := js_dom_find_exp(vm, nid)
+            if fl_eoid >= 0 {
+                fx := js_obj_get(vm, fl_eoid, &"__xjs_files")
+                if fx.kind == JS_OBJ && fx.id >= 0 && fx.id < vm.objs.len { << fx }
+            }
+            empty_fl := []JsVal{}
+            << jv_obj(js_make_filelist(vm, &empty_fl))
         }
         if *key == "control" && vm.dom.nodes[nid].tag == "label" {
             tid := hdom.js_dom_find_label_control(&vm.dom, nid)
@@ -4921,7 +5728,15 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
            *key == "onsubmit" || *key == "onreset" || *key == "onload" || *key == "onabort" ||
            *key == "ondrag" || *key == "ondragstart" || *key == "ondragenter" || *key == "ondragover" ||
            *key == "ondragleave" || *key == "ondragend" || *key == "ondrop" ||
-           *key == "onbeforescriptexecute" || *key == "onafterscriptexecute" {
+           *key == "oncopy" || *key == "oncut" || *key == "onpaste" {
+            ev_eoid := js_dom_find_exp(vm, nid)
+            if ev_eoid >= 0 {
+                ev_fn := js_obj_get(vm, ev_eoid, key)
+                if ev_fn.kind != JS_UNDEF { << ev_fn }
+            }
+            << jv_null()
+        }
+        if *key == "onbeforescriptexecute" || *key == "onafterscriptexecute" {
             << jv_null()
         }
         if *key == "buffered" || *key == "seekable" || *key == "played" {
@@ -4951,7 +5766,7 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
            *key == "before" || *key == "after" || *key == "prepend" || *key == "append" || *key == "replaceWith" ||
            *key == "getAttribute" || *key == "setAttribute" || *key == "hasAttribute" || *key == "removeAttribute" || *key == "toggleAttribute" || *key == "getAttributeNames" ||
            *key == "addEventListener" || *key == "removeEventListener" || *key == "dispatchEvent" || *key == "click" || *key == "reset" ||
-           *key == "matches" || *key == "contains" || *key == "compareDocumentPosition" || *key == "remove" || *key == "cloneNode" ||
+           *key == "matches" || *key == "contains" || *key == "compareDocumentPosition" || *key == "remove" || *key == "cloneNode" || *key == "isSameNode" || *key == "isEqualNode" || *key == "normalize" ||
            *key == "showModal" || *key == "show" || *key == "close" || *key == "focus" || *key == "blur" ||
            *key == "setSelectionRange" || *key == "setRangeText" || *key == "select" ||
            *key == "setPointerCapture" || *key == "releasePointerCapture" ||
@@ -4962,7 +5777,7 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
            *key == "stepUp" || *key == "stepDown" || *key == "createSVGRect" || *key == "attachShadow" ||
            *key == "assignedNodes" || *key == "assignedElements" || *key == "getRootNode" ||
            *key == "showPopover" || *key == "hidePopover" || *key == "togglePopover" || *key == "getSelection" ||
-           *key == "requestFullscreen" || *key == "animate" || *key == "getAnimations" || *key == "registerElement" ||
+           *key == "requestFullscreen" || *key == "requestPointerLock" || *key == "animate" || *key == "getAnimations" || *key == "registerElement" ||
            *key == "exitFullscreen" || *key == "exitPointerLock" || *key == "hasFocus" || *key == "execCommand" ||
            *key == "queryCommandSupported" || *key == "queryCommandEnabled" || *key == "queryCommandIndeterm" ||
            *key == "queryCommandState" || *key == "queryCommandValue" || *key == "elementsFromPoint" || *key == "createRange" ||
@@ -4971,6 +5786,7 @@ fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVa
            *key == "createTHead" || *key == "deleteTHead" || *key == "createTFoot" || *key == "deleteTFoot" || *key == "createCaption" || *key == "deleteCaption" ||
            *key == "insertRow" || *key == "deleteRow" || *key == "insertCell" || *key == "deleteCell" || *key == "add" || *key == "submit" || *key == "requestSubmit" ||
            *key == "attachInternals" || *key == "moveBefore" || *key == "setHTMLUnsafe" || *key == "getHTML" || *key == "startViewTransition" ||
+           *key == "computedStyleMap" || *key == "checkVisibility" || *key == "caretPositionFromPoint" || *key == "evaluate" || *key == "scrollIntoViewIfNeeded" ||
            *key == "batchMutations" || *key == "applyBatch" {
             << jv_native("dom." + *key, nid)
         }
@@ -5072,6 +5888,22 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
             }
             << true
         }
+        if obj.id >= 0 && obj.id < vm.objs.len && js_obj_get(vm, obj.id, &"__ctor").s == "ElementInternals" {
+            ei_aria_s := js_aria_prop_to_attr(&rkey)
+            if ei_aria_s.len > 0 {
+                enid_s := int(js_obj_get(vm, obj.id, &"__ei_nid").n)
+                if enid_s >= 0 && enid_s < vm.dom.nodes.len {
+                    ea_ks := "__xjs_ei_" + ei_aria_s
+                    if val.kind == JS_NULL || val.kind == JS_UNDEF {
+                        hdom.js_dom_remove_attr($&vm.dom, enid_s, ea_ks)
+                    } else {
+                        vs_ei := js_to_str(vm, &val)
+                        hdom.js_dom_set_attr($&vm.dom, enid_s, ea_ks, vs_ei)
+                    }
+                    << true
+                }
+            }
+        }
         if rkey == "value" && obj.id >= 0 && obj.id < vm.objs.len && js_obj_get(vm, obj.id, &"__ctor").s == "WebAssembly.Global" {
             wgid := int(js_obj_get(vm, obj.id, &"__wgid").n)
             if wgid >= 0 && wgid < vm.wasm_globals.len {
@@ -5081,9 +5913,11 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
         }
         if (rkey == "width" || rkey == "height") && obj.id >= 0 && obj.id < vm.objs.len && js_obj_get(vm, obj.id, &"__ctor").s == "OffscreenCanvas" {
             cid := int(js_obj_get(vm, obj.id, &"__cid").n)
-            $nw := hcore.aq_clamp_i(int(js_obj_get(vm, obj.id, &"width").n), 1, 1280)
-            $nh := hcore.aq_clamp_i(int(js_obj_get(vm, obj.id, &"height").n), 1, 720)
-            nv := hcore.aq_clamp_i(int(js_to_num(&val)), 1, hcore.aq_sel_i(rkey == "width", 1280, 720))
+            max_cw := js_canvas_max_w()
+            max_ch := js_canvas_max_h()
+            $nw := hcore.aq_clamp_i(int(js_obj_get(vm, obj.id, &"width").n), 1, max_cw)
+            $nh := hcore.aq_clamp_i(int(js_obj_get(vm, obj.id, &"height").n), 1, max_ch)
+            nv := hcore.aq_clamp_i(int(js_to_num(&val)), 1, hcore.aq_sel_i(rkey == "width", max_cw, max_ch))
             if rkey == "width" { nw = nv } else { nh = nv }
             js_canvas_resize_cid(vm, cid, nw, nh)
             js_obj_set(vm, obj.id, "width", jv_num(f64(nw)))
@@ -5152,6 +5986,11 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
             new_loc_href := js_obj_get(vm, vm.loc_obj, &"href").s + ""
             new_loc_hash := js_obj_get(vm, vm.loc_obj, &"hash").s + ""
             vm.url = new_loc_href + ""
+            if new_loc_hash.len > 1 && (new_loc_hash[0] & 255) == 35 {
+                vm.dom.url_hash = new_loc_hash[1 : new_loc_hash.len]
+            } else {
+                vm.dom.url_hash = ""
+            }
             if new_loc_hash != old_loc_hash {
                 he := js_new_obj(vm, -1)
                 js_obj_set(vm, he, "__ctor", jv_str("Event"))
@@ -5329,12 +6168,22 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
                 }
             }
         } else if key == "textContent" || key == "innerText" {
-            ts := js_to_str(vm, &val)
+            $ts := ""
+            if vm.dom.nodes[nid].tag == "script" {
+                if !js_tt_enforce_sink(vm, "TrustedScript", "HTMLScriptElement." + key, &val, $&ts) {
+                    << true
+                }
+            } else {
+                ts = js_to_str(vm, &val)
+            }
             hdom.js_dom_set_text($&vm.dom, nid, ts)
             js_notify_mutation(vm, nid, "childList", "")
             if vm.dom.nodes[nid].tag == "style" { js_sync_style_sheet(vm, nid) }
         } else if key == "innerHTML" {
-            hs := js_to_str(vm, &val)
+            $hs := ""
+            if !js_tt_enforce_sink(vm, "TrustedHTML", "Element.innerHTML", &val, $&hs) {
+                << true
+            }
             hdom.js_dom_set_inner_html($&vm.dom, nid, &hs)
             js_notify_mutation(vm, nid, "childList", "")
             if vm.dom.nodes[nid].tag == "style" { js_sync_style_sheet(vm, nid) }
@@ -5343,7 +6192,10 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
         } else if key == "outerHTML" && nid > 0 {
             pid := vm.dom.nodes[nid].parent
             if pid >= 0 && pid < vm.dom.nodes.len {
-                hs := js_to_str(vm, &val)
+                $hs := ""
+                if !js_tt_enforce_sink(vm, "TrustedHTML", "Element.outerHTML", &val, $&hs) {
+                    << true
+                }
                 $frag_doc := hdom.js_dom_new()
                 froot := hdom.js_dom_create_elem($&frag_doc, "#fragment")
                 hdom.js_dom_parse_fragment($&frag_doc, froot, &hs, false)
@@ -5513,8 +6365,30 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
                 vm.dom.nodes[nid].scroll_top = st_n
                 vm.dom.dirty = true
             }
+        } else if key == "srcdoc" && vm.dom.nodes[nid].tag == "iframe" {
+            $sd_s := ""
+            if !js_tt_enforce_sink(vm, "TrustedHTML", "HTMLIFrameElement.srcdoc", &val, $&sd_s) {
+                << true
+            }
+            hdom.js_dom_set_attr($&vm.dom, nid, "srcdoc", sd_s)
+        } else if key == "text" && vm.dom.nodes[nid].tag == "script" {
+            $st_s := ""
+            if !js_tt_enforce_sink(vm, "TrustedScript", "HTMLScriptElement.text", &val, $&st_s) {
+                << true
+            }
+            hdom.js_dom_set_text($&vm.dom, nid, st_s)
+        } else if key == "disablePictureInPicture" && vm.dom.nodes[nid].tag == "video" {
+            if js_to_bool(&val) { hdom.js_dom_set_attr($&vm.dom, nid, "disablepictureinpicture", "") }
+            else { hdom.js_dom_remove_attr($&vm.dom, nid, "disablepictureinpicture") }
         } else if key == "id" || key == "href" || key == "src" || key == "title" || key == "value" || key == "type" || key == "name" || key == "pattern" || key == "placeholder" || key == "min" || key == "max" || key == "step" || key == "minlength" || key == "maxlength" || key == "minLength" || key == "maxLength" || key == "width" || key == "height" || (key == "data" && vm.dom.nodes[nid].tag == "object") {
-            $vs := js_to_str(vm, &val)
+            $vs := ""
+            if key == "src" && vm.dom.nodes[nid].tag == "script" {
+                if !js_tt_enforce_sink(vm, "TrustedScriptURL", "HTMLScriptElement.src", &val, $&vs) {
+                    << true
+                }
+            } else {
+                vs = js_to_str(vm, &val)
+            }
             if key == "type" && vm.dom.nodes[nid].tag == "menu" {
                 vl := hcore.br_to_lower_ascii(&vs)
                 if vl != "toolbar" && vl != "context" && vl != "popup" && vl != "list" { vs = "" }
@@ -5571,16 +6445,21 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
                 if key == "width" { nw = int(js_to_num(&val)) }
                 else { nh = int(js_to_num(&val)) }
                 js_canvas_resize(vm, nid, nw, nh)
-        for wi in 0:vm.webgl_ctxs.len {
-            if vm.webgl_ctxs[wi].canvas_nid == nid {
-                vm.webgl_ctxs[wi].vp_w = nw
-                vm.webgl_ctxs[wi].vp_h = nh
-                vm.webgl_ctxs[wi].sc_w = nw
-                vm.webgl_ctxs[wi].sc_h = nh
-                js_obj_set(vm, vm.webgl_ctxs[wi].ctx_oid, "drawingBufferWidth", jv_num(f64(nw)))
-                js_obj_set(vm, vm.webgl_ctxs[wi].ctx_oid, "drawingBufferHeight", jv_num(f64(nh)))
-            }
-        }
+                cid_c := js_canvas_ensure(vm, nid)
+                eff_cw := vm.canvases[cid_c].w
+                eff_ch := vm.canvases[cid_c].h
+                hdom.js_dom_set_attr($&vm.dom, nid, "width", str(eff_cw))
+                hdom.js_dom_set_attr($&vm.dom, nid, "height", str(eff_ch))
+                for wi in 0:vm.webgl_ctxs.len {
+                    if vm.webgl_ctxs[wi].canvas_nid == nid {
+                        vm.webgl_ctxs[wi].vp_w = eff_cw
+                        vm.webgl_ctxs[wi].vp_h = eff_ch
+                        vm.webgl_ctxs[wi].sc_w = eff_cw
+                        vm.webgl_ctxs[wi].sc_h = eff_ch
+                        js_obj_set(vm, vm.webgl_ctxs[wi].ctx_oid, "drawingBufferWidth", jv_num(f64(eff_cw)))
+                        js_obj_set(vm, vm.webgl_ctxs[wi].ctx_oid, "drawingBufferHeight", jv_num(f64(eff_ch)))
+                    }
+                }
             }
         } else if key == "slot" {
             slot_s := js_to_str(vm, &val)
@@ -5629,6 +6508,34 @@ fn js_set_prop_recv(vm $&JsVm, obj JsVal, key string, val JsVal, receiver JsVal)
                 hdom.js_dom_set_attr($&vm.dom, nid, "contenteditable", "plaintext-only")
             } else {
                 hdom.js_dom_remove_attr($&vm.dom, nid, "contenteditable")
+            }
+        } else if key == "dir" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+            dir_s := js_to_str(vm, &val)
+            hdom.js_dom_set_attr($&vm.dom, nid, "dir", dir_s)
+        } else if key == "draggable" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+            hdom.js_dom_set_attr($&vm.dom, nid, "draggable", hcore.aq_sel_s(js_to_bool(&val), "true", "false"))
+        } else if key == "files" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+            if val.kind == JS_OBJ && val.id >= 0 && val.id < vm.objs.len && js_obj_get(vm, val.id, &"__ctor").s == "FileList" {
+                fl_eo := js_dom_ensure_exp(vm, nid)
+                js_obj_set(vm, fl_eo, "__xjs_files", jv_clone(&val))
+                flen := int(js_obj_get(vm, val.id, &"length").n)
+                if flen >= 1 {
+                    f0 := js_obj_get(vm, val.id, &"0")
+                    $fn0 := ""
+                    if f0.kind == JS_OBJ && f0.id >= 0 { fn0 = js_obj_get(vm, f0.id, &"name").s + "" }
+                    hdom.js_dom_set_attr($&vm.dom, nid, "value", "C:\\fakepath\\" + fn0)
+                } else {
+                    hdom.js_dom_set_attr($&vm.dom, nid, "value", "")
+                }
+                vm.dom.dirty = true
+            }
+        } else if js_aria_prop_to_attr(&key).len > 0 && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+            ak_aria := js_aria_prop_to_attr(&key)
+            if val.kind == JS_NULL || val.kind == JS_UNDEF {
+                hdom.js_dom_remove_attr($&vm.dom, nid, ak_aria)
+            } else {
+                vs_ar := js_to_str(vm, &val)
+                hdom.js_dom_set_attr($&vm.dom, nid, ak_aria, vs_ar)
             }
         } else if key == "closedBy" && vm.dom.nodes[nid].tag == "dialog" {
             cb_s := js_to_str(vm, &val)
@@ -5725,7 +6632,18 @@ pub fn br_sync_vm_imgs_out(vm $&JsVm, img_cache $&[]himg.AqImgCacheEntry) {
         u := &vm.pending_img_urls[i]
         if u.len == 0 || vm.pending_img_bodies[i].len == 0 { -> }
         rkey := "raw:" + *u
-        if himg.br_cache_find(img_cache, &rkey) < 0 {
+        if hcore.aq_starts_with(u, "paint://") {
+            himg.br_cache_store_raw(img_cache, rkey, vm.pending_img_bodies[i] + "")
+            for ci in 0:img_cache.len {
+                if hcore.aq_starts_with(&img_cache[ci].key, *u + "|") {
+                    img_cache[ci].key = ""
+                    img_cache[ci].ok = false
+                    img_cache[ci].w = 0
+                    img_cache[ci].h = 0
+                    img_cache[ci].pixels = []u32{}
+                }
+            }
+        } else if himg.br_cache_find(img_cache, &rkey) < 0 {
             himg.br_cache_store_raw(img_cache, rkey, vm.pending_img_bodies[i] + "")
         }
     }
@@ -5822,6 +6740,22 @@ pub fn js_vm_release(vm $&JsVm) {
     vm.idb_dbs = []JsIdbDb{}
     vm.idb_loaded = false
     vm.js_workers = []JsWorkerRec{}
+    vm.shared_workers = []JsSharedWorkerRec{}
+    vm.clip_mimes = []string{}
+    vm.clip_payloads = []string{}
+    vm.waapi_oids = []int{}
+    vm.path2ds = []JsPath2D{}
+    vm.imap_keys = []string{}
+    vm.imap_vals = []string{}
+    vm.imap_scope_pfxs = []string{}
+    vm.imap_scope_keys = []string{}
+    vm.imap_scope_vals = []string{}
+    vm.ime_composing = false
+    vm.ime_text = ""
+    vm.ime_target_nid = -1
+    vm.ime_base_val = ""
+    vm.ime_base_pos = 0
+    vm.cur_iframe_nid = -1
     vm.bc_channels = []JsBroadcastRec{}
     vm.wasm_mod_keys = []string{}
     vm.wasm_url_keys = []string{}

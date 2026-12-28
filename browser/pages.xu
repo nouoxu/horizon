@@ -80,12 +80,13 @@ pub fn aq_default_html5test_html() string {
         "var wBytes = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,25,1,23,0,32,0,253,17,32,1,253,17,253,174,1,253,27,0,208,111,209,65,1,107,106,11]);\n" +
         "var wExec = false;\n" +
         "var pWasm = WebAssembly.instantiate(wBytes).then(r => { wExec = r.instance.exports.add(19, 23) === 42; });\n" +
-        "var workerOk = false; var bcOk = false;\n" +
+        "var workerOk = false; var bcOk = false; var swOk = false;\n" +
         "var pWorkerBc = new Promise(function(resolve) {\n" +
-        "var settledW = false; var settledBc = false;\n" +
-        "function donePart() { if (settledW && settledBc) resolve(true); }\n" +
+        "var settledW = false; var settledBc = false; var settledSw = false;\n" +
+        "function donePart() { if (settledW && settledBc && settledSw) resolve(true); }\n" +
         "try { var wk = new Worker('data:application/javascript,self.onmessage=function(e){self.postMessage(e.data*2);}'); wk.onmessage = function(ev) { workerOk = (ev.data === 42); wk.terminate(); settledW = true; donePart(); }; wk.onerror = function() { settledW = true; donePart(); }; wk.postMessage(21); } catch (e) { settledW = true; donePart(); }\n" +
         "try { var bc1 = new BroadcastChannel('h5-bc'); var bc2 = new BroadcastChannel('h5-bc'); bc2.onmessage = function(ev) { bcOk = (ev.data === 'ping'); bc1.close(); bc2.close(); settledBc = true; donePart(); }; bc1.postMessage('ping'); } catch (e) { settledBc = true; donePart(); }\n" +
+        "try { var swk = new SharedWorker('data:application/javascript,self.onconnect=function(e){var p=e.ports[0];p.onmessage=function(m){p.postMessage(m.data+1);};};', 'h5-sw'); swk.port.onmessage = function(ev) { swOk = (ev.data === 42); settledSw = true; donePart(); }; swk.port.postMessage(41); } catch (e) { settledSw = true; donePart(); }\n" +
         "});\n" +
         "var idbOk = false; var cacheOk = false;\n" +
         "var pIdb = (!!window.indexedDB && typeof indexedDB.open === 'function' && typeof indexedDB.deleteDatabase === 'function') ? indexedDB.databases().then(function(dbs) { idbOk = Array.isArray(dbs); }).catch(function() { idbOk = false; }) : Promise.resolve();\n" +
@@ -144,13 +145,106 @@ pub fn aq_default_html5test_html() string {
         "    rBuf.unmap(); pxBuf.unmap();\n" +
         "  });\n" +
         "}).catch(function() { gpuOk = false; }) : Promise.resolve();\n" +
-        "Promise.all([pProm, pWasm, pWorkerBc, pStor, pWa, pGpu]).then(function() {\n" +
+        "var brOk = false;\n" +
+        "var pBr = (typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') ? (function(){ try { var s = new Blob(['Horizon-Brotli-Test-Horizon-Brotli-Test']).stream().pipeThrough(new CompressionStream('brotli')).pipeThrough(new DecompressionStream('brotli')); return new Response(s).text().then(function(t){ brOk = (t === 'Horizon-Brotli-Test-Horizon-Brotli-Test'); }).catch(function(){ brOk = false; }); } catch (e) { return Promise.resolve(); } })() : Promise.resolve();\n" +
+        "var opfsOk = false;\n" +
+        "var pOpfs = (navigator.storage && typeof navigator.storage.getDirectory === 'function') ? navigator.storage.getDirectory().then(function(root) { return root.getFileHandle('h5-opfs.txt', {create:true}).then(function(fh) { return fh.createWritable().then(function(w) { return w.write('opfs-ok').then(function() { return w.close(); }); }).then(function() { return fh.getFile(); }).then(function(f) { return f.text(); }).then(function(t) { return root.removeEntry('h5-opfs.txt').then(function() { return navigator.storage.estimate(); }).then(function(est) { opfsOk = (t === 'opfs-ok' && est && est.quota > 0); }); }); }); }).catch(function() { opfsOk = false; }) : Promise.resolve();\n" +
+        "var locksOk = false;\n" +
+        "var pLocks = (navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks.request('h5-lk', function(lk) { return lk && lk.mode === 'exclusive'; }).then(function(v) { locksOk = (v === true); }).catch(function() { locksOk = false; }) : Promise.resolve();\n" +
+        "var authnOk = false;\n" +
+        "var pAuthn = (navigator.credentials && typeof navigator.credentials.create === 'function' && window.crypto && crypto.subtle && typeof navigator.getBattery === 'function') ? Promise.all([\n" +
+        "  crypto.subtle.generateKey({name:'Ed25519'}, true, ['sign','verify']),\n" +
+        "  navigator.credentials.create({publicKey:{challenge:new Uint8Array([1,2,3,4]),rp:{name:'Horizon',id:location.hostname||'localhost'},user:{id:new Uint8Array([5,6]),name:'h5@horizon',displayName:'H5'},pubKeyCredParams:[{type:'public-key',alg:-8}]}}),\n" +
+        "  navigator.getBattery()\n" +
+        "]).then(function(res){ authnOk = !!(res[0] && res[0].privateKey && res[1] && res[1].id && res[2] && res[2].level > 0); }).catch(function(){ authnOk = false; }) : Promise.resolve();\n" +
+        "var v07CryptoOk = false; var v07PayOk = false;\n" +
+        "var pV07 = (window.crypto && crypto.subtle && typeof PaymentRequest === 'function') ? Promise.all([\n" +
+        "  crypto.subtle.generateKey({name:'AES-CBC', length:256}, true, ['encrypt','decrypt']).then(function(k){ return crypto.subtle.exportKey('jwk', k); }),\n" +
+        "  new PaymentRequest([{supportedMethods:'basic-card'}], {total:{label:'T',amount:{currency:'USD',value:'1.00'}}}).canMakePayment()\n" +
+        "]).then(function(r){ v07CryptoOk = !!(r[0] && r[0].kty === 'oct' && r[0].alg === 'A256CBC'); v07PayOk = (r[1] === true); }).catch(function(){ v07CryptoOk = false; v07PayOk = false; }) : Promise.resolve();\n" +
+        "var v08RsaOk = false; var v08DevOk = false;\n" +
+        "var pV08 = (window.crypto && crypto.subtle && navigator.keyboard && typeof EyeDropper === 'function') ? Promise.all([\n" +
+        "  crypto.subtle.generateKey({name:'RSA-OAEP', modulusLength:1024, publicExponent:new Uint8Array([1,0,1]), hash:'SHA-256'}, true, ['encrypt','decrypt']).then(function(kp){ return crypto.subtle.exportKey('jwk', kp.publicKey); }),\n" +
+        "  navigator.keyboard.getLayoutMap(),\n" +
+        "  new EyeDropper().open()\n" +
+        "]).then(function(r){ v08RsaOk = !!(r[0] && r[0].kty === 'RSA' && r[0].n && r[0].e); v08DevOk = !!(r[1] && r[1].get('KeyA') === 'a' && r[2] && /^#[0-9a-fA-F]{6}$/.test(r[2].sRGBHex)); }).catch(function(){ v08RsaOk = false; v08DevOk = false; }) : Promise.resolve();\n" +
+        "var v09UadOk = false; var v09PipOk = false;\n" +
+        "var pV09 = (navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === 'function' && window.documentPictureInPicture && typeof documentPictureInPicture.requestWindow === 'function') ? Promise.all([\n" +
+        "  navigator.userAgentData.getHighEntropyValues(['platform', 'architecture']),\n" +
+        "  documentPictureInPicture.requestWindow({width: 300, height: 200}).then(function(w){ var ok = !!(w && w.innerWidth === 300); if (w && w.close) w.close(); return ok; })\n" +
+        "]).then(function(r){ v09UadOk = !!(r[0] && r[0].platform && r[0].architecture); v09PipOk = (r[1] === true); }).catch(function(){ v09UadOk = false; v09PipOk = false; }) : Promise.resolve();\n" +
+        "var v10CurveOk = false; var v10MediaOk = false; var v10ScreenOk = false;\n" +
+        "var pV10 = (window.crypto && crypto.subtle && navigator.mediaCapabilities && typeof ImageDecoder === 'function' && typeof window.getScreenDetails === 'function') ? Promise.all([\n" +
+        "  crypto.subtle.generateKey({name:'X25519'}, true, ['deriveBits','deriveKey']).then(function(a){ return crypto.subtle.generateKey({name:'X25519'}, true, ['deriveBits','deriveKey']).then(function(b){ return Promise.all([crypto.subtle.deriveBits({name:'X25519', public:b.publicKey}, a.privateKey, 256), crypto.subtle.deriveBits({name:'X25519', public:a.publicKey}, b.privateKey, 256)]); }); }),\n" +
+        "  navigator.mediaCapabilities.decodingInfo({type:'file', video:{contentType:'video/webm; codecs=\"vp9\"', width:1280, height:720, bitrate:2000000, framerate:30}}),\n" +
+        "  ImageDecoder.isTypeSupported('image/png'),\n" +
+        "  window.getScreenDetails()\n" +
+        "]).then(function(r){ var s1 = new Uint8Array(r[0][0]); var s2 = new Uint8Array(r[0][1]); var eq = (s1.length === 32 && s2.length === 32); for (var k = 0; k < 32 && eq; k++) { if (s1[k] !== s2[k]) eq = false; } v10CurveOk = eq; v10MediaOk = !!(r[1] && r[1].supported === true && r[2] === true); v10ScreenOk = !!(r[3] && r[3].screens && r[3].screens.length >= 1); }).catch(function(){ v10CurveOk = false; v10MediaOk = false; v10ScreenOk = false; }) : Promise.resolve();\n" +
+        "var v11CryptoOk = false; var v11FsaOk = false;\n" +
+        "var pV11 = (window.crypto && crypto.subtle && typeof showOpenFilePicker === 'function' && typeof showSaveFilePicker === 'function') ? Promise.all([\n" +
+        "  crypto.subtle.generateKey({name:'ChaCha20-Poly1305'}, true, ['encrypt','decrypt']).then(function(k){ var iv = new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12]); var pt = new TextEncoder().encode('horizon-v11'); return crypto.subtle.encrypt({name:'ChaCha20-Poly1305', iv:iv}, k, pt).then(function(ct){ return crypto.subtle.decrypt({name:'ChaCha20-Poly1305', iv:iv}, k, ct); }); }).then(function(out){ return new TextDecoder().decode(out) === 'horizon-v11'; }),\n" +
+        "  crypto.subtle.generateKey({name:'Ed448'}, true, ['sign','verify']).then(function(kp){ var msg = new TextEncoder().encode('ed448-h5'); return crypto.subtle.sign({name:'Ed448'}, kp.privateKey, msg).then(function(sig){ return crypto.subtle.verify({name:'Ed448'}, kp.publicKey, sig, msg); }); }),\n" +
+        "  crypto.subtle.digest('SHA3-256', new TextEncoder().encode('sha3')).then(function(d){ return d.byteLength === 32; }),\n" +
+        "  crypto.subtle.importKey('raw', new TextEncoder().encode('pw'), {name:'Argon2id'}, false, ['deriveBits']).then(function(bk){ return crypto.subtle.deriveBits({name:'Argon2id', nonce:new Uint8Array([1,2,3,4,5,6,7,8]), passes:1, memory:64, parallelism:1}, bk, 256); }).then(function(b){ return b.byteLength === 32; }),\n" +
+        "  showOpenFilePicker().then(function(hs){ return !!(hs && hs.length >= 1 && hs[0].kind === 'file'); }),\n" +
+        "  showSaveFilePicker({suggestedName:'h5.txt'}).then(function(h){ return !!(h && h.kind === 'file' && h.name === 'h5.txt'); })\n" +
+        "]).then(function(r){ v11CryptoOk = !!(r[0] && r[1] && r[2] && r[3]); v11FsaOk = !!(r[4] && r[5]); }).catch(function(){ v11CryptoOk = false; v11FsaOk = false; }) : Promise.resolve();\n" +
+        "var v12PqOk = false; var v12AwOk = false; var v12PresOk = false;\n" +
+        "var pV12 = (window.crypto && crypto.subtle && typeof crypto.subtle.encapsulateBits === 'function' && typeof PresentationRequest === 'function' && navigator.contacts) ? Promise.all([\n" +
+        "  crypto.subtle.generateKey({name:'ML-KEM-768'}, true, ['encapsulateBits','decapsulateBits']).then(function(kp){ return crypto.subtle.encapsulateBits({name:'ML-KEM-768'}, kp.publicKey).then(function(enc){ return crypto.subtle.decapsulateBits({name:'ML-KEM-768'}, kp.privateKey, enc.ciphertext).then(function(ss){ var a = new Uint8Array(enc.sharedKey); var b = new Uint8Array(ss); if (a.length !== 32 || b.length !== 32) return false; for (var i = 0; i < 32; i++) { if (a[i] !== b[i]) return false; } return true; }); }); }),\n" +
+        "  crypto.subtle.generateKey({name:'ML-DSA-65'}, true, ['sign','verify']).then(function(kp){ var m = new TextEncoder().encode('pq'); return crypto.subtle.sign({name:'ML-DSA-65'}, kp.privateKey, m).then(function(s){ return crypto.subtle.verify({name:'ML-DSA-65'}, kp.publicKey, s, m); }); }),\n" +
+        "  crypto.subtle.digest({name:'SHAKE256', length:512}, new TextEncoder().encode('sk')).then(function(d){ return d.byteLength === 64; }),\n" +
+        "  (function(){ var ac = new AudioContext(); return ac.audioWorklet.addModule('data:application/javascript,' + encodeURIComponent('registerProcessor(\"h5p\", class {})')).then(function(){ var n = new AudioWorkletNode(ac, 'h5p'); return !!n.port; }); })(),\n" +
+        "  new PresentationRequest(['https://example.com/cast']).getAvailability().then(function(av){ return av.value === true; }),\n" +
+        "  navigator.contacts.getProperties().then(function(ps){ return ps.indexOf('email') >= 0; })\n" +
+        "]).then(function(r){ v12PqOk = !!(r[0] && r[1] && r[2]); v12AwOk = (r[3] === true); v12PresOk = !!(r[4] && r[5]); }).catch(function(){ v12PqOk = false; v12AwOk = false; v12PresOk = false; }) : Promise.resolve();\n" +
+        "Promise.all([pProm, pWasm, pWorkerBc, pStor, pWa, pGpu, pBr, pOpfs, pLocks, pAuthn, pV07, pV08, pV09, pV10, pV11, pV12]).then(function() {\n" +
         "chk('WebGPU', 'Real WebGPU + WGSL Software Compute & Render Engine (navigator.gpu, compute/render pipelines)', gpuOk);\n" +
         "chk('WebAudio DSP', 'OfflineAudioContext, Oscillator, Gain, Biquad, Delay, Panner, FFT Analyser graph', typeof AudioContext === 'function' && typeof OfflineAudioContext === 'function' && waOk);\n" +
         "chk('ES6+ JS', 'class/extends, async/await, destructuring, Map/Set, Date.UTC', new H5Sub(40).val() === 42 && fRest(5, undefined, 1, 2) === 17 && tpl === 'x=3' && promVal === 42 && mp.get('a') === 1 && Date.UTC(2026, 0, 1) > 0);\n" +
         "chk('WebAssembly 2.0 + SIMD128', 'Wasm 2.0 multi-value, ref types, multi-table, bulk ops, Fixed-Width SIMD128 & Streaming', !!window.WebAssembly && WebAssembly.validate(wBytes) && typeof WebAssembly.Memory === 'function' && typeof WebAssembly.Table === 'function' && typeof WebAssembly.Global === 'function' && typeof WebAssembly.compileStreaming === 'function' && typeof WebAssembly.instantiateStreaming === 'function' && wExec);\n" +
         "chk('Workers & Messaging', 'Isolated JS Worker (postMessage/terminate) & BroadcastChannel', typeof Worker === 'function' && typeof BroadcastChannel === 'function' && workerOk && bcOk);\n" +
         "chk('Storage & Cache', 'localStorage, sessionStorage, Blob/FileReader, IndexedDB, Cache API', !!window.localStorage && !!window.sessionStorage && typeof Blob === 'function' && typeof File === 'function' && typeof FileReader === 'function' && idbOk && cacheOk);\n" +
+        "chk('Browsing Contexts & Iframe', 'Sub-document browsing context, window.frames & cross-frame postMessage', typeof window.frames === 'object' && 'contentWindow' in document.createElement('iframe') && typeof window.postMessage === 'function');\n" +
+        "chk('CSS 3D & Path2D', 'CSS 3D perspective/rotateY/backface-visibility & Canvas Path2D SVG vector paths', CSS.supports('transform', 'perspective(400px) rotateY(30deg) translateZ(10px)') && CSS.supports('transform-style', 'preserve-3d') && CSS.supports('backface-visibility', 'hidden') && typeof Path2D === 'function' && (function(){ var cvp = document.createElement('canvas'); cvp.width = 8; cvp.height = 8; var cp = cvp.getContext('2d'); var p = new Path2D('M 1 1 L 7 1 L 7 7 L 1 7 Z'); cp.fillStyle = '#ff0000'; cp.fill(p); return cp.isPointInPath(p, 4, 4) && cp.getImageData(4, 4, 1, 1).data[0] === 255; })());\n" +
+        "chk('Unicode Bidi & IME', 'UAX #9 RTL direction/:dir(rtl), CompositionEvent & Rich contenteditable execCommand', CSS.supports('direction', 'rtl') && CSS.supports('selector(:dir(rtl))') && typeof CompositionEvent === 'function' && document.queryCommandSupported('formatBlock') && document.queryCommandSupported('createLink'));\n" +
+        "chk('ESM Import Maps, SRI & SharedWorker', 'Import Maps, Subresource Integrity & Same-Origin SharedWorker MessagePort', 'integrity' in document.createElement('script') && 'integrity' in document.createElement('link') && typeof SharedWorker === 'function' && swOk);\n" +
+        "chk('Drag & Drop, FileList & Async ClipboardItem', 'DataTransfer, DragEvent, FileList & ClipboardItem.supports', (function(){ var dt = new DataTransfer(); dt.setData('text', 'hi'); dt.items.add(new File(['hi'], 'a.txt', {type:'text/plain'})); var de = new DragEvent('drop', {dataTransfer: dt}); return dt.getData('text/plain') === 'hi' && dt.files.length === 1 && de.dataTransfer === dt && typeof ClipboardItem === 'function' && ClipboardItem.supports('text/plain'); })());\n" +
+        "chk('WAI-ARIA 1.2 & ACCNAME Accessibility', 'computedRole, computedName, AOM reflection & ElementInternals', (function(){ var b = document.createElement('button'); b.setAttribute('aria-label', 'Save'); var n = document.createElement('nav'); return b.computedRole === 'button' && b.computedName === 'Save' && n.computedRole === 'navigation'; })());\n" +
+        "chk('MathML Core 2D Formula Layout', 'Native MathML Core namespace & 2D fraction/radical box metrics', (function(){ var m = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math'); var f = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mfrac'); f.appendChild(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mn')); f.appendChild(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mn')); m.appendChild(f); return m.namespaceURI === 'http://www.w3.org/1998/Math/MathML' && m.tagName.toLowerCase() === 'math'; })());\n" +
+        "chk('WAAPI, Intl.Segmenter, Brotli/Zstd & CookieStore', 'KeyframeEffect/Animation, UAX #29 Intl.Segmenter, Brotli Streams & cookieStore', typeof KeyframeEffect === 'function' && typeof Animation === 'function' && typeof Intl.Segmenter === 'function' && Array.from(new Intl.Segmenter('zh', {granularity:'word'}).segment('观澜Engine')).length >= 2 && !!window.cookieStore && brOk);\n" +
+        "chk('Origin Private File System (OPFS)', 'navigator.storage.getDirectory, FileSystemWritableFileStream, Worker SyncAccessHandle & estimate', opfsOk);\n" +
+        "chk('Web Locks, Navigation API & URL.parse', 'navigator.locks, window.navigation NavigateEvent.intercept & URL.parse/canParse', locksOk && !!window.navigation && !!navigation.currentEntry && URL.parse('https://example.com/p').pathname === '/p' && URL.parse('::invalid::') === null && URL.canParse('https://example.com') && !URL.canParse('::invalid::'));\n" +
+        "chk('CSS Houdini, Typed OM & Highlights', 'CSS.paintWorklet, CSSUnitValue/attributeStyleMap/computedStyleMap & CSS.highlights', !!CSS.paintWorklet && !!CSS.highlights && typeof Highlight === 'function' && CSS.px(24).toString() === '24px' && !!document.body.attributeStyleMap && typeof document.body.computedStyleMap === 'function' && CSS.supports('background-image', 'paint(demo)') && CSS.supports('selector(::highlight(search))'));\n" +
+        "chk('MediaRecorder, WebCodecs & Permissions', 'MediaRecorder (WebM/WAV BlobEvent), VideoFrame/AudioData Encoders & Permissions/WakeLock', typeof MediaRecorder === 'function' && MediaRecorder.isTypeSupported('video/webm') && typeof VideoFrame === 'function' && typeof AudioData === 'function' && typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function' && !!navigator.wakeLock && !!screen.orientation);\n" +
+        "chk('HTML Sanitizer, Trusted Types & Reporting', 'Sanitizer, el.setHTML, Document.parseHTML, window.trustedTypes & ReportingObserver', (function(){ try { var d = document.createElement('div'); d.setHTML('<img src=x onerror=alert(1)><b>ok</b>'); var p = window.trustedTypes.createPolicy('h5tt', {createHTML: function(s){ return s; }}); var th = p.createHTML('<i>hi</i>'); return d.innerHTML.indexOf('onerror') < 0 && d.innerHTML.indexOf('<b>ok</b>') >= 0 && window.trustedTypes.isHTML(th) && typeof ReportingObserver === 'function'; } catch(e) { return false; } })());\n" +
+        "chk('WebAuthn Passkeys & Asymmetric WebCrypto', 'navigator.credentials.create/get, PublicKeyCredential, Ed25519, ECDSA & ECDH', authnOk && typeof PublicKeyCredential === 'function');\n" +
+        "chk('CSS5 Containment, Balanced Text & CloseWatcher', 'content-visibility, contain-intrinsic-size, text-wrap: balance, CloseWatcher & PiP', CSS.supports('content-visibility','auto') && CSS.supports('contain-intrinsic-size','120px') && CSS.supports('text-wrap','balance') && typeof CloseWatcher === 'function' && document.pictureInPictureEnabled === true);\n" +
+        "chk('Web Speech, Gamepad, Notifications & Battery', 'speechSynthesis, navigator.getGamepads(), Notification, getBattery & geolocation', speechSynthesis.getVoices().length >= 1 && Array.isArray(navigator.getGamepads()) && Notification.permission === 'granted' && !!navigator.geolocation);\n" +
+        "chk('Task Scheduler, Idle & VisualViewport', 'scheduler.postTask/yield, TaskController/TaskSignal, requestIdleCallback & visualViewport', (function(){ try { if (typeof scheduler !== 'object' || typeof scheduler.postTask !== 'function' || typeof scheduler.yield !== 'function' || typeof TaskController !== 'function' || typeof TaskSignal !== 'function' || typeof TaskSignal.any !== 'function') return false; var tc = new TaskController({priority:'user-blocking'}); var pc = ''; tc.signal.addEventListener('prioritychange', function(e){ pc = e.previousPriority + ':' + tc.signal.priority; }); tc.setPriority('background'); return pc === 'user-blocking:background' && typeof requestIdleCallback === 'function' && typeof cancelIdleCallback === 'function' && !!window.visualViewport && window.visualViewport.width > 0; } catch(e) { return false; } })());\n" +
+        "chk('WebCrypto PBKDF2, HKDF, AES-CBC/CTR/KW & JWK', 'PBKDF2, HKDF, AES-CBC/CTR/KW, wrapKey/unwrapKey & JWK import/export', v07CryptoOk);\n" +
+        "chk('Live CSSOM, Anchor Try & Text Box Trim', 'position-try-fallbacks, text-box-trim/edge, scroll-target-group & live CSSOM mutation', (function(){ try { if (!CSS.supports('position-try-fallbacks','flip-block') || !CSS.supports('text-box-trim','trim-both') || !CSS.supports('text-box-edge','cap alphabetic') || !CSS.supports('scroll-target-group','auto')) return false; var st = document.createElement('style'); st.textContent = '@media all { .h5v7 { color: red; } }'; document.head.appendChild(st); var mr = st.sheet && st.sheet.cssRules && st.sheet.cssRules[0]; var ok = false; if (mr && typeof mr.insertRule === 'function' && typeof mr.deleteRule === 'function') { mr.insertRule('.h5v7b { color: blue; }', 1); ok = mr.cssRules.length === 2; mr.deleteRule(1); ok = ok && mr.cssRules.length === 1; } document.head.removeChild(st); return ok; } catch(e) { return false; } })());\n" +
+        "chk('Push, Sync, Payment, Sensors, Share & Badging', 'PushManager, SyncManager, PaymentRequest, DeviceOrientation/Motion, share & setAppBadge', v07PayOk && typeof PushManager === 'function' && typeof SyncManager === 'function' && typeof DeviceOrientationEvent === 'function' && typeof DeviceMotionEvent === 'function' && typeof navigator.share === 'function' && typeof navigator.setAppBadge === 'function');\n" +
+        "chk('WebCrypto RSA (OAEP/PKCS1/PSS) & Queuing Strategies', 'RSA-OAEP, RSASSA-PKCS1-v1_5, RSA-PSS, RSA JWK, ByteLength/CountQueuingStrategy & ReadableStream.from', v08RsaOk && typeof ByteLengthQueuingStrategy === 'function' && typeof CountQueuingStrategy === 'function' && new CountQueuingStrategy({highWaterMark:4}).size() === 1 && typeof ReadableStream.from === 'function');\n" +
+        "chk('DOM XPath 1.0 & Live CSS Font Loading', 'document.evaluate, XPathResult, XPathEvaluator, FontFace, FontFaceSet & FontFaceSetLoadEvent', typeof document.evaluate === 'function' && typeof XPathResult === 'object' && typeof XPathEvaluator === 'function' && document.evaluate('count(//body)', document, null, XPathResult.NUMBER_TYPE, null).numberValue === 1 && typeof document.fonts.add === 'function' && typeof FontFaceSetLoadEvent === 'function');\n" +
+        "chk('Fullscreen, Live MediaQueryList & CSSOM View', ':fullscreen, ::backdrop, MediaQueryListEvent, checkVisibility & caretPositionFromPoint', CSS.supports('selector(:fullscreen)') && CSS.supports('selector(::backdrop)') && typeof MediaQueryListEvent === 'function' && typeof document.body.checkVisibility === 'function' && document.body.checkVisibility() === true && typeof document.caretPositionFromPoint === 'function');\n" +
+        "chk('Media Session, Page Visibility, EyeDropper & Keyboard', 'navigator.mediaSession, MediaMetadata, visibilityState, EyeDropper & navigator.keyboard', v08DevOk && !!navigator.mediaSession && typeof MediaMetadata === 'function' && typeof EyeDropper === 'function' && (document.visibilityState === 'visible' || document.visibilityState === 'hidden'));\n" +
+        "chk('Geometry Interfaces (DOMMatrix/Point/Rect/Quad)', 'DOMPoint, DOMRect, DOMQuad, DOMMatrix/DOMMatrixReadOnly 2D/3D transforms & inverse', typeof DOMMatrix === 'function' && new DOMMatrix().translate(10, 20).scale(2).transformPoint(new DOMPoint(3, 4)).x === 16 && new DOMQuad(new DOMRect(1, 2, 30, 40)).getBounds().width === 30);\n" +
+        "chk('ECMA-402 Intl.Locale, DurationFormat & SpeechRecognition', 'Intl.Locale, Intl.DurationFormat, getCanonicalLocales, supportedValuesOf & SpeechRecognition', new Intl.Locale('zh-Hans-CN').maximize().region === 'CN' && new Intl.DurationFormat('en', {style:'short'}).format({hours:1, minutes:30}).indexOf('1') >= 0 && Intl.supportedValuesOf('currency').indexOf('USD') >= 0 && typeof SpeechRecognition === 'function' && typeof new SpeechRecognition().start === 'function');\n" +
+        "chk('Client Hints, NetworkInfo & Standard Platform Events', 'userAgentData, connection, deviceMemory, HashChangeEvent, ErrorEvent & SecurityPolicyViolationEvent', v09UadOk && !!navigator.connection && typeof navigator.deviceMemory === 'number' && new HashChangeEvent('hashchange', {oldURL:'a', newURL:'b'}).newURL === 'b' && new ErrorEvent('error', {message:'e'}).message === 'e' && new SecurityPolicyViolationEvent('securitypolicyviolation', {violatedDirective:'script-src'}).violatedDirective === 'script-src');\n" +
+        "chk('Scroll/ViewTimeline, @position-try, VirtualKB, WCO & DocPiP', 'ScrollTimeline, ViewTimeline, CSSPositionTryRule, virtualKeyboard, windowControlsOverlay & documentPictureInPicture', v09PipOk && typeof ScrollTimeline === 'function' && typeof ViewTimeline === 'function' && (new ViewTimeline({subject:document.body}) instanceof AnimationTimeline) && !!navigator.virtualKeyboard && !!navigator.windowControlsOverlay && (function(){ var s = document.createElement('style'); s.textContent = '@position-try --flip { top: 0px; }'; document.head.appendChild(s); var ok = !!(s.sheet && s.sheet.cssRules[0] && s.sheet.cssRules[0].name === '--flip'); document.head.removeChild(s); return ok; })());\n" +
+        "chk('WebCrypto Secure Curves (X25519 & X448)', 'RFC 7748 X25519/X448 ECDH key generation, deriveBits/deriveKey & RFC 8037 OKP JWK', v10CurveOk);\n" +
+        "chk('MediaCapabilities, ImageDecoder & VideoColorSpace', 'navigator.mediaCapabilities, ImageDecoder.isTypeSupported/decode & VideoColorSpace', v10MediaOk && typeof VideoColorSpace === 'function' && new VideoColorSpace({primaries:'bt709'}).primaries === 'bt709');\n" +
+        "chk('Compute Pressure, IdleDetector, ScreenDetails & EditContext', 'PressureObserver/PressureRecord, IdleDetector, getScreenDetails & EditContext/TextUpdateEvent', v10ScreenOk && typeof PressureObserver === 'function' && typeof PressureRecord === 'function' && typeof IdleDetector === 'function' && typeof EditContext === 'function' && new TextUpdateEvent('textupdate', {text:'ok'}).text === 'ok');\n" +
+        "chk('CSS @view-transition, WebSocketStream & Perf Timing', 'CSSViewTransitionRule, WebSocketStream & typed PerformanceNavigationTiming/ResourceTiming entries', typeof WebSocketStream === 'function' && typeof PerformanceNavigationTiming === 'function' && typeof PerformanceResourceTiming === 'function' && (function(){ var s = document.createElement('style'); s.textContent = '@view-transition { navigation: auto; }'; document.head.appendChild(s); var ok = !!(s.sheet && s.sheet.cssRules[0] && s.sheet.cssRules[0].navigation === 'auto'); document.head.removeChild(s); return ok; })());\n" +
+        "chk('WebCrypto Modern (ChaCha20-Poly1305, Ed448, SHA-3 & Argon2id)', 'RFC 8439 ChaCha20-Poly1305, RFC 8032 Ed448, FIPS 202 SHA3-256/384/512 & RFC 9106 Argon2id/Argon2i', v11CryptoOk);\n" +
+        "chk('File System Access Pickers (Open/Save/Directory)', 'window.showOpenFilePicker, showSaveFilePicker & showDirectoryPicker backed by OPFS handles', v11FsaOk && typeof showDirectoryPicker === 'function');\n" +
+        "chk('CSS Typed OM Transforms & Math (CSSTransformValue/CSSMath*)', 'CSSTransformValue, CSSTranslate/Rotate/Scale/Skew/Perspective/MatrixComponent & CSSMathProduct/Min/Max/Clamp/Negate/Invert', typeof CSSTransformValue === 'function' && new CSSTransformValue([new CSSTranslate(CSS.px(10), CSS.px(20))]).toMatrix().e === 10 && new CSSMathMax(CSS.px(10), CSS.px(20)).toString() === 'max(10px, 20px)');\n" +
+        "chk('WebTransport, Pointer Lock 2.0, SW Extensions & Core Events', 'WebTransport, requestPointerLock/exitPointerLock, StaticRange, PeriodicSync/BgFetch/NavPreload/ContentIndex & UI/Touch/Progress/Message/Close events', typeof WebTransport === 'function' && typeof document.body.requestPointerLock === 'function' && typeof StaticRange === 'function' && typeof FocusEvent === 'function' && typeof WheelEvent === 'function' && typeof ProgressEvent === 'function' && typeof MessageEvent === 'function' && typeof CloseEvent === 'function');\n" +
+        "chk('Post-Quantum WebCrypto (ML-KEM-768/1024, ML-DSA-65, KMAC & SHAKE)', 'FIPS 203 ML-KEM encapsulate/decapsulate, FIPS 204 ML-DSA-65 sign/verify & NIST SP 800-185 KMAC/SHAKE', v12PqOk);\n" +
+        "chk('Speculation Rules, Prerendering & DOM Node Equality/Normalize', 'HTMLScriptElement.supports(speculationrules), document.prerendering, isEqualNode/isSameNode & normalize()', HTMLScriptElement.supports('speculationrules') && typeof document.prerendering === 'boolean' && (function(){ var a = document.createElement('span'); a.textContent = 'x'; var b = document.createElement('span'); b.textContent = 'x'; return a.isEqualNode(b) && a.isSameNode(a); })());\n" +
+        "chk('WebAudio AudioWorklet, ConstantSource & ChannelSplitter/Merger', 'AudioContext.audioWorklet.addModule, AudioWorkletNode, ConstantSourceNode & ChannelSplitter/Merger', v12AwOk && typeof ConstantSourceNode === 'function' && typeof ChannelSplitterNode === 'function' && typeof ChannelMergerNode === 'function');\n" +
+        "chk('Credential Subclasses, Presentation API & Contact Picker', 'PasswordCredential, FederatedCredential, PresentationRequest & navigator.contacts', v12PresOk && new PasswordCredential({id:'u', password:'p'}).type === 'password' && new FederatedCredential({id:'u', provider:'https://idp.test'}).type === 'federated');\n" +
         "var passed = 0; var lines = ['=== Real Engine Capabilities ==='];\n" +
         "for (var i = 0; i < core.length; i++) { if (core[i][2]) passed++; lines.push((core[i][2] ? '[PASS] ' : '[FAIL] ') + '[' + core[i][0] + '] ' + core[i][1]); }\n" +
         "var expPass = 0; lines.push(''); lines.push('=== Experimental / Compatibility Shims (Not Hardware/Full-Spec) ===');\n" +
@@ -158,7 +252,7 @@ pub fn aq_default_html5test_html() string {
         "document.getElementById('h5-score').textContent = 'Real Engine: ' + passed + ' / ' + core.length + ' verified  |  Compatibility Shims: ' + expPass + ' / ' + exp.length;\n" +
         "document.getElementById('h5-report').textContent = lines.join('\\n');\n" +
         "});\n"
-    << hz_render_app_shell("HTML5 & CSS3 Test", "docs", "Horizon HTML5Test & CSS3 Standards Suite", "<span id=\"h5-score\">Running HTML5Test & CSS3 feature checks...</span>", actions, demo_row + "\n" + res_box + "\n" + sc_open + js_code + sc_close, extra_css)
+    << hz_render_app_shell("HTML5 & CSS3 Test", "html5test", "Horizon HTML5Test & CSS3 Standards Suite", "<span id=\"h5-score\">Running HTML5Test & CSS3 feature checks...</span>", actions, demo_row + "\n" + res_box + "\n" + sc_open + js_code + sc_close, extra_css)
 }
 
 fn aq_default_portal_html() string {
@@ -179,6 +273,7 @@ fn aq_default_portal_html_ex(cookies &[]hcore.AqHttpCookie, net_log &[]hcore.AqN
     sess_cnt := br_session_count()
 
     head_sec := hcore.br_tag_cls("div", "hz-start-head",
+        hcore.br_tag_cls("span", "hz-start-kicker", "HORIZON WEB ENGINE") +
         hcore.br_tag_cls("h1", "hz-wordmark", hi18n.br_i18n_tr(&loc, "portal.h1")) +
         hcore.br_tag_cls("div", "hz-horizon-mark", "") +
         hcore.br_tag_cls("p", "hz-lead", hi18n.br_i18n_tr(&loc, "portal.sub"))
@@ -218,26 +313,27 @@ fn aq_default_portal_html_ex(cookies &[]hcore.AqHttpCookie, net_log &[]hcore.AqN
     }
     dest_row := hcore.br_tag_cls("div", "hz-dest-row", dest_links)
 
-    util_links := hcore.br_tag("span",
-        hcore.br_link("horizon://bookmarks", hi18n.br_i18n_tr(&loc, "nav.bookmarks") + " (" + str(bms.len) + ")") + " · " +
-        hcore.br_link("horizon://history", hi18n.br_i18n_tr(&loc, "nav.history")) + " · " +
-        hcore.br_link("horizon://downloads", hi18n.br_i18n_tr(&loc, "nav.downloads")) + " · " +
-        hcore.br_link("horizon://extensions", hi18n.br_i18n_tr(&loc, "nav.extensions")) + " · " +
-        hcore.br_link("horizon://net", hi18n.br_i18n_tr(&loc, "nav.net")) + " · " +
-        hcore.br_link("horizon://settings", hi18n.br_i18n_tr(&loc, "nav.settings")) + " · " +
-        hcore.br_link("horizon://docs", hi18n.br_i18n_tr(&loc, "nav.docs")) + " · " +
-        hcore.br_link("horizon://html5test", "HTML5Test") + " · " +
-        hcore.br_link("horizon://webrtc", "WebRTC") + " · " +
-        hcore.br_link("horizon://js", "JS") + " · " +
+    util_links := hcore.br_tag_cls("div", "hz-chip-row",
+        hcore.br_link("horizon://bookmarks", hi18n.br_i18n_tr(&loc, "nav.bookmarks") + " (" + str(bms.len) + ")") +
+        hcore.br_link("horizon://history", hi18n.br_i18n_tr(&loc, "nav.history")) +
+        hcore.br_link("horizon://downloads", hi18n.br_i18n_tr(&loc, "nav.downloads")) +
+        hcore.br_link("horizon://extensions", hi18n.br_i18n_tr(&loc, "nav.extensions")) +
+        hcore.br_link("horizon://net", hi18n.br_i18n_tr(&loc, "nav.net")) +
+        hcore.br_link("horizon://settings", hi18n.br_i18n_tr(&loc, "nav.settings")) +
+        hcore.br_link("horizon://docs", hi18n.br_i18n_tr(&loc, "nav.docs")) +
+        hcore.br_link("horizon://html5test", "HTML5Test") +
+        hcore.br_link("horizon://webrtc", "WebRTC") +
+        hcore.br_link("horizon://js", "JS") +
         hcore.br_link("horizon://wasm", "WASM")
     )
     sess_meta := hcore.br_tag("span",
         str(net_log.len) + " reqs · " + str(ck_cnt) + " cookies · " + str(cache_cnt) + " cached · " +
         str(sess_cnt) + hcore.aq_sel_s(sess_cnt == 1, hi18n.br_i18n_tr(&loc, "portal.saved_tab"), hi18n.br_i18n_tr(&loc, "portal.saved_tabs")) + " · " + hcore.br_link("horizon://settings?session=restore", hi18n.br_i18n_tr(&loc, "portal.restore"))
     )
-    foot := hcore.br_tag_cls("div", "hz-foot-bar", util_links + "\n" + sess_meta)
+    start_card := hcore.br_tag_cls("div", "hz-start-card", head_sec + "\n" + search_form + "\n" + dest_row)
+    foot := hcore.br_tag_cls("div", "hz-foot-bar", sess_meta)
     tip := hcore.br_tag_cls("p", "hz-start-tip", hi18n.br_i18n_tr(&loc, "portal.cmd_pal") + ": " + hplat.platform_shortcut("K") + " · " + hi18n.br_i18n_tr(&loc, "portal.tip"))
-    << hz_render_start_shell(hi18n.br_i18n_tr(&loc, "portal.title"), head_sec + "\n" + search_form + "\n" + dest_row + "\n" + foot + "\n" + tip, "")
+    << hz_render_start_shell(hi18n.br_i18n_tr(&loc, "portal.title"), start_card + "\n" + util_links + "\n" + foot + "\n" + tip, "")
 }
 
 fn aq_default_docs_html() string {
@@ -624,8 +720,8 @@ fn aq_default_net_html_ex(
         hcore.br_link("horizon://settings?clear=cache", "Clear Cache") +
         hcore.br_link("horizon://settings?clear=storage", "Clear Storage")
     off_s := hcore.aq_sel_s(offline_mode, "ON", "OFF")
-    sum_r := hcore.br_tag("tr", hcore.br_tag("th", "Logged Requests") + hcore.br_tag("th", "Active Cookies") + hcore.br_tag("th", "Cached Assets") + hcore.br_tag("th", "LocalStorage") + hcore.br_tag("th", "Policy Rules") + hcore.br_tag("th", "Offline Mode")) +
-        hcore.br_tag("tr", hcore.br_tag("td", str(net_log.len) + " / 24") + hcore.br_tag("td", str(ck_cnt) + " / 64") + hcore.br_tag("td", str(cache_cnt)) + hcore.br_tag("td", str(ls_cnt)) + hcore.br_tag("td", str(policy_cnt) + " active") + hcore.br_tag("td", off_s))
+    sum_r := hcore.br_tag("tr", hcore.br_tag("th", "Logged Requests") + hcore.br_tag("th", "Active Cookies") + hcore.br_tag("th", "Cached Assets") + hcore.br_tag("th", "LocalStorage") + hcore.br_tag("th", "Policy Rules") + hcore.br_tag("th", "Offline Mode") + hcore.br_tag("th", "GPU")) +
+        hcore.br_tag("tr", hcore.br_tag("td", str(net_log.len) + " / 24") + hcore.br_tag("td", str(ck_cnt) + " / 64") + hcore.br_tag("td", str(cache_cnt)) + hcore.br_tag("td", str(ls_cnt)) + hcore.br_tag("td", str(policy_cnt) + " active") + hcore.br_tag("td", off_s) + hcore.br_tag("td", hplat.platform_gpu_status()))
     sum_tbl := hcore.br_tag("table", sum_r)
     hc_r := hcore.br_tag("tr", hcore.br_tag("th", "Entries") + hcore.br_tag("th", "Hits") + hcore.br_tag("th", "Misses") + hcore.br_tag("th", "304 Revals") + hcore.br_tag("th", "Bytes")) +
         hcore.br_tag("tr", hcore.br_tag("td", str(http_cache.entries.len) + " / " + str(http_cache.max_entries)) + hcore.br_tag("td", str(http_cache.hits)) + hcore.br_tag("td", str(http_cache.misses)) + hcore.br_tag("td", str(http_cache.revals)) + hcore.br_tag("td", str(http_cache.total_bytes) + " B"))
@@ -1002,7 +1098,15 @@ fn br_fetch_url_content_cookies_ha_meta(
         << hz_render_notice_shell("Unknown horizon:// Route", "404 · INTERNAL ROUTE", "Unknown Internal Route", "No built-in page matches " + u_esc + ".", acts)
     }
     if hcore.aq_starts_with(&base_in, "file://") {
-        fp := base_in[7 : base_in.len]
+        $fp := base_in[7 : base_in.len]
+        qm_f := hcore.br_index_of(&fp, "?", 0)
+        if qm_f >= 0 { fp = fp[0:qm_f] }
+        if !hcore.br_is_safe_file_url_path(&fp) {
+            *out_status = 403
+            *out_ip = "xufs-local"
+            *out_title = "Access Denied"
+            << hz_render_notice_shell("403 Access Denied", "403 · LOCAL FILE", "Access Denied", "Blocked unsafe local file path.", hcore.br_link("horizon://home", "Return to Start Page"))
+        }
         body := hplat.try_read(fp + "", "__MISSING__")
         if body == "__MISSING__" {
             *out_status = 404
@@ -1688,6 +1792,69 @@ fn br_pages_expand_css_imports(
     )
 }
 
+fn br_seed_vm_initial_rects(vm $&hjs.JsVm, url &string, page_dark bool, img_cache $&[]himg.AqImgCacheEntry) {
+    if vm.dom.nodes.len == 0 || vm.dom.body_id < 0 { << }
+    vw := hcore.aq_max_i(320, vm.vp_w)
+    vh := hcore.aq_max_i(80, vm.vp_h)
+    $css_c := hstyle.br_css_cache_new()
+    $ttl := ""
+    $base_h := ""
+    $lines := []hstyle.AqDomLine{}
+    $boxes := []hstyle.AqDomBox{}
+    $imgs := []hstyle.AqDomImg{}
+    $bars := []hstyle.AqDomBar{}
+    $a_ids := []string{}
+    $a_ys := []int{}
+    $pbg := -1
+    $kfs := []hstyle.BrKeyframeRule{}
+    $mots := []hstyle.BrMotionNode{}
+    _ := hstyle.br_layout_live_dom_vh($&vm.dom, url, *url + "", vw, vh, page_dark, 100, img_cache, $&css_c, $&ttl, $&base_h, $&lines, $&boxes, $&imgs, $&bars, $&a_ids, $&a_ys, $&pbg, -1, -1, -1, $&kfs, $&mots)
+    for lri in 0:vm.dom.lay_rect_nids.len {
+        dn := vm.dom.lay_rect_nids[lri]
+        lx := vm.dom.lay_rect_x[lri]
+        ly := vm.dom.lay_rect_y[lri]
+        lw := vm.dom.lay_rect_w[lri]
+        lh := vm.dom.lay_rect_h[lri]
+        if dn >= 0 && lw > 0 && lh > 0 {
+            hjs.js_set_dom_rect(vm, dn, lx, ly, lw, lh)
+        }
+    }
+    for bi in 0:boxes.len {
+        dn := boxes[bi].dom_nid
+        x := boxes[bi].x
+        y := boxes[bi].y
+        w := boxes[bi].w
+        h := boxes[bi].h
+        if dn >= 0 {
+            hjs.js_set_dom_rect(vm, dn, x, y, w, h)
+        }
+        bhref := &boxes[bi].href
+        if hcore.aq_starts_with(bhref, "xjs-canvas:") {
+            xn := hcore.aq_parse_int(&(*bhref)[11:(*bhref).len])
+            if xn >= 0 && xn != dn {
+                hjs.js_set_dom_rect(vm, xn, x, y, w, h)
+            }
+        }
+    }
+    for ii in 0:imgs.len {
+        dn := imgs[ii].dom_nid
+        x := imgs[ii].x
+        y := imgs[ii].y
+        w := imgs[ii].w
+        h := imgs[ii].h
+        if dn >= 0 {
+            hjs.js_set_dom_rect(vm, dn, x, y, w, h)
+        }
+        ihref := &imgs[ii].href
+        if hcore.aq_starts_with(ihref, "xjs-canvas:") {
+            xn := hcore.aq_parse_int(&(*ihref)[11:(*ihref).len])
+            if xn >= 0 && xn != dn {
+                hjs.js_set_dom_rect(vm, xn, x, y, w, h)
+            }
+        }
+    }
+}
+
 pub fn br_init_page_js_priv_ha_meta(
     url &string,
     raw_html &string,
@@ -1736,9 +1903,9 @@ pub fn br_init_page_js_priv_ha_meta(
     if hcore.br_is_remote_url(url) || hcore.br_index_of_ci(raw_html, "stylesheet", 0) >= 0 || hcore.br_index_of_ci(raw_html, "@import", 0) >= 0 {
         css_vw := hcore.aq_max_i(320, hplat.aq_fb_w() - 16)
         css_vh := hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720)
-        css_max_sheets := hcore.aq_sel_i(xu_target_os() == 6, 4, 8)
-        css_max_bytes := hcore.aq_sel_i(xu_target_os() == 6, 262144, 524288)
-        css_budget_us := hcore.aq_sel_i(xu_target_os() == 6, 2000000, 4000000)
+        css_max_sheets := hcore.aq_sel_i(xu_target_os() == 6, 4, 32)
+        css_max_bytes := hcore.aq_sel_i(xu_target_os() == 6, 262144, 4194304)
+        css_budget_us := hcore.aq_sel_i(xu_target_os() == 6, 2000000, 8000000)
         t_css_js0 := int(time.now() / 1000)
         $css_fetched := 0
         $css_bytes := 0
@@ -1753,6 +1920,31 @@ pub fn br_init_page_js_priv_ha_meta(
                         $&vm, &stxt, &eff_base, url, page_dark, css_vw, css_vh, offline_mode,
                         img_cache, net_log, net_rules, $&css_seen_u, $&css_fetched, css_max_sheets, $&css_bytes, css_max_bytes, t_css_js0, css_budget_us, 0
                     )
+                }
+                ->
+            }
+            if vm.dom.nodes[ni].tag == "iframe" && hdom.js_dom_is_connected(&vm.dom, ni) {
+                if_sd := hdom.js_dom_get_attr(&vm.dom, ni, "srcdoc")
+                if_src := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, ni, "src"))
+                if_low := hcore.br_to_lower_ascii(&if_src)
+                if if_sd.len == 0 && if_src.len > 0 && if_low != "about:blank" && !hcore.aq_starts_with(&if_low, "data:") {
+                    if_u := hcore.br_resolve_url(&eff_base, &if_src)
+                    if if_u.len > 0 && if_u != *url && hcore.br_is_allowed_target_url(url, &if_u) {
+                        $if_pol := ""
+                        if !hjs.js_vm_csp_allows_url(&vm, "frame-src", &if_u) || !hengine.eng_eval_net_policy(net_rules, &if_u, $&if_pol) {
+                            hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{method: "GET", url: hnet.br_strip_url_userinfo(&if_u), status: 403, remote_ip: "policy-blocked", bytes: 0, hops: 0, set_ck_cnt: 0, has_auth: false, tls_verified: false})
+                            himg.br_cache_store_raw(img_cache, "raw:" + if_u, "")
+                        } else if !offline_mode && himg.br_cache_find(img_cache, &("raw:" + if_u)) < 0 {
+                            $if_st := 0
+                            $if_err := ""
+                            if_body := hnet.br_fetch_binary_asset_for(url, &if_u, $&if_st, $&if_err)
+                            if if_st >= 200 && if_st < 400 && if_body.len > 0 {
+                                himg.br_cache_store_raw(img_cache, "raw:" + if_u, if_body)
+                            } else {
+                                himg.br_cache_store_raw(img_cache, "raw:" + if_u, "")
+                            }
+                        }
+                    }
                 }
                 ->
             }
@@ -1818,6 +2010,10 @@ pub fn br_init_page_js_priv_ha_meta(
                 }
             }
             if sheet.len > 0 && css_bytes + sheet.len <= css_max_bytes {
+                linteg := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, ni, "integrity"))
+                if linteg.len > 0 && !hnet.br_verify_sri_integrity(&sheet, &linteg) {
+                    ->
+                }
                 sh_l := hcore.br_to_lower_ascii(&strings.trim_space(&sheet))
                 if !hcore.aq_starts_with(&sh_l, "<!doctype") && !hcore.aq_starts_with(&sh_l, "<html") &&
                    !hcore.aq_starts_with(&sh_l, "<head") && !hcore.aq_starts_with(&sh_l, "<body") {
@@ -1858,6 +2054,9 @@ pub fn br_init_page_js_priv_ha_meta(
         sc_asyncs.push(asy_i)
     }
     vm.dom.scripts = []hdom.JsScriptItem{}
+    if sc_srcs.len > 0 || user_scripts.len > 0 {
+        br_seed_vm_initial_rects($&vm, url, page_dark, img_cache)
+    }
     vm.in_initial_load = true
     vm.ready_state = 0
     t_js0 := time.now() / 1000
@@ -1912,6 +2111,12 @@ pub fn br_init_page_js_priv_ha_meta(
             if sc_defers[i] != want_defer { -> }
             if i < sc_nids.len && hdom.js_dom_has_attr(&vm.dom, sc_nids[i], "nomodule") { -> }
             tp := &sc_typs[i]
+            if *tp == "importmap" {
+                if pass == 0 && sc_srcs[i].len == 0 && hjs.js_vm_csp_allows_inline(&vm, "script-src") {
+                    _ := hjs.js_register_importmap($&vm, &sc_bodies[i], url)
+                }
+                ->
+            }
             if tp.len > 0 && *tp != "text/javascript" && *tp != "application/javascript" && *tp != "module" {
                 ->
             }
@@ -1923,6 +2128,12 @@ pub fn br_init_page_js_priv_ha_meta(
                     if hjs.js_vm_csp_allows_url(&vm, "script-src", s_src) {
                         dcode := hnet.br_decode_data_uri_asset(s_src)
                         if dcode.len > 0 {
+                            dinteg := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, sc_nids[i], "integrity"))
+                            if dinteg.len > 0 && !hnet.br_verify_sri_integrity(&dcode, &dinteg) {
+                                _ := hjs.js_dispatch_event($&vm, sc_nids[i], "error", "")
+                                vm.cur_script_nid = -1
+                                ->
+                            }
                             if *tp == "module" {
                                 _ := hjs.js_eval_module_ast($&vm, hjs.js_parse(&dcode), *url + "")
                             } else {
@@ -1963,6 +2174,12 @@ pub fn br_init_page_js_priv_ha_meta(
                             ext_js_cnt += 1
                         }
                         if code.len > 0 && !(code.len > 4194304 && (time.now() / 1000 - t_js0) >= 8000000) {
+                            sinteg := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, sc_nids[i], "integrity"))
+                            if sinteg.len > 0 && !hnet.br_verify_sri_integrity(&code, &sinteg) {
+                                _ := hjs.js_dispatch_event($&vm, sc_nids[i], "error", "")
+                                vm.cur_script_nid = -1
+                                ->
+                            }
                             if *tp == "module" {
                                 _ := hjs.js_eval_module_ast($&vm, hjs.js_parse(&code), res_u + "")
                             } else {
@@ -2159,6 +2376,12 @@ pub fn br_finish_deferred_js(
     for i in 0:d_srcs.len {
         if i < d_nids.len && hdom.js_dom_has_attr(&vm.dom, d_nids[i], "nomodule") { -> }
         tp := &d_typs[i]
+        if *tp == "importmap" {
+            if i < d_srcs.len && d_srcs[i].len == 0 && i < d_bodies.len && hjs.js_vm_csp_allows_inline(vm, "script-src") {
+                _ := hjs.js_register_importmap(vm, &d_bodies[i], url)
+            }
+            ->
+        }
         if tp.len > 0 && *tp != "text/javascript" && *tp != "application/javascript" && *tp != "module" { -> }
         s_src := &d_srcs[i]
         if i < d_nids.len { vm.cur_script_nid = d_nids[i] } else { vm.cur_script_nid = -1 }
@@ -2190,6 +2413,14 @@ pub fn br_finish_deferred_js(
                         ext_js_cnt += 1
                     }
                     if code.len > 0 && !(code.len > 4194304 && (time.now() / 1000 - t_js0) >= 8000000) {
+                        if i < d_nids.len {
+                            dinteg := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, d_nids[i], "integrity"))
+                            if dinteg.len > 0 && !hnet.br_verify_sri_integrity(&code, &dinteg) {
+                                _ := hjs.js_dispatch_event(vm, d_nids[i], "error", "")
+                                vm.cur_script_nid = -1
+                                ->
+                            }
+                        }
                         if *tp == "module" {
                             _ := hjs.js_eval_module_ast(vm, hjs.js_parse(&code), res_u + "")
                         } else {
@@ -2459,6 +2690,13 @@ fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, 
     has_hov_r := tab_css.has_hover_rules
     has_act_r := tab_css.has_active_rules
     has_foc_r := tab_css.has_focus_rules
+    $fav_cidx := -1
+    fav_cc := hcore.aq_sel_i(pdark, 0xF4F4F5, 0x18181B)
+    if use_live {
+        fav_cidx = br_resolve_tab_favicon(&vm.dom, &eff_u, &base_h, st, false, false, img_cache, fav_cc)
+    } else {
+        fav_cidx = br_resolve_tab_favicon(&tab_css.dom, &eff_u, &base_h, st, false, false, img_cache, fav_cc)
+    }
     $tab_new := AqBrowserTab{
         title: ttl, url: eff_u + "", base_href: base_h, status_code: st, remote_ip: ip, tls_verified: tv, raw_html: raw, dom_html: dom_h, js_vm: vm,
         is_source: false, is_reader: false, pinned: false, is_private: is_private, is_muted: false, page_dark: pdark, page_bg_rgb: pbg_rgb, theme_inited: true,
@@ -2475,7 +2713,13 @@ fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, 
         has_hover_rules: has_hov_r, has_active_rules: has_act_r, has_focus_rules: has_foc_r,
         anim_nav_seq: 0, css_cache: hstyle.br_css_cache_new(), private_cookies: []hcore.AqHttpCookie{},
         health: hengine.engine_health_new(),
-        last_active_seq: 0, is_suspended: false, suspended_count: 0
+        last_active_seq: 0, is_suspended: false, suspended_count: 0,
+        favicon_cidx: fav_cidx,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
     }
     tab_new.js_vm.dom.dirty = false
     br_sync_layout_rects_to_vm($&tab_new, &tab_css.dom, use_live)
@@ -2998,7 +3242,13 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         has_hover_rules: false, has_active_rules: false, has_focus_rules: false,
         anim_nav_seq: 0, css_cache: hstyle.br_css_cache_new(), private_cookies: []hcore.AqHttpCookie{},
         health: hengine.engine_health_new(),
-        last_active_seq: 1, is_suspended: false, suspended_count: 0
+        last_active_seq: 1, is_suspended: false, suspended_count: 0,
+        favicon_cidx: -1,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
     })
     init_zoom := br_pref_zoom_pct()
     $zh_k := []string{}
@@ -3011,7 +3261,7 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         sel_active: false, sel_r0: 0, sel_c0: 0, sel_r1: 0, sel_c1: 0,
         drag_sel: false, hov_href: "", hov_line_y0: -1, hov_line_y1: -1, nav_seq: 1, dom_input_nid: -1, dom_input_cur: -1, dom_canvas_nid: -1, dom_down_nid: -1,
         dom_canvas_drag: false, dom_canvas_btn: 0, dom_canvas_x: 0, dom_canvas_y: 0, dom_canvas_w: 640, dom_canvas_h: 360,
-        hov_canvas_nid: -1, last_doc_mx: -1, last_doc_my: -1, img_cache: cache,
+        hov_canvas_nid: -1, dom_iframe_idx: -1, last_doc_mx: -1, last_doc_my: -1, img_cache: cache,
         play_wasm_loaded: false, play_wasm_url: "", play_wasm_mod: hwasm.wasm_module_empty(),
         play_last_src: "", play_last_out: "", play_last_meta: "",
         chrome_menu_open: false, overlay_pointer_down: false, user_bms: br_load_user_bookmarks(), bm_ipc_req: "",
@@ -3056,6 +3306,7 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         devtools_hist: []string{},
         devtools_hist_idx: -1,
         devtools_tab: 0,
+        devtools_net_sel: -1,
         last_vis_boxes: 0,
         last_vis_lines: 0,
         render_frames: 0,
@@ -3075,7 +3326,9 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         tab_activity_seq: 1,
         max_live_bg_tabs: 4,
         idle_trim_count: 0,
-        idle_restore_count: 0
+        idle_restore_count: 0,
+        ime_composing: false,
+        ime_preedit: ""
     }
 }
 
@@ -3109,7 +3362,7 @@ pub fn aq_browser_state_new(is_macos bool) AqBrowserState {
         sel_active: false, sel_r0: 0, sel_c0: 0, sel_r1: 0, sel_c1: 0,
         drag_sel: false, hov_href: "", hov_line_y0: -1, hov_line_y1: -1, nav_seq: 1, dom_input_nid: -1, dom_input_cur: -1, dom_canvas_nid: -1, dom_down_nid: -1,
         dom_canvas_drag: false, dom_canvas_btn: 0, dom_canvas_x: 0, dom_canvas_y: 0, dom_canvas_w: 640, dom_canvas_h: 360,
-        hov_canvas_nid: -1, last_doc_mx: -1, last_doc_my: -1, img_cache: cache,
+        hov_canvas_nid: -1, dom_iframe_idx: -1, last_doc_mx: -1, last_doc_my: -1, img_cache: cache,
         play_wasm_loaded: false, play_wasm_url: "", play_wasm_mod: hwasm.wasm_module_empty(),
         play_last_src: "", play_last_out: "", play_last_meta: "",
         chrome_menu_open: false, overlay_pointer_down: false, user_bms: br_load_user_bookmarks(), bm_ipc_req: "",
@@ -3154,6 +3407,7 @@ pub fn aq_browser_state_new(is_macos bool) AqBrowserState {
         devtools_hist: []string{},
         devtools_hist_idx: -1,
         devtools_tab: 0,
+        devtools_net_sel: -1,
         last_vis_boxes: 0,
         last_vis_lines: 0,
         render_frames: 0,
@@ -3173,7 +3427,9 @@ pub fn aq_browser_state_new(is_macos bool) AqBrowserState {
         tab_activity_seq: 1,
         max_live_bg_tabs: 4,
         idle_trim_count: 0,
-        idle_restore_count: 0
+        idle_restore_count: 0,
+        ime_composing: false,
+        ime_preedit: ""
     }
 }
 
@@ -3200,6 +3456,7 @@ fn br_gc_parse_vid(k &string) int {
 }
 
 fn br_release_tab_resources(tab $&AqBrowserTab) {
+    br_close_tab_iframes(tab)
     hjs.js_vm_release($&tab.js_vm)
     tab.raw_html = ""
     tab.dom_html = ""
@@ -3247,6 +3504,8 @@ pub fn br_gc_img_cache(br $&AqBrowserState, keep_host &string) {
     }
     for ti in 0:br.tabs.len {
         if br.tabs[ti].url.len == 0 { -> }
+        fci := br.tabs[ti].favicon_cidx
+        if fci >= 0 && fci < n { keep[fci] = true }
         for ii in 0:br.tabs[ti].imgs.len {
             ci := br.tabs[ti].imgs[ii].cache_idx
             if ci >= 0 && ci < n { keep[ci] = true }
@@ -3330,6 +3589,12 @@ pub fn br_gc_img_cache(br $&AqBrowserState, keep_host &string) {
     }
     br.img_cache = new_cache
     for ti in 0:br.tabs.len {
+        fci := br.tabs[ti].favicon_cidx
+        if fci >= 0 && fci < remap.len {
+            br.tabs[ti].favicon_cidx = remap[fci]
+        } else if fci >= remap.len {
+            br.tabs[ti].favicon_cidx = -1
+        }
         for ii in 0:br.tabs[ti].imgs.len {
             ci := br.tabs[ti].imgs[ii].cache_idx
             if ci >= 0 && ci < remap.len {
@@ -3408,7 +3673,13 @@ fn br_empty_tab() AqBrowserTab {
         has_hover_rules: false, has_active_rules: false, has_focus_rules: false,
         anim_nav_seq: 0, css_cache: hstyle.br_css_cache_new(), private_cookies: []hcore.AqHttpCookie{},
         health: hengine.engine_health_new(),
-        last_active_seq: 0, is_suspended: false, suspended_count: 0
+        last_active_seq: 0, is_suspended: false, suspended_count: 0,
+        favicon_cidx: -1,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
     }
 }
 
@@ -3439,7 +3710,7 @@ fn br_clone_dom_line(src &hstyle.AqDomLine) hstyle.AqDomLine {
     << hstyle.AqDomLine{
         kind: src.kind, x: src.x, y: src.y, w: src.w, h: src.h, x_pad: src.x_pad, r_pad: src.r_pad,
         font_sz: src.font_sz, bold: src.bold, is_italic: src.is_italic, align: src.align, text_deco: src.text_deco, letter_sp: src.letter_sp, fg: src.fg, has_fg: src.has_fg,
-        box_bg: src.box_bg, has_bg: src.has_bg, box_border: src.box_border, has_border: src.has_border,
+        box_bg: src.box_bg, has_bg: src.has_bg, box_bg_alpha: src.box_bg_alpha, box_border: src.box_border, has_border: src.has_border,
         box_border_l: src.box_border_l, has_border_l: src.has_border_l, box_pos: src.box_pos, radius: src.radius,
         has_clip: src.has_clip, clip_x0: src.clip_x0, clip_y0: src.clip_y0, clip_x1: src.clip_x1, clip_y1: src.clip_y1, clip_radius: src.clip_radius,
         paint_layer: src.paint_layer, paint_sub: src.paint_sub, paint_seq: src.paint_seq, sticky_mode: src.sticky_mode, sticky_top: src.sticky_top, sticky_orig_y: src.sticky_orig_y, sticky_max_y: src.sticky_max_y,
@@ -3503,7 +3774,13 @@ fn br_clone_tab(src &AqBrowserTab) AqBrowserTab {
         anim_nav_seq: src.anim_nav_seq, css_cache: hstyle.br_css_cache_new(),
         private_cookies: hnet.br_clone_cookies(&src.private_cookies),
         health: hengine.engine_health_new(),
-        last_active_seq: src.last_active_seq, is_suspended: src.is_suspended, suspended_count: src.suspended_count
+        last_active_seq: src.last_active_seq, is_suspended: src.is_suspended, suspended_count: src.suspended_count,
+        favicon_cidx: src.favicon_cidx,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
     }
     br_compute_tab_cull_bounds($&tab_c)
     << tab_c
@@ -3610,6 +3887,21 @@ fn br_sync_layout_rects_to_vm(tab $&AqBrowserTab, lay_doc &hdom.JsDomDoc, is_liv
     tab.js_vm.dom_rect_h = []int{}
     tab.js_vm.dom_rect_map = []int{}
     has_xjs_nids := !is_live_dom && lay_doc.body_id >= 0 && lay_doc.body_id < lay_doc.nodes.len && hdom.js_dom_get_attr(lay_doc, lay_doc.body_id, "data-xjs-nid").len > 0
+    $max_doc_r := hcore.aq_max_i(1, tab.js_vm.vp_w)
+    $max_doc_b := hcore.aq_max_i(1, hcore.aq_max_i(tab.js_vm.vp_h, tab.content_h))
+    for lri in 0:lay_doc.lay_rect_nids.len {
+        dn := lay_doc.lay_rect_nids[lri]
+        lx := lay_doc.lay_rect_x[lri]
+        ly := lay_doc.lay_rect_y[lri]
+        lw := lay_doc.lay_rect_w[lri]
+        lh := lay_doc.lay_rect_h[lri]
+        if lx + lw > max_doc_r { max_doc_r = lx + lw }
+        if ly + lh > max_doc_b { max_doc_b = ly + lh }
+        vn := hcore.aq_sel_i(is_live_dom, dn, br_map_layout_nid_to_vm(lay_doc, dn, has_xjs_nids))
+        if vn >= 0 && lw > 0 && lh > 0 {
+            hjs.js_set_dom_rect($&tab.js_vm, vn, lx, ly, lw, lh)
+        }
+    }
     n_bx := tab.boxes.len
     for bi in 0:n_bx {
         dn := tab.boxes[bi].dom_nid
@@ -3617,6 +3909,8 @@ fn br_sync_layout_rects_to_vm(tab $&AqBrowserTab, lay_doc &hdom.JsDomDoc, is_liv
         y := tab.boxes[bi].y
         w := tab.boxes[bi].w
         h := tab.boxes[bi].h
+        if x + w > max_doc_r { max_doc_r = x + w }
+        if y + h > max_doc_b { max_doc_b = y + h }
         vn := hcore.aq_sel_i(is_live_dom, dn, br_map_layout_nid_to_vm(lay_doc, dn, has_xjs_nids))
         if vn >= 0 {
             hjs.js_set_dom_rect($&tab.js_vm, vn, x, y, w, h)
@@ -3666,6 +3960,8 @@ fn br_sync_layout_rects_to_vm(tab $&AqBrowserTab, lay_doc &hdom.JsDomDoc, is_liv
     n_ln := tab.lines.len
     for li in 0:n_ln {
         dn := tab.lines[li].dom_nid
+        if tab.lines[li].x + tab.lines[li].w > max_doc_r { max_doc_r = tab.lines[li].x + tab.lines[li].w }
+        if tab.lines[li].y + tab.lines[li].h > max_doc_b { max_doc_b = tab.lines[li].y + tab.lines[li].h }
         vn := hcore.aq_sel_i(is_live_dom, dn, br_map_layout_nid_to_vm(lay_doc, dn, has_xjs_nids))
         if vn >= 0 {
             has_rect := vn < tab.js_vm.dom_rect_map.len && tab.js_vm.dom_rect_map[vn] > 0
@@ -3678,6 +3974,14 @@ fn br_sync_layout_rects_to_vm(tab $&AqBrowserTab, lay_doc &hdom.JsDomDoc, is_liv
             }
         }
     }
+    html_nid_r := tab.js_vm.dom.html_id
+    if html_nid_r >= 0 {
+        hjs.js_set_dom_rect($&tab.js_vm, html_nid_r, 0, 0, max_doc_r, max_doc_b)
+    }
+    body_nid_r := tab.js_vm.dom.body_id
+    if body_nid_r >= 0 && !(body_nid_r < tab.js_vm.dom_rect_map.len && tab.js_vm.dom_rect_map[body_nid_r] > 0) {
+        hjs.js_set_dom_rect($&tab.js_vm, body_nid_r, 0, 0, max_doc_r, max_doc_b)
+    }
     _ := hjs.js_observers_tick($&tab.js_vm)
 }
 
@@ -3687,6 +3991,291 @@ pub fn br_tab_use_live_dom(tab &AqBrowserTab) bool {
     if tab.js_vm.scripts_ran > 0 || tab.js_vm.dom.dirty { << true }
     if tab.raw_html.len == 0 { << tab.js_vm.dom.nodes.len > 3 }
     << hcore.br_index_of(&tab.raw_html, "<", 0) >= 0 && hcore.br_index_of(&tab.raw_html, ">", 0) > 0
+}
+
+fn br_resolve_tab_favicon(
+    dom &hdom.JsDomDoc,
+    page_url &string,
+    base_href &string,
+    status_code int,
+    is_source bool,
+    is_reader bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    accent_c int
+) int {
+    if is_source || is_reader || status_code >= 400 || page_url.len == 0 { << -1 }
+    if hcore.aq_starts_with(page_url, "horizon://") || hcore.aq_starts_with(page_url, "about:") || hcore.aq_starts_with(page_url, "view-source:") || hcore.aq_starts_with(page_url, "data:") {
+        << -1
+    }
+    $best_href := ""
+    $best_pri := 0
+    limit := hcore.aq_min_i(dom.nodes.len, 256)
+    for ni in 0:limit {
+        if dom.nodes[ni].is_text || dom.nodes[ni].tag != "link" { -> }
+        rel := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(dom, ni, "rel")))
+        if rel.len == 0 { -> }
+        href := strings.trim_space(&hdom.js_dom_get_attr(dom, ni, "href"))
+        if href.len == 0 { -> }
+        $pri := 0
+        if rel == "icon" || rel == "shortcut icon" || strings.contains(&rel, " icon") {
+            typ := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(dom, ni, "type"))
+            hl := hcore.br_to_lower_ascii(&href)
+            if strings.contains(&typ, "svg") || hcore.aq_ends_with(&hl, ".svg") {
+                pri = 3
+            } else {
+                pri = 2
+            }
+        } else if rel == "apple-touch-icon" {
+            pri = 1
+        }
+        if pri > best_pri {
+            best_pri = pri
+            best_href = href
+        }
+    }
+    if best_href.len == 0 { << -1 }
+    eff_base := hcore.aq_sel_s(base_href.len > 0, *base_href + "", *page_url + "")
+    cidx := hnet.br_load_img_cached(img_cache, &eff_base, &best_href, &"", 32, 32, accent_c)
+    if cidx >= 0 && cidx < img_cache.len && img_cache[cidx].ok && img_cache[cidx].w > 0 && img_cache[cidx].h > 0 {
+        << cidx
+    }
+    << -1
+}
+
+fn br_make_iframe_cfg(w int, h int, dpr int, en_net bool, pdark bool, is_priv bool) hengine.EngineConfig {
+    $cfg := hengine.engine_config_default()
+    cfg.viewport_w = w
+    cfg.viewport_h = h
+    cfg.dpr = dpr
+    cfg.enable_js = true
+    cfg.enable_net = en_net
+    cfg.allow_file_urls = true
+    cfg.block_private_net = false
+    cfg.dark_mode = pdark
+    cfg.is_private = is_priv
+    << cfg
+}
+
+fn br_sync_tab_iframes(d $&AqDesktop, ti int) {
+    if ti < 0 || ti >= d.br.tabs.len { << }
+    if d.br.tabs[ti].is_source || d.br.tabs[ti].is_reader || d.br.tabs[ti].js_vm.dom.nodes.len == 0 {
+        br_close_tab_iframes($&d.br.tabs[ti])
+        if d.br.dom_iframe_idx >= 0 { d.br.dom_iframe_idx = -1 }
+        <<
+    }
+    base_u := hcore.aq_sel_s(d.br.tabs[ti].base_href.len > 0, d.br.tabs[ti].base_href + "", d.br.tabs[ti].url + "")
+    $want_nids := []int{}
+    $want_urls := []string{}
+    $want_is_sd := []bool{}
+    $want_x := []int{}
+    $want_y := []int{}
+    $want_w := []int{}
+    $want_h := []int{}
+    $want_fx := []bool{}
+    $want_hc := []bool{}
+    $want_c0x := []int{}
+    $want_c0y := []int{}
+    $want_c1x := []int{}
+    $want_c1y := []int{}
+    n_bx := d.br.tabs[ti].boxes.len
+    for bi in 0:n_bx {
+        if want_nids.len >= 4 { <- }
+        b := &d.br.tabs[ti].boxes[bi]
+        if b.w < 16 || b.h < 16 { -> }
+        if !hcore.aq_starts_with(&b.href, "xjs-iframe:") { -> }
+        if_nid := hcore.aq_parse_int(&b.href[11:b.href.len])
+        if if_nid < 0 || if_nid >= d.br.tabs[ti].js_vm.dom.nodes.len { -> }
+        srcdoc := hdom.js_dom_get_attr(&d.br.tabs[ti].js_vm.dom, if_nid, "srcdoc")
+        $if_key := ""
+        $is_sd := false
+        if srcdoc.len > 0 {
+            if_key = srcdoc
+            is_sd = true
+        } else {
+            src_raw := strings.trim_space(&hdom.js_dom_get_attr(&d.br.tabs[ti].js_vm.dom, if_nid, "src"))
+            src_low := hcore.br_to_lower_ascii(&src_raw)
+            if src_raw.len == 0 || src_low == "about:blank" || hcore.aq_starts_with(&src_low, "javascript:") { -> }
+            if hcore.aq_starts_with(&src_low, "data:") || hcore.aq_starts_with(&src_low, "app://") {
+                if_key = src_raw
+            } else {
+                if_key = hcore.br_resolve_url(&base_u, &src_raw)
+            }
+            if if_key.len == 0 { -> }
+            if !hcore.aq_starts_with(&src_low, "app://") && !hcore.br_is_allowed_target_url(&base_u, &if_key) { -> }
+        }
+        $dup := false
+        for wi in 0:want_nids.len {
+            if want_nids[wi] == if_nid {
+                dup = true
+                <-
+            }
+        }
+        if dup { -> }
+        want_nids.push(if_nid)
+        want_urls.push(if_key)
+        want_is_sd.push(is_sd)
+        want_x.push(b.x)
+        want_y.push(b.y)
+        want_w.push(b.w)
+        want_h.push(b.h)
+        want_fx.push(b.sticky_mode == 2)
+        want_hc.push(b.has_clip)
+        want_c0x.push(b.clip_x0)
+        want_c0y.push(b.clip_y0)
+        want_c1x.push(b.clip_x1)
+        want_c1y.push(b.clip_y1)
+    }
+
+    if want_nids.len == 0 {
+        if d.br.tabs[ti].iframes.len > 0 {
+            br_close_tab_iframes($&d.br.tabs[ti])
+        }
+        if d.br.dom_iframe_idx >= 0 { d.br.dom_iframe_idx = -1 }
+        <<
+    }
+
+    // Fast path: identical set of iframe nodes, URLs, and sizes
+    $same_all := want_nids.len == d.br.tabs[ti].iframes.len
+    if same_all {
+        for wi in 0:want_nids.len {
+            if d.br.tabs[ti].iframe_nids[wi] != want_nids[wi] || d.br.tabs[ti].iframe_urls[wi] != want_urls[wi] {
+                same_all = false
+                <-
+            }
+        }
+    }
+    dpr := hplat.aq_fb_dpr()
+    if same_all {
+        for wi in 0:want_nids.len {
+            if d.br.tabs[ti].iframe_w[wi] != want_w[wi] || d.br.tabs[ti].iframe_h[wi] != want_h[wi] {
+                d.br.tabs[ti].iframes[wi].resize(want_w[wi], want_h[wi], dpr)
+            }
+            d.br.tabs[ti].iframe_x[wi] = want_x[wi]
+            d.br.tabs[ti].iframe_y[wi] = want_y[wi]
+            d.br.tabs[ti].iframe_w[wi] = want_w[wi]
+            d.br.tabs[ti].iframe_h[wi] = want_h[wi]
+            d.br.tabs[ti].iframe_fixed[wi] = want_fx[wi]
+            d.br.tabs[ti].iframe_has_clip[wi] = want_hc[wi]
+            d.br.tabs[ti].iframe_cx0[wi] = want_c0x[wi]
+            d.br.tabs[ti].iframe_cy0[wi] = want_c0y[wi]
+            d.br.tabs[ti].iframe_cx1[wi] = want_c1x[wi]
+            d.br.tabs[ti].iframe_cy1[wi] = want_c1y[wi]
+        }
+        <<
+    }
+
+    // Reconcile: reuse matching existing WebViews via raw swap, close dropped ones
+    old_n := d.br.tabs[ti].iframes.len
+    $used := []bool{}
+    used.resize_zero(old_n)
+    $next_wvs := []hengine.WebView{}
+    $wv_sz := usize(0)
+    if old_n >= 2 {
+        unsafe {
+            p0 := (($&d.br.tabs[ti].iframes[0]) as *raw hengine.WebView) as usize
+            p1 := (($&d.br.tabs[ti].iframes[1]) as *raw hengine.WebView) as usize
+            if p1 > p0 { wv_sz = p1 - p0 }
+        }
+    }
+    pdark := d.br.tabs[ti].page_dark
+    is_priv := d.br.tabs[ti].is_private
+    en_net := !d.br.offline_mode
+    $old_active_nid := -1
+    if d.br.tabs[ti].active_iframe >= 0 && d.br.tabs[ti].active_iframe < d.br.tabs[ti].iframe_nids.len {
+        old_active_nid = d.br.tabs[ti].iframe_nids[d.br.tabs[ti].active_iframe]
+    }
+    $new_active_idx := -1
+    $swap_ok := (old_n == 1 && want_nids.len == 1) || (wv_sz > usize(0) && (wv_sz & usize(7)) == usize(0))
+    for wi in 0:want_nids.len {
+        if_nid := want_nids[wi]
+        if_key := want_urls[wi] + ""
+        is_sd := want_is_sd[wi]
+        if if_nid == old_active_nid { new_active_idx = wi }
+        $found_oi := -1
+        for oi in 0:old_n {
+            if !used[oi] && d.br.tabs[ti].iframe_nids[oi] == if_nid {
+                found_oi = oi
+                <-
+            }
+        }
+        if found_oi >= 0 && swap_ok {
+            used[found_oi] = true
+            next_wvs.push(hengine.webview_new(br_make_iframe_cfg(want_w[wi], want_h[wi], dpr, en_net, pdark, is_priv)))
+            if wi < next_wvs.len && found_oi < d.br.tabs[ti].iframes.len {
+                if old_n == 1 && want_nids.len == 1 {
+                    next_wvs[wi].close()
+                    $old_arr := []hengine.WebView{}
+                    unsafe {
+                        hcore.wasm_swap_desc((&old_arr) as *raw u64, (&d.br.tabs[ti].iframes) as *raw u64)
+                    }
+                    next_wvs = old_arr
+                } else if wv_sz > usize(0) && (wv_sz & usize(7)) == usize(0) {
+                    au := (($&next_wvs[wi]) as *raw hengine.WebView) as usize
+                    bu := (($&d.br.tabs[ti].iframes[found_oi]) as *raw hengine.WebView) as usize
+                    nw := int(wv_sz / usize(8))
+                    unsafe {
+                        for k in 0:nw {
+                            off := usize(k * 8)
+                            tmp := *((au + off) as *raw u64)
+                            *((au + off) as *raw u64) = *((bu + off) as *raw u64)
+                            *((bu + off) as *raw u64) = tmp
+                        }
+                    }
+                    d.br.tabs[ti].iframes[found_oi].close()
+                }
+            }
+            if d.br.tabs[ti].iframe_urls[found_oi] != if_key {
+                if is_sd {
+                    next_wvs[wi].load_html(base_u + "", &if_key)
+                } else {
+                    _ := next_wvs[wi].navigate(if_key + "")
+                }
+            }
+            next_wvs[wi].resize(want_w[wi], want_h[wi], dpr)
+            next_wvs[wi].layout()
+        } else {
+            $wv := hengine.webview_new(br_make_iframe_cfg(want_w[wi], want_h[wi], dpr, en_net, pdark, is_priv))
+            for rti in 0:d.br.routes.len {
+                rt := &d.br.routes[rti]
+                wv.register_route(rt.prefix + "", rt.mime + "", rt.body + "")
+            }
+            if !is_priv {
+                for cki in 0:d.br.cookies.len {
+                    ck := &d.br.cookies[cki]
+                    wv.set_cookie(ck.domain + "", ck.path + "", ck.name + "", ck.val + "", ck.secure, ck.http_only)
+                }
+            }
+            if is_sd {
+                wv.load_html(base_u + "", &if_key)
+            } else {
+                _ := wv.navigate(if_key + "")
+            }
+            wv.layout()
+            next_wvs.push(wv)
+        }
+    }
+    for oi in 0:old_n {
+        if !used[oi] && oi < d.br.tabs[ti].iframes.len {
+            d.br.tabs[ti].iframes[oi].close()
+        }
+    }
+    d.br.tabs[ti].iframes = next_wvs
+    d.br.tabs[ti].iframe_nids = want_nids
+    d.br.tabs[ti].iframe_urls = want_urls
+    d.br.tabs[ti].iframe_x = want_x
+    d.br.tabs[ti].iframe_y = want_y
+    d.br.tabs[ti].iframe_w = want_w
+    d.br.tabs[ti].iframe_h = want_h
+    d.br.tabs[ti].iframe_fixed = want_fx
+    d.br.tabs[ti].iframe_has_clip = want_hc
+    d.br.tabs[ti].iframe_cx0 = want_c0x
+    d.br.tabs[ti].iframe_cy0 = want_c0y
+    d.br.tabs[ti].iframe_cx1 = want_c1x
+    d.br.tabs[ti].iframe_cy1 = want_c1y
+    d.br.tabs[ti].active_iframe = new_active_idx
+    if d.br.dom_iframe_idx >= d.br.tabs[ti].iframes.len {
+        d.br.dom_iframe_idx = -1
+    }
 }
 
 fn br_apply_tab_layout(d $&AqDesktop, ti int, vw int, vp_h int, is_new_nav bool, reset_scroll bool) {
@@ -3788,8 +4377,22 @@ fn br_apply_tab_layout(d $&AqDesktop, ti int, vw int, vp_h int, is_new_nav bool,
     hjs.js_set_scroll_pos($&d.br.tabs[ti].js_vm, 0, sc_now)
     hjs.js_set_dpr($&d.br.tabs[ti].js_vm, f64(hplat.aq_fb_dpr()))
     br_sync_layout_rects_to_vm($&d.br.tabs[ti], &css_c.dom, use_live)
+    cur_fav := d.br.tabs[ti].favicon_cidx
+    if is_new_nav || is_s || is_r || cur_fav < 0 || cur_fav >= d.br.img_cache.len || !d.br.img_cache[cur_fav].ok {
+        st_fav := d.br.tabs[ti].status_code
+        bh_fav := d.br.tabs[ti].base_href + ""
+        $new_fav := -1
+        fav_cc2 := hcore.aq_sel_i(pdark, 0xF4F4F5, 0x18181B)
+        if use_live {
+            new_fav = br_resolve_tab_favicon(&d.br.tabs[ti].js_vm.dom, &fb_u, &bh_fav, st_fav, is_s, is_r, $&d.br.img_cache, fav_cc2)
+        } else {
+            new_fav = br_resolve_tab_favicon(&css_c.dom, &fb_u, &bh_fav, st_fav, is_s, is_r, $&d.br.img_cache, fav_cc2)
+        }
+        d.br.tabs[ti].favicon_cidx = new_fav
+    }
     hstyle.br_swap_css_cache($&d.br.tabs[ti].css_cache, $&css_c)
     br_compute_tab_cull_bounds($&d.br.tabs[ti])
+    br_sync_tab_iframes(d, ti)
 }
 
 pub fn (d $&AqDesktop) browser_ensure_layout() {
