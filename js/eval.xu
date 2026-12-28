@@ -4457,8 +4457,14 @@ fn js_load_module_source(vm $&JsVm, res_u &string, out_ok $&bool) string {
         }
     }
     if hcore.aq_starts_with(&low, "file://") {
-        fp := (*res_u)[7:res_u.len]
-        raw := hplat.try_read(fp + "", "__HORIZON_MOD_MISSING_9f2a__")
+        $frag_m := ""
+        clean_m := hcore.br_split_frag(res_u, $&frag_m)
+        $fp := clean_m[7:clean_m.len]
+        qm_m := hcore.br_index_of(&fp, "?", 0)
+        if qm_m >= 0 { fp = fp[0:qm_m] }
+        if !hcore.br_is_safe_file_url_path(&fp) { << "" }
+        os_fp := hcore.br_file_url_path_to_os(&fp)
+        raw := hplat.try_read(os_fp, "__HORIZON_MOD_MISSING_9f2a__")
         if raw != "__HORIZON_MOD_MISSING_9f2a__" {
             *out_ok = true
             << raw

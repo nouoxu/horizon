@@ -3230,7 +3230,7 @@ fn br_normalize_posix_path(raw_path &string) string {
     n := raw_path.len
     while start <= n {
         $end := start
-        while end < n && ((*raw_path)[end] & 255) != 47 {
+        while end < n && ((*raw_path)[end] & 255) != 47 && ((*raw_path)[end] & 255) != 92 {
             end += 1
         }
         seg := (*raw_path)[start:end]
@@ -3246,18 +3246,44 @@ fn br_normalize_posix_path(raw_path &string) string {
         if i > 0 { out.push_byte(47) }
         out.push_str(segs[i])
     }
-    if n > 0 && ((*raw_path)[n - 1] & 255) == 47 && out.len > 1 {
+    if n > 0 && (((*raw_path)[n - 1] & 255) == 47 || ((*raw_path)[n - 1] & 255) == 92) && out.len > 1 {
         out.push_byte(47)
     }
     << out
+}
+
+
+pub fn br_file_url_path_to_os(fp &string) string {
+    if fp.len >= 3 && ((*fp)[0] & 255) == 47 && ((*fp)[2] & 255) == 58 {
+        d := (*fp)[1] & 255
+        if (d >= 65 && d <= 90) || (d >= 97 && d <= 122) {
+            << (*fp)[1 : fp.len]
+        }
+    }
+    << *fp + ""
 }
 
 pub fn br_normalize_file_url(u &string) string {
     $frag := ""
     base := br_split_frag(u, $&frag)
     bl := br_to_lower_ascii(&base)
-    if !aq_starts_with(&bl, "file:///") { << *u + "" }
-    $fp := base[7:base.len]
+    if !aq_starts_with(&bl, "file://") { << *u + "" }
+    $fp_start := 7
+    if !aq_starts_with(&bl, "file:///") {
+        // Handle Windows drive paths written as file://C:/... or file://C:\...
+        if base.len >= 9 {
+            d0 := base[7] & 255
+            d1 := base[8] & 255
+            if ((d0 >= 65 && d0 <= 90) || (d0 >= 97 && d0 <= 122)) && d1 == 58 {
+                fp_start = 7
+            } else {
+                << *u + ""
+            }
+        } else {
+            << *u + ""
+        }
+    }
+    $fp := base[fp_start:base.len]
     $has_q := false
     $query := ""
     qm := br_index_of(&fp, "?", 0)
