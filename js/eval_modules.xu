@@ -1,0 +1,704 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hnet #"github.com/xulang-org/horizon/net"
+hplat #"github.com/xulang-org/horizon/platform"
+#time
+
+fn js_mod_bind_live(vm $&JsVm, exp_oid int, exp_name string, target_env int, target_key string) {
+    if exp_oid < 0 || exp_oid >= vm.objs.len { << }
+    bi := vm.mod_bind_envs.len
+    vm.mod_bind_envs.push(target_env)
+    vm.mod_bind_keys.push(target_key + "")
+    js_obj_set_accessor(vm, exp_oid, exp_name + "", true, jv_native("mod.live_get", bi), true)
+    js_obj_set(vm, exp_oid, "__live_env_" + exp_name, jv_num(f64(target_env)))
+    js_obj_set(vm, exp_oid, "__live_key_" + exp_name, jv_str(target_key + ""))
+}
+
+fn js_mod_copy_binding(vm $&JsVm, dst_oid int, dst_name string, src_oid int, src_name &string) {
+    if dst_oid < 0 || src_oid < 0 || src_oid >= vm.objs.len { << }
+    lek := "__live_env_" + *src_name
+    lkk := "__live_key_" + *src_name
+    le_v := js_obj_get(vm, src_oid, &lek)
+    lk_v := js_obj_get(vm, src_oid, &lkk)
+    if le_v.kind == JS_NUM && lk_v.kind == JS_STR && lk_v.s.len > 0 {
+        js_mod_bind_live(vm, dst_oid, dst_name + "", int(le_v.n), lk_v.s + "")
+    } else {
+        js_obj_set(vm, dst_oid, dst_name + "", js_get_prop(vm, jv_obj(src_oid), src_name))
+    }
+}
+
+fn js_mod_bind_into_env(vm $&JsVm, env_id int, loc_name string, mod_oid int, orig_name &string) {
+    if mod_oid < 0 || mod_oid >= vm.objs.len { << }
+    lek := "__live_env_" + *orig_name
+    lkk := "__live_key_" + *orig_name
+    le_v := js_obj_get(vm, mod_oid, &lek)
+    lk_v := js_obj_get(vm, mod_oid, &lkk)
+    if le_v.kind == JS_NUM && lk_v.kind == JS_STR && lk_v.s.len > 0 {
+        js_env_define_live(vm, env_id, loc_name + "", int(le_v.n), lk_v.s + "")
+    } else {
+        js_env_define(vm, env_id, loc_name + "", js_get_prop(vm, jv_obj(mod_oid), orig_name))
+    }
+}
+
+fn js_imap_resolve_target(raw &string, base_url &string) string {
+    lo := hcore.br_to_lower_ascii(raw)
+    if hcore.aq_starts_with(&lo, "data:") || hcore.aq_starts_with(&lo, "blob:") {
+        << *raw + ""
+    }
+    res := hcore.br_resolve_url(base_url, raw)
+    if res.len > 0 { << res }
+    << *raw + ""
+}
+
+pub fn js_register_importmap(vm $&JsVm, json_src &string, base_url &string) bool {
+    if json_src.len == 0 { << false }
+    prev_sig := vm.sig
+    prev_sval := jv_clone(&vm.sig_val)
+    vm.sig = JS_SIG_NONE
+    vm.sig_val = jv_undef()
+    $jp := 0
+    root := js_json_parse_val(vm, json_src, $&jp, 0)
+    if vm.sig != JS_SIG_NONE || root.kind != JS_OBJ || root.id < 0 || root.id >= vm.objs.len {
+        vm.sig = prev_sig
+        vm.sig_val = prev_sval
+        << false
+    }
+    imp_v := js_obj_get(vm, root.id, &"imports")
+    if imp_v.kind == JS_OBJ && imp_v.id >= 0 && imp_v.id < vm.objs.len {
+        imp_oid := imp_v.id
+        $iks := []string{}
+        for ki in 0:vm.objs[imp_oid].keys.len { iks.push(vm.objs[imp_oid].keys[ki] + "") }
+        for ki in 0:iks.len {
+            k := iks[ki] + ""
+            if k.len == 0 { -> }
+            vv := js_obj_get(vm, imp_oid, &k)
+            if vv.kind == JS_STR && vv.s.len > 0 {
+                res_v := js_imap_resolve_target(&vv.s, base_url)
+                $found := -1
+                for ei in 0:vm.imap_keys.len {
+                    if vm.imap_keys[ei] == k {
+                        found = ei
+                        <-
+                    }
+                }
+                if found >= 0 { vm.imap_vals[found] = res_v }
+                else {
+                    vm.imap_keys.push(k)
+                    vm.imap_vals.push(res_v)
+                }
+            }
+        }
+    }
+    sc_v := js_obj_get(vm, root.id, &"scopes")
+    if sc_v.kind == JS_OBJ && sc_v.id >= 0 && sc_v.id < vm.objs.len {
+        sc_oid := sc_v.id
+        $spfx_ks := []string{}
+        for si in 0:vm.objs[sc_oid].keys.len { spfx_ks.push(vm.objs[sc_oid].keys[si] + "") }
+        for si in 0:spfx_ks.len {
+            sk_raw := spfx_ks[si] + ""
+            if sk_raw.len == 0 { -> }
+            smap_v := js_obj_get(vm, sc_oid, &sk_raw)
+            if smap_v.kind == JS_OBJ && smap_v.id >= 0 && smap_v.id < vm.objs.len {
+                res_pfx := js_imap_resolve_target(&sk_raw, base_url)
+                smap_oid := smap_v.id
+                $sks := []string{}
+                for ki in 0:vm.objs[smap_oid].keys.len { sks.push(vm.objs[smap_oid].keys[ki] + "") }
+                for ki in 0:sks.len {
+                    sk := sks[ki] + ""
+                    if sk.len == 0 { -> }
+                    sv := js_obj_get(vm, smap_oid, &sk)
+                    if sv.kind == JS_STR && sv.s.len > 0 {
+                        res_sv := js_imap_resolve_target(&sv.s, base_url)
+                        vm.imap_scope_pfxs.push(res_pfx + "")
+                        vm.imap_scope_keys.push(sk)
+                        vm.imap_scope_vals.push(res_sv)
+                    }
+                }
+            }
+        }
+    }
+    vm.sig = prev_sig
+    vm.sig_val = prev_sval
+    << true
+}
+
+fn js_mod_resolve_url(vm &JsVm, spec &string) string {
+    $base_u := vm.cur_script_url + ""
+    if base_u.len == 0 { base_u = vm.url + "" }
+    sp_l := hcore.br_to_lower_ascii(spec)
+    if hcore.aq_starts_with(&sp_l, "data:") { << *spec + "" }
+    // 1. Check longest matching import map scope prefix
+    $best_scope_len := -1
+    $best_scope_hit := ""
+    $best_key_len := -1
+    for si in 0:vm.imap_scope_pfxs.len {
+        pfx := &vm.imap_scope_pfxs[si]
+        if pfx.len > 0 && hcore.aq_starts_with(&base_u, *pfx + "") {
+            sk := &vm.imap_scope_keys[si]
+            sv := &vm.imap_scope_vals[si]
+            if *sk == *spec {
+                if pfx.len > best_scope_len || (pfx.len == best_scope_len && sk.len > best_key_len) {
+                    best_scope_len = pfx.len
+                    best_key_len = sk.len
+                    best_scope_hit = *sv + ""
+                }
+            } else if hcore.aq_ends_with(sk, "/") && hcore.aq_starts_with(spec, *sk + "") {
+                if pfx.len > best_scope_len || (pfx.len == best_scope_len && sk.len > best_key_len) {
+                    best_scope_len = pfx.len
+                    best_key_len = sk.len
+                    best_scope_hit = *sv + (*spec)[sk.len : spec.len]
+                }
+            }
+        }
+    }
+    if best_scope_hit.len > 0 { << best_scope_hit }
+    // 2. Check top-level imports (exact first, then longest trailing-'/' prefix)
+    for ki in 0:vm.imap_keys.len {
+        if vm.imap_keys[ki] == *spec {
+            << vm.imap_vals[ki] + ""
+        }
+    }
+    $best_pk_len := -1
+    $best_pk_hit := ""
+    for ki in 0:vm.imap_keys.len {
+        mk := &vm.imap_keys[ki]
+        if hcore.aq_ends_with(mk, "/") && hcore.aq_starts_with(spec, *mk + "") && mk.len > best_pk_len {
+            best_pk_len = mk.len
+            best_pk_hit = vm.imap_vals[ki] + (*spec)[mk.len : spec.len]
+        }
+    }
+    if best_pk_hit.len > 0 { << best_pk_hit }
+    res := hcore.br_resolve_url(&base_u, spec)
+    if res.len > 0 { << res }
+    if hcore.aq_starts_with(&sp_l, "app://") { << *spec + "" }
+    << ""
+}
+
+fn js_load_module_source(vm $&JsVm, res_u &string, out_ok $&bool) string {
+    *out_ok = false
+    if res_u.len == 0 { << "" }
+    low := hcore.br_to_lower_ascii(res_u)
+    if hcore.aq_starts_with(&low, "data:") {
+        *out_ok = true
+        << hnet.br_decode_data_uri_asset(res_u)
+    }
+    for ri in 0:vm.mod_route_urls.len {
+        if vm.mod_route_urls[ri] == *res_u && ri < vm.mod_route_bodies.len {
+            *out_ok = true
+            << vm.mod_route_bodies[ri] + ""
+        }
+    }
+    if hcore.aq_starts_with(&low, "file://") {
+        $frag_m := ""
+        clean_m := hcore.br_split_frag(res_u, $&frag_m)
+        $fp := clean_m[7:clean_m.len]
+        qm_m := hcore.br_index_of(&fp, "?", 0)
+        if qm_m >= 0 { fp = fp[0:qm_m] }
+        if !hcore.br_is_safe_file_url_path(&fp) { << "" }
+        os_fp := hcore.br_file_url_path_to_os(&fp)
+        raw := hplat.try_read(os_fp, "__HORIZON_MOD_MISSING_9f2a__")
+        if raw != "__HORIZON_MOD_MISSING_9f2a__" {
+            *out_ok = true
+            << raw
+        }
+        << ""
+    }
+    if hcore.br_is_allowed_target_url(&vm.url, res_u) && js_vm_csp_allows_url(vm, "script-src", res_u) {
+        if vm.mod_start_us == 0 { vm.mod_start_us = time.now() / 1000 }
+        elapsed_m := (time.now() / 1000) - vm.mod_start_us
+        if vm.mod_fetch_cnt < 300 && elapsed_m < 60000000 {
+            $mst := 0
+            $merr := ""
+            mcode := hnet.br_fetch_binary_asset_for(&vm.url, res_u, $&mst, $&merr)
+            vm.mod_fetch_cnt += 1
+            if mst >= 200 && mst < 400 {
+                *out_ok = true
+                << mcode
+            }
+        }
+    }
+    << ""
+}
+
+fn js_mod_get_or_load_ex(vm $&JsVm, res_u &string, want_type &string, out_idx $&int, out_err $&string) int {
+    *out_idx = -1
+    *out_err = ""
+    if want_type.len > 0 && *want_type != "json" && *want_type != "javascript" {
+        *out_err = "Unsupported import attribute type: " + *want_type
+        << -1
+    }
+    cache_u := hcore.aq_sel_s(*want_type == "json", "json:" + *res_u, *res_u + "")
+    for mi in 0:vm.mod_urls.len {
+        if vm.mod_urls[mi] == cache_u && mi < vm.mod_exports.len {
+            *out_idx = mi
+            << vm.mod_exports[mi]
+        }
+    }
+    $ok := false
+    mcode := js_load_module_source(vm, res_u, $&ok)
+    if !ok {
+        *out_err = "Failed to fetch dynamically imported module: " + *res_u
+        << -1
+    }
+    if *want_type == "json" {
+        $jpos := 0
+        jval := js_json_parse_val_strict(vm, &mcode, $&jpos, 0)
+        if vm.sig != JS_SIG_NONE {
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            *out_err = "SyntaxError: Invalid JSON module: " + *res_u
+            << -1
+        }
+        js_json_skip_ws(&mcode, $&jpos)
+        if jpos < mcode.len {
+            *out_err = "SyntaxError: Unexpected trailing JSON token in module: " + *res_u
+            << -1
+        }
+        exp_oid := js_new_obj(vm, -1)
+        js_obj_set(vm, exp_oid, "default", jval)
+        vm.mod_urls.push(cache_u)
+        vm.mod_exports.push(exp_oid)
+        vm.mod_envs.push(-1)
+        vm.mod_promises.push(-1)
+        vm.mod_meta_oids.push(-1)
+        *out_idx = vm.mod_urls.len - 1
+        << exp_oid
+    }
+    ast := js_parse(&mcode)
+    if ast.err.len > 0 {
+        *out_err = ast.err + ""
+        << -1
+    }
+    exp_oid := js_eval_module_ast_ex(vm, ast, *res_u + "", out_idx)
+    << exp_oid
+}
+
+fn js_mod_get_or_load(vm $&JsVm, res_u &string, out_idx $&int, out_err $&string) int {
+    << js_mod_get_or_load_ex(vm, res_u, &"", out_idx, out_err)
+}
+
+fn js_get_import_meta_obj(vm $&JsVm) JsVal {
+    $u := vm.cur_script_url + ""
+    if u.len == 0 { u = vm.url + "" }
+    for mi in 0:vm.mod_urls.len {
+        if vm.mod_urls[mi] == u && mi < vm.mod_meta_oids.len && vm.mod_meta_oids[mi] >= 0 {
+            << jv_obj(vm.mod_meta_oids[mi])
+        }
+    }
+    mo := js_new_obj(vm, -1)
+    js_obj_set(vm, mo, "url", jv_str(u))
+    js_obj_set(vm, mo, "resolve", jv_native("mod.meta_resolve", mo))
+    << jv_obj(mo)
+}
+
+fn js_mod_pending_promise_for_import(vm &JsVm, ast_idx int, nid int) int {
+    if ast_idx < 0 || ast_idx >= vm.asts.len || nid < 0 || nid >= vm.asts[ast_idx].nodes.len { << -1 }
+    spec := vm.asts[ast_idx].nodes[nid].text + ""
+    res_u := js_mod_resolve_url(vm, &spec)
+    for mi in 0:vm.mod_urls.len {
+        if vm.mod_urls[mi] == res_u && mi < vm.mod_promises.len {
+            mp := vm.mod_promises[mi]
+            if mp >= 0 && mp < vm.objs.len {
+                st_v := js_obj_get(vm, mp, &"__state")
+                if st_v.kind == JS_NUM && int(st_v.n) == 0 { << mp }
+            }
+            << -1
+        }
+    }
+    << -1
+}
+
+fn js_mod_has_tla_imports(vm &JsVm, ast_idx int, root int) bool {
+    if ast_idx < 0 || ast_idx >= vm.asts.len || root < 0 || root >= vm.asts[ast_idx].nodes.len { << false }
+    nk := vm.asts[ast_idx].nodes[root].kids.len
+    for i in 0:nk {
+        cid := vm.asts[ast_idx].nodes[root].kids[i]
+        if cid >= 0 && cid < vm.asts[ast_idx].nodes.len && vm.asts[ast_idx].nodes[cid].kind == JSN_IMPORT {
+            spec := vm.asts[ast_idx].nodes[cid].text + ""
+            res_u := js_mod_resolve_url(vm, &spec)
+            for mi in 0:vm.mod_urls.len {
+                if vm.mod_urls[mi] == res_u && mi < vm.mod_promises.len && vm.mod_promises[mi] >= 0 {
+                    << true
+                }
+            }
+        }
+    }
+    << false
+}
+
+fn js_eval_dynamic_import_ex(vm $&JsVm, spec &string, want_type &string) JsVal {
+    p := js_make_promise(vm)
+    res_u := js_mod_resolve_url(vm, spec)
+    $mi := -1
+    $lerr := ""
+    mod_oid := js_mod_get_or_load_ex(vm, &res_u, want_type, $&mi, $&lerr)
+    if lerr.len > 0 || mod_oid < 0 {
+        msg := hcore.aq_sel_s(lerr.len > 0, lerr, "Failed to load module: " + res_u)
+        js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", msg))
+        << jv_obj(p)
+    }
+    if vm.sig == JS_SIG_THROW {
+        err_v := jv_clone(&vm.sig_val)
+        vm.sig = JS_SIG_NONE
+        vm.sig_val = jv_undef()
+        js_promise_settle(vm, p, true, err_v)
+        << jv_obj(p)
+    }
+    if mi >= 0 && mi < vm.mod_promises.len && vm.mod_promises[mi] >= 0 {
+        mp := vm.mod_promises[mi]
+        st_v := js_obj_get(vm, mp, &"__state")
+        if st_v.kind == JS_NUM && int(st_v.n) == 2 {
+            err_m := jv_clone(&js_obj_get(vm, mp, &"__err"))
+            js_promise_settle(vm, p, true, err_m)
+            << jv_obj(p)
+        }
+        if st_v.kind == JS_NUM && int(st_v.n) == 0 {
+            ctx := js_new_obj(vm, -1)
+            js_obj_set(vm, ctx, "__p", jv_num(f64(p)))
+            js_obj_set(vm, ctx, "__mod_oid", jv_num(f64(mod_oid)))
+            _ := js_promise_then(vm, mp, jv_native("mod.tla_ful", ctx), jv_native("mod.tla_rej", ctx))
+            << jv_obj(p)
+        }
+    }
+    js_promise_settle(vm, p, false, jv_obj(mod_oid))
+    << jv_obj(p)
+}
+
+fn js_eval_dynamic_import(vm $&JsVm, spec &string) JsVal {
+    << js_eval_dynamic_import_ex(vm, spec, &"")
+}
+
+fn js_eval_module_decl(vm $&JsVm, ast_idx int, nid int, env_id int, kind int) JsVal {
+    if kind == JSN_EXPORT_DEFAULT {
+        if vm.asts[ast_idx].nodes[nid].kids.len == 0 { << jv_undef() }
+        dkid := vm.asts[ast_idx].nodes[nid].kids[0]
+        ev := js_eval_node(vm, ast_idx, dkid, env_id)
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        if dkid >= 0 && dkid < vm.asts[ast_idx].nodes.len {
+            d_k := vm.asts[ast_idx].nodes[dkid].kind
+            d_txt := vm.asts[ast_idx].nodes[dkid].text + ""
+            if (d_k == JSN_FUNC || d_k == JSN_CLASS) && d_txt.len > 0 {
+                js_env_define(vm, env_id, d_txt, jv_clone(&ev))
+            }
+        }
+        js_env_init_lex(vm, env_id, "__default__", jv_clone(&ev), false)
+        if vm.cur_mod_export_oid >= 0 && !js_obj_has_own(vm, vm.cur_mod_export_oid, &"default") {
+            js_mod_bind_live(vm, vm.cur_mod_export_oid, "default", env_id, "__default__")
+        }
+        << ev
+    }
+
+    if kind == JSN_EXPORT_NAMED {
+        if vm.asts[ast_idx].nodes[nid].kids.len == 0 { << jv_undef() }
+        decl := vm.asts[ast_idx].nodes[nid].kids[0]
+        ev := js_eval_node(vm, ast_idx, decl, env_id)
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        if vm.cur_mod_export_oid >= 0 && decl >= 0 && decl < vm.asts[ast_idx].nodes.len {
+            dk := vm.asts[ast_idx].nodes[decl].kind
+            if dk == JSN_VAR {
+                nn := vm.asts[ast_idx].nodes[decl].names.len
+                for ni in 0:nn {
+                    vnm := vm.asts[ast_idx].nodes[decl].names[ni] + ""
+                    init_id := vm.asts[ast_idx].nodes[decl].kids[ni]
+                    if vnm == "__pat__" && init_id >= 0 && init_id < vm.asts[ast_idx].nodes.len {
+                        pat_id := vm.asts[ast_idx].nodes[init_id].kids[0]
+                        $pns := []string{}
+                        js_collect_pat_names(vm, ast_idx, pat_id, $&pns, 0)
+                        for pni in 0:pns.len {
+                            pnm := pns[pni] + ""
+                            if !js_obj_has_own(vm, vm.cur_mod_export_oid, &pnm) {
+                                js_mod_bind_live(vm, vm.cur_mod_export_oid, pnm + "", env_id, pnm + "")
+                            }
+                        }
+                    } else if vnm.len > 0 && !js_obj_has_own(vm, vm.cur_mod_export_oid, &vnm) {
+                        js_mod_bind_live(vm, vm.cur_mod_export_oid, vnm + "", env_id, vnm + "")
+                    }
+                }
+            } else if dk == JSN_FUNC || dk == JSN_CLASS {
+                dnm := vm.asts[ast_idx].nodes[decl].text + ""
+                if dnm.len > 0 && !js_obj_has_own(vm, vm.cur_mod_export_oid, &dnm) {
+                    js_mod_bind_live(vm, vm.cur_mod_export_oid, dnm + "", env_id, dnm + "")
+                }
+            }
+        }
+        << ev
+    }
+
+    if kind == JSN_EXPORT_LIST {
+        spec := vm.asts[ast_idx].nodes[nid].text + ""
+        $inames := []string{}
+        for ini in 0:vm.asts[ast_idx].nodes[nid].names.len {
+            inames.push(vm.asts[ast_idx].nodes[nid].names[ini] + "")
+        }
+        if spec.len == 0 {
+            if vm.cur_mod_export_oid >= 0 {
+                $pi := 0
+                while pi + 1 < inames.len {
+                    loc_nm := inames[pi] + ""
+                    out_nm := inames[pi + 1] + ""
+                    if !js_obj_has_own(vm, vm.cur_mod_export_oid, &out_nm) {
+                        js_mod_bind_live(vm, vm.cur_mod_export_oid, out_nm, env_id, loc_nm)
+                    }
+                    pi += 2
+                }
+            }
+            << jv_undef()
+        }
+        res_u := js_mod_resolve_url(vm, &spec)
+        $dep_mi := -1
+        $lerr := ""
+        dep_oid := js_mod_get_or_load(vm, &res_u, $&dep_mi, $&lerr)
+        if lerr.len > 0 || dep_oid < 0 {
+            msg := hcore.aq_sel_s(lerr.len > 0, lerr, "Failed to load module: " + res_u)
+            << js_throw_error(vm, "TypeError", msg)
+        }
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        if vm.cur_mod_export_oid >= 0 {
+            $pi := 0
+            while pi + 1 < inames.len {
+                orig := inames[pi] + ""
+                out_nm := inames[pi + 1] + ""
+                js_mod_copy_binding(vm, vm.cur_mod_export_oid, out_nm, dep_oid, &orig)
+                pi += 2
+            }
+        }
+        << jv_undef()
+    }
+
+    if kind == JSN_EXPORT_ALL {
+        spec := vm.asts[ast_idx].nodes[nid].text + ""
+        ns_nm := vm.asts[ast_idx].nodes[nid].extra + ""
+        res_u := js_mod_resolve_url(vm, &spec)
+        $dep_mi := -1
+        $lerr := ""
+        dep_oid := js_mod_get_or_load(vm, &res_u, $&dep_mi, $&lerr)
+        if lerr.len > 0 || dep_oid < 0 {
+            msg := hcore.aq_sel_s(lerr.len > 0, lerr, "Failed to load module: " + res_u)
+            << js_throw_error(vm, "TypeError", msg)
+        }
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        if vm.cur_mod_export_oid >= 0 && dep_oid >= 0 && dep_oid < vm.objs.len {
+            if ns_nm.len > 0 {
+                js_obj_set(vm, vm.cur_mod_export_oid, ns_nm, jv_obj(dep_oid))
+            } else {
+                js_obj_ensure_pflags(vm, dep_oid)
+                $keys_c := []string{}
+                for ki in 0:vm.objs[dep_oid].keys.len {
+                    k0 := vm.objs[dep_oid].keys[ki] + ""
+                    if k0 != "default" && !js_is_internal_key(&k0) && (vm.objs[dep_oid].pflags[ki] & JS_PF_ENUM) != 0 {
+                        keys_c.push(k0)
+                    }
+                }
+                for ki in 0:keys_c.len {
+                    k0 := keys_c[ki] + ""
+                    if !js_obj_has_own(vm, vm.cur_mod_export_oid, &k0) {
+                        js_mod_copy_binding(vm, vm.cur_mod_export_oid, k0 + "", dep_oid, &k0)
+                    }
+                }
+            }
+        }
+        << jv_undef()
+    }
+
+    if kind == JSN_IMPORT {
+        spec := vm.asts[ast_idx].nodes[nid].text + ""
+        imp_def := vm.asts[ast_idx].nodes[nid].extra + ""
+        raw_fl := vm.asts[ast_idx].nodes[nid].flag
+        imp_fl := raw_fl & 15
+        want_type := hcore.aq_sel_s((raw_fl & 16) != 0, "json", hcore.aq_sel_s((raw_fl & 32) != 0, "unsupported", ""))
+        $inames := []string{}
+        for ini in 0:vm.asts[ast_idx].nodes[nid].names.len {
+            inames.push(vm.asts[ast_idx].nodes[nid].names[ini] + "")
+        }
+        res_u := js_mod_resolve_url(vm, &spec)
+        $mod_mi := -1
+        $lerr := ""
+        mod_oid := js_mod_get_or_load_ex(vm, &res_u, &want_type, $&mod_mi, $&lerr)
+        if lerr.len > 0 || mod_oid < 0 {
+            msg := hcore.aq_sel_s(lerr.len > 0, lerr, "Failed to load module: " + res_u)
+            << js_throw_error(vm, "TypeError", msg)
+        }
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        if mod_oid >= 0 {
+            if imp_fl == 1 && imp_def.len > 0 {
+                js_mod_bind_into_env(vm, env_id, imp_def + "", mod_oid, &"default")
+            } else if imp_fl == 2 && imp_def.len > 0 {
+                js_env_define_const(vm, env_id, imp_def + "", jv_obj(mod_oid))
+            } else if imp_fl == 3 {
+                $pi := 0
+                while pi + 1 < inames.len {
+                    orig := inames[pi] + ""
+                    loc := inames[pi + 1] + ""
+                    js_mod_bind_into_env(vm, env_id, loc, mod_oid, &orig)
+                    pi += 2
+                }
+            } else if imp_fl == 4 {
+                if imp_def.len > 0 {
+                    js_mod_bind_into_env(vm, env_id, imp_def + "", mod_oid, &"default")
+                }
+                $pi := 0
+                while pi + 1 < inames.len {
+                    orig := inames[pi] + ""
+                    loc := inames[pi + 1] + ""
+                    js_mod_bind_into_env(vm, env_id, loc, mod_oid, &orig)
+                    pi += 2
+                }
+            } else if imp_fl == 5 {
+                if imp_def.len > 0 {
+                    js_mod_bind_into_env(vm, env_id, imp_def + "", mod_oid, &"default")
+                }
+                if inames.len > 0 {
+                    ns_nm := inames[0] + ""
+                    js_env_define_const(vm, env_id, ns_nm, jv_obj(mod_oid))
+                }
+            }
+        }
+        << jv_undef()
+    }
+
+    << jv_undef()
+}
+fn js_mod_preregister_exports(vm $&JsVm, ast_idx int, root int, menv int, exp_oid int) {
+    if ast_idx < 0 || ast_idx >= vm.asts.len || root < 0 || root >= vm.asts[ast_idx].nodes.len { << }
+    nk := vm.asts[ast_idx].nodes[root].kids.len
+    for i in 0:nk {
+        cid := vm.asts[ast_idx].nodes[root].kids[i]
+        if cid < 0 || cid >= vm.asts[ast_idx].nodes.len { -> }
+        ck := vm.asts[ast_idx].nodes[cid].kind
+        if ck == JSN_EXPORT_DEFAULT {
+            js_env_define_tdz(vm, menv, "__default__", false)
+            if !js_obj_has_own(vm, exp_oid, &"default") {
+                js_mod_bind_live(vm, exp_oid, "default", menv, "__default__")
+            }
+        } else if ck == JSN_EXPORT_NAMED && vm.asts[ast_idx].nodes[cid].kids.len > 0 {
+            decl := vm.asts[ast_idx].nodes[cid].kids[0]
+            if decl >= 0 && decl < vm.asts[ast_idx].nodes.len {
+                dk := vm.asts[ast_idx].nodes[decl].kind
+                if dk == JSN_VAR {
+                    for ni in 0:vm.asts[ast_idx].nodes[decl].names.len {
+                        vnm := vm.asts[ast_idx].nodes[decl].names[ni] + ""
+                        init_id := vm.asts[ast_idx].nodes[decl].kids[ni]
+                        if vnm == "__pat__" && init_id >= 0 && init_id < vm.asts[ast_idx].nodes.len {
+                            pat_id := vm.asts[ast_idx].nodes[init_id].kids[0]
+                            $pns := []string{}
+                            js_collect_pat_names(vm, ast_idx, pat_id, $&pns, 0)
+                            for pni in 0:pns.len {
+                                pnm := pns[pni] + ""
+                                if !js_obj_has_own(vm, exp_oid, &pnm) {
+                                    js_mod_bind_live(vm, exp_oid, pnm + "", menv, pnm + "")
+                                }
+                            }
+                        } else if vnm.len > 0 && !js_obj_has_own(vm, exp_oid, &vnm) {
+                            js_mod_bind_live(vm, exp_oid, vnm + "", menv, vnm + "")
+                        }
+                    }
+                } else if (dk == JSN_FUNC || dk == JSN_CLASS) && vm.asts[ast_idx].nodes[decl].text.len > 0 {
+                    dnm := vm.asts[ast_idx].nodes[decl].text + ""
+                    if !js_obj_has_own(vm, exp_oid, &dnm) {
+                        js_mod_bind_live(vm, exp_oid, dnm + "", menv, dnm + "")
+                    }
+                }
+            }
+        } else if ck == JSN_EXPORT_LIST && vm.asts[ast_idx].nodes[cid].text.len == 0 {
+            $pi := 0
+            while pi + 1 < vm.asts[ast_idx].nodes[cid].names.len {
+                loc_nm := vm.asts[ast_idx].nodes[cid].names[pi] + ""
+                out_nm := vm.asts[ast_idx].nodes[cid].names[pi + 1] + ""
+                if !js_obj_has_own(vm, exp_oid, &out_nm) {
+                    js_mod_bind_live(vm, exp_oid, out_nm, menv, loc_nm)
+                }
+                pi += 2
+            }
+        }
+    }
+}
+
+pub fn js_eval_module_ast_ex(vm $&JsVm, ast JsAst, src_url string, out_idx $&int) int {
+    exp_oid := js_new_obj(vm, -1)
+    if ast.err.len > 0 {
+        vm.last_err = ast.err + ""
+        *out_idx = -1
+        << exp_oid
+    }
+    $eff_u := src_url + ""
+    if eff_u.len == 0 { eff_u = vm.url + "" }
+    mod_idx := vm.mod_urls.len
+    menv := js_new_fn_env(vm, vm.global_env)
+    vm.envs[menv].is_strict = true
+    js_env_define(vm, menv, "__strict_this", jv_bool(true))
+    js_env_define(vm, menv, "this", jv_undef())
+    meta_oid := js_new_obj(vm, -1)
+    js_obj_set(vm, meta_oid, "url", jv_str(eff_u + ""))
+    js_obj_set(vm, meta_oid, "resolve", jv_native("mod.meta_resolve", meta_oid))
+    vm.mod_urls.push(eff_u + "")
+    vm.mod_exports.push(exp_oid)
+    vm.mod_envs.push(menv)
+    vm.mod_promises.push(-1)
+    vm.mod_meta_oids.push(meta_oid)
+    *out_idx = mod_idx
+    ast_idx := vm.asts.len
+    root := ast.root
+    vm.asts.push(ast)
+    if eff_u.len > 0 {
+        vm.ext_ast_idxs.push(ast_idx)
+        vm.ext_ast_urls.push(eff_u + "")
+    }
+    prev_url := vm.cur_script_url + ""
+    prev_exp := vm.cur_mod_export_oid
+    prev_steps := vm.steps
+    prev_depth := vm.depth
+    prev_edepth := vm.eval_depth
+    if eff_u.len > 0 {
+        vm.cur_script_url = eff_u + ""
+    }
+    vm.cur_mod_export_oid = exp_oid
+    vm.sig = JS_SIG_NONE
+    vm.sig_val = jv_undef()
+    vm.steps = 0
+    vm.step_budget_grace = 0
+    vm.depth = 0
+    vm.eval_depth = 0
+    js_mod_preregister_exports(vm, ast_idx, root, menv, exp_oid)
+    needs_tla := js_ast_has_tla(&vm.asts[ast_idx], root, 0) || js_mod_has_tla_imports(vm, ast_idx, root)
+    if needs_tla {
+        ops := js_compile_coro(vm, ast_idx, root)
+        cfid := js_new_frame_slot(vm, JsFrame{
+            ast_idx: ast_idx, fn_id: -1, is_async: true, is_gen: false,
+            ops: ops, pc: 0, env_stk: [menv], val_stk: []JsVal{}, try_stk: []JsTryRec{},
+            iter_stk: []JsVal{}, pend_stk: []JsPendRec{}, state: 0, promise_id: -1,
+            has_delegate: false, delegate_iter: jv_undef(), await_ret_mode: 0, delegate_mode: 0,
+            req_modes: []int{}, req_vals: []JsVal{}, req_pids: []int{}, req_busy: false
+        })
+        mod_p := js_make_promise(vm)
+        vm.mod_promises[mod_idx] = mod_p
+        vm.frames[cfid].promise_id = mod_p
+        vm.depth += 1
+        _ := js_frame_step(vm, cfid, 0, jv_undef())
+        vm.depth -= 1
+    } else {
+        _ := js_eval_node(vm, ast_idx, root, menv)
+        if vm.sig == JS_SIG_THROW && prev_exp < 0 {
+            sv := jv_clone(&vm.sig_val)
+            fe := js_format_err_val(vm, &sv)
+            if fe.len > 0 { vm.last_err = fe } else { vm.last_err = js_to_str(vm, &sv) }
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+        }
+    }
+    vm.cur_script_url = prev_url
+    vm.cur_mod_export_oid = prev_exp
+    vm.steps = prev_steps
+    vm.depth = prev_depth
+    vm.eval_depth = prev_edepth
+    vm.scripts_ran += 1
+    if prev_exp < 0 {
+        js_drain_microtasks(vm)
+    }
+    << exp_oid
+}
+
+pub fn js_eval_module_ast(vm $&JsVm, ast JsAst, src_url string) int {
+    $idx_tmp := -1
+    << js_eval_module_ast_ex(vm, ast, src_url, $&idx_tmp)
+}

@@ -1,0 +1,1476 @@
+@"github.com/xulang-org/horizon/gfx"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+#math
+#ui/font
+#unicode/utf8
+
+pub fn aq_utf8_cp(text &string, pos int) int {
+    << utf8.decode(text, pos) >>> (err) { << 63 }
+}
+
+pub fn aq_norm_text_cp(cp int) int {
+    if cp == 0x00AD || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) || cp == 0x2060 || cp == 0xFEFF {
+        << -1
+    }
+    if cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F {
+        << 32
+    }
+    << cp
+}
+
+pub fn aq_font_stack_sig(s &font.FontStack) u64 {
+    $h := 0xCBF29CE484222325u64 ^ u64(s.faces.len)
+    for i in 0:s.faces.len {
+        h = (h ^ u64(s.faces[i].id + 1)) * 0x100000001B3u64
+    }
+    << h
+}
+
+pub fn aq_quant_px_q(size f64) int {
+    << hcore.aq_max_i(4, int(math.floor(size * 4.0 + 0.5)))
+}
+
+pub fn aq_glyph_l1_ptr() usize {
+    << hplat.aq_glyph_l1_base()
+}
+
+pub fn aq_glyph_l1_clear() {
+    base := hplat.aq_glyph_l1_base()
+    if base == usize(0) { << }
+    unsafe {
+        $i := 0
+        while i < hplat.AQ_GLYPH_L1_SLOTS {
+            *((base + usize(i * hplat.AQ_GLYPH_L1_SLOT_BYTES)) as *raw u64) = u64(0)
+            i += 1
+        }
+    }
+}
+
+fn aq_get_cp_fallback(primary &font.FontStack, fallback &font.FontStack, atl $&font.GlyphAtlas, cp int, size f64) font.AtlasEntry {
+    if primary.faces.len > 0 {
+        rg := primary.resolve(cp) >>> (err) {
+            _ := err
+            << atl.get_codepoint(fallback, cp, size) >>> (err2) { >> err2 }
+        }
+        if rg.glyph_id > 0 {
+            << atl.get_or_rasterize(primary, rg, size) >>> (err) {
+                _ := err
+                << atl.get_codepoint(fallback, cp, size) >>> (err2) { >> err2 }
+            }
+        }
+    }
+    << atl.get_codepoint(fallback, cp, size) >>> (err) { >> err }
+}
+
+pub fn aq_get_cp_l1(
+    primary &font.FontStack,
+    fallback &font.FontStack,
+    atl $&font.GlyphAtlas,
+    l1_base usize,
+    atl_u usize,
+    prim_sig u64,
+    fb_sig u64,
+    px_q int,
+    cp int,
+    size f64,
+    out_hit $&bool
+) font.AtlasEntry {
+    if l1_base == usize(0) || atl_u == usize(0) || cp < 0 || cp > 0x10FFFF || px_q <= 0 || px_q > 65535 {
+        *out_hit = false
+        << aq_get_cp_fallback(primary, fallback, atl, cp, size) >>> (err) { >> err }
+    }
+    slot_idx := int((prim_sig ^ (fb_sig * u64(31)) ^ (u64(px_q) * u64(2654435761)) ^ (u64(cp) * u64(40503)) ^ u64(atl_u >> usize(4))) & u64(hplat.AQ_GLYPH_L1_SLOTS - 1))
+    sp := l1_base + usize(slot_idx * hplat.AQ_GLYPH_L1_SLOT_BYTES)
+    want_w3 := (u64(px_q & 0xFFFF) << u64(32)) | u64(cp & 0xFFFFFFFF)
+    unsafe {
+        w0 := *(sp as *raw u64)
+        if w0 == u64(atl_u) {
+            w1 := *((sp + usize(8)) as *raw u64)
+            w2 := *((sp + usize(16)) as *raw u64)
+            w3 := *((sp + usize(24)) as *raw u64)
+            if w1 == prim_sig && w2 == fb_sig && w3 == want_w3 {
+                w4 := *((sp + usize(32)) as *raw u64)
+                w5 := *((sp + usize(40)) as *raw u64)
+                min_len := int((w4 >> u64(32)) & u64(0xFFFFFFFF))
+                if atl.entries.len >= min_len {
+                    e0_fid := int((w4 >> u64(16)) & u64(0xFFFF))
+                    e0_pxq := int(w4 & u64(0xFFFF))
+                    e0_gid := int((w5 >> u64(32)) & u64(0xFFFFFFFF))
+                    $e0_ok := true
+                    if min_len > 0 {
+                        e0 := &atl.entries[0]
+                        if e0.font_id != e0_fid || e0.glyph_id != e0_gid || e0.px_size_q != e0_pxq {
+                            e0_ok = false
+                        }
+                    }
+                    if e0_ok {
+                        w6 := *((sp + usize(48)) as *raw u64)
+                        w7 := *((sp + usize(56)) as *raw u64)
+                        ex := int((w6 >> u64(16)) & u64(0xFFFF))
+                        ey := int(w6 & u64(0xFFFF))
+                        ew := int((w7 >> u64(48)) & u64(0xFFFF))
+                        eh := int((w7 >> u64(32)) & u64(0xFFFF))
+                        if ex + ew <= atl.width && ey + eh <= atl.height {
+                            $ox_i := int((w7 >> u64(16)) & u64(0xFFFF))
+                            if ox_i >= 32768 { ox_i -= 65536 }
+                            $oy_i := int(w7 & u64(0xFFFF))
+                            if oy_i >= 32768 { oy_i -= 65536 }
+                            adv := *((sp + usize(64)) as *raw f64)
+                            w9 := *((sp + usize(72)) as *raw u64)
+                            *out_hit = true
+                            << font.AtlasEntry{
+                                font_id: int((w5 >> u64(16)) & u64(0xFFFF)),
+                                glyph_id: int((w6 >> u64(32)) & u64(0xFFFFFFFF)),
+                                px_size_q: int(w5 & u64(0xFFFF)),
+                                x: ex,
+                                y: ey,
+                                w: ew,
+                                h: eh,
+                                offset_x: ox_i,
+                                offset_y: oy_i,
+                                advance_x: adv,
+                                u0: 0.0,
+                                v0: 0.0,
+                                u1: 0.0,
+                                v1: 0.0,
+                                has_ink: w9 != u64(0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    *out_hit = false
+    e := aq_get_cp_fallback(primary, fallback, atl, cp, size) >>> (err) { >> err }
+    if e.x >= 0 && e.x < 65536 && e.y >= 0 && e.y < 65536 && e.w >= 0 && e.w < 65536 && e.h >= 0 && e.h < 65536 &&
+       e.offset_x >= -32768 && e.offset_x <= 32767 && e.offset_y >= -32768 && e.offset_y <= 32767 &&
+       e.font_id >= 0 && e.font_id < 65536 && e.px_size_q >= 0 && e.px_size_q < 65536 {
+        min_len := atl.entries.len
+        $e0_fid := 0
+        $e0_gid := 0
+        $e0_pxq := 0
+        if min_len > 0 {
+            e0 := &atl.entries[0]
+            e0_fid = e0.font_id
+            e0_gid = e0.glyph_id
+            e0_pxq = e0.px_size_q
+        }
+        if e0_fid >= 0 && e0_fid < 65536 && e0_pxq >= 0 && e0_pxq < 65536 {
+            unsafe {
+                *((sp + usize(8)) as *raw u64) = prim_sig
+                *((sp + usize(16)) as *raw u64) = fb_sig
+                *((sp + usize(24)) as *raw u64) = want_w3
+                *((sp + usize(32)) as *raw u64) = (u64(min_len & 0xFFFFFFFF) << u64(32)) | (u64(e0_fid & 0xFFFF) << u64(16)) | u64(e0_pxq & 0xFFFF)
+                *((sp + usize(40)) as *raw u64) = (u64(e0_gid & 0xFFFFFFFF) << u64(32)) | (u64(e.font_id & 0xFFFF) << u64(16)) | u64(e.px_size_q & 0xFFFF)
+                *((sp + usize(48)) as *raw u64) = (u64(e.glyph_id & 0xFFFFFFFF) << u64(32)) | (u64(e.x & 0xFFFF) << u64(16)) | u64(e.y & 0xFFFF)
+                *((sp + usize(56)) as *raw u64) = (u64(e.w & 0xFFFF) << u64(48)) | (u64(e.h & 0xFFFF) << u64(32)) | (u64(e.offset_x & 0xFFFF) << u64(16)) | u64(e.offset_y & 0xFFFF)
+                *((sp + usize(64)) as *raw f64) = e.advance_x
+                *((sp + usize(72)) as *raw u64) = u64(hcore.aq_sel_i(e.has_ink, 1, 0))
+                *(sp as *raw u64) = u64(atl_u)
+            }
+        }
+    }
+    << e
+}
+
+fn aq_has_real_glyph(primary &font.FontStack, fallback &font.FontStack, cp int) bool {
+    if primary.faces.len > 0 {
+        rg := primary.resolve(cp) >>> (err) {
+            _ := err
+            << false
+        }
+        if rg.glyph_id > 0 { << true }
+    }
+    if fallback.faces.len > 0 {
+        rg2 := fallback.resolve(cp) >>> (err) {
+            _ := err
+            << false
+        }
+        if rg2.glyph_id > 0 { << true }
+    }
+    << false
+}
+
+pub fn aq_is_ui_symbol_fallback(cp int) bool {
+    << cp == 0x2318 || cp == 0x25BE || cp == 0x25BC || cp == 0x25B4 || cp == 0x25B2 ||
+       cp == 0x25B8 || cp == 0x25B6 || cp == 0x25C2 || cp == 0x25C0 ||
+       cp == 0x2713 || cp == 0x2714 || cp == 0x2715 || cp == 0x00D7 ||
+       cp == 0x2190 || cp == 0x2191 || cp == 0x2192 || cp == 0x2193 ||
+       cp == 0x2197 || cp == 0x2198 || cp == 0x22EF || cp == 0x2026 ||
+       cp == 0x2022 || cp == 0x26A1 || cp == 0x2600 || cp == 0x263E ||
+       cp == 0x2605 || cp == 0x2606
+}
+
+fn aq_draw_ui_symbol_clipped(
+    base *raw u32,
+    x f64, y f64, size f64,
+    rgb int, alpha int, cp int,
+    lx0 int, ly0 int, lx1 int, ly1 int
+) f64 {
+    if alpha <= 0 || size <= 2.0 { << x + size * 0.6 }
+    lw := math.max(1.2, size * 0.085)
+    cy := y + size * 0.54
+    if cp == 0x2318 {
+        // Command key clover ⌘
+        adv := size * 0.92
+        cx := x + adv * 0.5
+        s := size * 0.16
+        r := size * 0.115
+        aq_stroke_rrect_clipped(base, cx - s, cy - s, s * 2.0, s * 2.0, 0.5, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_stroke_rrect_clipped(base, cx - s - r * 1.9, cy - s - r * 1.9, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_stroke_rrect_clipped(base, cx + s - r * 0.1, cy - s - r * 1.9, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_stroke_rrect_clipped(base, cx - s - r * 1.9, cy + s - r * 0.1, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_stroke_rrect_clipped(base, cx + s - r * 0.1, cy + s - r * 0.1, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x25BE || cp == 0x25BC {
+        adv := size * 0.56
+        cx := x + adv * 0.5
+        w := size * 0.22
+        h := size * 0.14
+        aq_draw_seg_clipped(base, cx - w, cy - h, cx + w, cy - h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - w, cy - h, cx, cy + h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + w, cy - h, cx, cy + h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx - w * 0.45, cy - h * 0.8, w * 0.9, h * 0.9, 1.0, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x25B4 || cp == 0x25B2 {
+        adv := size * 0.56
+        cx := x + adv * 0.5
+        w := size * 0.22
+        h := size * 0.14
+        aq_draw_seg_clipped(base, cx - w, cy + h, cx + w, cy + h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - w, cy + h, cx, cy - h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + w, cy + h, cx, cy - h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x25B8 || cp == 0x25B6 {
+        adv := size * 0.56
+        cx := x + adv * 0.5
+        w := size * 0.15
+        h := size * 0.21
+        aq_draw_seg_clipped(base, cx - w, cy - h, cx - w, cy + h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - w, cy - h, cx + w, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - w, cy + h, cx + w, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x25C2 || cp == 0x25C0 {
+        adv := size * 0.56
+        cx := x + adv * 0.5
+        w := size * 0.15
+        h := size * 0.21
+        aq_draw_seg_clipped(base, cx + w, cy - h, cx + w, cy + h, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + w, cy - h, cx - w, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + w, cy + h, cx - w, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x2713 || cp == 0x2714 {
+        adv := size * 0.72
+        cx := x + adv * 0.5
+        aq_draw_seg_clipped(base, cx - size * 0.24, cy + size * 0.02, cx - size * 0.06, cy + size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.06, cy + size * 0.22, cx + size * 0.26, cy - size * 0.20, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x2715 || cp == 0x00D7 {
+        adv := size * 0.65
+        cx := x + adv * 0.5
+        d := size * 0.20
+        aq_draw_seg_clipped(base, cx - d, cy - d, cx + d, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - d, cy + d, cx + d, cy - d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x2192 || cp == 0x2190 || cp == 0x2191 || cp == 0x2193 || cp == 0x2197 || cp == 0x2198 {
+        adv := size * 0.85
+        cx := x + adv * 0.5
+        d := size * 0.26
+        h := size * 0.16
+        if cp == 0x2192 {
+            aq_draw_seg_clipped(base, cx - d, cy, cx + d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx + d - h, cy - h, cx + d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx + d - h, cy + h, cx + d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        } else if cp == 0x2190 {
+            aq_draw_seg_clipped(base, cx - d, cy, cx + d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx - d + h, cy - h, cx - d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx - d + h, cy + h, cx - d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        } else if cp == 0x2191 {
+            aq_draw_seg_clipped(base, cx, cy - d, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx - h, cy - d + h, cx, cy - d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx + h, cy - d + h, cx, cy - d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        } else if cp == 0x2193 {
+            aq_draw_seg_clipped(base, cx, cy - d, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx - h, cy + d - h, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx + h, cy + d - h, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        } else if cp == 0x2197 {
+            aq_draw_seg_clipped(base, cx - d * 0.8, cy + d * 0.8, cx + d * 0.8, cy - d * 0.8, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx, cy - d * 0.8, cx + d * 0.8, cy - d * 0.8, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx + d * 0.8, cy, cx + d * 0.8, cy - d * 0.8, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        } else {
+            aq_draw_seg_clipped(base, cx - d * 0.8, cy - d * 0.8, cx + d * 0.8, cy + d * 0.8, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx, cy + d * 0.8, cx + d * 0.8, cy + d * 0.8, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+            aq_draw_seg_clipped(base, cx + d * 0.8, cy, cx + d * 0.8, cy + d * 0.8, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        }
+        << x + adv
+    }
+    if cp == 0x22EF || cp == 0x2026 {
+        adv := size * 0.72
+        dr := math.max(1.0, size * 0.065)
+        dy_e := hcore.aq_sel_f(cp == 0x2026, y + size * 0.76, cy)
+        sp := adv * 0.28
+        cx := x + adv * 0.5
+        aq_fill_rrect_clipped(base, cx - sp - dr, dy_e - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx - dr, dy_e - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx + sp - dr, dy_e - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x2022 {
+        adv := size * 0.42
+        dr := math.max(1.4, size * 0.11)
+        aq_fill_rrect_clipped(base, x + adv * 0.5 - dr, cy - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x26A1 {
+        adv := size * 0.72
+        cx := x + adv * 0.5
+        aq_draw_seg_clipped(base, cx + size * 0.08, cy - size * 0.30, cx - size * 0.16, cy + size * 0.02, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.16, cy + size * 0.02, cx + size * 0.14, cy + size * 0.02, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + size * 0.14, cy + size * 0.02, cx - size * 0.08, cy + size * 0.30, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x2600 {
+        adv := size * 0.85
+        cx := x + adv * 0.5
+        r := size * 0.16
+        aq_stroke_rrect_clipped(base, cx - r, cy - r, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        for ri in 0:8 {
+            ang := f64(ri) * 0.7853981633974483
+            aq_draw_seg_clipped(base, cx + math.cos(ang) * r * 1.45, cy + math.sin(ang) * r * 1.45, cx + math.cos(ang) * r * 2.05, cy + math.sin(ang) * r * 2.05, lw * 0.85, rgb, alpha, lx0, ly0, lx1, ly1)
+        }
+        << x + adv
+    }
+    if cp == 0x263E {
+        adv := size * 0.80
+        cx := x + adv * 0.5
+        r := size * 0.24
+        aq_stroke_rrect_clipped(base, cx - r, cy - r, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    if cp == 0x2605 || cp == 0x2606 {
+        adv := size * 0.82
+        cx := x + adv * 0.5
+        d := size * 0.24
+        aq_draw_seg_clipped(base, cx, cy - d, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - d * 0.87, cy - d * 0.5, cx + d * 0.87, cy + d * 0.5, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - d * 0.87, cy + d * 0.5, cx + d * 0.87, cy - d * 0.5, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        << x + adv
+    }
+    << x + size * 0.6
+}
+
+fn aq_draw_pua_icon_clipped(
+    base *raw u32,
+    x f64, y f64, size f64,
+    rgb int, alpha int, cp int,
+    lx0 int, ly0 int, lx1 int, ly1 int
+) {
+    if alpha <= 0 || size <= 2.0 { << }
+    cx := x + size * 0.5
+    cy := y + size * 0.5
+    if int(x + size) + 2 <= lx0 || int(x) - 2 >= lx1 || int(y + size) + 2 <= ly0 || int(y) - 2 >= ly1 {
+        <<
+    }
+    lw := math.max(1.3, size * 0.09)
+    if cp == 0xE8B6 || cp == 0xF02E {
+        // Search magnifying glass
+        r := size * 0.25
+        gx := cx - size * 0.06
+        gy := cy - size * 0.06
+        aq_stroke_rrect_clipped(base, gx - r, gy - r, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, gx + r * 0.68, gy + r * 0.68, cx + size * 0.30, cy + size * 0.30, lw * 1.15, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE52E || cp == 0xE52F {
+        // Directions rotated badge + right-turn arrow
+        bw := size * 0.66
+        aq_fill_rrect_rotated_clipped(base, cx, cy, bw, bw, size * 0.14, 45.0, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.09, cy + size * 0.14, cx - size * 0.09, cy - size * 0.04, lw, 0xFFFFFF, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.09, cy - size * 0.04, cx + size * 0.12, cy - size * 0.04, lw, 0xFFFFFF, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + size * 0.04, cy - size * 0.12, cx + size * 0.14, cy - size * 0.04, lw, 0xFFFFFF, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + size * 0.04, cy + size * 0.04, cx + size * 0.14, cy - size * 0.04, lw, 0xFFFFFF, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5D2 {
+        // Menu (hamburger)
+        hx0 := cx - size * 0.30
+        hx1 := cx + size * 0.30
+        aq_draw_seg_clipped(base, hx0, cy - size * 0.22, hx1, cy - size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, hx0, cy, hx1, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, hx0, cy + size * 0.22, hx1, cy + size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5CD {
+        // Close (X)
+        d := size * 0.24
+        aq_draw_seg_clipped(base, cx - d, cy - d, cx + d, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - d, cy + d, cx + d, cy - d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE145 {
+        // Add (+)
+        d := size * 0.26
+        aq_draw_seg_clipped(base, cx - d, cy, cx + d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy - d, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE15B {
+        // Remove (-)
+        d := size * 0.26
+        aq_draw_seg_clipped(base, cx - d, cy, cx + d, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE55C {
+        // My location crosshair
+        r := size * 0.24
+        aq_stroke_rrect_clipped(base, cx - r, cy - r, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        dr := math.max(1.5, size * 0.09)
+        aq_fill_rrect_clipped(base, cx - dr, cy - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        t0 := r + lw * 0.3
+        t1 := size * 0.37
+        aq_draw_seg_clipped(base, cx - t1, cy, cx - t0, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + t0, cy, cx + t1, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy - t1, cx, cy - t0, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy + t0, cx, cy + t1, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE53B {
+        // Layers
+        lw_s := size * 0.28
+        aq_draw_seg_clipped(base, cx - lw_s, cy - size * 0.18, cx, cy - size * 0.30, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy - size * 0.30, cx + lw_s, cy - size * 0.18, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - lw_s, cy - size * 0.18, cx, cy - size * 0.06, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy - size * 0.06, cx + lw_s, cy - size * 0.18, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - lw_s, cy + size * 0.02, cx, cy + size * 0.14, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy + size * 0.14, cx + lw_s, cy + size * 0.02, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - lw_s, cy + size * 0.18, cx, cy + size * 0.30, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy + size * 0.30, cx + lw_s, cy + size * 0.18, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5C4 {
+        // Arrow back
+        aq_draw_seg_clipped(base, cx - size * 0.26, cy, cx + size * 0.26, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.26, cy, cx - size * 0.04, cy - size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.26, cy, cx - size * 0.04, cy + size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5C8 {
+        // Arrow forward
+        aq_draw_seg_clipped(base, cx - size * 0.26, cy, cx + size * 0.26, cy, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + size * 0.26, cy, cx + size * 0.04, cy - size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + size * 0.26, cy, cx + size * 0.04, cy + size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5CB {
+        // Chevron left
+        aq_draw_seg_clipped(base, cx - size * 0.10, cy, cx + size * 0.12, cy - size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - size * 0.10, cy, cx + size * 0.12, cy + size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5CC {
+        // Chevron right
+        aq_draw_seg_clipped(base, cx + size * 0.10, cy, cx - size * 0.12, cy - size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + size * 0.10, cy, cx - size * 0.12, cy + size * 0.22, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE55F || cp == 0xE0C8 {
+        // Place / Location pin
+        r := size * 0.22
+        py := cy - size * 0.08
+        aq_stroke_rrect_clipped(base, cx - r, py - r, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        dr := math.max(1.5, size * 0.07)
+        aq_fill_rrect_clipped(base, cx - dr, py - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - r * 0.72, py + r * 0.65, cx, cy + size * 0.34, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx + r * 0.72, py + r * 0.65, cx, cy + size * 0.34, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE88A {
+        // Home
+        aq_draw_seg_clipped(base, cx - size * 0.30, cy - size * 0.02, cx, cy - size * 0.30, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx, cy - size * 0.30, cx + size * 0.30, cy - size * 0.02, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_stroke_rrect_clipped(base, cx - size * 0.22, cy - size * 0.02, size * 0.44, size * 0.32, 1.0, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE838 {
+        // Star (crisp 6-point / diamond asterisk)
+        d := size * 0.26
+        aq_draw_seg_clipped(base, cx, cy - d, cx, cy + d, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - d * 0.87, cy - d * 0.5, cx + d * 0.87, cy + d * 0.5, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_draw_seg_clipped(base, cx - d * 0.87, cy + d * 0.5, cx + d * 0.87, cy - d * 0.5, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5D4 {
+        // More vert (3 dots)
+        dr := math.max(1.4, size * 0.08)
+        sp := size * 0.22
+        aq_fill_rrect_clipped(base, cx - dr, cy - sp - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx - dr, cy - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx - dr, cy + sp - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else if cp == 0xE5D3 {
+        // More horiz (3 dots)
+        dr := math.max(1.4, size * 0.08)
+        sp := size * 0.22
+        aq_fill_rrect_clipped(base, cx - sp - dr, cy - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx - dr, cy - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+        aq_fill_rrect_clipped(base, cx + sp - dr, cy - dr, dr * 2.0, dr * 2.0, dr, rgb, alpha, lx0, ly0, lx1, ly1)
+    } else {
+        // Clean subtle hollow ring fallback (never render [?] tofu for PUA icons)
+        r := size * 0.22
+        aq_stroke_rrect_clipped(base, cx - r, cy - r, r * 2.0, r * 2.0, r, lw, rgb, alpha, lx0, ly0, lx1, ly1)
+    }
+}
+
+pub fn aq_text_width_fb(primary &font.FontStack, fallback &font.FontStack, atl $&font.GlyphAtlas, size f64, text &string) f64 {
+    if text.len == 0 || size <= 0.0 { << 0.0 }
+    l1_base := hplat.aq_glyph_l1_base()
+    atl_u := (atl as *raw font.GlyphAtlas) as usize
+    prim_sig := aq_font_stack_sig(primary)
+    $fb_sig := prim_sig
+    if ((primary as *raw font.FontStack) as usize) != ((fallback as *raw font.FontStack) as usize) {
+        fb_sig = aq_font_stack_sig(fallback)
+    }
+    px_q := aq_quant_px_q(size)
+    $l1_hit := false
+    $w := 0.0
+    $pos := 0
+    while pos < text.len {
+        b0 := (*text)[pos] & 255
+        if b0 >= 32 && b0 < 127 {
+            entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, b0, size, $&l1_hit) >>> (err) {
+                _ := err
+                pos += 1
+                ->
+            }
+            w += entry.advance_x
+            pos += 1
+            ->
+        }
+        $cp := b0
+        $step := 1
+        if b0 >= 128 {
+            cp = aq_utf8_cp(text, pos)
+            step = aq_utf8_w(text, pos)
+            if step < 1 { step = 1 }
+        }
+        cp = aq_norm_text_cp(cp)
+        if cp == 9 {
+            w = aq_tab_advance(fallback, atl, size, w)
+        } else if cp >= 0xE000 && cp <= 0xF8FF && !aq_has_real_glyph(primary, fallback, cp) {
+            w += size
+        } else if aq_is_ui_symbol_fallback(cp) && !aq_has_real_glyph(primary, fallback, cp) {
+            if cp == 0x2318 { w += size * 0.92 }
+            else if cp >= 0x25B2 && cp <= 0x25C4 { w += size * 0.56 }
+            else if cp == 0x2022 { w += size * 0.42 }
+            else if cp >= 0x2190 && cp <= 0x2199 { w += size * 0.85 }
+            else { w += size * 0.72 }
+        } else if cp >= 32 {
+            entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size, $&l1_hit) >>> (err) {
+                _ := err
+                pos += step
+                ->
+            }
+            w += entry.advance_x
+        }
+        pos += step
+    }
+    << w
+}
+
+pub fn aq_text_width(fstack &font.FontStack, atl $&font.GlyphAtlas, size f64, text &string) f64 {
+    << aq_text_width_fb(fstack, fstack, atl, size, text)
+}
+
+fn aq_ensure_text_gamma_lut() usize {
+    lut_u := hplat.aq_text_gamma_lut_base()
+    if lut_u == usize(0) { << usize(0) }
+    unsafe {
+        if *((lut_u + usize(510)) as *raw u16) == u16(4095) {
+            << lut_u
+        }
+        // [0..512): 256 x u16 sRGB -> linear 0..4095 (gamma 1.65)
+        for i in 0:256 {
+            n := f64(i) / 255.0
+            lin := hcore.aq_clamp_i(int(math.floor(math.pow_f64(n, 1.65) * 4095.0 + 0.5)), 0, 4095)
+            *((lut_u + usize(i * 2)) as *raw u16) = u16(lin)
+        }
+        // [512..4608): 4096 x u8 linear 0..4095 -> sRGB 0..255
+        inv_g := 1.0 / 1.65
+        lin2s_u := lut_u + usize(512)
+        for l in 0:4096 {
+            n := f64(l) / 4095.0
+            s := hcore.aq_clamp_i(int(math.floor(math.pow_f64(n, inv_g) * 255.0 + 0.5)), 0, 255)
+            *((lin2s_u + usize(l)) as *raw u8) = u8(s)
+        }
+        // [4608..4864): 256 x u8 small-size 1x stem contrast curve
+        stem_u := lut_u + usize(4608)
+        for c in 0:256 {
+            if c == 0 {
+                *((stem_u + usize(c)) as *raw u8) = u8(0)
+            } else if c == 255 {
+                *((stem_u + usize(c)) as *raw u8) = u8(255)
+            } else {
+                cn := f64(c) / 255.0
+                $t := (cn - 0.03) * 1.15
+                if t < 0.0 { t = 0.0 }
+                else if t > 1.0 { t = 1.0 }
+                out := cn * 0.35 + t * 0.65
+                *((stem_u + usize(c)) as *raw u8) = u8(hcore.aq_clamp_i(int(math.floor(out * 255.0 + 0.5)), 0, 255))
+            }
+        }
+        *((lut_u + usize(510)) as *raw u16) = u16(4095)
+    }
+    << lut_u
+}
+
+pub fn aq_draw_text_span_clipped_fb(base *raw u32, primary &font.FontStack, fallback &font.FontStack, atl $&font.GlyphAtlas,
+                             x f64, y f64, size f64, rgb int, alpha int, bold bool,
+                             text &string, cx0 int, cy0 int, cx1 int, cy1 int) f64 {
+    << aq_draw_text_span_clipped_fb_ex(base, primary, fallback, atl, x, y, size, rgb, alpha, bold, false, 0.0, text, cx0, cy0, cx1, cy1)
+}
+
+pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, fallback &font.FontStack, atl $&font.GlyphAtlas,
+                             x f64, y f64, size f64, rgb int, alpha int, bold bool, italic bool, letter_sp f64,
+                             text &string, cx0 int, cy0 int, cx1 int, cy1 int) f64 {
+    if alpha <= 0 || text.len == 0 || size <= 0.0 { << x }
+    dpr := hplat.aq_fb_dpr()
+    dpr_f := f64(dpr)
+    fb_w := hplat.aq_fb_phys_w()
+    fb_h := hplat.aq_fb_phys_h()
+    lx0 := hcore.aq_clamp_i(cx0 * dpr, 0, fb_w)
+    ly0 := hcore.aq_clamp_i(cy0 * dpr, 0, fb_h)
+    lx1 := hcore.aq_clamp_i(cx1 * dpr, 0, fb_w)
+    ly1 := hcore.aq_clamp_i(cy1 * dpr, 0, fb_h)
+    if lx0 >= lx1 || ly0 >= ly1 { << x }
+    size_p := size * dpr_f
+    x_p := x * dpr_f
+    y_p := y * dpr_f
+    use_prim_lm := primary.faces.len > 0 && primary.faces[0].metrics.ascent > 0
+    $lm := font.LineMetrics{ascent: 0.0, descent: 0.0, line_gap: 0.0, line_height: 0.0}
+    if use_prim_lm {
+        lm = primary.line_metrics(size_p) >>> (err) {
+            _ := err
+            << x
+        }
+    } else {
+        lm = fallback.line_metrics(size_p) >>> (err) {
+            _ := err
+            << x
+        }
+    }
+    $pen_x := x_p
+    base_y_i := int(math.floor(y_p + lm.ascent + 0.5))
+    if int(y_p) - 4 * dpr >= ly1 || base_y_i + int(size_p) + 6 * dpr <= ly0 { << x }
+
+    sr := (rgb >> 16) & 255
+    sg := (rgb >> 8) & 255
+    sb := rgb & 255
+    packed := u32(0xFF000000) | u32(sr << 16) | u32(sg << 8) | u32(sb)
+    s_rb := u32((sr << 16) | sb)
+    sg_u := u32(sg)
+    base_u := base as usize
+    lum_fg := (sr * 77 + sg * 150 + sb * 29) >> 8
+    dark_ink := lum_fg < 110
+    use_stem := size_p <= 18.5
+    lut_u := aq_ensure_text_gamma_lut()
+    $lin2s_u := usize(0)
+    $stem_u := usize(0)
+    $sr_l := 0
+    $sg_l := 0
+    $sb_l := 0
+    if lut_u != usize(0) {
+        lin2s_u = lut_u + usize(512)
+        stem_u = lut_u + usize(4608)
+        unsafe {
+            sr_l = int(*((lut_u + usize(sr * 2)) as *raw u16))
+            sg_l = int(*((lut_u + usize(sg * 2)) as *raw u16))
+            sb_l = int(*((lut_u + usize(sb * 2)) as *raw u16))
+        }
+    }
+
+    l1_base := hplat.aq_glyph_l1_base()
+    atl_u := (atl as *raw font.GlyphAtlas) as usize
+    prim_sig := aq_font_stack_sig(primary)
+    $fb_sig := prim_sig
+    if ((primary as *raw font.FontStack) as usize) != ((fallback as *raw font.FontStack) as usize) {
+        fb_sig = aq_font_stack_sig(fallback)
+    }
+    px_q := aq_quant_px_q(size_p)
+    $atl_w := atl.width
+    $atl_h := atl.height
+    $atl_plen := atl.pixels.len
+    $atl_pix_u := usize(0)
+    unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+    $l1_hit := false
+
+    $pos := 0
+    while pos < text.len {
+        if pen_x >= f64(lx1) { <- }
+        b0 := (*text)[pos] & 255
+        $cp := b0
+        $step := 1
+        if b0 >= 128 {
+            cp = aq_utf8_cp(text, pos)
+            step = aq_utf8_w(text, pos)
+            if step < 1 { step = 1 }
+            if cp == 9 {
+                pen_x = x_p + aq_tab_advance(fallback, atl, size, (pen_x - x_p) / dpr_f) * dpr_f
+                pos += step
+                ->
+            }
+            cp = aq_norm_text_cp(cp)
+            if cp < 32 {
+                pos += step
+                ->
+            }
+            if cp >= 0xE000 && cp <= 0xF8FF && !aq_has_real_glyph(primary, fallback, cp) {
+                aq_draw_pua_icon_clipped(base, pen_x / dpr_f, y, size, rgb, alpha, cp, cx0, cy0, cx1, cy1)
+                pen_x += size_p
+                pos += step
+                ->
+            }
+            if aq_is_ui_symbol_fallback(cp) && !aq_has_real_glyph(primary, fallback, cp) {
+                nx := aq_draw_ui_symbol_clipped(base, pen_x / dpr_f, y, size, rgb, alpha, cp, cx0, cy0, cx1, cy1)
+                pen_x = nx * dpr_f
+                pos += step
+                ->
+            }
+        } else if b0 < 32 || b0 == 127 {
+            if b0 == 9 {
+                pen_x = x_p + aq_tab_advance(fallback, atl, size, (pen_x - x_p) / dpr_f) * dpr_f
+            }
+            pos += 1
+            ->
+        }
+        entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size_p, $&l1_hit) >>> (err) {
+            _ := err
+            pos += step
+            ->
+        }
+        if !l1_hit {
+            atl_w = atl.width
+            atl_h = atl.height
+            atl_plen = atl.pixels.len
+            unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+        }
+        if entry.has_ink {
+            gx0 := int(pen_x + 0.5) + entry.offset_x
+            gy0 := base_y_i + entry.offset_y
+            $bw_lim := entry.w
+            if bold { bw_lim = entry.w + 1 }
+            if italic { bw_lim += int(f64(entry.h) * 0.25) + 2 }
+            if gx0 + bw_lim > lx0 && gx0 < lx1 && gy0 + entry.h > ly0 && gy0 < ly1 &&
+               entry.x >= 0 && entry.y >= 0 && entry.x + entry.w <= atl_w && entry.y + entry.h <= atl_h &&
+               atl_plen >= atl_w * atl_h {
+                gy_s := hcore.aq_max_i(0, ly0 - gy0)
+                gy_e := hcore.aq_min_i(entry.h, ly1 - gy0)
+                if !bold && !italic {
+                    gx_s := hcore.aq_max_i(0, lx0 - gx0)
+                    gx_e := hcore.aq_min_i(entry.w, lx1 - gx0)
+                    $gy := gy_s
+                    while gy < gy_e {
+                        $pu := base_u + usize(((gy0 + gy) * fb_w + gx0 + gx_s) * 4)
+                        $au := atl_pix_u + usize((entry.y + gy) * atl_w + entry.x + gx_s)
+                        $gx := gx_s
+                        unsafe {
+                            while gx < gx_e {
+                                if gx + 4 <= gx_e && *(au as *raw u32) == u32(0) {
+                                    gx += 4
+                                    au += usize(4)
+                                    pu += usize(16)
+                                    ->
+                                }
+                                $cov := int(*(au as *raw u8))
+                                if cov > 0 {
+                                    if use_stem && stem_u != usize(0) {
+                                        cov = int(*((stem_u + usize(cov)) as *raw u8))
+                                    }
+                                    if dark_ink && cov > 0 && cov < 255 {
+                                        cov += (cov * (255 - cov)) >> 9
+                                        if cov > 255 { cov = 255 }
+                                    }
+                                    $ea := cov
+                                    if alpha < 255 {
+                                        ea = (cov * alpha + 127) >> 8
+                                    }
+                                    if ea > 0 {
+                                        p := pu as *raw u32
+                                        if ea >= 255 {
+                                            *p = packed
+                                        } else if lut_u != usize(0) {
+                                            dst := *p
+                                            dr_l := int(*((lut_u + usize(((dst >> u32(16)) & u32(255)) * u32(2))) as *raw u16))
+                                            dg_l := int(*((lut_u + usize(((dst >> u32(8)) & u32(255)) * u32(2))) as *raw u16))
+                                            db_l := int(*((lut_u + usize((dst & u32(255)) * u32(2))) as *raw u16))
+                                            ia := 255 - ea
+                                            $or_l := ((sr_l * ea + dr_l * ia) * 257 + 32768) >> 16
+                                            $og_l := ((sg_l * ea + dg_l * ia) * 257 + 32768) >> 16
+                                            $ob_l := ((sb_l * ea + db_l * ia) * 257 + 32768) >> 16
+                                            if or_l > 4095 { or_l = 4095 }
+                                            if og_l > 4095 { og_l = 4095 }
+                                            if ob_l > 4095 { ob_l = 4095 }
+                                            rr := u32(*((lin2s_u + usize(or_l)) as *raw u8))
+                                            gg := u32(*((lin2s_u + usize(og_l)) as *raw u8))
+                                            bb := u32(*((lin2s_u + usize(ob_l)) as *raw u8))
+                                            *p = u32(0xFF000000) | (rr << u32(16)) | (gg << u32(8)) | bb
+                                        } else {
+                                            dst := *p
+                                            ia := u32(255 - ea)
+                                            ev := u32(ea)
+                                            rb := ((s_rb * ev + (dst & u32(0x00FF00FF)) * ia + u32(0x007F007F)) >> u32(8)) & u32(0x00FF00FF)
+                                            g := (sg_u * ev + ((dst >> u32(8)) & u32(255)) * ia + u32(127)) & u32(0x0000FF00)
+                                            *p = u32(0xFF000000) | rb | g
+                                        }
+                                    }
+                                }
+                                gx += 1
+                                au += usize(1)
+                                pu += usize(4)
+                            }
+                        }
+                        gy += 1
+                    }
+                } else {
+                    bold_w := hcore.aq_sel_i(bold, hcore.aq_sel_i(dpr >= 2 || size_p >= 22.0, 185, 128), 0)
+                    $gy := gy_s
+                    while gy < gy_e {
+                        shear_x := hcore.aq_sel_i(italic, int(f64(entry.h - 1 - gy) * 0.214 + 0.5), 0)
+                        gx_s := hcore.aq_max_i(0, lx0 - (gx0 + shear_x))
+                        gx_lim := hcore.aq_sel_i(bold, entry.w + 1, entry.w)
+                        gx_e := hcore.aq_min_i(gx_lim, lx1 - (gx0 + shear_x))
+                        if gx_s < gx_e {
+                            $pu := base_u + usize(((gy0 + gy) * fb_w + gx0 + shear_x + gx_s) * 4)
+                            row_au := atl_pix_u + usize((entry.y + gy) * atl_w + entry.x)
+                            $gx := gx_s
+                            unsafe {
+                                while gx < gx_e {
+                                    $c0 := 0
+                                    if gx < entry.w {
+                                        c0 = int(*((row_au + usize(gx)) as *raw u8))
+                                    }
+                                    $c_prev := 0
+                                    if bold && gx > 0 {
+                                        c_prev = int(*((row_au + usize(gx - 1)) as *raw u8))
+                                    }
+                                    if use_stem && stem_u != usize(0) {
+                                        if c0 > 0 { c0 = int(*((stem_u + usize(c0)) as *raw u8)) }
+                                        if c_prev > 0 { c_prev = int(*((stem_u + usize(c_prev)) as *raw u8)) }
+                                    }
+                                    $comb := c0
+                                    if bold {
+                                        dil := (c_prev * bold_w) >> 8
+                                        comb = c0 + ((dil * (255 - c0) + 127) >> 8)
+                                        if comb > 255 { comb = 255 }
+                                    }
+                                    if dark_ink && comb > 0 && comb < 255 {
+                                        comb += (comb * (255 - comb)) >> 9
+                                        if comb > 255 { comb = 255 }
+                                    }
+                                    if comb > 0 {
+                                        $ea := comb
+                                        if alpha < 255 {
+                                            ea = (comb * alpha + 127) >> 8
+                                        }
+                                        if ea > 0 {
+                                            p := pu as *raw u32
+                                            if ea >= 255 {
+                                                *p = packed
+                                            } else if lut_u != usize(0) {
+                                                dst := *p
+                                                dr_l := int(*((lut_u + usize(((dst >> u32(16)) & u32(255)) * u32(2))) as *raw u16))
+                                                dg_l := int(*((lut_u + usize(((dst >> u32(8)) & u32(255)) * u32(2))) as *raw u16))
+                                                db_l := int(*((lut_u + usize((dst & u32(255)) * u32(2))) as *raw u16))
+                                                ia := 255 - ea
+                                                $or_l := ((sr_l * ea + dr_l * ia) * 257 + 32768) >> 16
+                                                $og_l := ((sg_l * ea + dg_l * ia) * 257 + 32768) >> 16
+                                                $ob_l := ((sb_l * ea + db_l * ia) * 257 + 32768) >> 16
+                                                if or_l > 4095 { or_l = 4095 }
+                                                if og_l > 4095 { og_l = 4095 }
+                                                if ob_l > 4095 { ob_l = 4095 }
+                                                rr := u32(*((lin2s_u + usize(or_l)) as *raw u8))
+                                                gg := u32(*((lin2s_u + usize(og_l)) as *raw u8))
+                                                bb := u32(*((lin2s_u + usize(ob_l)) as *raw u8))
+                                                *p = u32(0xFF000000) | (rr << u32(16)) | (gg << u32(8)) | bb
+                                            } else {
+                                                dst := *p
+                                                ia := u32(255 - ea)
+                                                ev := u32(ea)
+                                                rb := ((s_rb * ev + (dst & u32(0x00FF00FF)) * ia + u32(0x007F007F)) >> u32(8)) & u32(0x00FF00FF)
+                                                g := (sg_u * ev + ((dst >> u32(8)) & u32(255)) * ia + u32(127)) & u32(0x0000FF00)
+                                                *p = u32(0xFF000000) | rb | g
+                                            }
+                                        }
+                                    }
+                                    gx += 1
+                                    pu += usize(4)
+                                }
+                            }
+                        }
+                        gy += 1
+                    }
+                }
+            }
+        }
+        $adv := entry.advance_x
+        if bold { adv += 0.45 * dpr_f }
+        if letter_sp != 0.0 { adv += letter_sp * dpr_f }
+        pen_x += adv
+        pos += step
+    }
+    << pen_x / dpr_f
+}
+
+pub fn aq_draw_text_span_clipped(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas,
+                             x f64, y f64, size f64, rgb int, alpha int, bold bool,
+                             text &string, cx0 int, cy0 int, cx1 int, cy1 int) f64 {
+    << aq_draw_text_span_clipped_fb_ex(base, fstack, fstack, atl, x, y, size, rgb, alpha, bold, false, 0.0, text, cx0, cy0, cx1, cy1)
+}
+
+pub fn aq_draw_text_span_clipped_ex(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas,
+                             x f64, y f64, size f64, rgb int, alpha int, bold bool, italic bool, letter_sp f64,
+                             text &string, cx0 int, cy0 int, cx1 int, cy1 int) f64 {
+    << aq_draw_text_span_clipped_fb_ex(base, fstack, fstack, atl, x, y, size, rgb, alpha, bold, italic, letter_sp, text, cx0, cy0, cx1, cy1)
+}
+
+pub fn aq_draw_text_span_affine_clipped(
+    base *raw u32,
+    primary &font.FontStack,
+    fallback &font.FontStack,
+    atl $&font.GlyphAtlas,
+    local_x f64,
+    local_y f64,
+    m00 f64,
+    m01 f64,
+    m10 f64,
+    m11 f64,
+    m_tx f64,
+    m_ty f64,
+    size f64,
+    rgb int,
+    alpha int,
+    bold bool,
+    italic bool,
+    letter_sp f64,
+    text &string,
+    cx0 int,
+    cy0 int,
+    cx1 int,
+    cy1 int
+) f64 {
+    if alpha <= 0 || text.len == 0 || size <= 0.0 { << local_x }
+    dpr := hplat.aq_fb_dpr()
+    dpr_f := f64(dpr)
+    fb_w := hplat.aq_fb_phys_w()
+    fb_h := hplat.aq_fb_phys_h()
+    lx0 := hcore.aq_clamp_i(cx0 * dpr, 0, fb_w)
+    ly0 := hcore.aq_clamp_i(cy0 * dpr, 0, fb_h)
+    lx1 := hcore.aq_clamp_i(cx1 * dpr, 0, fb_w)
+    ly1 := hcore.aq_clamp_i(cy1 * dpr, 0, fb_h)
+    if lx0 >= lx1 || ly0 >= ly1 { << local_x }
+    use_prim_lm := primary.faces.len > 0 && primary.faces[0].metrics.ascent > 0
+    $lm := font.LineMetrics{ascent: 0.0, descent: 0.0, line_gap: 0.0, line_height: 0.0}
+    if use_prim_lm {
+        lm = primary.line_metrics(size) >>> (err) {
+            _ := err
+            << local_x
+        }
+    } else {
+        lm = fallback.line_metrics(size) >>> (err) {
+            _ := err
+            << local_x
+        }
+    }
+    $pen_x := local_x
+    base_y_l := local_y + lm.ascent
+    l1_base := hplat.aq_glyph_l1_base()
+    atl_u := (atl as *raw font.GlyphAtlas) as usize
+    prim_sig := aq_font_stack_sig(primary)
+    $fb_sig := prim_sig
+    if ((primary as *raw font.FontStack) as usize) != ((fallback as *raw font.FontStack) as usize) {
+        fb_sig = aq_font_stack_sig(fallback)
+    }
+    px_q := aq_quant_px_q(size)
+    $atl_w := atl.width
+    $atl_h := atl.height
+    $atl_plen := atl.pixels.len
+    $atl_pix_u := usize(0)
+    unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+    $l1_hit := false
+    base_u := base as usize
+    $pos := 0
+    while pos < text.len {
+        b0 := (*text)[pos] & 255
+        $cp := b0
+        $step := 1
+        if b0 >= 128 {
+            cp = aq_utf8_cp(text, pos)
+            step = aq_utf8_w(text, pos)
+            if step < 1 { step = 1 }
+            cp = aq_norm_text_cp(cp)
+            if cp < 32 {
+                pos += step
+                ->
+            }
+        } else if b0 < 32 || b0 == 127 {
+            pos += 1
+            ->
+        }
+        entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size, $&l1_hit) >>> (err) {
+            _ := err
+            pos += step
+            ->
+        }
+        if !l1_hit {
+            atl_w = atl.width
+            atl_h = atl.height
+            atl_plen = atl.pixels.len
+            unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+        }
+        if entry.has_ink && entry.x >= 0 && entry.y >= 0 && entry.x + entry.w <= atl_w && entry.y + entry.h <= atl_h && atl_plen >= atl_w * atl_h {
+            gx0_l := pen_x + f64(entry.offset_x)
+            gy0_l := base_y_l + f64(entry.offset_y)
+            for gy in 0:entry.h {
+                shear_x := hcore.aq_sel_f(italic, f64(entry.h - 1 - gy) * 0.214, 0.0)
+                ly_pt := gy0_l + f64(gy)
+                for gx in 0:entry.w {
+                    $cov := 0
+                    unsafe { cov = int(*((atl_pix_u + usize((entry.y + gy) * atl_w + entry.x + gx)) as *raw u8)) }
+                    if cov > 0 {
+                        ea := hcore.aq_sel_i(alpha < 255, (cov * alpha + 127) >> 8, cov)
+                        if ea > 0 {
+                            lx_pt := gx0_l + shear_x + f64(gx)
+                            dx_p := int(math.round((m00 * lx_pt + m01 * ly_pt + m_tx) * dpr_f))
+                            dy_p := int(math.round((m10 * lx_pt + m11 * ly_pt + m_ty) * dpr_f))
+                            if dx_p >= lx0 && dx_p < lx1 && dy_p >= ly0 && dy_p < ly1 {
+                                aq_blend_at(base, dy_p * fb_w + dx_p, rgb, ea)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        $adv := entry.advance_x
+        if bold { adv += 0.45 }
+        adv += letter_sp
+        pen_x += adv
+        pos += step
+    }
+    << pen_x
+}
+
+pub fn aq_draw_tooltip(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, ax int, ay int, txt string, min_x int, max_x int, dark bool) {
+    if txt.len == 0 { << }
+    tw := int(aq_text_width(fstack, atl, 11.2, &txt)) + 16
+    th := 24
+    tx := hcore.aq_clamp_i(ax - tw / 2, min_x, hcore.aq_max_i(min_x, max_x - tw))
+    ty := ay
+    bg := hcore.aq_sel_i(dark, 0x1E1B2B, 0x18181B)
+    bdr := hcore.aq_sel_i(dark, 0x3F3B54, 0x3F3F46)
+    aq_drop_shadow(base, f64(tx), f64(ty + 2), f64(tw), f64(th), 6.0, 8.0, 90)
+    aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), f64(th), 6.0, bg, 248)
+    aq_stroke_rrect(base, f64(tx), f64(ty), f64(tw), f64(th), 6.0, 1.0, bdr, 235)
+    aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 5), 11.2, 0xF8FAFC, 255, false, &txt, tx + 2, ty, tx + tw - 2, ty + th)
+}
+
+pub fn aq_draw_text_clipped(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas,
+                        x f64, y f64, size f64, rgb int, alpha int, bold bool,
+                        text &string, cx0 int, cy0 int, cx1 int, cy1 int) {
+    _ := aq_draw_text_span_clipped(base, fstack, atl, x, y, size, rgb, alpha, bold, text, cx0, cy0, cx1, cy1)
+}
+
+pub fn aq_draw_traffic_lights(base *raw u32, wx int, wy int, cy_off int, active bool, mx int, my int) {
+    cy := f64(wy + cy_off)
+    c1x := f64(wx + 20)
+    c2x := f64(wx + 40)
+    c3x := f64(wx + 60)
+    hov := mx >= wx + 10 && mx <= wx + 70 && my >= wy + cy_off - 9 && my <= wy + cy_off + 9
+
+    if active || hov {
+        aq_fill_circle(base, c1x, cy, 6.0, 0xFF5F57, 255)
+        aq_stroke_circle(base, c1x, cy, 6.0, 0.8, 0xE0443E, 210)
+        aq_fill_circle(base, c2x, cy, 6.0, 0xFEBC2E, 255)
+        aq_stroke_circle(base, c2x, cy, 6.0, 0.8, 0xD89E24, 210)
+        aq_fill_circle(base, c3x, cy, 6.0, 0x28C840, 255)
+        aq_stroke_circle(base, c3x, cy, 6.0, 0.8, 0x1AAB29, 210)
+        if hov {
+            aq_draw_seg(base, c1x - 2.3, cy - 2.3, c1x + 2.3, cy + 2.3, 1.35, 0x4D0000, 220)
+            aq_draw_seg(base, c1x + 2.3, cy - 2.3, c1x - 2.3, cy + 2.3, 1.35, 0x4D0000, 220)
+            aq_draw_seg(base, c2x - 2.8, cy, c2x + 2.8, cy, 1.4, 0x6B4400, 220)
+            aq_draw_seg(base, c3x - 2.6, cy, c3x + 2.6, cy, 1.4, 0x064E18, 220)
+            aq_draw_seg(base, c3x, cy - 2.6, c3x, cy + 2.6, 1.4, 0x064E18, 220)
+        }
+    } else {
+        aq_fill_circle(base, c1x, cy, 6.0, 0x64748B, 155)
+        aq_fill_circle(base, c2x, cy, 6.0, 0x64748B, 155)
+        aq_fill_circle(base, c3x, cy, 6.0, 0x64748B, 155)
+    }
+}
+
+fn aq_blur_rect(base *raw u32, tmp $&[]u32, rx int, ry int, rw int, rh int, rad int) {
+    if rw <= 4 || rh <= 4 || rad <= 0 { << }
+    fb_w := hplat.aq_fb_phys_w()
+    fb_h := hplat.aq_fb_phys_h()
+    x0 := hcore.aq_clamp_i(rx, 0, fb_w)
+    y0 := hcore.aq_clamp_i(ry, 0, fb_h)
+    x1 := hcore.aq_clamp_i(rx + rw, 0, fb_w)
+    y1 := hcore.aq_clamp_i(ry + rh, 0, fb_h)
+    bw := x1 - x0
+    bh := y1 - y0
+    if bw <= 4 || bh <= 4 { << }
+
+    hw := (bw + 1) / 2
+    hh := (bh + 1) / 2
+    if hw < 2 || hh < 2 { << }
+
+    hcap := hw * hh
+    need := hcap * 2
+    while tmp.len < need { tmp.push(u32(0)) }
+
+    $hrad := (rad + 1) / 2
+    if hrad < 2 { hrad = 2 }
+    diam := hrad * 2 + 1
+    if diam <= 0 { << }
+    inv_diam := (65536 + (diam >> 1)) / diam
+
+    unsafe {
+        tmp_u := usize(*(tmp as *raw u64))
+        tmp2_u := tmp_u + usize(hcap * 4)
+        base_u := base as usize
+        fast_w := bw >> 1
+        fast_h := bh >> 1
+        // Pass 1: 2x box downsample into tmp[0..hcap)
+        $hy := 0
+        while hy < hh {
+            sy0 := y0 + hy * 2
+            sy1 := hcore.aq_sel_i(hy < fast_h, sy0 + 1, y1 - 1)
+            r0_p := base_u + usize((sy0 * fb_w + x0) * 4)
+            r1_p := base_u + usize((sy1 * fb_w + x0) * 4)
+            dst_r := tmp_u + usize(hy * hw * 4)
+            $hx := 0
+            while hx < fast_w {
+                sx_off := usize(hx * 8)
+                c00 := int(*((r0_p + sx_off) as *raw u32))
+                c01 := int(*((r0_p + sx_off + usize(4)) as *raw u32))
+                c10 := int(*((r1_p + sx_off) as *raw u32))
+                c11 := int(*((r1_p + sx_off + usize(4)) as *raw u32))
+                ar := (((c00 >> 16) & 255) + ((c01 >> 16) & 255) + ((c10 >> 16) & 255) + ((c11 >> 16) & 255) + 2) >> 2
+                ag := (((c00 >> 8) & 255) + ((c01 >> 8) & 255) + ((c10 >> 8) & 255) + ((c11 >> 8) & 255) + 2) >> 2
+                ab := ((c00 & 255) + (c01 & 255) + (c10 & 255) + (c11 & 255) + 2) >> 2
+                *((dst_r + usize(hx * 4)) as *raw u32) = u32((ar << 16) | (ag << 8) | ab)
+                hx += 1
+            }
+            if hx < hw {
+                last_off := usize((bw - 1) * 4)
+                c00 := int(*((r0_p + last_off) as *raw u32))
+                c10 := int(*((r1_p + last_off) as *raw u32))
+                ar := (((c00 >> 16) & 255) * 2 + ((c10 >> 16) & 255) * 2 + 2) >> 2
+                ag := (((c00 >> 8) & 255) * 2 + ((c10 >> 8) & 255) * 2 + 2) >> 2
+                ab := ((c00 & 255) * 2 + (c10 & 255) * 2 + 2) >> 2
+                *((dst_r + usize(hx * 4)) as *raw u32) = u32((ar << 16) | (ag << 8) | ab)
+            }
+            hy += 1
+        }
+
+        // Pass 2: horizontal box blur tmp[0..hcap) -> tmp[hcap..2*hcap)
+        h_mid0 := hrad + 1
+        h_mid1 := hw - 1 - hrad
+        $py := 0
+        while py < hh {
+            src_r := tmp_u + usize(py * hw * 4)
+            dst_r := tmp2_u + usize(py * hw * 4)
+            $sr := 0
+            $sg := 0
+            $sb := 0
+            if h_mid0 < h_mid1 {
+                c_first := int(*(src_r as *raw u32))
+                c_first_r := (c_first >> 16) & 255
+                c_first_g := (c_first >> 8) & 255
+                c_first_b := c_first & 255
+                sr = c_first_r * (hrad + 1)
+                sg = c_first_g * (hrad + 1)
+                sb = c_first_b * (hrad + 1)
+                $k := 1
+                while k <= hrad {
+                    c := int(*((src_r + usize(k * 4)) as *raw u32))
+                    sr += (c >> 16) & 255
+                    sg += (c >> 8) & 255
+                    sb += c & 255
+                    k += 1
+                }
+                c_last := int(*((src_r + usize((hw - 1) * 4)) as *raw u32))
+                c_last_r := (c_last >> 16) & 255
+                c_last_g := (c_last >> 8) & 255
+                c_last_b := c_last & 255
+                $px := 0
+                while px < h_mid0 {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *((dst_r + usize(px * 4)) as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    c_in := int(*((src_r + usize((px + hrad + 1) * 4)) as *raw u32))
+                    sr += ((c_in >> 16) & 255) - c_first_r
+                    sg += ((c_in >> 8) & 255) - c_first_g
+                    sb += (c_in & 255) - c_first_b
+                    px += 1
+                }
+                while px < h_mid1 {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *((dst_r + usize(px * 4)) as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    c_out := int(*((src_r + usize((px - hrad) * 4)) as *raw u32))
+                    c_in := int(*((src_r + usize((px + hrad + 1) * 4)) as *raw u32))
+                    sr += ((c_in >> 16) & 255) - ((c_out >> 16) & 255)
+                    sg += ((c_in >> 8) & 255) - ((c_out >> 8) & 255)
+                    sb += (c_in & 255) - (c_out & 255)
+                    px += 1
+                }
+                while px < hw {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *((dst_r + usize(px * 4)) as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    c_out := int(*((src_r + usize((px - hrad) * 4)) as *raw u32))
+                    sr += c_last_r - ((c_out >> 16) & 255)
+                    sg += c_last_g - ((c_out >> 8) & 255)
+                    sb += c_last_b - (c_out & 255)
+                    px += 1
+                }
+            } else {
+                $k := 0 - hrad
+                while k <= hrad {
+                    sx := hcore.aq_clamp_i(k, 0, hw - 1)
+                    c := int(*((src_r + usize(sx * 4)) as *raw u32))
+                    sr += (c >> 16) & 255
+                    sg += (c >> 8) & 255
+                    sb += c & 255
+                    k += 1
+                }
+                $px := 0
+                while px < hw {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *((dst_r + usize(px * 4)) as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    out_x := hcore.aq_clamp_i(px - hrad, 0, hw - 1)
+                    in_x := hcore.aq_clamp_i(px + hrad + 1, 0, hw - 1)
+                    c_out := int(*((src_r + usize(out_x * 4)) as *raw u32))
+                    c_in := int(*((src_r + usize(in_x * 4)) as *raw u32))
+                    sr += ((c_in >> 16) & 255) - ((c_out >> 16) & 255)
+                    sg += ((c_in >> 8) & 255) - ((c_out >> 8) & 255)
+                    sb += (c_in & 255) - (c_out & 255)
+                    px += 1
+                }
+            }
+            py += 1
+        }
+
+        // Pass 3: vertical box blur tmp[hcap..2*hcap) -> tmp[0..hcap)
+        row_stride := usize(hw * 4)
+        v_mid0 := hrad + 1
+        v_mid1 := hh - 1 - hrad
+        $px2 := 0
+        while px2 < hw {
+            col_src := tmp2_u + usize(px2 * 4)
+            col_dst := tmp_u + usize(px2 * 4)
+            $sr := 0
+            $sg := 0
+            $sb := 0
+            if v_mid0 < v_mid1 {
+                c_top := int(*(col_src as *raw u32))
+                c_top_r := (c_top >> 16) & 255
+                c_top_g := (c_top >> 8) & 255
+                c_top_b := c_top & 255
+                sr = c_top_r * (hrad + 1)
+                sg = c_top_g * (hrad + 1)
+                sb = c_top_b * (hrad + 1)
+                $k := 1
+                while k <= hrad {
+                    c := int(*((col_src + usize(k) * row_stride) as *raw u32))
+                    sr += (c >> 16) & 255
+                    sg += (c >> 8) & 255
+                    sb += c & 255
+                    k += 1
+                }
+                c_bot := int(*((col_src + usize(hh - 1) * row_stride) as *raw u32))
+                c_bot_r := (c_bot >> 16) & 255
+                c_bot_g := (c_bot >> 8) & 255
+                c_bot_b := c_bot & 255
+                in_step := usize(hrad + 1) * row_stride
+                $py2 := 0
+                $dst_p := col_dst
+                $in_p := col_src + in_step
+                while py2 < v_mid0 {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *(dst_p as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    c_in := int(*(in_p as *raw u32))
+                    sr += ((c_in >> 16) & 255) - c_top_r
+                    sg += ((c_in >> 8) & 255) - c_top_g
+                    sb += (c_in & 255) - c_top_b
+                    dst_p += row_stride
+                    in_p += row_stride
+                    py2 += 1
+                }
+                $out_p := col_src + row_stride
+                while py2 < v_mid1 {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *(dst_p as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    c_out := int(*(out_p as *raw u32))
+                    c_in := int(*(in_p as *raw u32))
+                    sr += ((c_in >> 16) & 255) - ((c_out >> 16) & 255)
+                    sg += ((c_in >> 8) & 255) - ((c_out >> 8) & 255)
+                    sb += (c_in & 255) - (c_out & 255)
+                    dst_p += row_stride
+                    out_p += row_stride
+                    in_p += row_stride
+                    py2 += 1
+                }
+                while py2 < hh {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *(dst_p as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    c_out := int(*(out_p as *raw u32))
+                    sr += c_bot_r - ((c_out >> 16) & 255)
+                    sg += c_bot_g - ((c_out >> 8) & 255)
+                    sb += c_bot_b - (c_out & 255)
+                    dst_p += row_stride
+                    out_p += row_stride
+                    py2 += 1
+                }
+            } else {
+                $k := 0 - hrad
+                while k <= hrad {
+                    sy := hcore.aq_clamp_i(k, 0, hh - 1)
+                    c := int(*((col_src + usize(sy) * row_stride) as *raw u32))
+                    sr += (c >> 16) & 255
+                    sg += (c >> 8) & 255
+                    sb += c & 255
+                    k += 1
+                }
+                $py2 := 0
+                while py2 < hh {
+                    rr := (sr * inv_diam) >> 16
+                    gg := (sg * inv_diam) >> 16
+                    bb := (sb * inv_diam) >> 16
+                    *((col_dst + usize(py2) * row_stride) as *raw u32) = u32((rr << 16) | (gg << 8) | bb)
+                    out_y := hcore.aq_clamp_i(py2 - hrad, 0, hh - 1)
+                    in_y := hcore.aq_clamp_i(py2 + hrad + 1, 0, hh - 1)
+                    c_out := int(*((col_src + usize(out_y) * row_stride) as *raw u32))
+                    c_in := int(*((col_src + usize(in_y) * row_stride) as *raw u32))
+                    sr += ((c_in >> 16) & 255) - ((c_out >> 16) & 255)
+                    sg += ((c_in >> 8) & 255) - ((c_out >> 8) & 255)
+                    sb += (c_in & 255) - (c_out & 255)
+                    py2 += 1
+                }
+            }
+            px2 += 1
+        }
+
+        // Pass 4: 2x bilinear upsample back to framebuffer
+        lim_dx := hcore.aq_min_i(bw, (hw - 1) * 2)
+        lim_dy := hcore.aq_min_i(bh, (hh - 1) * 2)
+        $dy := 0
+        while dy < bh {
+            hy0 := hcore.aq_min_i(dy >> 1, hh - 1)
+            hy1 := hcore.aq_sel_i(dy < lim_dy, hy0 + (dy & 1), hh - 1)
+            r0_t := tmp_u + usize(hy0 * hw * 4)
+            r1_t := tmp_u + usize(hy1 * hw * 4)
+            dst_p := base_u + usize(((y0 + dy) * fb_w + x0) * 4)
+            $dx := 0
+            while dx < lim_dx {
+                hx0 := dx >> 1
+                hx1 := hx0 + (dx & 1)
+                c00 := int(*((r0_t + usize(hx0 * 4)) as *raw u32))
+                c01 := int(*((r0_t + usize(hx1 * 4)) as *raw u32))
+                c10 := int(*((r1_t + usize(hx0 * 4)) as *raw u32))
+                c11 := int(*((r1_t + usize(hx1 * 4)) as *raw u32))
+                rr := (((c00 >> 16) & 255) + ((c01 >> 16) & 255) + ((c10 >> 16) & 255) + ((c11 >> 16) & 255) + 2) >> 2
+                gg := (((c00 >> 8) & 255) + ((c01 >> 8) & 255) + ((c10 >> 8) & 255) + ((c11 >> 8) & 255) + 2) >> 2
+                bb := ((c00 & 255) + (c01 & 255) + (c10 & 255) + (c11 & 255) + 2) >> 2
+                *((dst_p + usize(dx * 4)) as *raw u32) = u32(0xFF000000) | u32(rr << 16) | u32(gg << 8) | u32(bb)
+                dx += 1
+            }
+            while dx < bw {
+                hx0 := hcore.aq_clamp_i(dx >> 1, 0, hw - 1)
+                hx1 := hcore.aq_clamp_i(hx0 + (dx & 1), 0, hw - 1)
+                c00 := int(*((r0_t + usize(hx0 * 4)) as *raw u32))
+                c01 := int(*((r0_t + usize(hx1 * 4)) as *raw u32))
+                c10 := int(*((r1_t + usize(hx0 * 4)) as *raw u32))
+                c11 := int(*((r1_t + usize(hx1 * 4)) as *raw u32))
+                rr := (((c00 >> 16) & 255) + ((c01 >> 16) & 255) + ((c10 >> 16) & 255) + ((c11 >> 16) & 255) + 2) >> 2
+                gg := (((c00 >> 8) & 255) + ((c01 >> 8) & 255) + ((c10 >> 8) & 255) + ((c11 >> 8) & 255) + 2) >> 2
+                bb := ((c00 & 255) + (c01 & 255) + (c10 & 255) + (c11 & 255) + 2) >> 2
+                *((dst_p + usize(dx * 4)) as *raw u32) = u32(0xFF000000) | u32(rr << 16) | u32(gg << 8) | u32(bb)
+                dx += 1
+            }
+            dy += 1
+        }
+    }
+}
+
+pub fn aq_utf8_w(text &string, pos int) int {
+    << utf8.decode_width(text, pos) >>> (err) { << 1 }
+}
+
+fn aq_draw_seg_clipped(base *raw u32, x0_l f64, y0_l f64, x1_l f64, y1_l f64, lw_l f64, rgb int, alpha int, cl_x0_l int, cl_y0_l int, cl_x1_l int, cl_y1_l int) {
+    if alpha <= 0 || lw_l <= 0.0 { << }
+    dpr := hplat.aq_fb_dpr()
+    s := f64(dpr)
+    x0 := x0_l * s
+    y0 := y0_l * s
+    x1 := x1_l * s
+    y1 := y1_l * s
+    lw := lw_l * s
+    half := lw * 0.5
+    fb_w := hplat.aq_fb_phys_w()
+    fb_h := hplat.aq_fb_phys_h()
+    lx0 := hcore.aq_clamp_i(cl_x0_l * dpr, 0, fb_w)
+    ly0 := hcore.aq_clamp_i(cl_y0_l * dpr, 0, fb_h)
+    lx1 := hcore.aq_clamp_i(cl_x1_l * dpr, 0, fb_w)
+    ly1 := hcore.aq_clamp_i(cl_y1_l * dpr, 0, fb_h)
+    bx0 := hcore.aq_clamp_i(int(math.floor(math.min(x0, x1) - half - 1.5)), lx0, lx1)
+    by0 := hcore.aq_clamp_i(int(math.floor(math.min(y0, y1) - half - 1.5)), ly0, ly1)
+    bx1 := hcore.aq_clamp_i(int(math.ceil(math.max(x0, x1) + half + 1.5)), lx0, lx1)
+    by1 := hcore.aq_clamp_i(int(math.ceil(math.max(y0, y1) + half + 1.5)), ly0, ly1)
+    if bx0 >= bx1 || by0 >= by1 { << }
+
+    dx := x1 - x0
+    dy := y1 - y0
+    len2 := dx * dx + dy * dy
+    inv_len2 := 1.0 / math.max(0.00001, len2)
+    r_in := math.max(0.0, half - 0.5)
+    r_out := half + 0.5
+    r_in2 := r_in * r_in
+    r_out2 := r_out * r_out
+    inv_band := 1.0 / math.max(0.0001, r_out2 - r_in2)
+
+    $py := by0
+    while py < by1 {
+        fy := f64(py) + 0.5
+        dy_p := (fy - y0) * dy
+        row := py * fb_w
+        $px := bx0
+        while px < bx1 {
+            fx := f64(px) + 0.5
+            $t := 0.0
+            if len2 > 0.00001 {
+                t = hcore.aq_clamp_f(((fx - x0) * dx + dy_p) * inv_len2, 0.0, 1.0)
+            }
+            ex := fx - (x0 + t * dx)
+            ey := fy - (y0 + t * dy)
+            d2 := ex * ex + ey * ey
+            if d2 <= r_in2 {
+                aq_blend_at(base, row + px, rgb, alpha)
+            } else if d2 < r_out2 {
+                aq_blend_at(base, row + px, rgb, int(f64(alpha) * (r_out2 - d2) * inv_band + 0.5))
+            }
+            px += 1
+        }
+        py += 1
+    }
+}
+
+fn aq_draw_seg(base *raw u32, x0 f64, y0 f64, x1 f64, y1 f64, lw f64, rgb int, alpha int) {
+    aq_draw_seg_clipped(base, x0, y0, x1, y1, lw, rgb, alpha, 0, 0, hplat.aq_fb_w(), hplat.aq_fb_h())
+}
+
+fn aq_tab_advance(fstack &font.FontStack, atl $&font.GlyphAtlas, size f64, cur_off f64) f64 {
+    $sp_adv := size * 0.56
+    sp_entry := atl.get_codepoint(fstack, 32, size) >>> (err) {
+        tab_fb := sp_adv * 4.0
+        if tab_fb <= 0.5 { << cur_off + size * 2.0 }
+        cols_fb := int((math.max(0.0, cur_off) + 0.05) / tab_fb) + 1
+        << f64(cols_fb) * tab_fb
+    }
+    if sp_entry.advance_x > 0.5 {
+        sp_adv = sp_entry.advance_x
+    }
+    tab_w := sp_adv * 4.0
+    if tab_w <= 0.5 { << cur_off + size * 2.0 }
+    cols := int((math.max(0.0, cur_off) + 0.05) / tab_w) + 1
+    << f64(cols) * tab_w
+}

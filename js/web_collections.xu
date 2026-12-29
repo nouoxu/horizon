@@ -1,0 +1,1765 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+hnet #"github.com/xulang-org/horizon/net"
+himg #"github.com/xulang-org/horizon/img"
+#math
+
+fn js_call_native_collections(vm $&JsVm, fn_v &JsVal, this_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    nm := &fn_v.s
+    aux := fn_v.aux
+    if *nm == "WeakMap" || *nm == "WeakSet" {
+        is_ws := *nm == "WeakSet"
+        wo := js_new_obj(vm, -1)
+        js_obj_set(vm, wo, "__ctor", jv_str(hcore.aq_sel_s(is_ws, "WeakSet", "WeakMap")))
+        js_obj_set(vm, wo, "__keys", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, wo, "__vals", jv_arr(js_new_arr(vm, []JsVal{})))
+        if is_ws {
+            js_obj_set(vm, wo, "add", jv_native("wset.add", wo))
+            js_obj_set(vm, wo, "has", jv_native("wset.has", wo))
+            js_obj_set(vm, wo, "delete", jv_native("wset.delete", wo))
+        } else {
+            js_obj_set(vm, wo, "get", jv_native("wmap.get", wo))
+            js_obj_set(vm, wo, "set", jv_native("wmap.set", wo))
+            js_obj_set(vm, wo, "has", jv_native("wmap.has", wo))
+            js_obj_set(vm, wo, "delete", jv_native("wmap.delete", wo))
+        }
+        if args.len >= 1 && args[0].kind != JS_UNDEF && args[0].kind != JS_NULL {
+            citems := js_collect_iterable(vm, jv_clone(&args[0]))
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+            for i in 0:citems.len {
+                if is_ws {
+                    if !js_is_weak_key(vm, &citems[i]) { << js_throw_error(vm, "TypeError", "Invalid value used in weak set") }
+                    js_map_set_entry(vm, wo, jv_clone(&citems[i]), jv_bool(true))
+                } else {
+                    if citems[i].kind != JS_ARR || citems[i].id < 0 || citems[i].id >= vm.arrs.len {
+                        << js_throw_error(vm, "TypeError", "Iterator value is not an entry object")
+                    }
+                    pa := citems[i].id
+                    $pk := jv_undef()
+                    $pv := jv_undef()
+                    if vm.arrs[pa].items.len >= 1 { pk = jv_clone(&vm.arrs[pa].items[0]) }
+                    if vm.arrs[pa].items.len >= 2 { pv = jv_clone(&vm.arrs[pa].items[1]) }
+                    if !js_is_weak_key(vm, &pk) { << js_throw_error(vm, "TypeError", "Invalid value used as weak map key") }
+                    js_map_set_entry(vm, wo, pk, pv)
+                }
+            }
+        }
+        << jv_obj(wo)
+    }
+    if *nm == "wmap.set" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) { << js_throw_error(vm, "TypeError", "Invalid value used as weak map key") }
+        $v := jv_undef()
+        if args.len >= 2 { v = jv_clone(&args[1]) }
+        js_map_set_entry(vm, aux, jv_clone(&args[0]), v)
+        << jv_obj(aux)
+    }
+    if *nm == "wmap.get" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) { << jv_undef() }
+        idx := js_map_find(vm, aux, &args[0])
+        if idx < 0 { << jv_undef() }
+        vs := js_obj_get(vm, aux, &"__vals")
+        if vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len && idx < vm.arrs[vs.id].items.len {
+            va := vs.id
+            << jv_clone(&vm.arrs[va].items[idx])
+        }
+        << jv_undef()
+    }
+    if *nm == "wset.add" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) { << js_throw_error(vm, "TypeError", "Invalid value used in weak set") }
+        js_map_set_entry(vm, aux, jv_clone(&args[0]), jv_bool(true))
+        << jv_obj(aux)
+    }
+    if *nm == "wmap.has" || *nm == "wset.has" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) { << jv_bool(false) }
+        << jv_bool(js_map_find(vm, aux, &args[0]) >= 0)
+    }
+    if *nm == "wmap.delete" || *nm == "wset.delete" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) { << jv_bool(false) }
+        << jv_bool(js_map_delete_entry(vm, aux, &args[0]))
+    }
+    if *nm == "WeakRef" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) {
+            << js_throw_error(vm, "TypeError", "WeakRef: target must be an object or non-registered symbol")
+        }
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "__ctor", jv_str("WeakRef"))
+        js_obj_set(vm, ro, "__target", jv_clone(&args[0]))
+        js_obj_set(vm, ro, "deref", jv_native("wref.deref", ro))
+        << jv_obj(ro)
+    }
+    if *nm == "wref.deref" {
+        << js_obj_get(vm, aux, &"__target")
+    }
+    if *nm == "FinalizationRegistry" {
+        if args.len == 0 || !js_is_callable_vm(vm, &args[0]) {
+            << js_throw_error(vm, "TypeError", "FinalizationRegistry cleanup callback must be callable")
+        }
+        fo := js_new_obj(vm, -1)
+        js_obj_set(vm, fo, "__ctor", jv_str("FinalizationRegistry"))
+        js_obj_set(vm, fo, "__cb", jv_clone(&args[0]))
+        js_obj_set(vm, fo, "__targets", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, fo, "__held", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, fo, "__tokens", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, fo, "register", jv_native("freg.register", fo))
+        js_obj_set(vm, fo, "unregister", jv_native("freg.unregister", fo))
+        << jv_obj(fo)
+    }
+    if *nm == "freg.register" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) {
+            << js_throw_error(vm, "TypeError", "FinalizationRegistry.register: target must be an object or symbol")
+        }
+        $tok := jv_undef()
+        if args.len >= 3 && args[2].kind != JS_UNDEF {
+            if !js_is_weak_key(vm, &args[2]) { << js_throw_error(vm, "TypeError", "unregisterToken must be an object or symbol") }
+            tok = jv_clone(&args[2])
+        }
+        $held := jv_undef()
+        if args.len >= 2 { held = jv_clone(&args[1]) }
+        ts := js_obj_get(vm, aux, &"__targets")
+        hs := js_obj_get(vm, aux, &"__held")
+        tks := js_obj_get(vm, aux, &"__tokens")
+        if ts.kind == JS_ARR && hs.kind == JS_ARR && tks.kind == JS_ARR {
+            ta := ts.id
+            ha := hs.id
+            ka := tks.id
+            vm.arrs[ta].items.push(jv_clone(&args[0]))
+            vm.arrs[ha].items.push(jv_clone(&held))
+            vm.arrs[ka].items.push(jv_clone(&tok))
+        }
+        << jv_undef()
+    }
+    if *nm == "freg.unregister" {
+        if args.len == 0 || !js_is_weak_key(vm, &args[0]) {
+            << js_throw_error(vm, "TypeError", "FinalizationRegistry.unregister: token must be an object or symbol")
+        }
+        ts := js_obj_get(vm, aux, &"__targets")
+        hs := js_obj_get(vm, aux, &"__held")
+        tks := js_obj_get(vm, aux, &"__tokens")
+        $removed := false
+        if ts.kind == JS_ARR && hs.kind == JS_ARR && tks.kind == JS_ARR {
+            ta := ts.id
+            ha := hs.id
+            ka := tks.id
+            $nt := []JsVal{}
+            $nh := []JsVal{}
+            $nk := []JsVal{}
+            for i in 0:vm.arrs[ka].items.len {
+                if js_strict_eq(&vm.arrs[ka].items[i], &args[0]) {
+                    removed = true
+                } else {
+                    nt.push(jv_clone(&vm.arrs[ta].items[i]))
+                    nh.push(jv_clone(&vm.arrs[ha].items[i]))
+                    nk.push(jv_clone(&vm.arrs[ka].items[i]))
+                }
+            }
+            vm.arrs[ta].items = nt
+            vm.arrs[ha].items = nh
+            vm.arrs[ka].items = nk
+        }
+        << jv_bool(removed)
+    }
+    if *nm == "Iterator" {
+        << js_throw_error(vm, "TypeError", "Abstract class Iterator not directly constructable")
+    }
+    if *nm == "Iterator.from" {
+        if args.len == 0 || (args[0].kind != JS_OBJ && args[0].kind != JS_STR && args[0].kind != JS_ARR && args[0].kind != JS_TYPED_ARR) {
+            << js_throw_error(vm, "TypeError", "Iterator.from requires an object or iterable")
+        }
+        $it := jv_clone(&args[0])
+        if it.kind == JS_OBJ {
+            sym_it := js_sym_key(JS_SYM_ITERATOR)
+            m := js_get_prop(vm, jv_clone(&it), &sym_it)
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+            if js_is_callable_vm(vm, &m) {
+                it = js_call_val(vm, jv_clone(&m), jv_clone(&it), &[]JsVal{})
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+            }
+        } else {
+            it = js_get_iterator(vm, jv_clone(&it))
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+        }
+        if it.kind != JS_OBJ { << js_throw_error(vm, "TypeError", "Iterator.from target did not produce an iterator object") }
+        if vm.objs[it.id].proto == vm.iter_proto_obj { << jv_clone(&it) }
+        << js_make_iter_wrap(vm, 0, jv_clone(&it), jv_undef(), 0)
+    }
+    if *nm == "iterp.self" { << jv_clone(this_v) }
+    if *nm == "iterh.next" { << js_iterh_next_impl(vm, aux) }
+    if *nm == "iterh.return" {
+        if aux >= 0 && aux < vm.objs.len && !js_obj_get(vm, aux, &"__done").b {
+            js_obj_set(vm, aux, "__done", jv_bool(true))
+            inn := js_obj_get(vm, aux, &"__inner")
+            if inn.kind == JS_OBJ { js_iter_close(vm, jv_clone(&inn)) }
+            js_iter_close(vm, js_obj_get(vm, aux, &"__src"))
+        }
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "value", jv_undef())
+        js_obj_set(vm, ro, "done", jv_bool(true))
+        << jv_obj(ro)
+    }
+    if hcore.aq_starts_with(nm, "iterp.") {
+        meth := (*nm)[6:nm.len]
+        if this_v.kind != JS_OBJ { << js_throw_error(vm, "TypeError", "Iterator method called on non-object") }
+        if meth == "map" || meth == "filter" || meth == "flatMap" {
+            if args.len == 0 || !js_is_callable_vm(vm, &args[0]) {
+                js_iter_close(vm, jv_clone(this_v))
+                << js_throw_error(vm, "TypeError", "Iterator." + meth + " requires a callable callback")
+            }
+            hk := hcore.aq_sel_i(meth == "map", 1, hcore.aq_sel_i(meth == "filter", 2, 5))
+            << js_make_iter_wrap(vm, hk, jv_clone(this_v), jv_clone(&args[0]), 0)
+        }
+        if meth == "take" || meth == "drop" {
+            $ln := math.nan()
+            if args.len >= 1 { ln = js_to_num(&args[0]) }
+            if ln != ln || ln < 0.0 {
+                js_iter_close(vm, jv_clone(this_v))
+                << js_throw_error(vm, "RangeError", "Iterator." + meth + " limit must be a non-negative integer")
+            }
+            hk := hcore.aq_sel_i(meth == "take", 3, 4)
+            << js_make_iter_wrap(vm, hk, jv_clone(this_v), jv_undef(), int(ln))
+        }
+        if meth == "toArray" {
+            $out := []JsVal{}
+            for g in 0:65536 {
+                $dn := false
+                vv := js_iter_next(vm, jv_clone(this_v), false, jv_undef(), $&dn)
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if dn { <- }
+                out.push(vv)
+            }
+            << jv_arr(js_new_arr(vm, out))
+        }
+        if meth == "forEach" || meth == "some" || meth == "every" || meth == "find" {
+            if args.len == 0 || !js_is_callable_vm(vm, &args[0]) {
+                js_iter_close(vm, jv_clone(this_v))
+                << js_throw_error(vm, "TypeError", "Iterator." + meth + " requires a callable callback")
+            }
+            $idx := 0
+            for g in 0:65536 {
+                $dn := false
+                vv := js_iter_next(vm, jv_clone(this_v), false, jv_undef(), $&dn)
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if dn { <- }
+                rv := js_call_val(vm, jv_clone(&args[0]), jv_undef(), &[jv_clone(&vv), jv_num(f64(idx))])
+                if vm.sig != JS_SIG_NONE {
+                    js_iter_close(vm, jv_clone(this_v))
+                    << jv_undef()
+                }
+                rb := js_to_bool(&rv)
+                if meth == "some" && rb {
+                    js_iter_close(vm, jv_clone(this_v))
+                    << jv_bool(true)
+                }
+                if meth == "every" && !rb {
+                    js_iter_close(vm, jv_clone(this_v))
+                    << jv_bool(false)
+                }
+                if meth == "find" && rb {
+                    js_iter_close(vm, jv_clone(this_v))
+                    << jv_clone(&vv)
+                }
+                idx += 1
+            }
+            if meth == "some" { << jv_bool(false) }
+            if meth == "every" { << jv_bool(true) }
+            << jv_undef()
+        }
+        if meth == "reduce" {
+            if args.len == 0 || !js_is_callable_vm(vm, &args[0]) {
+                js_iter_close(vm, jv_clone(this_v))
+                << js_throw_error(vm, "TypeError", "Iterator.reduce requires a callable reducer")
+            }
+            $has_acc := args.len >= 2
+            $acc := jv_undef()
+            if has_acc { acc = jv_clone(&args[1]) }
+            $idx := 0
+            for g in 0:65536 {
+                $dn := false
+                vv := js_iter_next(vm, jv_clone(this_v), false, jv_undef(), $&dn)
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if dn { <- }
+                if !has_acc {
+                    acc = jv_clone(&vv)
+                    has_acc = true
+                } else {
+                    acc = js_call_val(vm, jv_clone(&args[0]), jv_undef(), &[jv_clone(&acc), jv_clone(&vv), jv_num(f64(idx))])
+                    if vm.sig != JS_SIG_NONE {
+                        js_iter_close(vm, jv_clone(this_v))
+                        << jv_undef()
+                    }
+                }
+                idx += 1
+            }
+            if !has_acc { << js_throw_error(vm, "TypeError", "Reduce of empty iterator with no initial value") }
+            << jv_clone(&acc)
+        }
+        << jv_undef()
+    }
+    if *nm == "Map" || *nm == "Set" {
+        is_set := *nm == "Set"
+        mo := js_make_map_or_set(vm, is_set)
+        if args.len >= 1 && args[0].kind != JS_UNDEF && args[0].kind != JS_NULL {
+            citems := js_collect_iterable(vm, jv_clone(&args[0]))
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+            for i in 0:citems.len {
+                it := jv_clone(&citems[i])
+                if is_set {
+                    js_map_set_entry(vm, mo, jv_clone(&it), jv_bool(true))
+                } else if it.kind == JS_ARR && it.id >= 0 && it.id < vm.arrs.len {
+                    pa := it.id
+                    $pk := jv_undef()
+                    $pv := jv_undef()
+                    if vm.arrs[pa].items.len >= 1 { pk = jv_clone(&vm.arrs[pa].items[0]) }
+                    if vm.arrs[pa].items.len >= 2 { pv = jv_clone(&vm.arrs[pa].items[1]) }
+                    js_map_set_entry(vm, mo, pk, pv)
+                }
+            }
+        }
+        << jv_obj(mo)
+    }
+    if *nm == "map.get" && args.len >= 1 {
+        idx := js_map_find(vm, aux, &args[0])
+        if idx < 0 { << jv_undef() }
+        vs := js_obj_get(vm, aux, &"__vals")
+        if vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len {
+            va := vs.id
+            if idx < vm.arrs[va].items.len { << jv_clone(&vm.arrs[va].items[idx]) }
+        }
+        << jv_undef()
+    }
+    if *nm == "map.set" && args.len >= 2 {
+        js_map_set_entry(vm, aux, jv_clone(&args[0]), jv_clone(&args[1]))
+        << jv_obj(aux)
+    }
+    if *nm == "map.has" && args.len >= 1 {
+        << jv_bool(js_map_find(vm, aux, &args[0]) >= 0)
+    }
+    if *nm == "map.delete" && args.len >= 1 {
+        << jv_bool(js_map_delete_entry(vm, aux, &args[0]))
+    }
+    if *nm == "map.clear" {
+        js_obj_set(vm, aux, "__keys", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, aux, "__vals", jv_arr(js_new_arr(vm, []JsVal{})))
+        << jv_undef()
+    }
+    if *nm == "map.forEach" && args.len >= 1 {
+        is_set := js_obj_get(vm, aux, &"__ctor").s == "Set"
+        ks := js_obj_get(vm, aux, &"__keys")
+        vs := js_obj_get(vm, aux, &"__vals")
+        if ks.kind == JS_ARR && ks.id >= 0 && ks.id < vm.arrs.len {
+            ka := ks.id
+            $k_snap := []JsVal{}
+            $v_snap := []JsVal{}
+            n := vm.arrs[ka].items.len
+            for i in 0:n {
+                k := jv_clone(&vm.arrs[ka].items[i])
+                $v := jv_clone(&k)
+                if !is_set && vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len {
+                    va := vs.id
+                    if i < vm.arrs[va].items.len { v = jv_clone(&vm.arrs[va].items[i]) }
+                }
+                k_snap.push(k)
+                v_snap.push(v)
+            }
+            $this_cb := jv_undef()
+            if args.len >= 2 { this_cb = jv_clone(&args[1]) }
+            for i in 0:k_snap.len {
+                _ := js_call_val(vm, args[0], jv_clone(&this_cb), &[jv_clone(&v_snap[i]), jv_clone(&k_snap[i]), jv_obj(aux)])
+                if vm.sig != JS_SIG_NONE { <- }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "map.keys" || *nm == "map.values" || *nm == "map.entries" {
+        is_set := js_obj_get(vm, aux, &"__ctor").s == "Set"
+        ks := js_obj_get(vm, aux, &"__keys")
+        vs := js_obj_get(vm, aux, &"__vals")
+        $out := []JsVal{}
+        if ks.kind == JS_ARR && ks.id >= 0 && ks.id < vm.arrs.len {
+            ka := ks.id
+            n := vm.arrs[ka].items.len
+            for i in 0:n {
+                k := jv_clone(&vm.arrs[ka].items[i])
+                if *nm == "map.keys" || (is_set && *nm == "map.values") {
+                    out.push(jv_clone(&k))
+                } else if *nm == "map.values" {
+                    if vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len {
+                        va := vs.id
+                        if i < vm.arrs[va].items.len { out.push(jv_clone(&vm.arrs[va].items[i])) }
+                        else { out.push(jv_undef()) }
+                    } else { out.push(jv_undef()) }
+                } else {
+                    $vv := jv_clone(&k)
+                    if !is_set && vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len {
+                        va := vs.id
+                        if i < vm.arrs[va].items.len { vv = jv_clone(&vm.arrs[va].items[i]) }
+                    }
+                    out.push(jv_arr(js_new_arr(vm, [jv_clone(&k), vv])))
+                }
+            }
+        }
+        << js_make_arr_iter(vm, out)
+    }
+    if *nm == "Map.groupBy" && args.len >= 2 {
+        mo := js_make_map_or_set(vm, false)
+        if js_is_callable_vm(vm, &args[1]) {
+            items := js_collect_iterable(vm, jv_clone(&args[0]))
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+            for i in 0:items.len {
+                elem := jv_clone(&items[i])
+                kv := js_call_val(vm, jv_clone(&args[1]), jv_undef(), &[jv_clone(&elem), jv_num(f64(i))])
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                idx := js_map_find(vm, mo, &kv)
+                if idx >= 0 {
+                    vs := js_obj_get(vm, mo, &"__vals")
+                    if vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len && idx < vm.arrs[vs.id].items.len {
+                        bv := vm.arrs[vs.id].items[idx]
+                        if bv.kind == JS_ARR && bv.id >= 0 && bv.id < vm.arrs.len {
+                            vm.arrs[bv.id].items.push(jv_clone(&elem))
+                        }
+                    }
+                } else {
+                    js_map_set_entry(vm, mo, jv_clone(&kv), jv_arr(js_new_arr(vm, [jv_clone(&elem)])))
+                }
+            }
+        }
+        << jv_obj(mo)
+    }
+    if *nm == "set.union" || *nm == "set.intersection" || *nm == "set.difference" ||
+       *nm == "set.symmetricDifference" || *nm == "set.isSubsetOf" ||
+       *nm == "set.isSupersetOf" || *nm == "set.isDisjointFrom" {
+        if args.len == 0 { << js_throw_error(vm, "TypeError", "Set operation requires a Set-like argument") }
+        $b_keys := []JsVal{}
+        other_v := &args[0]
+        if other_v.kind == JS_OBJ && other_v.id >= 0 && other_v.id < vm.objs.len {
+            ct := js_obj_get(vm, other_v.id, &"__ctor")
+            if ct.s == "Set" {
+                oks := js_obj_get(vm, other_v.id, &"__keys")
+                if oks.kind == JS_ARR && oks.id >= 0 && oks.id < vm.arrs.len {
+                    oka := oks.id
+                    for i in 0:vm.arrs[oka].items.len { b_keys.push(jv_clone(&vm.arrs[oka].items[i])) }
+                }
+            } else {
+                kfn := js_get_prop(vm, jv_clone(other_v), &"keys")
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if !js_is_callable_vm(vm, &kfn) { << js_throw_error(vm, "TypeError", "Argument is not Set-like") }
+                kit := js_call_val(vm, jv_clone(&kfn), jv_clone(other_v), &[]JsVal{})
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                b_keys = js_collect_iterable(vm, kit)
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+            }
+        } else {
+            << js_throw_error(vm, "TypeError", "Argument is not Set-like")
+        }
+        aks := js_obj_get(vm, aux, &"__keys")
+        $a_keys := []JsVal{}
+        if aks.kind == JS_ARR && aks.id >= 0 && aks.id < vm.arrs.len {
+            aka := aks.id
+            for i in 0:vm.arrs[aka].items.len { a_keys.push(jv_clone(&vm.arrs[aka].items[i])) }
+        }
+        if *nm == "set.isSubsetOf" {
+            for i in 0:a_keys.len {
+                $found := false
+                for j in 0:b_keys.len {
+                    if js_same_value_zero(&a_keys[i], &b_keys[j]) { found = true
+                        <- }
+                }
+                if !found { << jv_bool(false) }
+            }
+            << jv_bool(true)
+        }
+        if *nm == "set.isSupersetOf" {
+            for i in 0:b_keys.len {
+                if js_map_find(vm, aux, &b_keys[i]) < 0 { << jv_bool(false) }
+            }
+            << jv_bool(true)
+        }
+        if *nm == "set.isDisjointFrom" {
+            for i in 0:b_keys.len {
+                if js_map_find(vm, aux, &b_keys[i]) >= 0 { << jv_bool(false) }
+            }
+            << jv_bool(true)
+        }
+        res_s := js_make_map_or_set(vm, true)
+        if *nm == "set.union" {
+            for i in 0:a_keys.len { js_map_set_entry(vm, res_s, jv_clone(&a_keys[i]), jv_bool(true)) }
+            for i in 0:b_keys.len { js_map_set_entry(vm, res_s, jv_clone(&b_keys[i]), jv_bool(true)) }
+        } else if *nm == "set.intersection" {
+            for i in 0:a_keys.len {
+                for j in 0:b_keys.len {
+                    if js_same_value_zero(&a_keys[i], &b_keys[j]) {
+                        js_map_set_entry(vm, res_s, jv_clone(&a_keys[i]), jv_bool(true))
+                        <-
+                    }
+                }
+            }
+        } else if *nm == "set.difference" {
+            for i in 0:a_keys.len {
+                $in_b := false
+                for j in 0:b_keys.len {
+                    if js_same_value_zero(&a_keys[i], &b_keys[j]) { in_b = true
+                        <- }
+                }
+                if !in_b { js_map_set_entry(vm, res_s, jv_clone(&a_keys[i]), jv_bool(true)) }
+            }
+        } else {
+            for i in 0:a_keys.len {
+                $in_b := false
+                for j in 0:b_keys.len {
+                    if js_same_value_zero(&a_keys[i], &b_keys[j]) { in_b = true
+                        <- }
+                }
+                if !in_b { js_map_set_entry(vm, res_s, jv_clone(&a_keys[i]), jv_bool(true)) }
+            }
+            for j in 0:b_keys.len {
+                if js_map_find(vm, aux, &b_keys[j]) < 0 {
+                    js_map_set_entry(vm, res_s, jv_clone(&b_keys[j]), jv_bool(true))
+                }
+            }
+        }
+        << jv_obj(res_s)
+    }
+    if *nm == "set.add" && args.len >= 1 {
+        js_map_set_entry(vm, aux, jv_clone(&args[0]), jv_bool(true))
+        << jv_obj(aux)
+    }
+    if *nm == "Symbol" {
+        is_u := args.len == 0 || args[0].kind == JS_UNDEF
+        $desc := ""
+        if !is_u { desc = js_str_implicit(vm, &args[0]) }
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        sid := vm.sym_descs.len
+        vm.sym_descs.push(desc + "")
+        << jv_sym(sid, desc, is_u)
+    }
+    if *nm == "Symbol.for" {
+        $key := "undefined"
+        if args.len >= 1 { key = js_str_implicit(vm, &args[0]) }
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        for si in 0:vm.sym_reg_keys.len {
+            if vm.sym_reg_keys[si] == key {
+                sid := vm.sym_reg_ids[si]
+                << jv_sym(sid, key + "", false)
+            }
+        }
+        sid := vm.sym_descs.len
+        vm.sym_descs.push(key + "")
+        vm.sym_reg_keys.push(key + "")
+        vm.sym_reg_ids.push(sid)
+        << jv_sym(sid, key, false)
+    }
+    if *nm == "Symbol.keyFor" {
+        if args.len == 0 || args[0].kind != JS_SYMBOL { << js_throw_error(vm, "TypeError", "Symbol.keyFor requires a Symbol") }
+        sid := args[0].id
+        for si in 0:vm.sym_reg_ids.len {
+            if vm.sym_reg_ids[si] == sid { << jv_str(vm.sym_reg_keys[si] + "") }
+        }
+        << jv_undef()
+    }
+    if *nm == "Headers" {
+        if args.len >= 1 { << jv_obj(js_make_headers_obj(vm, &args[0], true)) }
+        << jv_obj(js_make_headers_obj(vm, &jv_undef(), false))
+    }
+    if *nm == "Request" {
+        if args.len == 0 { << js_throw_error(vm, "TypeError", "Request requires 1 argument") }
+        $r_url := ""
+        $r_method := "GET"
+        $r_body := ""
+        $r_hdrs_val := jv_undef()
+        $has_hdrs := false
+        $r_sig := jv_null()
+        $r_integrity := ""
+        if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len && js_obj_get(vm, args[0].id, &"__ctor").s == "Request" {
+            sr := args[0].id
+            r_url = js_obj_get(vm, sr, &"url").s + ""
+            r_method = js_obj_get(vm, sr, &"method").s + ""
+            r_body = js_obj_get(vm, sr, &"__body").s + ""
+            r_hdrs_val = js_obj_get(vm, sr, &"headers")
+            has_hdrs = r_hdrs_val.kind == JS_OBJ
+            r_sig = js_obj_get(vm, sr, &"signal")
+            r_integrity = js_obj_get(vm, sr, &"integrity").s + ""
+        } else {
+            raw_u := js_to_str(vm, &args[0])
+            r_url = hcore.br_resolve_url(&vm.url, &raw_u)
+        }
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            io := args[1].id
+            mv := js_obj_get(vm, io, &"method")
+            if mv.kind == JS_STR && mv.s.len > 0 {
+                ml := hcore.br_to_lower_ascii(&mv.s)
+                if ml == "post" { r_method = "POST" }
+                else if ml == "put" { r_method = "PUT" }
+                else if ml == "patch" { r_method = "PATCH" }
+                else if ml == "delete" { r_method = "DELETE" }
+                else if ml == "head" { r_method = "HEAD" }
+                else if ml == "options" { r_method = "OPTIONS" }
+                else { r_method = "GET" }
+            }
+            bv := js_obj_get(vm, io, &"body")
+            if bv.kind != JS_UNDEF && bv.kind != JS_NULL { r_body = js_to_str(vm, &bv) }
+            hv := js_obj_get(vm, io, &"headers")
+            if hv.kind != JS_UNDEF && hv.kind != JS_NULL {
+                r_hdrs_val = jv_clone(&hv)
+                has_hdrs = true
+            }
+            sv := js_obj_get(vm, io, &"signal")
+            if sv.kind != JS_UNDEF { r_sig = jv_clone(&sv) }
+            igv := js_obj_get(vm, io, &"integrity")
+            if igv.kind == JS_STR { r_integrity = igv.s + "" }
+        }
+        ho := js_make_headers_obj(vm, &r_hdrs_val, has_hdrs)
+        req := js_new_obj(vm, -1)
+        js_obj_set(vm, req, "__ctor", jv_str("Request"))
+        js_obj_set(vm, req, "url", jv_str(r_url))
+        js_obj_set(vm, req, "method", jv_str(r_method))
+        js_obj_set(vm, req, "headers", jv_obj(ho))
+        js_obj_set(vm, req, "bodyUsed", jv_bool(false))
+        js_obj_set(vm, req, "signal", r_sig)
+        js_obj_set(vm, req, "integrity", jv_str(r_integrity))
+        js_obj_set(vm, req, "__body", jv_str(r_body))
+        js_obj_set(vm, req, "text", jv_native("fetch.text", req))
+        js_obj_set(vm, req, "json", jv_native("fetch.json", req))
+        js_obj_set(vm, req, "arrayBuffer", jv_native("fetch.arrayBuffer", req))
+        js_obj_set(vm, req, "blob", jv_native("fetch.blob", req))
+        js_obj_set(vm, req, "clone", jv_native("fetch.clone", req))
+        << jv_obj(req)
+    }
+    if *nm == "Response" {
+        $r_body := ""
+        $has_stream_b := false
+        if args.len >= 1 && args[0].kind != JS_UNDEF && args[0].kind != JS_NULL {
+            if js_streams_is_readable(vm, &args[0]) {
+                has_stream_b = true
+            } else if args[0].kind == JS_TYPED_ARR || (args[0].kind == JS_OBJ && args[0].id >= 0 && js_obj_get(vm, args[0].id, &"__buf_id").kind == JS_NUM) {
+                r_body = js_extract_wasm_bytes(vm, &args[0], 0)
+            } else if args[0].kind == JS_OBJ && args[0].id >= 0 && js_obj_get(vm, args[0].id, &"__bid").kind == JS_NUM {
+                bid_r := int(js_obj_get(vm, args[0].id, &"__bid").n)
+                if bid_r >= 0 && bid_r < vm.blobs.len { r_body = vm.blobs[bid_r] + "" }
+            } else {
+                r_body = js_to_str(vm, &args[0])
+            }
+        }
+        $r_status := 200
+        $r_st_txt := ""
+        $has_st_txt := false
+        $r_hdrs_v := jv_undef()
+        $has_hdrs := false
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            io := args[1].id
+            sv := js_obj_get(vm, io, &"status")
+            if sv.kind == JS_NUM { r_status = int(sv.n) }
+            stv := js_obj_get(vm, io, &"statusText")
+            if stv.kind == JS_STR {
+                r_st_txt = stv.s + ""
+                has_st_txt = true
+            }
+            hv := js_obj_get(vm, io, &"headers")
+            if hv.kind != JS_UNDEF && hv.kind != JS_NULL {
+                r_hdrs_v = jv_clone(&hv)
+                has_hdrs = true
+            }
+        }
+        if !has_st_txt { r_st_txt = js_http_status_text(r_status) }
+        ho := js_make_headers_obj(vm, &r_hdrs_v, has_hdrs)
+        roid := js_make_response_obj(vm, r_body, r_status, r_st_txt, "", ho, "")
+        if has_stream_b {
+            js_obj_set(vm, roid, "body", jv_clone(&args[0]))
+            js_obj_set(vm, roid, "__body_stream", jv_clone(&args[0]))
+        }
+        << jv_obj(roid)
+    }
+    if *nm == "Response.json" {
+        $jbody := "null"
+        if args.len >= 1 { jbody = js_json_stringify(vm, &args[0], 0) }
+        $r_status := 200
+        $r_st_txt := "OK"
+        $r_hdrs_v := jv_undef()
+        $has_hdrs := false
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            io := args[1].id
+            sv := js_obj_get(vm, io, &"status")
+            if sv.kind == JS_NUM { r_status = int(sv.n) }
+            r_st_txt = js_http_status_text(r_status)
+            stv := js_obj_get(vm, io, &"statusText")
+            if stv.kind == JS_STR { r_st_txt = stv.s + "" }
+            hv := js_obj_get(vm, io, &"headers")
+            if hv.kind != JS_UNDEF && hv.kind != JS_NULL {
+                r_hdrs_v = jv_clone(&hv)
+                has_hdrs = true
+            }
+        }
+        ho := js_make_headers_obj(vm, &r_hdrs_v, has_hdrs)
+        js_headers_set(vm, ho, "content-type", "application/json")
+        << jv_obj(js_make_response_obj(vm, jbody, r_status, r_st_txt, "", ho, ""))
+    }
+    if *nm == "Response.error" {
+        ho := js_headers_init_empty(vm)
+        << jv_obj(js_make_response_obj(vm, "", 0, "", "", ho, ""))
+    }
+    if *nm == "Audio" {
+        an := hdom.js_dom_create_elem($&vm.dom, "audio")
+        if args.len >= 1 {
+            src_u := js_to_str(vm, &args[0])
+            if src_u.len > 0 {
+                hdom.js_dom_set_attr($&vm.dom, an, "src", src_u)
+            }
+        }
+        _ := js_media_ensure(vm, an)
+        << jv_dom(an)
+    }
+    if *nm == "Image" {
+        inid := hdom.js_dom_create_elem($&vm.dom, "img")
+        if args.len >= 1 {
+            hdom.js_dom_set_attr($&vm.dom, inid, "width", str(int(js_to_num(&args[0]))))
+        }
+        if args.len >= 2 {
+            hdom.js_dom_set_attr($&vm.dom, inid, "height", str(int(js_to_num(&args[1]))))
+        }
+        << jv_dom(inid)
+    }
+    if *nm == "__subdoc_load" {
+        js_run_subdoc_onload(vm, aux)
+        << jv_undef()
+    }
+    if *nm == "__img_load" {
+        nid := aux
+        if nid < 0 || nid >= vm.dom.nodes.len { << jv_undef() }
+        src := hdom.js_dom_get_attr(&vm.dom, nid, "src")
+        src_l := hcore.br_to_lower_ascii(&src)
+        $raw := ""
+        if hcore.aq_starts_with(&src_l, "data:") {
+            raw = hnet.br_decode_data_uri_asset(&src)
+        } else if src.len > 0 {
+            res_u := hcore.br_resolve_url(&vm.url, &src)
+            if res_u.len > 0 && hcore.br_is_allowed_target_url(&vm.url, &res_u) {
+                $hit_pi := -1
+                for pi in 0:vm.pending_img_urls.len {
+                    if vm.pending_img_urls[pi] == res_u && pi < vm.pending_img_bodies.len {
+                        hit_pi = pi
+                        <-
+                    }
+                }
+                if hit_pi >= 0 {
+                    raw = vm.pending_img_bodies[hit_pi] + ""
+                } else {
+                    $ist := 0
+                    $ierr := ""
+                    raw = hnet.br_fetch_binary_asset_for(&vm.url, &res_u, $&ist, $&ierr)
+                    if raw.len > 0 && raw.len <= 2097152 && vm.pending_img_urls.len < 64 &&
+                       (hcore.aq_starts_with(&res_u, "http://") || hcore.aq_starts_with(&res_u, "https://")) {
+                        vm.pending_img_urls.push(res_u + "")
+                        vm.pending_img_bodies.push(raw + "")
+                    }
+                }
+            }
+        }
+        $iw := 0
+        $ih := 0
+        if raw.len > 0 {
+            if !himg.br_probe_raster_dims(&raw, $&iw, $&ih) {
+                if hcore.br_index_of(&src_l, "svg", 0) >= 0 || hcore.br_index_of_ci(&raw, "<svg", 0) >= 0 {
+                    _ := himg.br_rasterize_svg(&raw, 0, 0, 0x000000, $&iw, $&ih)
+                } else {
+                    _ := himg.br_decode_raster_scaled(&raw, 0, 0, $&iw, $&ih)
+                }
+            }
+        }
+        eoid := js_dom_ensure_exp(vm, nid)
+        js_obj_set(vm, eoid, "__nat_w", jv_num(f64(iw)))
+        js_obj_set(vm, eoid, "__nat_h", jv_num(f64(ih)))
+        js_obj_set(vm, eoid, "__img_complete", jv_bool(true))
+        if iw > 0 && ih > 0 {
+            _ := js_dispatch_event(vm, nid, "load", "")
+        } else {
+            _ := js_dispatch_event(vm, nid, "error", "")
+        }
+        << jv_undef()
+    }
+    *handled = false
+    << jv_undef()
+}
+fn js_call_native_range_intl(vm $&JsVm, fn_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    nm := &fn_v.s
+    aux := fn_v.aux
+    if *nm == "ni.detach" && aux >= 0 && aux < vm.objs.len {
+        js_obj_set(vm, aux, "__ni_detached", jv_bool(true))
+        << jv_undef()
+    }
+    if (*nm == "ni.nextNode" || *nm == "ni.previousNode") && aux >= 0 && aux < vm.objs.len {
+        is_next := *nm == "ni.nextNode"
+        root_v := js_obj_get(vm, aux, &"root")
+        if root_v.kind != JS_DOM { << jv_null() }
+        root_id := root_v.id
+        wts := u32(int(js_obj_get(vm, aux, &"whatToShow").n))
+        fv := js_obj_get(vm, aux, &"filter")
+        $first_pass := true
+        for _ in 0:8192 {
+            cur_ref := js_obj_get(vm, aux, &"referenceNode").id
+            cur_bef := js_obj_get(vm, aux, &"pointerBeforeReferenceNode").b
+            $cand := -1
+            $nbef := cur_bef
+            if is_next {
+                if cur_bef {
+                    cand = cur_ref
+                    nbef = false
+                } else {
+                    cand = js_dom_next_in_tree(&vm.dom, root_id, cur_ref, false)
+                    nbef = false
+                }
+            } else {
+                if !cur_bef {
+                    cand = cur_ref
+                    nbef = true
+                } else {
+                    cand = js_dom_prev_in_tree(&vm.dom, root_id, cur_ref)
+                    nbef = true
+                }
+            }
+            if !first_pass && cur_ref == root_id && is_next && !cur_bef {
+                // stepped past last candidate
+            }
+            first_pass = false
+            if cand < 0 { << jv_null() }
+            old_ref := cur_ref
+            old_bef := cur_bef
+            js_obj_set(vm, aux, "referenceNode", jv_dom(cand))
+            js_obj_set(vm, aux, "pointerBeforeReferenceNode", jv_bool(nbef))
+            res := js_dom_accept_node(vm, cand, wts, &fv)
+            if vm.sig != JS_SIG_NONE {
+                js_obj_set(vm, aux, "referenceNode", jv_dom(old_ref))
+                js_obj_set(vm, aux, "pointerBeforeReferenceNode", jv_bool(old_bef))
+                << jv_undef()
+            }
+            if res == 1 { << jv_dom(cand) }
+        }
+        << jv_null()
+    }
+    if (*nm == "tw.parentNode" || *nm == "tw.firstChild" || *nm == "tw.lastChild" || *nm == "tw.previousSibling" || *nm == "tw.nextSibling" || *nm == "tw.previousNode" || *nm == "tw.nextNode") && aux >= 0 && aux < vm.objs.len {
+        root_id := js_obj_get(vm, aux, &"root").id
+        cur_id := js_obj_get(vm, aux, &"currentNode").id
+        wts := u32(int(js_obj_get(vm, aux, &"whatToShow").n))
+        fv := js_obj_get(vm, aux, &"filter")
+        if cur_id < 0 || cur_id >= vm.dom.nodes.len { << jv_null() }
+        if *nm == "tw.parentNode" {
+            $n := cur_id
+            for _ in 0:256 {
+                if n == root_id || n < 0 || n >= vm.dom.nodes.len { << jv_null() }
+                n = vm.dom.nodes[n].parent
+                if n < 0 || n >= vm.dom.nodes.len { << jv_null() }
+                res := js_dom_accept_node(vm, n, wts, &fv)
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if res == 1 {
+                    js_obj_set(vm, aux, "currentNode", jv_dom(n))
+                    << jv_dom(n)
+                }
+                if n == root_id { << jv_null() }
+            }
+            << jv_null()
+        }
+        if *nm == "tw.firstChild" {
+            rc := js_tw_traverse_children(vm, aux, root_id, cur_id, true)
+            if rc == -2 { << jv_undef() }
+            if rc < 0 { << jv_null() }
+            << jv_dom(rc)
+        }
+        if *nm == "tw.lastChild" {
+            rc := js_tw_traverse_children(vm, aux, root_id, cur_id, false)
+            if rc == -2 { << jv_undef() }
+            if rc < 0 { << jv_null() }
+            << jv_dom(rc)
+        }
+        if *nm == "tw.nextSibling" {
+            rc := js_tw_traverse_siblings(vm, aux, root_id, cur_id, true)
+            if rc == -2 { << jv_undef() }
+            if rc < 0 { << jv_null() }
+            << jv_dom(rc)
+        }
+        if *nm == "tw.previousSibling" {
+            rc := js_tw_traverse_siblings(vm, aux, root_id, cur_id, false)
+            if rc == -2 { << jv_undef() }
+            if rc < 0 { << jv_null() }
+            << jv_dom(rc)
+        }
+        if *nm == "tw.nextNode" {
+            $node := cur_id
+            $res := 1
+            for _ in 0:8192 {
+                if res != 2 && vm.dom.nodes[node].children.len > 0 {
+                    node = vm.dom.nodes[node].children[0]
+                    res = js_dom_accept_node(vm, node, wts, &fv)
+                    if vm.sig != JS_SIG_NONE { << jv_undef() }
+                    if res == 1 {
+                        js_obj_set(vm, aux, "currentNode", jv_dom(node))
+                        << jv_dom(node)
+                    }
+                    ->
+                }
+                $nxt := -1
+                $cand := node
+                for _ in 0:256 {
+                    if cand == root_id { <- }
+                    pid := vm.dom.nodes[cand].parent
+                    if pid < 0 || pid >= vm.dom.nodes.len { <- }
+                    idx := js_dom_child_index(&vm.dom, pid, cand)
+                    if idx >= 0 && idx + 1 < vm.dom.nodes[pid].children.len {
+                        nxt = vm.dom.nodes[pid].children[idx + 1]
+                        <-
+                    }
+                    cand = pid
+                }
+                if nxt < 0 { << jv_null() }
+                node = nxt
+                res = js_dom_accept_node(vm, node, wts, &fv)
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if res == 1 {
+                    js_obj_set(vm, aux, "currentNode", jv_dom(node))
+                    << jv_dom(node)
+                }
+            }
+            << jv_null()
+        }
+        if *nm == "tw.previousNode" {
+            $node := cur_id
+            for _ in 0:8192 {
+                if node == root_id { << jv_null() }
+                pid := vm.dom.nodes[node].parent
+                if pid < 0 || pid >= vm.dom.nodes.len { << jv_null() }
+                idx := js_dom_child_index(&vm.dom, pid, node)
+                if idx > 0 {
+                    $sib := vm.dom.nodes[pid].children[idx - 1]
+                    for _ in 0:8192 {
+                        res := js_dom_accept_node(vm, sib, wts, &fv)
+                        if vm.sig != JS_SIG_NONE { << jv_undef() }
+                        $desc_done := false
+                        if res != 2 && vm.dom.nodes[sib].children.len > 0 {
+                            kc := vm.dom.nodes[sib].children.len
+                            sib = vm.dom.nodes[sib].children[kc - 1]
+                            desc_done = true
+                        }
+                        if !desc_done {
+                            if res == 1 {
+                                js_obj_set(vm, aux, "currentNode", jv_dom(sib))
+                                << jv_dom(sib)
+                            }
+                            node = sib
+                            <-
+                        }
+                    }
+                } else {
+                    if pid == root_id {
+                        res_r := js_dom_accept_node(vm, pid, wts, &fv)
+                        if vm.sig != JS_SIG_NONE { << jv_undef() }
+                        if res_r == 1 {
+                            js_obj_set(vm, aux, "currentNode", jv_dom(pid))
+                            << jv_dom(pid)
+                        }
+                        << jv_null()
+                    }
+                    res_p := js_dom_accept_node(vm, pid, wts, &fv)
+                    if vm.sig != JS_SIG_NONE { << jv_undef() }
+                    if res_p == 1 {
+                        js_obj_set(vm, aux, "currentNode", jv_dom(pid))
+                        << jv_dom(pid)
+                    }
+                    node = pid
+                }
+            }
+            << jv_null()
+        }
+    }
+    if *nm == "Range" {
+        << js_new_range_obj(vm, 0)
+    }
+    if *nm == "range.createContextualFragment" {
+        hs := js_arg_str(vm, args, 0, "")
+        fid := hdom.js_dom_create_elem($&vm.dom, "#fragment")
+        if hs.len > 0 {
+            $frag_doc := hdom.js_dom_new()
+            froot := hdom.js_dom_create_elem($&frag_doc, "#fragment")
+            hdom.js_dom_parse_fragment($&frag_doc, froot, &hs, false)
+            for fi in 0:frag_doc.nodes[froot].children.len {
+                fc := frag_doc.nodes[froot].children[fi]
+                imp := hdom.js_dom_import_subtree(&frag_doc, fc, $&vm.dom, true, 0)
+                if imp >= 0 { _ := hdom.js_dom_append_child($&vm.dom, fid, imp) }
+            }
+        }
+        << jv_dom(fid)
+    }
+    if (*nm == "range.setStart" || *nm == "range.setEnd") && aux >= 0 && aux < vm.objs.len && args.len >= 2 && args[0].kind == JS_DOM {
+        js_range_set_boundary(vm, aux, *nm == "range.setStart", args[0].id, int(js_to_num(&args[1])))
+        << jv_undef()
+    }
+    if (*nm == "range.setStartBefore" || *nm == "range.setStartAfter" || *nm == "range.setEndBefore" || *nm == "range.setEndAfter") && aux >= 0 && aux < vm.objs.len && args.len >= 1 && args[0].kind == JS_DOM {
+        tn := args[0].id
+        pid := vm.dom.nodes[tn].parent
+        if pid < 0 || pid >= vm.dom.nodes.len {
+            << js_throw_dom_exc(vm, "InvalidNodeTypeError", 24, "Node has no parent.")
+        }
+        idx := js_dom_child_index(&vm.dom, pid, tn)
+        off := hcore.aq_sel_i(*nm == "range.setStartAfter" || *nm == "range.setEndAfter", idx + 1, idx)
+        js_range_set_boundary(vm, aux, *nm == "range.setStartBefore" || *nm == "range.setStartAfter", pid, off)
+        << jv_undef()
+    }
+    if *nm == "range.collapse" && aux >= 0 && aux < vm.objs.len {
+        to_s := js_arg_bool(args, 0, false)
+        if to_s {
+            sc := js_obj_get(vm, aux, &"startContainer").id
+            so := int(js_obj_get(vm, aux, &"startOffset").n)
+            js_obj_set(vm, aux, "endContainer", jv_dom(sc))
+            js_obj_set(vm, aux, "endOffset", jv_num(f64(so)))
+        } else {
+            ec := js_obj_get(vm, aux, &"endContainer").id
+            eo := int(js_obj_get(vm, aux, &"endOffset").n)
+            js_obj_set(vm, aux, "startContainer", jv_dom(ec))
+            js_obj_set(vm, aux, "startOffset", jv_num(f64(eo)))
+        }
+        js_range_sync(vm, aux)
+        << jv_undef()
+    }
+    if *nm == "range.selectNode" && aux >= 0 && aux < vm.objs.len && args.len >= 1 && args[0].kind == JS_DOM {
+        tn := args[0].id
+        pid := vm.dom.nodes[tn].parent
+        if pid >= 0 && pid < vm.dom.nodes.len {
+            idx := js_dom_child_index(&vm.dom, pid, tn)
+            js_obj_set(vm, aux, "startContainer", jv_dom(pid))
+            js_obj_set(vm, aux, "startOffset", jv_num(f64(idx)))
+            js_obj_set(vm, aux, "endContainer", jv_dom(pid))
+            js_obj_set(vm, aux, "endOffset", jv_num(f64(idx + 1)))
+            js_range_sync(vm, aux)
+        }
+        << jv_undef()
+    }
+    if *nm == "range.selectNodeContents" && aux >= 0 && aux < vm.objs.len && args.len >= 1 && args[0].kind == JS_DOM {
+        tn := args[0].id
+        js_obj_set(vm, aux, "startContainer", jv_dom(tn))
+        js_obj_set(vm, aux, "startOffset", jv_num(0.0))
+        js_obj_set(vm, aux, "endContainer", jv_dom(tn))
+        js_obj_set(vm, aux, "endOffset", jv_num(f64(js_dom_point_len(&vm.dom, tn))))
+        js_range_sync(vm, aux)
+        << jv_undef()
+    }
+    if *nm == "range.compareBoundaryPoints" && aux >= 0 && aux < vm.objs.len && args.len >= 2 && args[1].kind == JS_OBJ {
+        how := int(js_to_num(&args[0]))
+        src := args[1].id
+        $c1 := js_obj_get(vm, aux, &"startContainer").id
+        $o1 := int(js_obj_get(vm, aux, &"startOffset").n)
+        if how == 2 || how == 3 {
+            c1 = js_obj_get(vm, aux, &"endContainer").id
+            o1 = int(js_obj_get(vm, aux, &"endOffset").n)
+        }
+        $c2 := js_obj_get(vm, src, &"startContainer").id
+        $o2 := int(js_obj_get(vm, src, &"startOffset").n)
+        if how == 1 || how == 2 {
+            c2 = js_obj_get(vm, src, &"endContainer").id
+            o2 = int(js_obj_get(vm, src, &"endOffset").n)
+        }
+        << jv_num(f64(js_dom_compare_points(&vm.dom, c1, o1, c2, o2)))
+    }
+    if *nm == "range.cloneRange" && aux >= 0 && aux < vm.objs.len {
+        dn := int(js_obj_get(vm, aux, &"__doc_nid").n)
+        nr := js_new_range_obj(vm, dn)
+        if nr.kind == JS_OBJ && nr.id >= 0 {
+            js_obj_set(vm, nr.id, "startContainer", js_obj_get(vm, aux, &"startContainer"))
+            js_obj_set(vm, nr.id, "startOffset", js_obj_get(vm, aux, &"startOffset"))
+            js_obj_set(vm, nr.id, "endContainer", js_obj_get(vm, aux, &"endContainer"))
+            js_obj_set(vm, nr.id, "endOffset", js_obj_get(vm, aux, &"endOffset"))
+            js_range_sync(vm, nr.id)
+        }
+        << nr
+    }
+    if *nm == "range.toString" && aux >= 0 && aux < vm.objs.len {
+        << jv_str(js_range_to_str(vm, aux))
+    }
+    if *nm == "range.cloneContents" && aux >= 0 && aux < vm.objs.len {
+        << jv_dom(js_range_build_frag(vm, aux, false, false))
+    }
+    if *nm == "range.extractContents" && aux >= 0 && aux < vm.objs.len {
+        << jv_dom(js_range_build_frag(vm, aux, false, true))
+    }
+    if *nm == "range.deleteContents" && aux >= 0 && aux < vm.objs.len {
+        _ := js_range_build_frag(vm, aux, true, false)
+        << jv_undef()
+    }
+    if *nm == "range.insertNode" && aux >= 0 && aux < vm.objs.len && args.len >= 1 && args[0].kind == JS_DOM {
+        ins_nid := args[0].id
+        sc := js_obj_get(vm, aux, &"startContainer").id
+        so := int(js_obj_get(vm, aux, &"startOffset").n)
+        if sc >= 0 && sc < vm.dom.nodes.len {
+            if vm.dom.nodes[sc].is_text {
+                pid := vm.dom.nodes[sc].parent
+                if pid >= 0 && pid < vm.dom.nodes.len {
+                    if !js_dom_check_hierarchy(vm, pid, ins_nid, -1) { << jv_undef() }
+                    raw_t := vm.dom.nodes[sc].text + ""
+                    off := hcore.aq_clamp_i(so, 0, raw_t.len)
+                    if off == 0 {
+                        pidx0 := js_dom_child_index(&vm.dom, pid, sc)
+                        _ := hdom.js_dom_insert_before($&vm.dom, pid, ins_nid, sc)
+                        if pidx0 >= 0 { js_ranges_on_insert(vm, pid, pidx0) }
+                    } else if off >= raw_t.len {
+                        pidx1 := js_dom_child_index(&vm.dom, pid, sc)
+                        _ := hdom.js_dom_insert_after($&vm.dom, pid, ins_nid, sc)
+                        if pidx1 >= 0 { js_ranges_on_insert(vm, pid, pidx1 + 1) }
+                    } else {
+                        vm.dom.nodes[sc].text = raw_t[0:off]
+                        hdom.js_dom_bump_style_ver_if_needed($&vm.dom, sc)
+                        trail := hdom.js_dom_create_text($&vm.dom, raw_t[off:raw_t.len])
+                        pidx := js_dom_child_index(&vm.dom, pid, sc)
+                        _ := hdom.js_dom_insert_after($&vm.dom, pid, ins_nid, sc)
+                        _ := hdom.js_dom_insert_after($&vm.dom, pid, trail, ins_nid)
+                        if pidx >= 0 { js_ranges_on_insert(vm, pid, pidx + 1) }
+                        js_ranges_on_split_text(vm, sc, off, trail)
+                    }
+                }
+            } else {
+                if !js_dom_check_hierarchy(vm, sc, ins_nid, -1) { << jv_undef() }
+                $ref_c := -1
+                if so >= 0 && so < vm.dom.nodes[sc].children.len { ref_c = vm.dom.nodes[sc].children[so] }
+                _ := hdom.js_dom_insert_before($&vm.dom, sc, ins_nid, ref_c)
+                js_ranges_on_insert(vm, sc, so)
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "range.surroundContents" && aux >= 0 && aux < vm.objs.len && args.len >= 1 && args[0].kind == JS_DOM {
+        np_id := args[0].id
+        sc := js_obj_get(vm, aux, &"startContainer").id
+        ec := js_obj_get(vm, aux, &"endContainer").id
+        ca := js_dom_common_ancestor(&vm.dom, sc, ec)
+        $bad_partial := false
+        $ps := sc
+        for _ in 0:64 {
+            if ps < 0 || ps >= vm.dom.nodes.len || ps == ca { <- }
+            if !vm.dom.nodes[ps].is_text {
+                bad_partial = true
+                <-
+            }
+            ps = vm.dom.nodes[ps].parent
+        }
+        $pe := ec
+        for _ in 0:64 {
+            if pe < 0 || pe >= vm.dom.nodes.len || pe == ca { <- }
+            if !vm.dom.nodes[pe].is_text {
+                bad_partial = true
+                <-
+            }
+            pe = vm.dom.nodes[pe].parent
+        }
+        if bad_partial {
+            << js_throw_dom_exc(vm, "InvalidStateError", 11, "Cannot surround partially selected non-Text node.")
+        }
+        if !js_dom_check_hierarchy(vm, ca, np_id, -1) { << jv_undef() }
+        frag := js_range_build_frag(vm, aux, false, true)
+        $r_h2 := false
+        _ := js_call_native_webapi(vm, &jv_native("range.insertNode", aux), jv_obj(aux), &[jv_dom(np_id)], $&r_h2)
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        _ := hdom.js_dom_append_child($&vm.dom, np_id, frag)
+        $r_h3 := false
+        _ := js_call_native_webapi(vm, &jv_native("range.selectNode", aux), jv_obj(aux), &[jv_dom(np_id)], $&r_h3)
+        << jv_undef()
+    }
+    if *nm == "range.detach" && aux >= 0 && aux < vm.objs.len {
+        js_obj_set(vm, aux, "__detached", jv_bool(true))
+        << jv_undef()
+    }
+    if *nm == "range.getRect" {
+        rc := js_new_obj(vm, -1)
+        js_obj_set(vm, rc, "x", jv_num(0.0))
+        js_obj_set(vm, rc, "y", jv_num(0.0))
+        js_obj_set(vm, rc, "width", jv_num(0.0))
+        js_obj_set(vm, rc, "height", jv_num(0.0))
+        js_obj_set(vm, rc, "top", jv_num(0.0))
+        js_obj_set(vm, rc, "left", jv_num(0.0))
+        js_obj_set(vm, rc, "bottom", jv_num(0.0))
+        js_obj_set(vm, rc, "right", jv_num(0.0))
+        << jv_obj(rc)
+    }
+    if *nm == "FontFace" {
+        << js_v080_make_font_face(vm, args)
+    }
+    if *nm == "fonts.load" {
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_arr(js_new_arr(vm, []JsVal{})))
+        << jv_obj(p)
+    }
+    if *nm == "fonts.check" {
+        << jv_bool(true)
+    }
+    if *nm == "fonts.ffLoad" {
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_obj(aux))
+        << jv_obj(p)
+    }
+    if *nm == "ce.define" && args.len >= 2 {
+        tag := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if hcore.br_index_of(&tag, "-", 0) < 0 {
+            << js_throw_error(vm, "SyntaxError", "'" + tag + "' is not a valid custom element name")
+        }
+        $reg_id := -1
+        $wait_id := -1
+        if aux >= 0 && aux < vm.objs.len {
+            rv := js_obj_get(vm, aux, &"__reg")
+            if rv.kind == JS_OBJ { reg_id = rv.id }
+            else { reg_id = aux }
+            wv := js_obj_get(vm, aux, &"__wait")
+            if wv.kind == JS_OBJ { wait_id = wv.id }
+        }
+        if reg_id >= 0 && reg_id < vm.objs.len {
+            js_obj_set(vm, reg_id, tag + "", jv_clone(&args[1]))
+        }
+        if wait_id >= 0 && wait_id < vm.objs.len {
+            wp := js_obj_get(vm, wait_id, &tag)
+            if wp.kind == JS_OBJ {
+                js_promise_settle(vm, wp.id, false, jv_clone(&args[1]))
+            }
+        }
+        if reg_id >= 0 {
+            js_ce_upgrade_subtree(vm, 0, reg_id, &tag, 256)
+        }
+        << jv_undef()
+    }
+    if *nm == "ce.get" && args.len >= 1 {
+        tag := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if aux >= 0 && aux < vm.objs.len {
+            rv := js_obj_get(vm, aux, &"__reg")
+            rid := hcore.aq_sel_i(rv.kind == JS_OBJ, rv.id, aux)
+            if rid >= 0 && rid < vm.objs.len { << js_obj_get(vm, rid, &tag) }
+        }
+        << jv_undef()
+    }
+    if *nm == "ce.whenDefined" && args.len >= 1 {
+        tag := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if hcore.br_index_of(&tag, "-", 0) < 0 {
+            p_err := js_make_promise(vm)
+            js_promise_settle(vm, p_err, true, js_make_error(vm, "SyntaxError", "'" + tag + "' is not a valid custom element name"))
+            << jv_obj(p_err)
+        }
+        if aux >= 0 && aux < vm.objs.len {
+            rv := js_obj_get(vm, aux, &"__reg")
+            rid := hcore.aq_sel_i(rv.kind == JS_OBJ, rv.id, aux)
+            if rid >= 0 && rid < vm.objs.len {
+                existing := js_obj_get(vm, rid, &tag)
+                if existing.kind != JS_UNDEF {
+                    p_ok := js_make_promise(vm)
+                    js_promise_settle(vm, p_ok, false, existing)
+                    << jv_obj(p_ok)
+                }
+            }
+            wv := js_obj_get(vm, aux, &"__wait")
+            if wv.kind == JS_OBJ && wv.id >= 0 && wv.id < vm.objs.len {
+                prev_wp := js_obj_get(vm, wv.id, &tag)
+                if prev_wp.kind == JS_OBJ { << prev_wp }
+                p_pend := js_make_promise(vm)
+                js_obj_set(vm, wv.id, tag + "", jv_obj(p_pend))
+                << jv_obj(p_pend)
+            }
+        }
+        << jv_obj(js_make_promise(vm))
+    }
+    if *nm == "ce.upgrade" && args.len >= 1 && args[0].kind == JS_DOM {
+        if aux >= 0 && aux < vm.objs.len {
+            rv := js_obj_get(vm, aux, &"__reg")
+            rid := hcore.aq_sel_i(rv.kind == JS_OBJ, rv.id, aux)
+            if rid >= 0 { js_ce_upgrade_subtree(vm, args[0].id, rid, &"", 256) }
+        }
+        << jv_undef()
+    }
+    if *nm == "Proxy" || *nm == "Proxy.revocable" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) || args[1].kind != JS_OBJ {
+            << js_throw_error(vm, "TypeError", "Cannot create proxy with a non-object as target or handler")
+        }
+        pid := js_new_proxy_slot(vm, jv_clone(&args[0]), jv_clone(&args[1]))
+        po := js_new_obj(vm, -1)
+        vm.objs[po].proxy_id = pid
+        js_obj_deopt_shape(vm, po)
+        if *nm == "Proxy.revocable" {
+            res_o := js_new_obj(vm, -1)
+            js_obj_set(vm, res_o, "proxy", jv_obj(po))
+            js_obj_set(vm, res_o, "revoke", jv_native("proxy.revoke", pid))
+            << jv_obj(res_o)
+        }
+        << jv_obj(po)
+    }
+    if *nm == "proxy.revoke" {
+        if aux >= 0 && aux < vm.proxies.len { vm.proxies[aux].revoked = true }
+        << jv_undef()
+    }
+    if *nm == "Reflect.get" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.get called on non-object") }
+        k := js_prop_key(vm, &args[1])
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        recv := hcore.aq_sel_i(args.len >= 3, 2, 0)
+        << js_get_prop_recv(vm, jv_clone(&args[0]), &k, jv_clone(&args[recv]))
+    }
+    if *nm == "Reflect.set" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.set called on non-object") }
+        k := js_prop_key(vm, &args[1])
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        $val := jv_undef()
+        if args.len >= 3 { val = jv_clone(&args[2]) }
+        recv := hcore.aq_sel_i(args.len >= 4, 3, 0)
+        << jv_bool(js_set_prop_recv(vm, jv_clone(&args[0]), k, val, jv_clone(&args[recv])))
+    }
+    if *nm == "Reflect.has" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.has called on non-object") }
+        k := js_prop_key(vm, &args[1])
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        << jv_bool(js_has_prop(vm, jv_clone(&args[0]), &k))
+    }
+    if *nm == "Reflect.deleteProperty" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.deleteProperty called on non-object") }
+        k := js_prop_key(vm, &args[1])
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        << jv_bool(js_delete_prop(vm, jv_clone(&args[0]), &k))
+    }
+    if *nm == "Reflect.apply" {
+        if args.len < 3 || !js_is_callable_vm(vm, &args[0]) { << js_throw_error(vm, "TypeError", "Reflect.apply target is not callable") }
+        cargs := js_collect_iterable(vm, jv_clone(&args[2]))
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        << js_call_val(vm, jv_clone(&args[0]), jv_clone(&args[1]), &cargs)
+    }
+    if *nm == "Reflect.construct" {
+        if args.len < 2 || !js_is_callable_vm(vm, &args[0]) { << js_throw_error(vm, "TypeError", "Reflect.construct target is not a constructor") }
+        cargs := js_collect_iterable(vm, jv_clone(&args[1]))
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        nt_idx := hcore.aq_sel_i(args.len >= 3, 2, 0)
+        nt_v := jv_clone(&args[nt_idx])
+        pid := js_proxy_id(vm, &args[0])
+        if pid >= 0 {
+            $tgt := jv_undef()
+            $ok := false
+            tr := js_proxy_trap(vm, pid, &"construct", $&tgt, $&ok)
+            if !ok || vm.sig != JS_SIG_NONE { << jv_undef() }
+            if tr.kind != JS_UNDEF {
+                a_id := js_new_arr(vm, cargs)
+                cr := js_call_val(vm, tr, jv_clone(&vm.proxies[pid].handler), &[tgt, jv_arr(a_id), nt_v])
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                if !js_is_obj_like(&cr) { << js_throw_error(vm, "TypeError", "proxy construct trap must return an object") }
+                << cr
+            }
+            << js_call_native(vm, &jv_native("Reflect.construct", 0), jv_undef(), &[tgt, jv_arr(js_new_arr(vm, cargs)), nt_v])
+        }
+        if args[0].kind == JS_FUNC && args[0].id >= 0 && args[0].id < vm.funcs.len {
+            if vm.funcs[args[0].id].is_arrow { << js_throw_error(vm, "TypeError", "Arrow function is not a constructor") }
+            $p_id := vm.funcs[args[0].id].proto_obj
+            ntp := js_get_prop(vm, jv_clone(&nt_v), &"prototype")
+            if ntp.kind == JS_OBJ { p_id = ntp.id }
+            inst := js_new_obj(vm, p_id)
+            prev_nt := jv_clone(&vm.new_target)
+            vm.new_target = nt_v
+            rv := js_call_val(vm, jv_clone(&args[0]), jv_obj(inst), &cargs)
+            vm.new_target = prev_nt
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+            if js_is_obj_like(&rv) { << rv }
+            << jv_obj(inst)
+        }
+        prev_nt := jv_clone(&vm.new_target)
+        vm.new_target = nt_v
+        rv := js_call_val(vm, jv_clone(&args[0]), jv_undef(), &cargs)
+        vm.new_target = prev_nt
+        << rv
+    }
+    if *nm == "Reflect.ownKeys" {
+        if args.len < 1 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.ownKeys called on non-object") }
+        pks := js_proxy_own_keys(vm, &args[0])
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        << jv_arr(js_new_arr(vm, pks))
+    }
+    if *nm == "Reflect.getPrototypeOf" {
+        if args.len < 1 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.getPrototypeOf called on non-object") }
+        << js_unwrap_proto(vm, &args[0])
+    }
+    if *nm == "Reflect.setPrototypeOf" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) || (args[1].kind != JS_NULL && args[1].kind != JS_OBJ) {
+            << js_throw_error(vm, "TypeError", "Reflect.setPrototypeOf invalid arguments")
+        }
+        pid := js_proxy_id(vm, &args[0])
+        if pid >= 0 {
+            $tgt := jv_undef()
+            $ok := false
+            tr := js_proxy_trap(vm, pid, &"setPrototypeOf", $&tgt, $&ok)
+            if !ok || vm.sig != JS_SIG_NONE { << jv_undef() }
+            if tr.kind != JS_UNDEF {
+                sr := js_call_val(vm, tr, jv_clone(&vm.proxies[pid].handler), &[tgt, jv_clone(&args[1])])
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                << jv_bool(js_to_bool(&sr))
+            }
+            << js_call_native(vm, &jv_native("Reflect.setPrototypeOf", 0), jv_undef(), &[tgt, jv_clone(&args[1])])
+        }
+        if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            if vm.objs[args[0].id].seal_level >= 1 { << jv_bool(false) }
+            if args[1].kind == JS_NULL { vm.objs[args[0].id].proto = -2 }
+            else {
+                if args[1].kind == JS_OBJ && args[1].id >= 0 && args[1].id < vm.objs.len {
+                    vm.objs[args[1].id].is_proto = true
+                }
+                vm.objs[args[0].id].proto = args[1].id
+            }
+            js_obj_deopt_shape(vm, args[0].id)
+            << jv_bool(true)
+        }
+        << jv_bool(false)
+    }
+    if *nm == "Reflect.defineProperty" {
+        if args.len < 3 || !js_is_obj_like(&args[0]) || args[2].kind != JS_OBJ {
+            << js_throw_error(vm, "TypeError", "Reflect.defineProperty invalid arguments")
+        }
+        k := js_prop_key(vm, &args[1])
+        if vm.sig != JS_SIG_NONE { << jv_undef() }
+        pid := js_proxy_id(vm, &args[0])
+        if pid >= 0 {
+            $tgt := jv_undef()
+            $ok := false
+            tr := js_proxy_trap(vm, pid, &"defineProperty", $&tgt, $&ok)
+            if !ok || vm.sig != JS_SIG_NONE { << jv_undef() }
+            if tr.kind != JS_UNDEF {
+                dr := js_call_val(vm, tr, jv_clone(&vm.proxies[pid].handler), &[tgt, jv_clone(&args[1]), jv_clone(&args[2])])
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                << jv_bool(js_to_bool(&dr))
+            }
+            << js_call_native(vm, &jv_native("Reflect.defineProperty", 0), jv_undef(), &[tgt, jv_clone(&args[1]), jv_clone(&args[2])])
+        }
+        if args[0].kind == JS_OBJ { << jv_bool(js_obj_define_prop(vm, args[0].id, k, args[2].id)) }
+        << jv_bool(false)
+    }
+    if *nm == "Reflect.getOwnPropertyDescriptor" {
+        if args.len < 2 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.getOwnPropertyDescriptor called on non-object") }
+        << js_call_native(vm, &jv_native("Object.getOwnPropertyDescriptor", 0), jv_undef(), args)
+    }
+    if *nm == "Reflect.isExtensible" {
+        if args.len < 1 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.isExtensible called on non-object") }
+        << js_call_native(vm, &jv_native("Object.isExtensible", 0), jv_undef(), args)
+    }
+    if *nm == "Reflect.preventExtensions" {
+        if args.len < 1 || !js_is_obj_like(&args[0]) { << js_throw_error(vm, "TypeError", "Reflect.preventExtensions called on non-object") }
+        pid := js_proxy_id(vm, &args[0])
+        if pid >= 0 {
+            $tgt := jv_undef()
+            $ok := false
+            tr := js_proxy_trap(vm, pid, &"preventExtensions", $&tgt, $&ok)
+            if !ok || vm.sig != JS_SIG_NONE { << jv_undef() }
+            if tr.kind != JS_UNDEF {
+                pr := js_call_val(vm, tr, jv_clone(&vm.proxies[pid].handler), &[tgt])
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+                << jv_bool(js_to_bool(&pr))
+            }
+            << js_call_native(vm, &jv_native("Reflect.preventExtensions", 0), jv_undef(), &[tgt])
+        }
+        if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            if vm.objs[args[0].id].seal_level < 1 { vm.objs[args[0].id].seal_level = 1 }
+            js_obj_deopt_shape(vm, args[0].id)
+            << jv_bool(true)
+        }
+        << jv_bool(false)
+    }
+    if *nm == "Intl.NumberFormat" {
+        loc := js_arg_str(vm, args, 0, "en-US")
+        $style := "decimal"
+        $cur := "USD"
+        $min_fd := 0
+        $max_fd := 3
+        $grouping := true
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            sv := js_get_prop(vm, jv_clone(&args[1]), &"style")
+            if sv.kind == JS_STR { style = sv.s + "" }
+            cv := js_get_prop(vm, jv_clone(&args[1]), &"currency")
+            if cv.kind == JS_STR { cur = cv.s + "" }
+            mnv := js_get_prop(vm, jv_clone(&args[1]), &"minimumFractionDigits")
+            if mnv.kind == JS_NUM { min_fd = hcore.aq_clamp_i(int(mnv.n), 0, 12) }
+            else if style == "currency" { min_fd = 2 }
+            mxv := js_get_prop(vm, jv_clone(&args[1]), &"maximumFractionDigits")
+            if mxv.kind == JS_NUM { max_fd = hcore.aq_clamp_i(int(mxv.n), 0, 12) }
+            else if style == "currency" { max_fd = 2 }
+            else if style == "percent" { max_fd = 0 }
+            gv := js_get_prop(vm, jv_clone(&args[1]), &"useGrouping")
+            if gv.kind == JS_BOOL { grouping = gv.b }
+        }
+        nf := js_new_obj(vm, -1)
+        js_obj_set(vm, nf, "__loc", jv_str(loc))
+        js_obj_set(vm, nf, "__style", jv_str(style))
+        js_obj_set(vm, nf, "__cur", jv_str(cur))
+        js_obj_set(vm, nf, "__min_fd", jv_num(f64(min_fd)))
+        js_obj_set(vm, nf, "__max_fd", jv_num(f64(max_fd)))
+        js_obj_set(vm, nf, "__grouping", jv_bool(grouping))
+        js_obj_set(vm, nf, "format", jv_native("intl.nf.format", nf))
+        js_obj_set(vm, nf, "resolvedOptions", jv_native("intl.nf.resolved", nf))
+        << jv_obj(nf)
+    }
+    if *nm == "intl.nf.resolved" {
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "locale", js_obj_get(vm, aux, &"__loc"))
+        js_obj_set(vm, ro, "numberingSystem", jv_str("latn"))
+        js_obj_set(vm, ro, "style", js_obj_get(vm, aux, &"__style"))
+        js_obj_set(vm, ro, "minimumFractionDigits", js_obj_get(vm, aux, &"__min_fd"))
+        js_obj_set(vm, ro, "maximumFractionDigits", js_obj_get(vm, aux, &"__max_fd"))
+        js_obj_set(vm, ro, "useGrouping", js_obj_get(vm, aux, &"__grouping"))
+        << jv_obj(ro)
+    }
+    if *nm == "intl.nf.format" {
+        $v := 0.0
+        if args.len >= 1 { v = js_to_num(&args[0]) }
+        if v != v { << jv_str("NaN") }
+        style := js_obj_get(vm, aux, &"__style").s + ""
+        cur := js_obj_get(vm, aux, &"__cur").s + ""
+        min_fd := int(js_obj_get(vm, aux, &"__min_fd").n)
+        max_fd := int(js_obj_get(vm, aux, &"__max_fd").n)
+        grouping := js_obj_get(vm, aux, &"__grouping").b
+        if style == "percent" { v = v * 100.0 }
+        neg := v < 0.0
+        av := math.abs(v)
+        raw_f := js_to_fixed_str(av, hcore.aq_max_i(min_fd, max_fd))
+        dot_p := hcore.br_index_of(&raw_f, ".", 0)
+        $ip_s := raw_f + ""
+        $fp_s := ""
+        if dot_p >= 0 {
+            ip_s = raw_f[0:dot_p]
+            fp_s = raw_f[dot_p + 1 : raw_f.len]
+            while fp_s.len > min_fd && ((fp_s[fp_s.len - 1] & 255) == 48) {
+                fp_s = fp_s[0 : fp_s.len - 1]
+            }
+        }
+        $grp_ip := ip_s + ""
+        if grouping && ip_s.len > 3 {
+            $gout := ""
+            for ci in 0:ip_s.len {
+                if ci > 0 && ((ip_s.len - ci) % 3) == 0 { gout.push_byte(44) }
+                gout.push_byte(ip_s[ci] & 255)
+            }
+            grp_ip = gout
+        }
+        $num_s := grp_ip
+        if fp_s.len > 0 { num_s = num_s + "." + fp_s }
+        $pfx := hcore.aq_sel_s(neg, "-", "")
+        if style == "currency" {
+            sym_c := hcore.aq_sel_s(cur == "USD", hcore.aq_ascii_char(36), cur + " ")
+            pfx = pfx + sym_c
+        }
+        sfx := hcore.aq_sel_s(style == "percent", "%", "")
+        << jv_str(pfx + num_s + sfx)
+    }
+    if *nm == "Intl.DateTimeFormat" {
+        loc := js_arg_str(vm, args, 0, "en-US")
+        $opt_yr := ""
+        $opt_mo := ""
+        $opt_dy := ""
+        $opt_wd := ""
+        $opt_hr := ""
+        $opt_mn := ""
+        $opt_sc := ""
+        $opt_tz := "UTC"
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            o1 := &args[1]
+            yv := js_get_prop(vm, jv_clone(o1), &"year")
+            if yv.kind == JS_STR { opt_yr = yv.s + "" }
+            mv := js_get_prop(vm, jv_clone(o1), &"month")
+            if mv.kind == JS_STR { opt_mo = mv.s + "" }
+            dv := js_get_prop(vm, jv_clone(o1), &"day")
+            if dv.kind == JS_STR { opt_dy = dv.s + "" }
+            wv := js_get_prop(vm, jv_clone(o1), &"weekday")
+            if wv.kind == JS_STR { opt_wd = wv.s + "" }
+            hv := js_get_prop(vm, jv_clone(o1), &"hour")
+            if hv.kind == JS_STR { opt_hr = hv.s + "" }
+            mnv := js_get_prop(vm, jv_clone(o1), &"minute")
+            if mnv.kind == JS_STR { opt_mn = mnv.s + "" }
+            sv := js_get_prop(vm, jv_clone(o1), &"second")
+            if sv.kind == JS_STR { opt_sc = sv.s + "" }
+            tzv := js_get_prop(vm, jv_clone(o1), &"timeZone")
+            if tzv.kind == JS_STR && tzv.s.len > 0 { opt_tz = tzv.s + "" }
+        }
+        dtf := js_new_obj(vm, -1)
+        js_obj_set(vm, dtf, "__loc", jv_str(loc))
+        js_obj_set(vm, dtf, "__yr", jv_str(opt_yr))
+        js_obj_set(vm, dtf, "__mo", jv_str(opt_mo))
+        js_obj_set(vm, dtf, "__dy", jv_str(opt_dy))
+        js_obj_set(vm, dtf, "__wd", jv_str(opt_wd))
+        js_obj_set(vm, dtf, "__hr", jv_str(opt_hr))
+        js_obj_set(vm, dtf, "__mn", jv_str(opt_mn))
+        js_obj_set(vm, dtf, "__sc", jv_str(opt_sc))
+        js_obj_set(vm, dtf, "__tz", jv_str(opt_tz))
+        js_obj_set(vm, dtf, "format", jv_native("intl.dtf.format", dtf))
+        js_obj_set(vm, dtf, "resolvedOptions", jv_native("intl.dtf.resolved", dtf))
+        << jv_obj(dtf)
+    }
+    if *nm == "intl.dtf.resolved" {
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "locale", js_obj_get(vm, aux, &"__loc"))
+        js_obj_set(vm, ro, "calendar", jv_str("gregory"))
+        tz_s := js_obj_get(vm, aux, &"__tz").s + ""
+        js_obj_set(vm, ro, "timeZone", jv_str(hcore.aq_sel_s(tz_s.len > 0, tz_s, "UTC")))
+        yr_s := js_obj_get(vm, aux, &"__yr").s + ""
+        mo_s := js_obj_get(vm, aux, &"__mo").s + ""
+        dy_s := js_obj_get(vm, aux, &"__dy").s + ""
+        if yr_s.len > 0 { js_obj_set(vm, ro, "year", jv_str(yr_s)) }
+        if mo_s.len > 0 { js_obj_set(vm, ro, "month", jv_str(mo_s)) }
+        if dy_s.len > 0 { js_obj_set(vm, ro, "day", jv_str(dy_s)) }
+        << jv_obj(ro)
+    }
+    if *nm == "intl.dtf.format" {
+        $ms := 1796299200000.0
+        if args.len >= 1 {
+            if args[0].kind == JS_NUM { ms = args[0].n }
+            else if args[0].kind == JS_OBJ { ms = js_obj_get(vm, args[0].id, &"__ms").n }
+        }
+        if ms != ms { << jv_str("Invalid Date") }
+        ps := js_date_parts(ms)
+        yr_o := js_obj_get(vm, aux, &"__yr").s + ""
+        mo_o := js_obj_get(vm, aux, &"__mo").s + ""
+        dy_o := js_obj_get(vm, aux, &"__dy").s + ""
+        hr_o := js_obj_get(vm, aux, &"__hr").s + ""
+        mn_o := js_obj_get(vm, aux, &"__mn").s + ""
+        sc_o := js_obj_get(vm, aux, &"__sc").s + ""
+        if yr_o.len == 0 && mo_o.len == 0 && dy_o.len == 0 && hr_o.len == 0 && mn_o.len == 0 && sc_o.len == 0 {
+            << jv_str(str(ps[1] + 1) + "/" + str(ps[2]) + "/" + str(ps[0]))
+        }
+        m_names := ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        m_short := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        $dparts := []string{}
+        $yr_2d := ps[0] % 100
+        $yr_s := hcore.aq_sel_s(yr_o == "2-digit", hcore.aq_sel_s(yr_2d < 10, "0" + str(yr_2d), str(yr_2d)), str(ps[0]))
+        $mo_1 := ps[1] + 1
+        $mo_s := str(mo_1)
+        if mo_o == "2-digit" { mo_s = hcore.aq_sel_s(mo_1 < 10, "0" + str(mo_1), str(mo_1)) }
+        else if mo_o == "short" && ps[1] >= 0 && ps[1] < 12 { mo_s = m_short[ps[1]] + "" }
+        else if mo_o == "long" && ps[1] >= 0 && ps[1] < 12 { mo_s = m_names[ps[1]] + "" }
+        $dy_s := hcore.aq_sel_s(dy_o == "2-digit", hcore.aq_sel_s(ps[2] < 10, "0" + str(ps[2]), str(ps[2])), str(ps[2]))
+        if mo_o == "long" || mo_o == "short" {
+            $dstr := hcore.aq_sel_s(mo_o.len > 0, mo_s, "")
+            if dy_o.len > 0 {
+                if dstr.len > 0 { dstr = dstr + " " + dy_s } else { dstr = dy_s }
+            }
+            if yr_o.len > 0 {
+                if dstr.len > 0 { dstr = dstr + ", " + yr_s } else { dstr = yr_s }
+            }
+            dparts.push(dstr)
+        } else if yr_o.len > 0 || mo_o.len > 0 || dy_o.len > 0 {
+            if mo_o.len > 0 && dy_o.len > 0 && yr_o.len > 0 {
+                dparts.push(mo_s + "/" + dy_s + "/" + yr_s)
+            } else if yr_o.len > 0 && mo_o.len > 0 {
+                dparts.push(mo_s + "/" + yr_s)
+            } else if mo_o.len > 0 && dy_o.len > 0 {
+                dparts.push(mo_s + "/" + dy_s)
+            } else if yr_o.len > 0 {
+                dparts.push(yr_s)
+            } else if mo_o.len > 0 {
+                dparts.push(mo_s)
+            } else {
+                dparts.push(dy_s)
+            }
+        }
+        if hr_o.len > 0 || mn_o.len > 0 || sc_o.len > 0 {
+            h_s := hcore.aq_sel_s(ps[3] < 10, "0" + str(ps[3]), str(ps[3]))
+            mn_s := hcore.aq_sel_s(ps[4] < 10, "0" + str(ps[4]), str(ps[4]))
+            sc_s := hcore.aq_sel_s(ps[5] < 10, "0" + str(ps[5]), str(ps[5]))
+            $tstr := h_s + ":" + mn_s
+            if sc_o.len > 0 { tstr = tstr + ":" + sc_s }
+            dparts.push(tstr)
+        }
+        $out_dtf := ""
+        for pi in 0:dparts.len {
+            if pi > 0 { out_dtf = out_dtf + ", " }
+            out_dtf = out_dtf + dparts[pi]
+        }
+        << jv_str(out_dtf)
+    }
+    if *nm == "Intl.RelativeTimeFormat" {
+        loc := js_arg_str(vm, args, 0, "en-US")
+        $num_mode := "always"
+        $sty := "long"
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            nm_v := js_get_prop(vm, jv_clone(&args[1]), &"numeric")
+            if nm_v.kind == JS_STR && nm_v.s.len > 0 { num_mode = nm_v.s + "" }
+            st_v := js_get_prop(vm, jv_clone(&args[1]), &"style")
+            if st_v.kind == JS_STR && st_v.s.len > 0 { sty = st_v.s + "" }
+        }
+        rtf := js_new_obj(vm, -1)
+        js_obj_set(vm, rtf, "__loc", jv_str(loc))
+        js_obj_set(vm, rtf, "__num", jv_str(num_mode))
+        js_obj_set(vm, rtf, "__sty", jv_str(sty))
+        js_obj_set(vm, rtf, "format", jv_native("intl.rtf.format", rtf))
+        js_obj_set(vm, rtf, "resolvedOptions", jv_native("intl.rtf.resolved", rtf))
+        << jv_obj(rtf)
+    }
+    if *nm == "intl.rtf.resolved" {
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "locale", js_obj_get(vm, aux, &"__loc"))
+        js_obj_set(vm, ro, "numeric", js_obj_get(vm, aux, &"__num"))
+        js_obj_set(vm, ro, "style", js_obj_get(vm, aux, &"__sty"))
+        << jv_obj(ro)
+    }
+    if *nm == "intl.rtf.format" {
+        val_n := js_arg_int(args, 0, 0)
+        $unit := hcore.br_to_lower_ascii(&js_arg_str(vm, args, 1, "day"))
+        if unit.len > 1 && (unit[unit.len - 1] & 255) == 115 { unit = unit[0 : unit.len - 1] }
+        num_mode := js_obj_get(vm, aux, &"__num").s + ""
+        if num_mode == "auto" {
+            if unit == "day" {
+                if val_n == -1 { << jv_str("yesterday") }
+                if val_n == 0 { << jv_str("today") }
+                if val_n == 1 { << jv_str("tomorrow") }
+            }
+            if unit == "week" {
+                if val_n == -1 { << jv_str("last week") }
+                if val_n == 0 { << jv_str("this week") }
+                if val_n == 1 { << jv_str("next week") }
+            }
+            if unit == "year" {
+                if val_n == -1 { << jv_str("last year") }
+                if val_n == 0 { << jv_str("this year") }
+                if val_n == 1 { << jv_str("next year") }
+            }
+        }
+        abs_v := hcore.aq_sel_i(val_n < 0, -val_n, val_n)
+        u_word := hcore.aq_sel_s(abs_v == 1, unit + "", unit + "s")
+        if val_n < 0 { << jv_str(str(abs_v) + " " + u_word + " ago") }
+        << jv_str("in " + str(abs_v) + " " + u_word)
+    }
+    if *nm == "Intl.Collator" {
+        loc := js_arg_str(vm, args, 0, "en-US")
+        $sens := "variant"
+        $num_c := false
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            sv := js_get_prop(vm, jv_clone(&args[1]), &"sensitivity")
+            if sv.kind == JS_STR { sens = sv.s + "" }
+            nv := js_get_prop(vm, jv_clone(&args[1]), &"numeric")
+            if nv.kind == JS_BOOL { num_c = nv.b }
+        }
+        col := js_new_obj(vm, -1)
+        js_obj_set(vm, col, "__loc", jv_str(loc))
+        js_obj_set(vm, col, "__sens", jv_str(sens))
+        js_obj_set(vm, col, "__num", jv_bool(num_c))
+        js_obj_set(vm, col, "compare", jv_native("intl.col.compare", col))
+        js_obj_set(vm, col, "resolvedOptions", jv_native("intl.col.resolved", col))
+        << jv_obj(col)
+    }
+    if *nm == "intl.col.resolved" {
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "locale", js_obj_get(vm, aux, &"__loc"))
+        js_obj_set(vm, ro, "sensitivity", js_obj_get(vm, aux, &"__sens"))
+        js_obj_set(vm, ro, "numeric", js_obj_get(vm, aux, &"__num"))
+        << jv_obj(ro)
+    }
+    if *nm == "intl.col.compare" {
+        $sa := js_arg_str(vm, args, 0, "")
+        $sb := js_arg_str(vm, args, 1, "")
+        sens := js_obj_get(vm, aux, &"__sens").s + ""
+        num_c := js_obj_get(vm, aux, &"__num").b
+        if sens == "base" || sens == "accent" {
+            sa = hcore.br_to_lower_ascii(&sa)
+            sb = hcore.br_to_lower_ascii(&sb)
+        }
+        if num_c && js_is_all_digits(&sa) && js_is_all_digits(&sb) {
+            na := hcore.aq_parse_int(&sa)
+            nb := hcore.aq_parse_int(&sb)
+            if na < nb { << jv_num(-1.0) }
+            if na > nb { << jv_num(1.0) }
+            << jv_num(0.0)
+        }
+        << jv_num(f64(js_str_cmp(&sa, &sb)))
+    }
+
+
+    *handled = false
+    << jv_undef()
+}

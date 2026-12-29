@@ -57,10 +57,6 @@ pub fn start_with_config(cfg HostConfig) Host {
     << Host{backend: webview.channel_backend("horizon", cmd_ch)}
 }
 
-pub fn (h &Host) backend_clone() webview.Backend {
-    << h.backend.clone()
-}
-
 pub fn (h &Host) close() int {
     << h.backend.shutdown() >>> (err) {
         _ := err
@@ -103,6 +99,48 @@ fn hz_find_slot(slots &[]HorizonSlot, handle int) int {
         if slots[i].open && slots[i].id == handle { << i }
     }
     << -1
+}
+
+fn hz_create_slot(
+    slots $&[]HorizonSlot,
+    rasters $&[]hplat.SwRaster,
+    rgba_bufs $&[]string,
+    hid int,
+    ecfg hengine.EngineConfig,
+    has_hb bool,
+    rw int,
+    rh int
+) {
+    $wv := hengine.webview_new(ecfg)
+    if has_hb {
+        wv.add_user_script("*", XU_BRIDGE_DOC_START, hengine.ENG_RUN_DOC_START)
+    }
+    slot := HorizonSlot{
+        id: hid,
+        open: true,
+        wv: wv,
+        raster_w: rw,
+        raster_h: rh,
+        frame_rev: 0,
+        dirty: true,
+        loaded: false,
+        failed: false,
+        invokes: []webview.BackendInvoke{},
+        next_invoke_id: 1
+    }
+    for ri in 0:slots.len {
+        if !slots[ri].open {
+            slots[ri] = slot
+            if rasters[ri].width != rw || rasters[ri].height != rh {
+                rasters[ri] = hplat.sw_raster_new(rw, rh)
+            }
+            rgba_bufs[ri] = ""
+            <<
+        }
+    }
+    slots.push(slot)
+    rasters.push(hplat.sw_raster_new(rw, rh))
+    rgba_bufs.push("")
 }
 
 fn hz_sync_focus(slot $&HorizonSlot) {
@@ -247,7 +285,6 @@ fn hz_edit_focused_text(wv $&hengine.WebView, insert_utf8 string, backspace bool
     }
     if insert_utf8.len > 0 && hdom.js_dom_is_editable(&wv.js_vm.dom, nid) {
         $changed := false
-        $i := 0
         // Feed UTF-8 sequence or ASCII keys for contenteditable nodes.
         if hjs.js_edit_contenteditable_key($&wv.js_vm, nid, insert_utf8 + "") {
             changed = true
@@ -284,20 +321,7 @@ fn hz_raster_to_rgba8(raster $&hplat.SwRaster, buf $&string) string {
         *buf = strings.repeat(&sp, need)
     }
     src := raster.pix_ptr()
-    unsafe {
-        desc := buf as *raw u64
-        dp_base := usize(*desc)
-        $sp_u := src as usize
-        $dp_u := dp_base
-        end_sp := sp_u + usize(need)
-        while sp_u < end_sp {
-            px := *(sp_u as *raw u32)
-            // Horizon SwRaster stores 0xAARRGGBB; XUUI Draw expects little-endian RGBA8 (0xAABBGGRR).
-            *(dp_u as *raw u32) = u32(0xFF000000) | ((px & u32(0x00FF0000)) >> u32(16)) | (px & u32(0x0000FF00)) | ((px & u32(0x000000FF)) << u32(16))
-            sp_u += usize(4)
-            dp_u += usize(4)
-        }
-    }
+    hplat.argb_to_rgba8_str_full(src, sw * sh, buf)
     << *buf + ""
 }
 
@@ -318,36 +342,17 @@ fn hz_build_state(slot &HorizonSlot) webview.BackendState {
     if fnid >= 0 && fnid < slot.wv.js_vm.dom.nodes.len && (hz_is_form_input(&slot.wv, fnid) || hdom.js_dom_is_editable(&slot.wv.js_vm.dom, fnid)) {
         st.ime_active = true
         st.ime_value = hdom.js_dom_get_ctrl_value(&slot.wv.js_vm.dom, fnid)
-        for bi in 0:slot.wv.boxes.len {
-            bx := &slot.wv.boxes[bi]
-            if bx.dom_nid == fnid {
-                st.ime_x = bx.x
-                st.ime_y = bx.y - slot.wv.scroll_y
-                st.ime_w = bx.w
-                st.ime_h = bx.h
-                <-
-            }
-        }
+        cr := slot.wv.ime_caret_rect()
+        st.ime_x = cr.x
+        st.ime_y = cr.y
+        st.ime_w = cr.width
+        st.ime_h = cr.height
     }
     << st
 }
 
 fn hz_inject_css_into(wv $&hengine.WebView, css string) bool {
-    if css.len == 0 { << false }
-    wv.add_user_style("*", css + "")
-    $parent := wv.js_vm.dom.head_id
-    if parent < 0 { parent = wv.js_vm.dom.body_id }
-    if parent < 0 { parent = wv.js_vm.dom.html_id }
-    if parent >= 0 {
-        st_id := hdom.js_dom_create_elem($&wv.js_vm.dom, "style")
-        tx_id := hdom.js_dom_create_text($&wv.js_vm.dom, css + "")
-        _ := hdom.js_dom_append_child($&wv.js_vm.dom, st_id, tx_id)
-        _ := hdom.js_dom_append_child($&wv.js_vm.dom, parent, st_id)
-        wv.js_vm.dom.dirty = true
-        wv.layout_dirty = true
-        wv.layout()
-    }
-    << true
+    << wv.inject_css(css)
 }
 
 fn hz_parse_zoom_factor(z_str &string) f64 {
@@ -487,27 +492,9 @@ fn horizon_host_loop(cmd_ch chan webview.BackendCommand, cfg HostConfig) {
             has_hb := ecfg.enable_host_bridge
             rw := hcore.aq_max_i(64, ecfg.viewport_w) * ecfg.dpr
             rh := hcore.aq_max_i(64, ecfg.viewport_h) * ecfg.dpr
-            $wv := hengine.webview_new(ecfg)
-            if has_hb {
-                wv.add_user_script("*", XU_BRIDGE_DOC_START, hengine.ENG_RUN_DOC_START)
-            }
             hid := next_handle
             next_handle += 1
-            slots.push(HorizonSlot{
-                id: hid,
-                open: true,
-                wv: wv,
-                raster_w: rw,
-                raster_h: rh,
-                frame_rev: 0,
-                dirty: true,
-                loaded: false,
-                failed: false,
-                invokes: []webview.BackendInvoke{},
-                next_invoke_id: 1
-            })
-            rasters.push(hplat.sw_raster_new(rw, rh))
-            rgba_bufs.push("")
+            hz_create_slot($&slots, $&rasters, $&rgba_bufs, hid, ecfg, has_hb, rw, rh)
             cmd.reply <- webview.ok_reply(hid)
             ->
         }
@@ -686,7 +673,7 @@ fn horizon_host_loop(cmd_ch chan webview.BackendCommand, cfg HostConfig) {
                 wv_ref := $&slot.wv
                 if cmd.flag {
                     res = wv_ref.send_key(kname, hz_mods)
-                    if (cmd.b & (ui.MOD_CONTROL | ui.MOD_ALT | ui.MOD_META)) == 0 {
+                    if (cmd.b & (ui.MOD_CONTROL | ui.MOD_ALT | ui.MOD_META)) == 0 && hz_is_form_input(wv_ref, wv_ref.focused_nid) {
                         if cmd.a == ui.KEY_BACKSPACE {
                             if hz_edit_focused_text(wv_ref, "", true) { res = true }
                         } else if cmd.a == 32 || (cmd.a >= 33 && cmd.a <= 126) {
@@ -795,8 +782,7 @@ fn horizon_host_loop(cmd_ch chan webview.BackendCommand, cfg HostConfig) {
         }
         if cmd.op == webview.OP_CURSOR {
             wv_ref := $&slot.wv
-            wv_ref.layout()
-            res := hengine.eng_hit_test_display_list(&wv_ref.boxes, &wv_ref.bars, &wv_ref.imgs, &wv_ref.lines, &wv_ref.motion_frames, wv_ref.scroll_y, cmd.a, cmd.b + wv_ref.scroll_y, false)
+            res := wv_ref.hit_test(cmd.a, cmd.b)
             cur := hz_map_cursor(res.cursor_kind, res.href.len > 0)
             cmd.reply <- webview.ok_reply(cur)
             ->

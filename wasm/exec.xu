@@ -1,0 +1,2520 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+
+fn wasm_exec_cold_mem(
+    m &WasmModule,
+    inst $&WasmInstance,
+    raw_op int,
+    imm i64,
+    stk_u usize,
+    sp $&int,
+    steps $&int,
+    lim_steps int
+) {
+    if raw_op == 0x3F {
+        unsafe { *((stk_u + usize(*sp * 8)) as *raw i64) = i64(inst.mem_pages) }
+        *sp += 1
+        <<
+    }
+    if raw_op == 0x40 {
+        unsafe {
+            p := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            delta := int(wasm_sext32(*p))
+            *p = i64(wasm_mem_grow(inst, delta))
+        }
+        <<
+    }
+    if raw_op == WSUB_DATA_DROP {
+        wasm_ir_bulk_mem(m, inst, raw_op, int(imm), i64(0), i64(0), i64(0), steps, lim_steps)
+        <<
+    }
+    if raw_op == WSUB_MEM_INIT || raw_op == WSUB_MEM_COPY || raw_op == WSUB_MEM_FILL {
+        *sp -= 3
+        $a2 := i64(0)
+        $a1 := i64(0)
+        $a0 := i64(0)
+        unsafe {
+            a2 = *((stk_u + usize((*sp + 2) * 8)) as *raw i64)
+            a1 = *((stk_u + usize((*sp + 1) * 8)) as *raw i64)
+            a0 = *((stk_u + usize(*sp * 8)) as *raw i64)
+        }
+        wasm_ir_bulk_mem(m, inst, raw_op, int(imm), a2, a1, a0, steps, lim_steps)
+        <<
+    }
+    if raw_op >= 0x2A && raw_op <= 0x35 {
+        off := int(imm)
+        $addr_v := i64(0)
+        unsafe { addr_v = *((stk_u + usize((*sp - 1) * 8)) as *raw i64) }
+        ea := int(wasm_u32(addr_v)) + off
+        $acc_sz := 4
+        if raw_op == 0x2B { acc_sz = 8 }
+        else if raw_op == 0x2C || raw_op == 0x2D || raw_op == 0x30 || raw_op == 0x31 { acc_sz = 1 }
+        else if raw_op == 0x2E || raw_op == 0x2F || raw_op == 0x32 || raw_op == 0x33 { acc_sz = 2 }
+        if ea < 0 || ea + acc_sz > inst.mem.len {
+            inst.err = "out of bounds memory access"
+            inst.halted = true
+            <<
+        }
+        $rv := i64(0)
+        if raw_op == 0x2B {
+            rv = wasm_mem_read_u64(inst, ea)
+        } else if raw_op == 0x2A {
+            rv = wasm_mem_read_u32(inst, ea)
+        } else if raw_op == 0x2C || raw_op == 0x30 {
+            $b := int(inst.mem[ea]) & 255
+            if b >= 128 { b -= 256 }
+            rv = i64(b)
+        } else if raw_op == 0x2D || raw_op == 0x31 {
+            rv = i64(int(inst.mem[ea]) & 255)
+        } else if raw_op == 0x2E || raw_op == 0x32 {
+            $v16 := (int(inst.mem[ea]) & 255) | ((int(inst.mem[ea + 1]) & 255) << 8)
+            if v16 >= 32768 { v16 -= 65536 }
+            rv = i64(v16)
+        } else if raw_op == 0x2F || raw_op == 0x33 {
+            rv = i64((int(inst.mem[ea]) & 255) | ((int(inst.mem[ea + 1]) & 255) << 8))
+        } else if raw_op == 0x34 {
+            rv = wasm_sext32(wasm_mem_read_u32(inst, ea))
+        } else if raw_op == 0x35 {
+            rv = wasm_u32(wasm_mem_read_u32(inst, ea))
+        }
+        unsafe { *((stk_u + usize((*sp - 1) * 8)) as *raw i64) = rv }
+        <<
+    }
+    if (raw_op >= 0x38 && raw_op <= 0x3E) {
+        *sp -= 2
+        off := int(imm)
+        $addr_v := i64(0)
+        $val := i64(0)
+        unsafe {
+            addr_v = *((stk_u + usize(*sp * 8)) as *raw i64)
+            val = *((stk_u + usize((*sp + 1) * 8)) as *raw i64)
+        }
+        ea := int(wasm_u32(addr_v)) + off
+        $acc_sz := 4
+        if raw_op == 0x39 { acc_sz = 8 }
+        else if raw_op == 0x3A || raw_op == 0x3C { acc_sz = 1 }
+        else if raw_op == 0x3B || raw_op == 0x3D { acc_sz = 2 }
+        if ea < 0 || ea + acc_sz > inst.mem.len {
+            inst.err = "out of bounds memory access"
+            inst.halted = true
+            <<
+        }
+        if raw_op == 0x39 {
+            wasm_mem_write_u64(inst, ea, val)
+        } else if raw_op == 0x38 || raw_op == 0x3E {
+            wasm_mem_write_u32(inst, ea, val)
+        } else if raw_op == 0x3A || raw_op == 0x3C {
+            inst.mem[ea] = u8(val & i64(255))
+        } else {
+            inst.mem[ea] = u8(val & i64(255))
+            inst.mem[ea + 1] = u8((val >> i64(8)) & i64(255))
+        }
+        <<
+    }
+    inst.err = "unsupported wasm mem opcode 0x" + str(raw_op)
+    inst.halted = true
+}
+
+fn wasm_exec_cold_alu(
+    inst $&WasmInstance,
+    raw_op int,
+    stk_u usize,
+    sp $&int
+) {
+    if raw_op == 0x50 {
+        unsafe {
+            p := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            *p = i64(hcore.aq_sel_i(*p == 0, 1, 0))
+        }
+        <<
+    }
+    if raw_op >= 0x54 && raw_op <= 0x5A {
+        *sp -= 1
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            pb := (stk_u + usize(*sp * 8)) as *raw i64
+            a := *pa
+            b := *pb
+            $r := false
+            if raw_op == 0x54 { r = u64(a) < u64(b) }
+            else if raw_op == 0x55 { r = a > b }
+            else if raw_op == 0x56 { r = u64(a) > u64(b) }
+            else if raw_op == 0x57 { r = a <= b }
+            else if raw_op == 0x58 { r = u64(a) <= u64(b) }
+            else if raw_op == 0x59 { r = a >= b }
+            else { r = u64(a) >= u64(b) }
+            *pa = i64(hcore.aq_sel_i(r, 1, 0))
+        }
+        <<
+    }
+    if raw_op == 0x67 || raw_op == 0x68 || raw_op == 0x69 {
+        unsafe {
+            p := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            if raw_op == 0x67 { *p = wasm_clz32(*p) }
+            else if raw_op == 0x68 { *p = wasm_ctz32(*p) }
+            else { *p = wasm_popcnt64(*p, 32) }
+        }
+        <<
+    }
+    if (raw_op >= 0x6D && raw_op <= 0x70) || raw_op == 0x77 || raw_op == 0x78 {
+        *sp -= 1
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            pb := (stk_u + usize(*sp * 8)) as *raw i64
+            sa := wasm_sext32(*pa)
+            sb := wasm_sext32(*pb)
+            ua := wasm_u32(*pa)
+            ub := wasm_u32(*pb)
+            sh := int(ub & 31)
+            $res := i64(0)
+            if raw_op == 0x6D {
+                if sb == 0 {
+                    inst.err = "i32.div_s by zero"
+                    inst.halted = true
+                    <<
+                }
+                if sa == i64(-2147483648) && sb == i64(-1) {
+                    inst.err = "integer overflow"
+                    inst.halted = true
+                    <<
+                }
+                res = sa / sb
+            } else if raw_op == 0x6E {
+                if ub == 0 {
+                    inst.err = "i32.div_u by zero"
+                    inst.halted = true
+                    <<
+                }
+                res = ua / ub
+            } else if raw_op == 0x6F {
+                if sb == 0 {
+                    inst.err = "i32.rem_s by zero"
+                    inst.halted = true
+                    <<
+                }
+                if sa == i64(-2147483648) && sb == i64(-1) { res = i64(0) }
+                else { res = sa % sb }
+            } else if raw_op == 0x70 {
+                if ub == 0 {
+                    inst.err = "i32.rem_u by zero"
+                    inst.halted = true
+                    <<
+                }
+                res = ua % ub
+            } else if raw_op == 0x77 {
+                if sh == 0 { res = ua } else { res = (ua << sh) | (ua >> (32 - sh)) }
+            } else {
+                if sh == 0 { res = ua } else { res = (ua >> sh) | (ua << (32 - sh)) }
+            }
+            *pa = wasm_sext32(res)
+        }
+        <<
+    }
+    if raw_op == 0x79 || raw_op == 0x7A || raw_op == 0x7B {
+        unsafe {
+            p := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            a := *p
+            $res := i64(0)
+            if raw_op == 0x7B {
+                res = wasm_popcnt64(a, 64)
+            } else if raw_op == 0x79 {
+                $c := i64(0)
+                for bi in 0:64 {
+                    if ((a >> (63 - bi)) & 1) != 0 { <- }
+                    c += 1
+                }
+                res = c
+            } else {
+                $c := i64(0)
+                for bi in 0:64 {
+                    if ((a >> bi) & 1) != 0 { <- }
+                    c += 1
+                }
+                res = c
+            }
+            *p = res
+        }
+        <<
+    }
+    if raw_op == 0x7F || raw_op == 0x80 || raw_op == 0x81 || raw_op == 0x82 || raw_op == 0x85 || raw_op == 0x87 || raw_op == 0x89 || raw_op == 0x8A {
+        *sp -= 1
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            pb := (stk_u + usize(*sp * 8)) as *raw i64
+            a := *pa
+            b := *pb
+            sh := int(b & 63)
+            $res := i64(0)
+            if raw_op == 0x85 { res = a ^ b }
+            else if raw_op == 0x87 { res = a >> sh }
+            else if raw_op == 0x89 { if sh == 0 { res = a } else { res = i64((u64(a) << u64(sh)) | (u64(a) >> u64(64 - sh))) } }
+            else if raw_op == 0x8A { if sh == 0 { res = a } else { res = i64((u64(a) >> u64(sh)) | (u64(a) << u64(64 - sh))) } }
+            else if raw_op == 0x7F {
+                if b == 0 {
+                    inst.err = "i64.div_s by zero"
+                    inst.halted = true
+                    <<
+                }
+                min_i64 := i64(-9223372036854775807) - i64(1)
+                if a == min_i64 && b == i64(-1) {
+                    inst.err = "integer overflow"
+                    inst.halted = true
+                    <<
+                }
+                res = a / b
+            } else if raw_op == 0x80 || raw_op == 0x82 {
+                is_rem := raw_op == 0x82
+                if b == 0 {
+                    inst.err = hcore.aq_sel_s(is_rem, "i64.rem_u by zero", "i64.div_u by zero")
+                    inst.halted = true
+                    <<
+                } else if b < 0 {
+                    if a < 0 && a >= b {
+                        if is_rem { res = a - b } else { res = i64(1) }
+                    } else {
+                        if is_rem { res = a } else { res = i64(0) }
+                    }
+                } else if b == i64(1) {
+                    if is_rem { res = i64(0) } else { res = a }
+                } else {
+                    res = wasm_div_rem_u_pos(a, b, is_rem)
+                }
+            } else {
+                if b == 0 {
+                    inst.err = "i64.rem_s by zero"
+                    inst.halted = true
+                    <<
+                }
+                min_i64 := i64(-9223372036854775807) - i64(1)
+                if a == min_i64 && b == i64(-1) { res = i64(0) }
+                else { res = a % b }
+            }
+            *pa = res
+        }
+        <<
+    }
+    inst.err = "unsupported wasm opcode 0x" + str(raw_op)
+    inst.halted = true
+}
+
+fn wasm_exec_cold_float(
+    inst $&WasmInstance,
+    raw_op int,
+    imm i64,
+    stk_u usize,
+    sp $&int
+) {
+    if raw_op == 0x00 {
+        inst.err = "unreachable trap"
+        inst.halted = true
+        <<
+    }
+    if raw_op >= 0x5B && raw_op <= 0x66 {
+        *sp -= 1
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            pb := (stk_u + usize(*sp * 8)) as *raw i64
+            *pa = wasm_ir_f_cmp(raw_op, *pa, *pb)
+        }
+        <<
+    }
+    if (raw_op >= 0x8B && raw_op <= 0x91) || (raw_op >= 0x99 && raw_op <= 0x9F) {
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            *pa = wasm_ir_f_unop(raw_op, *pa)
+        }
+        <<
+    }
+    if (raw_op >= 0x92 && raw_op <= 0x98) || (raw_op >= 0xA0 && raw_op <= 0xA6) {
+        *sp -= 1
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            pb := (stk_u + usize(*sp * 8)) as *raw i64
+            *pa = wasm_ir_f_binop(raw_op, *pa, *pb)
+        }
+        <<
+    }
+    if (raw_op >= 0xA7 && raw_op <= 0xC4) || raw_op == WSUB_FC_TRUNC {
+        unsafe {
+            pa := (stk_u + usize((*sp - 1) * 8)) as *raw i64
+            *pa = wasm_ir_conv(inst, raw_op, int(imm), *pa)
+        }
+        <<
+    }
+    inst.err = "unsupported wasm float opcode 0x" + str(raw_op)
+    inst.halted = true
+}
+
+fn wasm_poll_slow(inst $&WasmInstance, steps int, lim_steps int) int {
+    if steps > lim_steps {
+        inst.steps = steps
+        inst.err = "step limit exceeded (" + str(lim_steps) + " ops; press Esc to cancel)"
+        inst.halted = true
+        << lim_steps
+    }
+    inst.steps = steps
+    if hplat.br_wasm_poll_cancel() {
+        inst.err = "cancelled by user (Esc)"
+        inst.halted = true
+        << lim_steps
+    }
+    << hcore.aq_min_i(lim_steps, steps + 65536)
+}
+
+fn wasm_call_host_fast(
+    m &WasmModule,
+    inst $&WasmInstance,
+    callee int,
+    cnp int,
+    stk_u usize,
+    sp $&int,
+    steps $&int,
+    lim_steps int
+) int {
+    ctidx := wasm_func_type_idx(m, callee)
+    $cargs := []WasmVal{}
+    arg_base := *sp - cnp
+    $soff := arg_base
+    if ctidx >= 0 && ctidx < m.types.len {
+        for pi in 0:m.types[ctidx].params.len {
+            pt := m.types[ctidx].params[pi]
+            if pt == WASM_T_V128 {
+                cargs.push(wasm_bits_to_val_pair(pt, inst.vm_stk[soff], inst.vm_stk[soff + 1]))
+                soff += 2
+            } else {
+                cargs.push(wasm_bits_to_val(pt, inst.vm_stk[soff]))
+                soff += 1
+            }
+        }
+    }
+    *sp = arg_base
+    inst.steps = *steps
+    cres := wasm_call_host(m, inst, callee, &cargs)
+    *steps = inst.steps
+    if !inst.halted {
+        for ri in 0:cres.len {
+            unsafe { *((stk_u + usize(*sp * 8)) as *raw i64) = wasm_val_to_bits(&cres[ri]) }
+            *sp += 1
+            if cres[ri].kind == WASM_T_V128 {
+                unsafe { *((stk_u + usize(*sp * 8)) as *raw i64) = cres[ri].hi }
+                *sp += 1
+            }
+        }
+    }
+    << hcore.aq_min_i(lim_steps, *steps + 65536)
+}
+
+fn wasm_call_slow(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    callee int,
+    cnp int,
+    drop_ret bool,
+    depth int,
+    lim_steps int
+) {
+    _ := depth
+    pc := inst.rt_pc
+    steps := inst.rt_steps
+    if steps >= inst.rt_next_poll {
+        inst.rt_next_poll = wasm_poll_slow(inst, steps, lim_steps)
+        if inst.halted { << }
+    }
+    if callee < m.num_imported_funcs {
+        $sp := int((inst.rt_spp - inst.rt_stk_u) >> usize(3))
+        if inst.use_host_yield && callee >= 0 && callee < inst.host_func_ids.len && inst.host_func_ids[callee] >= 0 {
+            ctidx := wasm_func_type_idx(m, callee)
+            $yargs := []WasmVal{}
+            $arg_base := sp - cnp
+            if arg_base < 0 { arg_base = 0 }
+            $soff := arg_base
+            if ctidx >= 0 && ctidx < m.types.len {
+                for pi in 0:m.types[ctidx].params.len {
+                    pt := m.types[ctidx].params[pi]
+                    if pt == WASM_T_V128 {
+                        $lo := i64(0)
+                        if soff >= 0 && soff < inst.vm_stk.len { lo = inst.vm_stk[soff] }
+                        $hi := i64(0)
+                        if soff + 1 >= 0 && soff + 1 < inst.vm_stk.len { hi = inst.vm_stk[soff + 1] }
+                        yargs.push(wasm_bits_to_val_pair(pt, lo, hi))
+                        soff += 2
+                    } else {
+                        $lo := i64(0)
+                        if soff >= 0 && soff < inst.vm_stk.len { lo = inst.vm_stk[soff] }
+                        yargs.push(wasm_bits_to_val(pt, lo))
+                        soff += 1
+                    }
+                }
+            }
+            $yrts := []int{}
+            if ctidx >= 0 && ctidx < m.types.len {
+                for ri in 0:m.types[ctidx].results.len { yrts.push(m.types[ctidx].results[ri]) }
+            }
+            inst.rt_spp = inst.rt_stk_u + usize(arg_base * 8)
+            inst.rt_steps = steps
+            inst.rt_bb_pc = pc
+            inst.yield_active = true
+            inst.yield_callee = callee
+            inst.yield_host_id = inst.host_func_ids[callee]
+            inst.yield_drop_ret = drop_ret
+            inst.yield_args = yargs
+            inst.yield_res_types = yrts
+            inst.rt_done = true
+            <<
+        }
+        $st := steps
+        inst.rt_next_poll = wasm_call_host_fast(m, inst, callee, cnp, inst.rt_stk_u, $&sp, $&st, lim_steps)
+        if drop_ret && !inst.halted && sp > 0 { sp -= 1 }
+        inst.rt_spp = inst.rt_stk_u + usize(sp * 8)
+        inst.rt_steps = st
+        inst.rt_mem_len = i64(inst.mem.len)
+        unsafe { inst.rt_mem_u = usize(*(&inst.mem as *raw u64)) }
+        inst.rt_bb_pc = pc
+        <<
+    }
+    if inst.rt_cf_depth >= WASM_MAX_CALL_DEPTH - 1 {
+        inst.err = "call stack exhausted"
+        inst.halted = true
+        <<
+    }
+    c_def := callee - m.num_imported_funcs
+    if c_def < 0 || c_def >= m.codes.len || c_def >= m.fn_np.len {
+        inst.err = "invalid function index " + str(callee)
+        inst.halted = true
+        <<
+    }
+    if !m.codes[c_def].ir_ready { wasm_compile_ir(m, c_def) }
+    $c_ir := usize(0)
+    $c_bt := usize(0)
+    $p0 := u64(0)
+    $p1 := u64(0)
+    unsafe {
+        fnm_u := usize(*(&m.fast_fn as *raw u64))
+        fmp := fnm_u + usize(c_def * 32)
+        c_ir = usize(*(fmp as *raw u64))
+        c_bt = usize(*((fmp + usize(8)) as *raw u64))
+        p0 = *((fmp + usize(16)) as *raw u64)
+        p1 = *((fmp + usize(24)) as *raw u64)
+    }
+    c_np := int(p0 & u64(0x1FFFFF))
+    c_zend := int((p0 >> u64(21)) & u64(0x1FFFFF))
+    c_tot := int((p0 >> u64(42)) & u64(0x1FFFFF))
+    c_need_off := int(p1 & u64(0xFFFFFFFF))
+    c_nr := int(p1 >> u64(32))
+    $c_lbp := inst.rt_spp - usize(c_np * 8)
+    c_lbase := int((c_lbp - inst.rt_stk_u) >> usize(3))
+    c_need := c_lbase + c_need_off
+    if c_need > 262144 {
+        inst.err = "operand stack overflow"
+        inst.halted = true
+        <<
+    }
+    if c_need > inst.rt_stk_cap {
+        inst.vm_stk.reserve(hcore.aq_max_i(inst.rt_stk_cap * 2, c_need))
+        while inst.vm_stk.len < c_need { inst.vm_stk.push(i64(0)) }
+        inst.rt_stk_cap = inst.vm_stk.len
+        unsafe { inst.rt_stk_u = usize(*(&inst.vm_stk as *raw u64)) }
+        c_lbp = inst.rt_stk_u + usize(c_lbase * 8)
+    }
+    cfp := inst.rt_cfp
+    stk_u := inst.rt_stk_u
+    unsafe {
+        *(cfp as *raw int) = inst.rt_cur_def
+        *((cfp + usize(8)) as *raw int) = int(pc - inst.rt_ir_u)
+        *((cfp + usize(16)) as *raw int) = int((inst.rt_lbp - stk_u) >> usize(3))
+        *((cfp + usize(24)) as *raw int) = inst.rt_ret_arity
+        $li := c_np
+        while li < c_zend {
+            *((c_lbp + usize(li * 8)) as *raw i64) = i64(0)
+            li += 1
+        }
+    }
+    inst.rt_ir_u = c_ir
+    inst.rt_bt_u = c_bt
+    inst.rt_cur_def = c_def
+    inst.rt_cfp = cfp + usize(32)
+    inst.rt_cf_depth = inst.rt_cf_depth + 1
+    inst.rt_ret_arity = c_nr | hcore.aq_sel_i(drop_ret, 0x10000, 0)
+    inst.rt_lbp = c_lbp
+    inst.rt_spp = c_lbp + usize(c_tot * 8)
+    inst.rt_pc = c_ir
+    inst.rt_bb_pc = c_ir
+}
+
+fn wasm_sync_tbl0_legacy(inst $&WasmInstance) {
+    if inst.tables.len > 0 && inst.tables[0].elem_type == WASM_T_FUNCREF {
+        $tc := []int{}
+        tc.reserve(inst.tables[0].entries.len)
+        for ti in 0:inst.tables[0].entries.len {
+            ev := inst.tables[0].entries[ti]
+            tc.push(hcore.aq_sel_i(ev > i64(0), int(ev - i64(1)), -1))
+        }
+        inst.table = tc
+    }
+}
+
+fn wasm_exec_cold_ref_tbl(
+    m &WasmModule,
+    inst $&WasmInstance,
+    meta u64,
+    imm i64,
+    stk_u usize,
+    sp $&int,
+    steps $&int,
+    lim_steps int
+) {
+    sub := int((meta >> u64(8)) & u64(0xFFFFFF))
+    ext := int(meta >> u64(32))
+    if sub == WSUB_TBL_GET {
+        tidx := int(imm)
+        $iv := i64(0)
+        unsafe { iv = *((stk_u + usize((*sp - 1) * 8)) as *raw i64) }
+        idx := int(wasm_u32(iv))
+        if tidx < 0 || tidx >= inst.tables.len || idx < 0 || idx >= inst.tables[tidx].entries.len {
+            inst.err = "out of bounds table access"
+            inst.halted = true
+            <<
+        }
+        unsafe { *((stk_u + usize((*sp - 1) * 8)) as *raw i64) = inst.tables[tidx].entries[idx] }
+        <<
+    }
+    if sub == WSUB_TBL_SET {
+        tidx := int(imm)
+        *sp -= 2
+        $idx_v := i64(0)
+        $val := i64(0)
+        unsafe {
+            idx_v = *((stk_u + usize(*sp * 8)) as *raw i64)
+            val = *((stk_u + usize((*sp + 1) * 8)) as *raw i64)
+        }
+        idx := int(wasm_u32(idx_v))
+        if tidx < 0 || tidx >= inst.tables.len || idx < 0 || idx >= inst.tables[tidx].entries.len {
+            inst.err = "out of bounds table access"
+            inst.halted = true
+            <<
+        }
+        inst.tables[tidx].entries[idx] = val
+        if tidx == 0 { wasm_sync_tbl0_legacy(inst) }
+        <<
+    }
+    if sub == WSUB_TBL_SIZE {
+        tidx := int(imm)
+        $sz := 0
+        if tidx >= 0 && tidx < inst.tables.len { sz = inst.tables[tidx].entries.len }
+        unsafe { *((stk_u + usize(*sp * 8)) as *raw i64) = i64(sz) }
+        *sp += 1
+        <<
+    }
+    if sub == WSUB_TBL_GROW {
+        tidx := int(imm)
+        *sp -= 1
+        $init_val := i64(0)
+        $delta_v := i64(0)
+        unsafe {
+            init_val = *((stk_u + usize((*sp - 1) * 8)) as *raw i64)
+            delta_v = *((stk_u + usize(*sp * 8)) as *raw i64)
+        }
+        du := wasm_u32(delta_v)
+        $res := i64(-1)
+        if tidx >= 0 && tidx < inst.tables.len && du <= i64(65536) {
+            cur_len := inst.tables[tidx].entries.len
+            max_lim := hcore.aq_sel_i(inst.tables[tidx].has_max, hcore.aq_min_i(65536, inst.tables[tidx].max_len), 65536)
+            if cur_len + int(du) <= max_lim {
+                for gi in 0:int(du) { inst.tables[tidx].entries.push(init_val) }
+                if tidx == 0 { wasm_sync_tbl0_legacy(inst) }
+                res = i64(cur_len)
+            }
+        }
+        unsafe { *((stk_u + usize((*sp - 1) * 8)) as *raw i64) = wasm_sext32(res) }
+        <<
+    }
+    if sub == WSUB_ELEM_DROP {
+        eidx := int(imm)
+        if eidx >= 0 && eidx < inst.elem_dropped.len { inst.elem_dropped[eidx] = true }
+        <<
+    }
+    if sub == WSUB_TBL_FILL {
+        tidx := int(imm)
+        *sp -= 3
+        $a0 := i64(0)
+        $val := i64(0)
+        $a2 := i64(0)
+        unsafe {
+            a0 = *((stk_u + usize(*sp * 8)) as *raw i64)
+            val = *((stk_u + usize((*sp + 1) * 8)) as *raw i64)
+            a2 = *((stk_u + usize((*sp + 2) * 8)) as *raw i64)
+        }
+        dst := int(wasm_u32(a0))
+        n := int(wasm_u32(a2))
+        if tidx < 0 || tidx >= inst.tables.len || n < 0 || dst < 0 || dst + n > inst.tables[tidx].entries.len {
+            inst.err = "out of bounds table access"
+            inst.halted = true
+            <<
+        }
+        *steps += n
+        if *steps > lim_steps {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            <<
+        }
+        for fi in 0:n { inst.tables[tidx].entries[dst + fi] = val }
+        if tidx == 0 { wasm_sync_tbl0_legacy(inst) }
+        <<
+    }
+    if sub == WSUB_TBL_COPY {
+        src_t := int(imm)
+        dst_t := ext
+        *sp -= 3
+        $a0 := i64(0)
+        $a1 := i64(0)
+        $a2 := i64(0)
+        unsafe {
+            a0 = *((stk_u + usize(*sp * 8)) as *raw i64)
+            a1 = *((stk_u + usize((*sp + 1) * 8)) as *raw i64)
+            a2 = *((stk_u + usize((*sp + 2) * 8)) as *raw i64)
+        }
+        dst := int(wasm_u32(a0))
+        src := int(wasm_u32(a1))
+        n := int(wasm_u32(a2))
+        if dst_t < 0 || dst_t >= inst.tables.len || src_t < 0 || src_t >= inst.tables.len || n < 0 || dst < 0 || src < 0 || dst + n > inst.tables[dst_t].entries.len || src + n > inst.tables[src_t].entries.len {
+            inst.err = "out of bounds table access"
+            inst.halted = true
+            <<
+        }
+        *steps += n
+        if *steps > lim_steps {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            <<
+        }
+        if dst <= src || dst_t != src_t {
+            for ci in 0:n { inst.tables[dst_t].entries[dst + ci] = inst.tables[src_t].entries[src + ci] }
+        } else {
+            $ci := n - 1
+            while ci >= 0 {
+                inst.tables[dst_t].entries[dst + ci] = inst.tables[src_t].entries[src + ci]
+                ci -= 1
+            }
+        }
+        if dst_t == 0 { wasm_sync_tbl0_legacy(inst) }
+        <<
+    }
+    if sub == WSUB_TBL_INIT {
+        eidx := int(imm)
+        tidx := ext
+        *sp -= 3
+        $a0 := i64(0)
+        $a1 := i64(0)
+        $a2 := i64(0)
+        unsafe {
+            a0 = *((stk_u + usize(*sp * 8)) as *raw i64)
+            a1 = *((stk_u + usize((*sp + 1) * 8)) as *raw i64)
+            a2 = *((stk_u + usize((*sp + 2) * 8)) as *raw i64)
+        }
+        dst := int(wasm_u32(a0))
+        src := int(wasm_u32(a1))
+        n := int(wasm_u32(a2))
+        $seg_len := 0
+        if eidx >= 0 && eidx < m.elems.len {
+            if eidx >= inst.elem_dropped.len || !inst.elem_dropped[eidx] {
+                seg_len = m.elems[eidx].item_refs.len
+            }
+        }
+        if eidx < 0 || eidx >= m.elems.len || tidx < 0 || tidx >= inst.tables.len || n < 0 || dst < 0 || src < 0 || dst + n > inst.tables[tidx].entries.len || src + n > seg_len {
+            inst.err = "out of bounds table access"
+            inst.halted = true
+            <<
+        }
+        *steps += n
+        if *steps > lim_steps {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            <<
+        }
+        el := &m.elems[eidx]
+        for ci in 0:n {
+            si := src + ci
+            $val := el.item_refs[si]
+            if si < el.item_gidxs.len {
+                gi := el.item_gidxs[si]
+                if gi >= 0 && gi < inst.globals.len { val = inst.globals[gi].iv }
+            }
+            inst.tables[tidx].entries[dst + ci] = val
+        }
+        if tidx == 0 { wasm_sync_tbl0_legacy(inst) }
+    }
+}
+
+fn wasm_exec_cold_op(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    meta u64,
+    depth int,
+    lim_steps int
+) {
+    op := int(meta & u64(255))
+    pc := inst.rt_pc
+    $imm := i64(0)
+    unsafe { imm = *((pc - usize(8)) as *raw i64) }
+    $spp := inst.rt_spp
+    lbp := inst.rt_lbp
+    stk_u := inst.rt_stk_u
+
+    if op == WOP_JNZ_RET {
+        spp -= usize(8)
+        inst.rt_spp = spp
+        $cond := false
+        unsafe { cond = (*(spp as *raw i64) & i64(0xFFFFFFFF)) != 0 }
+        if cond {
+            inst.rt_steps += int((pc - inst.rt_bb_pc) >> usize(4))
+            if inst.rt_cf_depth <= depth {
+                inst.rt_done = true
+                <<
+            }
+            raw_rar := inst.rt_ret_arity
+            rar := raw_rar & 0xFFFF
+            if (raw_rar & 0x10000) != 0 {
+                inst.rt_spp = lbp
+            } else {
+                if rar > 0 {
+                    src_p := spp - usize(rar * 8)
+                    unsafe {
+                        for ri in 0:rar {
+                            *((lbp + usize(ri * 8)) as *raw i64) = *((src_p + usize(ri * 8)) as *raw i64)
+                        }
+                    }
+                }
+                inst.rt_spp = lbp + usize(rar * 8)
+            }
+            cfp := inst.rt_cfp - usize(32)
+            inst.rt_cfp = cfp
+            inst.rt_cf_depth = inst.rt_cf_depth - 1
+            unsafe {
+                c_def := *(cfp as *raw int)
+                saved_off := *((cfp + usize(8)) as *raw int)
+                saved_lb := *((cfp + usize(16)) as *raw int)
+                inst.rt_ret_arity = *((cfp + usize(24)) as *raw int)
+                inst.rt_cur_def = c_def
+                fnm_u := usize(*(&m.fast_fn as *raw u64))
+                fmp := fnm_u + usize(c_def * 32)
+                new_ir := usize(*(fmp as *raw u64))
+                inst.rt_ir_u = new_ir
+                inst.rt_bt_u = usize(*((fmp + usize(8)) as *raw u64))
+                inst.rt_pc = new_ir + usize(saved_off)
+                inst.rt_bb_pc = inst.rt_pc
+                inst.rt_lbp = stk_u + usize(saved_lb * 8)
+            }
+        }
+    } else if op == WOP_CALL_IND {
+        inst.rt_steps += int((pc - inst.rt_bb_pc) >> usize(4))
+        inst.rt_bb_pc = pc
+        spp -= usize(8)
+        inst.rt_spp = spp
+        $tidx_v := 0
+        unsafe { tidx_v = int(*(spp as *raw i64) & i64(0xFFFFFFFF)) }
+        tbl_idx := int(meta >> u64(32))
+        $callee := -1
+        if tbl_idx >= 0 && tbl_idx < inst.tables.len {
+            if tidx_v < 0 || tidx_v >= inst.tables[tbl_idx].entries.len {
+                inst.err = "call_indirect out of bounds"
+                inst.halted = true
+                <<
+            }
+            entry_v := inst.tables[tbl_idx].entries[tidx_v]
+            if entry_v <= i64(0) {
+                inst.err = "uninitialized table element"
+                inst.halted = true
+                <<
+            }
+            callee = int(entry_v - i64(1))
+        } else if tbl_idx == 0 {
+            if tidx_v < 0 || tidx_v >= inst.table.len || inst.table[tidx_v] < 0 {
+                inst.err = "call_indirect out of bounds"
+                inst.halted = true
+                <<
+            }
+            callee = inst.table[tidx_v]
+        } else {
+            inst.err = "call_indirect invalid table"
+            inst.halted = true
+            <<
+        }
+        want_tidx := int(imm)
+        if !wasm_check_sig_match(m, want_tidx, callee) {
+            inst.err = "indirect call type mismatch"
+            inst.halted = true
+            <<
+        }
+        cnp := int((meta >> u64(8)) & u64(0xFFFFFF))
+        wasm_call_slow(m, inst, callee, cnp, false, depth, lim_steps)
+    } else if op == WOP_COLD_MEM {
+        raw_op := int((meta >> u64(8)) & u64(0xFFFFFF))
+        $sp := int((spp - stk_u) >> usize(3))
+        $st := inst.rt_steps + int((pc - inst.rt_bb_pc) >> usize(4))
+        wasm_exec_cold_mem(m, inst, raw_op, imm, stk_u, $&sp, $&st, lim_steps)
+        inst.rt_steps = st
+        inst.rt_bb_pc = pc
+        inst.rt_spp = stk_u + usize(sp * 8)
+        inst.rt_mem_len = i64(inst.mem.len)
+        unsafe { inst.rt_mem_u = usize(*(&inst.mem as *raw u64)) }
+    } else if op == WOP_COLD_ALU {
+        raw_op := int((meta >> u64(8)) & u64(0xFFFFFF))
+        $sp := int((spp - stk_u) >> usize(3))
+        wasm_exec_cold_alu(inst, raw_op, stk_u, $&sp)
+        inst.rt_spp = stk_u + usize(sp * 8)
+    } else if op == WOP_COLD_SIMD {
+        $sp := int((spp - stk_u) >> usize(3))
+        lb_idx := int((lbp - stk_u) >> usize(3))
+        wasm_exec_simd_op(m, inst, meta, imm, lb_idx, $&sp)
+        inst.rt_spp = stk_u + usize(sp * 8)
+    } else if op == WOP_COLD_REF_TBL {
+        $sp := int((spp - stk_u) >> usize(3))
+        $st := inst.rt_steps + int((pc - inst.rt_bb_pc) >> usize(4))
+        wasm_exec_cold_ref_tbl(m, inst, meta, imm, stk_u, $&sp, $&st, lim_steps)
+        inst.rt_steps = st
+        inst.rt_bb_pc = pc
+        inst.rt_spp = stk_u + usize(sp * 8)
+    } else {
+        raw_op := int((meta >> u64(8)) & u64(0xFFFFFF))
+        $sp := int((spp - stk_u) >> usize(3))
+        wasm_exec_cold_float(inst, raw_op, imm, stk_u, $&sp)
+        inst.rt_spp = stk_u + usize(sp * 8)
+    }
+}
+
+pub fn wasm_empty_checkpoint() WasmExecCheckpoint {
+    << WasmExecCheckpoint{
+        active: false, yielded: false, done: false, ok: false, err: "",
+        func_idx: -1, entry_sp: 0, depth: 0,
+        res_types: []int{}, results: []WasmVal{},
+        saved_stk: []i64{}, saved_cf: []u64{},
+        pc_off: 0, bb_off: 0, sp_idx: 0, lb_idx: 0,
+        cur_def: 0, ret_arity: 0, cf_depth: 0, steps: 0, next_poll: 0,
+        yield_callee: -1, yield_host_id: -1, yield_drop_ret: false,
+        yield_args: []WasmVal{}, yield_res_types: []int{}
+    }
+}
+
+fn wasm_exec_ir(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    func_idx int,
+    entry_sp int,
+    depth int
+) int {
+    $ck := wasm_empty_checkpoint()
+    << wasm_exec_ir_run(m, inst, func_idx, entry_sp, depth, false, $&ck)
+}
+
+fn wasm_exec_ir_run(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    func_idx int,
+    entry_sp int,
+    depth int,
+    resume bool,
+    ck $&WasmExecCheckpoint
+) int {
+    if !resume && !inst.use_host_yield && !m.jit_disabled && hplat.wasm_jit_supported() {
+        jit_sp := wasm_jit_try_exec(m, inst, func_idx, entry_sp, depth)
+        if jit_sp >= 0 { << jit_sp }
+    }
+    if !resume && depth >= WASM_MAX_CALL_DEPTH {
+        inst.err = "call stack exhausted"
+        inst.halted = true
+        << entry_sp
+    }
+    $cur_def := func_idx - m.num_imported_funcs
+    if resume {
+        cur_def = ck.cur_def
+    }
+    if cur_def < 0 || cur_def >= m.codes.len || cur_def >= m.fn_np.len {
+        inst.err = "invalid function index " + str(func_idx)
+        inst.halted = true
+        << entry_sp
+    }
+    if !m.codes[cur_def].ir_ready {
+        wasm_compile_ir(m, cur_def)
+    }
+
+    np := m.fn_np[cur_def]
+    $ret_arity := m.fn_nr[cur_def]
+    total_locals := m.fn_total_locals[cur_def]
+    init_lbase := entry_sp - np
+    $need := init_lbase + total_locals + m.codes[cur_def].max_sp + 8
+    if resume {
+        need = hcore.aq_max_i(need, ck.lb_idx + total_locals + m.codes[cur_def].max_sp + 16)
+        need = hcore.aq_max_i(need, ck.sp_idx + 16)
+        need = hcore.aq_max_i(need, ck.saved_stk.len + 16)
+    }
+    if need > 262144 {
+        inst.err = "operand stack overflow"
+        inst.halted = true
+        << init_lbase
+    }
+    if need > inst.vm_stk.len {
+        inst.vm_stk.reserve(hcore.aq_max_i(inst.vm_stk.len * 2, need))
+        while inst.vm_stk.len < need { inst.vm_stk.push(i64(0)) }
+    }
+    if resume {
+        for si in 0:ck.saved_stk.len { inst.vm_stk[si] = ck.saved_stk[si] }
+        while inst.cf_raw.len < (WASM_MAX_CALL_DEPTH * 4) { inst.cf_raw.push(u64(0)) }
+        for ci in 0:ck.saved_cf.len { inst.cf_raw[ci] = ck.saved_cf[ci] }
+    }
+
+    $stk_u := usize(0)
+    $stk_cap := inst.vm_stk.len
+    $mem_u := usize(0)
+    $mem_len64 := i64(inst.mem.len)
+    $mem_len_m8 := mem_len64 - i64(8)
+    $mem_len_m4 := mem_len64 - i64(4)
+    $gl_u := usize(0)
+    $fnm_u := usize(0)
+    $ir_u := usize(0)
+    $bt_u := usize(0)
+    $cf_u := usize(0)
+    $p0_init := u64(0)
+    $p1_init := u64(0)
+    unsafe {
+        stk_u = usize(*(&inst.vm_stk as *raw u64))
+        mem_u = usize(*(&inst.mem as *raw u64))
+        gl_u = usize(*(&inst.vm_globals as *raw u64))
+        fnm_u = usize(*(&m.fast_fn as *raw u64))
+        cf_u = usize(*(&inst.cf_raw as *raw u64))
+        fmp := fnm_u + usize(cur_def * 32)
+        ir_u = usize(*(fmp as *raw u64))
+        bt_u = usize(*((fmp + usize(8)) as *raw u64))
+        p0_init = *((fmp + usize(16)) as *raw u64)
+        p1_init = *((fmp + usize(24)) as *raw u64)
+        if !resume {
+            zend_init := int((p0_init >> u64(21)) & u64(0x1FFFFF))
+            $li := np
+            while li < zend_init {
+                *((stk_u + usize((init_lbase + li) * 8)) as *raw i64) = i64(0)
+                li += 1
+            }
+        }
+    }
+    n_codes := m.codes.len
+    cf_entry_p := cf_u + usize(depth * 32)
+    cf_limit_p := cf_u + usize((WASM_MAX_CALL_DEPTH - 1) * 32)
+
+    $lbp := stk_u + usize(init_lbase * 8)
+    $spp := stk_u + usize((init_lbase + total_locals) * 8)
+    $pc := ir_u
+    $bb_pc := ir_u
+    $cfp := cf_entry_p
+    $steps := inst.steps
+    lim_steps := hcore.aq_sel_i(inst.step_limit > 0, inst.step_limit, WASM_MAX_STEPS)
+    $next_poll := hcore.aq_min_i(lim_steps, steps + 65536)
+    if resume {
+        lbp = stk_u + usize(ck.lb_idx * 8)
+        spp = stk_u + usize(ck.sp_idx * 8)
+        pc = ir_u + usize(ck.pc_off)
+        bb_pc = ir_u + usize(ck.bb_off)
+        cfp = cf_u + usize(ck.cf_depth * 32)
+        ret_arity = ck.ret_arity
+        steps = ck.steps
+        next_poll = ck.next_poll
+    }
+
+    while true {
+        $meta := u64(0)
+        unsafe { meta = *(pc as *raw u64) }
+        pc += usize(16)
+        op := int(meta & u64(255))
+
+        if op == WOP_LOCAL_GET {
+            unsafe {
+                *(spp as *raw i64) = *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+            }
+            spp += usize(8)
+        } else if op == WOP_LGET_I64_LOAD {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea := (lv & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *(spp as *raw i64) = *((mem_u + usize(ea)) as *raw i64)
+            }
+            spp += usize(8)
+        } else if op == WOP_CONST {
+            unsafe {
+                *(spp as *raw i64) = *((pc - usize(8)) as *raw i64)
+            }
+            spp += usize(8)
+        } else if op == WOP_I64_LOAD {
+            unsafe {
+                p := (spp - usize(8)) as *raw i64
+                ea := (*p & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *p = *((mem_u + usize(ea)) as *raw i64)
+            }
+        } else if op == WOP_I64_STORE {
+            spp -= usize(16)
+            unsafe {
+                ea := ((*(spp as *raw i64)) & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw i64) = *((spp + usize(8)) as *raw i64)
+            }
+        } else if op == WOP_JMP {
+            ext := int(meta >> u64(32))
+            if ext != 0 {
+                spp -= usize(8)
+                unsafe { *((lbp + usize(ext - 1)) as *raw i64) = *(spp as *raw i64) }
+            }
+            dk := int((meta >> u64(8)) & u64(0xFFFFFF))
+            if dk != 0 {
+                drop := dk & 0xFFFF
+                if drop > 0 {
+                    keep := dk >> 16
+                    unsafe {
+                        if keep == 1 {
+                            *((spp - usize((1 + drop) * 8)) as *raw i64) = *((spp - usize(8)) as *raw i64)
+                        } else if keep > 1 {
+                            bd := spp - usize((drop + keep) * 8)
+                            bs := spp - usize(keep * 8)
+                            for ki in 0:keep {
+                                *((bd + usize(ki * 8)) as *raw i64) = *((bs + usize(ki * 8)) as *raw i64)
+                            }
+                        }
+                    }
+                    spp -= usize(drop * 8)
+                }
+            }
+            $t_off := i64(0)
+            unsafe { t_off = *((pc - usize(8)) as *raw i64) }
+            target_pc := ir_u + usize(t_off)
+            steps += int((pc - bb_pc) >> usize(4))
+            if target_pc < pc && steps >= next_poll {
+                next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                if inst.halted { <- }
+            }
+            pc = target_pc
+            bb_pc = target_pc
+        } else if op == WOP_BR_IF_ELSE {
+            spp -= usize(8)
+            $cv := i64(0)
+            unsafe { cv = (*(spp as *raw i64)) & i64(0xFFFFFFFF) }
+            $t_off := usize(0)
+            if cv != 0 {
+                unsafe { t_off = usize(*((pc - usize(8)) as *raw i64)) }
+            } else {
+                t_off = usize(meta >> u64(32))
+            }
+            target_pc := ir_u + t_off
+            steps += int((pc - bb_pc) >> usize(4))
+            if target_pc < pc && steps >= next_poll {
+                next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                if inst.halted { <- }
+            }
+            pc = target_pc
+            bb_pc = target_pc
+        } else if op == WOP_I64_CMP_BR2 {
+            spp -= usize(16)
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            $cond := false
+            unsafe {
+                a := *(spp as *raw i64)
+                b := *((spp + usize(8)) as *raw i64)
+                if subc == 0 { cond = a == b }
+                else if subc == 1 { cond = a != b }
+                else if subc == 2 { cond = a < b }
+                else if subc == 3 { cond = u64(a) < u64(b) }
+                else if subc == 4 { cond = a > b }
+                else if subc == 5 { cond = u64(a) > u64(b) }
+                else if subc == 6 { cond = a <= b }
+                else if subc == 7 { cond = u64(a) <= u64(b) }
+                else if subc == 8 { cond = a >= b }
+                else { cond = u64(a) >= u64(b) }
+            }
+            $t_off := usize(0)
+            if cond {
+                unsafe { t_off = usize(*((pc - usize(8)) as *raw i64)) }
+            } else {
+                t_off = usize(meta >> u64(32))
+            }
+            target_pc := ir_u + t_off
+            steps += int((pc - bb_pc) >> usize(4))
+            if target_pc < pc && steps >= next_poll {
+                next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                if inst.halted { <- }
+            }
+            pc = target_pc
+            bb_pc = target_pc
+        } else if op == WOP_LOCAL_SET {
+            spp -= usize(8)
+            unsafe {
+                *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64) = *(spp as *raw i64)
+            }
+        } else if op == WOP_LOCAL_TEE {
+            unsafe {
+                v := *((spp - usize(8)) as *raw i64)
+                *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64) = v
+                if (meta >> u64(32)) != u64(0) {
+                    *((spp - usize(8)) as *raw i64) = i64(i32(v))
+                }
+            }
+        } else if op == WOP_LGET2 {
+            unsafe {
+                *(spp as *raw i64) = *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                *((spp + usize(8)) as *raw i64) = *((lbp + usize(meta >> u64(32))) as *raw i64)
+            }
+            spp += usize(16)
+        } else if op == WOP_LGET_I64_LOAD_LSET {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea := (lv & i64(0xFFFFFFFF)) + *((pc - usize(8)) as *raw i64)
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((lbp + usize(meta >> u64(32))) as *raw i64) = *((mem_u + usize(ea)) as *raw i64)
+            }
+        } else if op == WOP_LGET_LGET_I64_STORE {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea := (lv & i64(0xFFFFFFFF)) + *((pc - usize(8)) as *raw i64)
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw i64) = *((lbp + usize(meta >> u64(32))) as *raw i64)
+            }
+        } else if op == WOP_LGET_CONST_I64_STORE {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea := (lv & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw i64) = *((pc - usize(8)) as *raw i64)
+            }
+        } else if op == WOP_LGET_I64_LOAD_STORE {
+            spp -= usize(8)
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea1 := (lv & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea1 > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                ea2 := ((*(spp as *raw i64)) & i64(0xFFFFFFFF)) + *((pc - usize(8)) as *raw i64)
+                if ea2 > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea2)) as *raw i64) = *((mem_u + usize(ea1)) as *raw i64)
+            }
+        } else if op == WOP_CONST_I64_STORE {
+            spp -= usize(8)
+            unsafe {
+                ea := ((*(spp as *raw i64)) & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw i64) = *((pc - usize(8)) as *raw i64)
+            }
+        } else if op == WOP_LGET_ADD_C {
+            kind := int(meta >> u64(32))
+            unsafe {
+                imm := *((pc - usize(8)) as *raw i64)
+                lp := (lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64
+                if kind == 2 {
+                    *lp = i64(i32(*lp) + i32(imm))
+                } else if kind == 3 {
+                    *(spp as *raw i64) = *lp + imm
+                    spp += usize(8)
+                } else if kind == 1 {
+                    *(spp as *raw i64) = i64(i32(*lp) + i32(imm)) & i64(0xFFFFFFFF)
+                    spp += usize(8)
+                } else {
+                    *(spp as *raw i64) = i64(i32(*lp) + i32(imm))
+                    spp += usize(8)
+                }
+            }
+        } else if op == WOP_I64_ADD_C {
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa + *((pc - usize(8)) as *raw i64)
+            }
+        } else if op == WOP_I32_ADD_C {
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(i32(*pa) + i32(*((pc - usize(8)) as *raw i64)))
+            }
+        } else if op == WOP_I64_CMP_C {
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                a := *pa
+                b := *((pc - usize(8)) as *raw i64)
+                $r := false
+                if subc == 0 { r = a == b }
+                else if subc == 1 { r = a != b }
+                else if subc == 2 { r = a < b }
+                else if subc == 3 { r = u64(a) < u64(b) }
+                else if subc == 4 { r = a > b }
+                else if subc == 5 { r = u64(a) > u64(b) }
+                else if subc == 6 { r = a <= b }
+                else if subc == 7 { r = u64(a) <= u64(b) }
+                else if subc == 8 { r = a >= b }
+                else { r = u64(a) >= u64(b) }
+                *pa = i64(hcore.aq_sel_i(r, 1, 0))
+            }
+        } else if op == WOP_SP_SUB {
+            unsafe {
+                v := i64(i32(*(gl_u as *raw i64)) - i32(*((pc - usize(8)) as *raw i64)))
+                *(gl_u as *raw i64) = v
+                *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64) = v
+            }
+        } else if op == WOP_SP_ADD {
+            unsafe {
+                *(gl_u as *raw i64) = i64(i32(*((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)) + i32(*((pc - usize(8)) as *raw i64)))
+            }
+        } else if op == WOP_CONV32 {
+            unsafe {
+                p := (spp - usize(8)) as *raw i64
+                if (meta & u64(0x100)) != u64(0) {
+                    *p = *p & i64(0xFFFFFFFF)
+                } else {
+                    *p = i64(i32(*p))
+                }
+            }
+        } else if op == WOP_I64_ADD {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa + *(spp as *raw i64)
+            }
+        } else if op == WOP_DROP {
+            spp -= usize(8)
+        } else if op == WOP_SELECT {
+            spp -= usize(16)
+            unsafe {
+                if ((*((spp + usize(8)) as *raw i64)) & i64(0xFFFFFFFF)) == 0 {
+                    *((spp - usize(8)) as *raw i64) = *(spp as *raw i64)
+                }
+            }
+        } else if op == WOP_BR_COND {
+            spp -= usize(8)
+            $cv := i64(0)
+            unsafe { cv = (*(spp as *raw i64)) & i64(0xFFFFFFFF) }
+            is_jnz := (meta & u64(0x80000000)) != u64(0)
+            $take := false
+            if is_jnz { take = cv != 0 } else { take = cv == 0 }
+            if take {
+                drop := int((meta >> u64(8)) & u64(0x7FFFFF))
+                if drop > 0 {
+                    keep := int(meta >> u64(32))
+                    unsafe {
+                        if keep == 1 {
+                            *((spp - usize((1 + drop) * 8)) as *raw i64) = *((spp - usize(8)) as *raw i64)
+                        } else if keep > 1 {
+                            bd := spp - usize((drop + keep) * 8)
+                            bs := spp - usize(keep * 8)
+                            for ki in 0:keep {
+                                *((bd + usize(ki * 8)) as *raw i64) = *((bs + usize(ki * 8)) as *raw i64)
+                            }
+                        }
+                    }
+                    spp -= usize(drop * 8)
+                }
+                $t_off := i64(0)
+                unsafe { t_off = *((pc - usize(8)) as *raw i64) }
+                target_pc := ir_u + usize(t_off)
+                steps += int((pc - bb_pc) >> usize(4))
+                if target_pc < pc && steps >= next_poll {
+                    next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                    if inst.halted { <- }
+                }
+                pc = target_pc
+                bb_pc = target_pc
+            }
+        } else if op == WOP_SELECT_BT {
+            spp -= usize(24)
+            $sv := 0
+            unsafe {
+                cond := (*((spp + usize(16)) as *raw i64)) & i64(0xFFFFFFFF)
+                if cond != i64(0) {
+                    sv = int(i32(*(spp as *raw i64)))
+                } else {
+                    sv = int(i32(*((spp + usize(8)) as *raw i64)))
+                }
+            }
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            idx := sv - subc
+            nt := int(meta >> u64(32))
+            pick := hcore.aq_sel_i(idx >= 0 && idx < nt, idx, nt)
+            $bt_base := 0
+            $tip := 0
+            unsafe {
+                bt_base = int(*((pc - usize(8)) as *raw i64))
+                tip = *((bt_u + usize((bt_base + pick) * 8)) as *raw int)
+            }
+            target_pc := ir_u + usize(tip)
+            steps += int((pc - bb_pc) >> usize(4))
+            if target_pc < pc && steps >= next_poll {
+                next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                if inst.halted { <- }
+            }
+            pc = target_pc
+            bb_pc = target_pc
+        } else if op == WOP_BR_TABLE {
+            steps += int((pc - bb_pc) >> usize(4))
+            spp -= usize(8)
+            $idx_v := 0
+            unsafe { idx_v = int(*(spp as *raw i64) & i64(0xFFFFFFFF)) }
+            nt := int(meta >> u64(32))
+            pick := hcore.aq_sel_i(idx_v >= 0 && idx_v < nt, idx_v, nt)
+            $bt_base := 0
+            $tip := 0
+            unsafe {
+                bt_base = int(*((pc - usize(8)) as *raw i64))
+                tip = *((bt_u + usize((bt_base + pick) * 8)) as *raw int)
+            }
+            bt_i := bt_base + pick
+            if tip < 0 {
+                if cfp <= cf_entry_p { <- }
+                if ret_arity == 1 {
+                    unsafe { *(lbp as *raw i64) = *((spp - usize(8)) as *raw i64) }
+                    spp = lbp + usize(8)
+                } else if ret_arity == 0 || ret_arity > 0xFFFF {
+                    spp = lbp
+                } else {
+                    src_p := spp - usize(ret_arity * 8)
+                    unsafe {
+                        for ri in 0:ret_arity {
+                            *((lbp + usize(ri * 8)) as *raw i64) = *((src_p + usize(ri * 8)) as *raw i64)
+                        }
+                    }
+                    spp = lbp + usize(ret_arity * 8)
+                }
+                cfp -= usize(32)
+                unsafe {
+                    cur_def = *(cfp as *raw int)
+                    saved_off := *((cfp + usize(8)) as *raw int)
+                    saved_lb := *((cfp + usize(16)) as *raw int)
+                    ret_arity = *((cfp + usize(24)) as *raw int)
+                    fmp := fnm_u + usize(cur_def * 32)
+                    ir_u = usize(*(fmp as *raw u64))
+                    bt_u = usize(*((fmp + usize(8)) as *raw u64))
+                    pc = ir_u + usize(saved_off)
+                    lbp = stk_u + usize(saved_lb * 8)
+                }
+                bb_pc = pc
+            } else {
+                drop := m.codes[cur_def].bt_drops[bt_i]
+                if drop > 0 {
+                    keep := m.codes[cur_def].bt_arities[bt_i]
+                    unsafe {
+                        if keep == 1 {
+                            *((spp - usize((1 + drop) * 8)) as *raw i64) = *((spp - usize(8)) as *raw i64)
+                        } else if keep > 1 {
+                            bd := spp - usize((drop + keep) * 8)
+                            bs := spp - usize(keep * 8)
+                            for ki in 0:keep {
+                                *((bd + usize(ki * 8)) as *raw i64) = *((bs + usize(ki * 8)) as *raw i64)
+                            }
+                        }
+                    }
+                    spp -= usize(drop * 8)
+                }
+                target_pc := ir_u + usize(tip)
+                if target_pc < pc && steps >= next_poll {
+                    next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                    if inst.halted { <- }
+                }
+                pc = target_pc
+                bb_pc = target_pc
+            }
+        } else if op == WOP_CALL {
+            steps += int((pc - bb_pc) >> usize(4))
+            bb_pc = pc
+            $callee := 0
+            unsafe { callee = int(*((pc - usize(8)) as *raw i64)) }
+            drop_ret := (meta >> u64(32)) != u64(0)
+            c_def := callee - m.num_imported_funcs
+            $fast_ok := false
+            if c_def >= 0 && c_def < n_codes && cfp < cf_limit_p && steps < next_poll {
+                $c_ir := usize(0)
+                $c_bt := usize(0)
+                $p0 := u64(0)
+                $p1 := u64(0)
+                unsafe {
+                    fmp := fnm_u + usize(c_def * 32)
+                    c_ir = usize(*(fmp as *raw u64))
+                    c_bt = usize(*((fmp + usize(8)) as *raw u64))
+                    p0 = *((fmp + usize(16)) as *raw u64)
+                    p1 = *((fmp + usize(24)) as *raw u64)
+                }
+                if c_ir != usize(0) {
+                    c_np := int(p0 & u64(0x1FFFFF))
+                    c_zend := int((p0 >> u64(21)) & u64(0x1FFFFF))
+                    c_tot := int((p0 >> u64(42)) & u64(0x1FFFFF))
+                    c_need_off := int(p1 & u64(0xFFFFFFFF))
+                    c_nr := int(p1 >> u64(32))
+                    c_lbp := spp - usize(c_np * 8)
+                    c_need := int((c_lbp - stk_u) >> usize(3)) + c_need_off
+                    if c_need <= stk_cap {
+                        unsafe {
+                            *(cfp as *raw int) = cur_def
+                            *((cfp + usize(8)) as *raw int) = int(pc - ir_u)
+                            *((cfp + usize(16)) as *raw int) = int((lbp - stk_u) >> usize(3))
+                            *((cfp + usize(24)) as *raw int) = ret_arity
+                            $li := c_np
+                            while li < c_zend {
+                                *((c_lbp + usize(li * 8)) as *raw i64) = i64(0)
+                                li += 1
+                            }
+                        }
+                        cfp += usize(32)
+                        cur_def = c_def
+                        ret_arity = c_nr | hcore.aq_sel_i(drop_ret, 0x10000, 0)
+                        ir_u = c_ir
+                        bt_u = c_bt
+                        lbp = c_lbp
+                        spp = c_lbp + usize(c_tot * 8)
+                        pc = c_ir
+                        bb_pc = c_ir
+                        fast_ok = true
+                    }
+                }
+            }
+            if !fast_ok {
+                inst.rt_pc = pc
+                inst.rt_bb_pc = bb_pc
+                inst.rt_spp = spp
+                inst.rt_lbp = lbp
+                inst.rt_ir_u = ir_u
+                inst.rt_bt_u = bt_u
+                inst.rt_stk_u = stk_u
+                inst.rt_mem_u = mem_u
+                inst.rt_stk_cap = stk_cap
+                inst.rt_mem_len = mem_len64
+                inst.rt_cur_def = cur_def
+                inst.rt_ret_arity = ret_arity
+                inst.rt_cf_u = cf_u
+                inst.rt_cfp = cfp
+                inst.rt_cf_depth = int((cfp - cf_u) >> usize(5))
+                inst.rt_steps = steps
+                inst.rt_next_poll = next_poll
+                wasm_call_slow(m, inst, callee, int((meta >> u64(8)) & u64(0xFFFFFF)), drop_ret, depth, lim_steps)
+                if inst.halted || inst.yield_active {
+                    steps = inst.rt_steps
+                    spp = inst.rt_spp
+                    lbp = inst.rt_lbp
+                    pc = inst.rt_pc
+                    bb_pc = inst.rt_bb_pc
+                    ir_u = inst.rt_ir_u
+                    bt_u = inst.rt_bt_u
+                    cur_def = inst.rt_cur_def
+                    ret_arity = inst.rt_ret_arity
+                    cfp = inst.rt_cfp
+                    <-
+                }
+                pc = inst.rt_pc
+                bb_pc = inst.rt_bb_pc
+                spp = inst.rt_spp
+                lbp = inst.rt_lbp
+                ir_u = inst.rt_ir_u
+                bt_u = inst.rt_bt_u
+                stk_u = inst.rt_stk_u
+                mem_u = inst.rt_mem_u
+                stk_cap = inst.rt_stk_cap
+                mem_len64 = inst.rt_mem_len
+                mem_len_m8 = mem_len64 - i64(8)
+                mem_len_m4 = mem_len64 - i64(4)
+                cur_def = inst.rt_cur_def
+                ret_arity = inst.rt_ret_arity
+                cfp = inst.rt_cfp
+                steps = inst.rt_steps
+                next_poll = inst.rt_next_poll
+            }
+        } else if op == WOP_RET {
+            steps += int((pc - bb_pc) >> usize(4))
+            if cfp <= cf_entry_p { <- }
+            if ret_arity == 1 {
+                unsafe { *(lbp as *raw i64) = *((spp - usize(8)) as *raw i64) }
+                spp = lbp + usize(8)
+            } else if ret_arity == 0 || ret_arity > 0xFFFF {
+                spp = lbp
+            } else {
+                src_p := spp - usize(ret_arity * 8)
+                unsafe {
+                    for ri in 0:ret_arity {
+                        *((lbp + usize(ri * 8)) as *raw i64) = *((src_p + usize(ri * 8)) as *raw i64)
+                    }
+                }
+                spp = lbp + usize(ret_arity * 8)
+            }
+            cfp -= usize(32)
+            unsafe {
+                cur_def = *(cfp as *raw int)
+                saved_off := *((cfp + usize(8)) as *raw int)
+                saved_lb := *((cfp + usize(16)) as *raw int)
+                ret_arity = *((cfp + usize(24)) as *raw int)
+                fmp := fnm_u + usize(cur_def * 32)
+                ir_u = usize(*(fmp as *raw u64))
+                bt_u = usize(*((fmp + usize(8)) as *raw u64))
+                pc = ir_u + usize(saved_off)
+                lbp = stk_u + usize(saved_lb * 8)
+            }
+            bb_pc = pc
+        } else if op == WOP_GLOBAL_GET {
+            unsafe {
+                *(spp as *raw i64) = *((gl_u + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+            }
+            spp += usize(8)
+        } else if op == WOP_GLOBAL_SET {
+            spp -= usize(8)
+            gidx := int(meta >> u64(32))
+            if gidx < m.globals.len && !m.globals[gidx].is_mut {
+                inst.err = "immutable global"
+                inst.halted = true
+                <-
+            }
+            unsafe {
+                *((gl_u + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64) = *(spp as *raw i64)
+            }
+        } else if op == WOP_I32_LOAD {
+            unsafe {
+                p := (spp - usize(8)) as *raw i64
+                ea := (*p & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m4 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *p = i64(*((mem_u + usize(ea)) as *raw i32))
+            }
+        } else if op == WOP_I32_LOAD8_U {
+            unsafe {
+                p := (spp - usize(8)) as *raw i64
+                ea := (*p & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea >= mem_len64 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *p = i64(*((mem_u + usize(ea)) as *raw u8))
+            }
+        } else if op == WOP_I32_STORE {
+            spp -= usize(16)
+            unsafe {
+                ea := ((*(spp as *raw i64)) & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m4 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw i32) = i32(*((spp + usize(8)) as *raw i64))
+            }
+        } else if op == WOP_I32_STORE8 {
+            spp -= usize(16)
+            unsafe {
+                ea := ((*(spp as *raw i64)) & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea >= mem_len64 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw u8) = u8(*((spp + usize(8)) as *raw i64))
+            }
+        } else if op == WOP_LGET_I32_LOAD {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea := (lv & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m4 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *(spp as *raw i64) = i64(*((mem_u + usize(ea)) as *raw i32))
+            }
+            spp += usize(8)
+        } else if op == WOP_LOCAL_MOV {
+            unsafe {
+                *((lbp + usize(meta >> u64(32))) as *raw i64) = *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+            }
+        } else if op == WOP_CONST_LSET {
+            unsafe {
+                *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64) = *((pc - usize(8)) as *raw i64)
+            }
+        } else if op == WOP_I32_ADD {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(i32(*pa) + i32(*(spp as *raw i64)))
+            }
+        } else if op == WOP_I32_SUB {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(i32(*pa) - i32(*(spp as *raw i64)))
+            }
+        } else if op == WOP_I32_MUL {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(i32(*pa) * i32(*(spp as *raw i64)))
+            }
+        } else if op == WOP_I32_AND {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa & *(spp as *raw i64)
+            }
+        } else if op == WOP_I32_OR {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa | *(spp as *raw i64)
+            }
+        } else if op == WOP_I32_XOR {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa ^ *(spp as *raw i64)
+            }
+        } else if op == WOP_I32_SHL {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(i32(*pa) << i32(*(spp as *raw i64) & i64(31)))
+            }
+        } else if op == WOP_I32_SHR_S {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = (*pa) >> (*(spp as *raw i64) & i64(31))
+            }
+        } else if op == WOP_I32_SHR_U {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(i32(u32(*pa) >> u32(*(spp as *raw i64) & i64(31))))
+            }
+        } else if op == WOP_I32_EQZ {
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(hcore.aq_sel_i((*pa & i64(0xFFFFFFFF)) == 0, 1, 0))
+            }
+        } else if op == WOP_I32_CMP {
+            spp -= usize(8)
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                a := *pa
+                b := *(spp as *raw i64)
+                $r := false
+                if subc == 0 { r = a == b }
+                else if subc == 1 { r = a != b }
+                else if subc == 2 { r = a < b }
+                else if subc == 3 { r = (a & i64(0xFFFFFFFF)) < (b & i64(0xFFFFFFFF)) }
+                else if subc == 4 { r = a > b }
+                else if subc == 5 { r = (a & i64(0xFFFFFFFF)) > (b & i64(0xFFFFFFFF)) }
+                else if subc == 6 { r = a <= b }
+                else if subc == 7 { r = (a & i64(0xFFFFFFFF)) <= (b & i64(0xFFFFFFFF)) }
+                else if subc == 8 { r = a >= b }
+                else { r = (a & i64(0xFFFFFFFF)) >= (b & i64(0xFFFFFFFF)) }
+                *pa = i64(hcore.aq_sel_i(r, 1, 0))
+            }
+        } else if op == WOP_I64_SUB {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa - *(spp as *raw i64)
+            }
+        } else if op == WOP_I64_MUL {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa * *(spp as *raw i64)
+            }
+        } else if op == WOP_I64_AND {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa & *(spp as *raw i64)
+            }
+        } else if op == WOP_I64_OR {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa | *(spp as *raw i64)
+            }
+        } else if op == WOP_I64_XOR {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa ^ *(spp as *raw i64)
+            }
+        } else if op == WOP_I64_SHL {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa << (*(spp as *raw i64) & i64(63))
+            }
+        } else if op == WOP_I64_SHR_S {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = *pa >> (*(spp as *raw i64) & i64(63))
+            }
+        } else if op == WOP_I64_SHR_U {
+            spp -= usize(8)
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(u64(*pa) >> u64(*(spp as *raw i64) & i64(63)))
+            }
+        } else if op == WOP_I64_EQZ {
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                *pa = i64(hcore.aq_sel_i(*pa == i64(0), 1, 0))
+            }
+        } else if op == WOP_I64_CMP {
+            spp -= usize(8)
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            unsafe {
+                pa := (spp - usize(8)) as *raw i64
+                a := *pa
+                b := *(spp as *raw i64)
+                $r := false
+                if subc == 0 { r = a == b }
+                else if subc == 1 { r = a != b }
+                else if subc == 2 { r = a < b }
+                else if subc == 3 { r = u64(a) < u64(b) }
+                else if subc == 4 { r = a > b }
+                else if subc == 5 { r = u64(a) > u64(b) }
+                else if subc == 6 { r = a <= b }
+                else if subc == 7 { r = u64(a) <= u64(b) }
+                else if subc == 8 { r = a >= b }
+                else { r = u64(a) >= u64(b) }
+                *pa = i64(hcore.aq_sel_i(r, 1, 0))
+            }
+        } else if op == WOP_I32_CMP_JZ {
+            spp -= usize(16)
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            $cond := false
+            unsafe {
+                a := *(spp as *raw i64)
+                b := *((spp + usize(8)) as *raw i64)
+                if subc == 0 { cond = a == b }
+                else if subc == 1 { cond = a != b }
+                else if subc == 2 { cond = a < b }
+                else if subc == 3 { cond = (a & i64(0xFFFFFFFF)) < (b & i64(0xFFFFFFFF)) }
+                else if subc == 4 { cond = a > b }
+                else if subc == 5 { cond = (a & i64(0xFFFFFFFF)) > (b & i64(0xFFFFFFFF)) }
+                else if subc == 6 { cond = a <= b }
+                else if subc == 7 { cond = (a & i64(0xFFFFFFFF)) <= (b & i64(0xFFFFFFFF)) }
+                else if subc == 8 { cond = a >= b }
+                else { cond = (a & i64(0xFFFFFFFF)) >= (b & i64(0xFFFFFFFF)) }
+            }
+            is_jnz := (meta >> u64(32)) != u64(0)
+            take := hcore.aq_sel_i(is_jnz, hcore.aq_sel_i(cond, 1, 0), hcore.aq_sel_i(!cond, 1, 0)) != 0
+            if take {
+                $t_off := i64(0)
+                unsafe { t_off = *((pc - usize(8)) as *raw i64) }
+                target_pc := ir_u + usize(t_off)
+                steps += int((pc - bb_pc) >> usize(4))
+                if target_pc < pc && steps >= next_poll {
+                    next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                    if inst.halted { <- }
+                }
+                pc = target_pc
+                bb_pc = target_pc
+            }
+        } else if op == WOP_I64_CMP_JZ {
+            spp -= usize(16)
+            subc := int((meta >> u64(8)) & u64(0xFFFFFF))
+            $cond := false
+            unsafe {
+                a := *(spp as *raw i64)
+                b := *((spp + usize(8)) as *raw i64)
+                if subc == 0 { cond = a == b }
+                else if subc == 1 { cond = a != b }
+                else if subc == 2 { cond = a < b }
+                else if subc == 3 { cond = u64(a) < u64(b) }
+                else if subc == 4 { cond = a > b }
+                else if subc == 5 { cond = u64(a) > u64(b) }
+                else if subc == 6 { cond = a <= b }
+                else if subc == 7 { cond = u64(a) <= u64(b) }
+                else if subc == 8 { cond = a >= b }
+                else { cond = u64(a) >= u64(b) }
+            }
+            is_jnz := (meta >> u64(32)) != u64(0)
+            take := hcore.aq_sel_i(is_jnz, hcore.aq_sel_i(cond, 1, 0), hcore.aq_sel_i(!cond, 1, 0)) != 0
+            if take {
+                $t_off := i64(0)
+                unsafe { t_off = *((pc - usize(8)) as *raw i64) }
+                target_pc := ir_u + usize(t_off)
+                steps += int((pc - bb_pc) >> usize(4))
+                if target_pc < pc && steps >= next_poll {
+                    next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                    if inst.halted { <- }
+                }
+                pc = target_pc
+                bb_pc = target_pc
+            }
+        } else if op == WOP_MEMCPY_Q {
+            cnt := int(meta >> u64(48))
+            bytes := i64(cnt * 8)
+            unsafe {
+                dv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFF))) as *raw i64)
+                sv := *((lbp + usize((meta >> u64(28)) & u64(0xFFFFF))) as *raw i64)
+                imm_u := u64(*((pc - usize(8)) as *raw i64))
+                ea_s := (sv & i64(0xFFFFFFFF)) + i64(imm_u & u64(0xFFFFFFFF))
+                ea_d := (dv & i64(0xFFFFFFFF)) + i64(imm_u >> u64(32))
+                if ea_s + bytes > mem_len64 || ea_d + bytes > mem_len64 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                sp_u := mem_u + usize(ea_s)
+                dp_u := mem_u + usize(ea_d)
+                bytes_u := usize(bytes)
+                $bi := usize(0)
+                while bi < bytes_u {
+                    *((dp_u + bi) as *raw i64) = *((sp_u + bi) as *raw i64)
+                    bi += usize(8)
+                }
+            }
+        } else if op == WOP_LGET_DEREF_LOAD {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                ea1 := (lv & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea1 > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                p1 := *((mem_u + usize(ea1)) as *raw i64)
+                ea2 := (p1 & i64(0xFFFFFFFF)) + *((pc - usize(8)) as *raw i64)
+                if ea2 > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *(spp as *raw i64) = *((mem_u + usize(ea2)) as *raw i64)
+            }
+            spp += usize(8)
+        } else if op == WOP_LGET_ADD_C_TEE {
+            mode_t := int(meta >> u64(48))
+            unsafe {
+                imm := *((pc - usize(8)) as *raw i64)
+                la_v := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFF))) as *raw i64)
+                lb_p := (lbp + usize((meta >> u64(28)) & u64(0xFFFFF))) as *raw i64
+                if mode_t == 2 {
+                    res := la_v + imm
+                    *lb_p = res
+                    *(spp as *raw i64) = res
+                } else {
+                    res32 := i64(i32(la_v) + i32(imm))
+                    *lb_p = res32
+                    if mode_t == 1 {
+                        *(spp as *raw i64) = res32 & i64(0xFFFFFFFF)
+                    } else {
+                        *(spp as *raw i64) = res32
+                    }
+                }
+            }
+            spp += usize(8)
+        } else if op == WOP_LGET_I64_LOAD2 {
+            unsafe {
+                lv := *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+                base := lv & i64(0xFFFFFFFF)
+                ea1 := base + i64(meta >> u64(32))
+                ea2 := base + *((pc - usize(8)) as *raw i64)
+                if ea1 > mem_len_m8 || ea2 > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *(spp as *raw i64) = *((mem_u + usize(ea1)) as *raw i64)
+                *((spp + usize(8)) as *raw i64) = *((mem_u + usize(ea2)) as *raw i64)
+            }
+            spp += usize(16)
+        } else if op == WOP_I64_CMP_C_BR2 {
+            spp -= usize(8)
+            subc := int((meta >> u64(8)) & u64(255))
+            $cond := false
+            unsafe {
+                a := *(spp as *raw i64)
+                b := *((pc - usize(8)) as *raw i64)
+                if subc == 0 { cond = a == b }
+                else if subc == 1 { cond = a != b }
+                else if subc == 2 { cond = a < b }
+                else if subc == 3 { cond = u64(a) < u64(b) }
+                else if subc == 4 { cond = a > b }
+                else if subc == 5 { cond = u64(a) > u64(b) }
+                else if subc == 6 { cond = a <= b }
+                else if subc == 7 { cond = u64(a) <= u64(b) }
+                else if subc == 8 { cond = a >= b }
+                else { cond = u64(a) >= u64(b) }
+            }
+            t_off := hcore.aq_sel_i(cond, int((meta >> u64(16)) & u64(0xFFFFFF)), int((meta >> u64(40)) & u64(0xFFFFFF)))
+            target_pc := ir_u + usize(t_off)
+            steps += int((pc - bb_pc) >> usize(4))
+            if target_pc < pc && steps >= next_poll {
+                next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                if inst.halted { <- }
+            }
+            pc = target_pc
+            bb_pc = target_pc
+        } else if op == WOP_I64_CMP_C_JZ {
+            spp -= usize(8)
+            subc := int((meta >> u64(8)) & u64(255))
+            $cond := false
+            unsafe {
+                a := *(spp as *raw i64)
+                b := *((pc - usize(8)) as *raw i64)
+                if subc == 0 { cond = a == b }
+                else if subc == 1 { cond = a != b }
+                else if subc == 2 { cond = a < b }
+                else if subc == 3 { cond = u64(a) < u64(b) }
+                else if subc == 4 { cond = a > b }
+                else if subc == 5 { cond = u64(a) > u64(b) }
+                else if subc == 6 { cond = a <= b }
+                else if subc == 7 { cond = u64(a) <= u64(b) }
+                else if subc == 8 { cond = a >= b }
+                else { cond = u64(a) >= u64(b) }
+            }
+            is_jnz := (meta & u64(0x10000)) != u64(0)
+            take := hcore.aq_sel_i(is_jnz, hcore.aq_sel_i(cond, 1, 0), hcore.aq_sel_i(!cond, 1, 0)) != 0
+            if take {
+                target_pc := ir_u + usize(meta >> u64(32))
+                steps += int((pc - bb_pc) >> usize(4))
+                if target_pc < pc && steps >= next_poll {
+                    next_poll = wasm_poll_slow(inst, steps, lim_steps)
+                    if inst.halted { <- }
+                }
+                pc = target_pc
+                bb_pc = target_pc
+            }
+        } else if op == WOP_I64_ADD_LOAD {
+            unsafe {
+                p := (spp - usize(8)) as *raw i64
+                ea := ((*p + *((pc - usize(8)) as *raw i64)) & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *p = *((mem_u + usize(ea)) as *raw i64)
+            }
+        } else if op == WOP_LGET_I64_STORE {
+            spp -= usize(8)
+            unsafe {
+                ea := ((*(spp as *raw i64)) & i64(0xFFFFFFFF)) + i64(meta >> u64(32))
+                if ea > mem_len_m8 {
+                    inst.err = "out of bounds memory access"
+                    inst.halted = true
+                    <-
+                }
+                *((mem_u + usize(ea)) as *raw i64) = *((lbp + usize((meta >> u64(8)) & u64(0xFFFFFF))) as *raw i64)
+            }
+        } else {
+            inst.rt_pc = pc
+            inst.rt_bb_pc = bb_pc
+            inst.rt_spp = spp
+            inst.rt_lbp = lbp
+            inst.rt_ir_u = ir_u
+            inst.rt_bt_u = bt_u
+            inst.rt_stk_u = stk_u
+            inst.rt_mem_u = mem_u
+            inst.rt_gl_u = gl_u
+            inst.rt_stk_cap = stk_cap
+            inst.rt_mem_len = mem_len64
+            inst.rt_cur_def = cur_def
+            inst.rt_ret_arity = ret_arity
+            inst.rt_cf_u = cf_u
+            inst.rt_cfp = cfp
+            inst.rt_cf_depth = int((cfp - cf_u) >> usize(5))
+            inst.rt_steps = steps
+            inst.rt_next_poll = next_poll
+            inst.rt_done = false
+            wasm_exec_cold_op(m, inst, meta, depth, lim_steps)
+            if inst.halted || inst.rt_done {
+                steps = inst.rt_steps
+                spp = inst.rt_spp
+                lbp = inst.rt_lbp
+                pc = inst.rt_pc
+                bb_pc = inst.rt_bb_pc
+                ir_u = inst.rt_ir_u
+                bt_u = inst.rt_bt_u
+                cur_def = inst.rt_cur_def
+                ret_arity = inst.rt_ret_arity
+                cfp = inst.rt_cfp
+                <-
+            }
+            pc = inst.rt_pc
+            bb_pc = inst.rt_bb_pc
+            spp = inst.rt_spp
+            lbp = inst.rt_lbp
+            ir_u = inst.rt_ir_u
+            bt_u = inst.rt_bt_u
+            stk_u = inst.rt_stk_u
+            mem_u = inst.rt_mem_u
+            stk_cap = inst.rt_stk_cap
+            mem_len64 = inst.rt_mem_len
+            mem_len_m8 = mem_len64 - i64(8)
+            mem_len_m4 = mem_len64 - i64(4)
+            cur_def = inst.rt_cur_def
+            ret_arity = inst.rt_ret_arity
+            cfp = inst.rt_cfp
+            steps = inst.rt_steps
+            next_poll = inst.rt_next_poll
+        }
+    }
+
+    inst.steps = steps
+    if inst.yield_active {
+        sp_idx := int((spp - stk_u) >> usize(3))
+        lb_idx := int((lbp - stk_u) >> usize(3))
+        cf_depth := int((cfp - cf_u) >> usize(5))
+        ck.pc_off = int(pc - ir_u)
+        ck.bb_off = int(bb_pc - ir_u)
+        ck.sp_idx = sp_idx
+        ck.lb_idx = lb_idx
+        ck.cur_def = cur_def
+        ck.ret_arity = ret_arity
+        ck.cf_depth = cf_depth
+        ck.steps = steps
+        ck.next_poll = next_poll
+        $sstk := []i64{}
+        sstk.reserve(sp_idx + 8)
+        for si in 0:sp_idx { sstk.push(inst.vm_stk[si]) }
+        ck.saved_stk = sstk
+        n_cf_u64 := cf_depth * 4
+        $scf := []u64{}
+        scf.reserve(n_cf_u64 + 4)
+        for ci in 0:n_cf_u64 { scf.push(inst.cf_raw[ci]) }
+        ck.saved_cf = scf
+        ck.yield_callee = inst.yield_callee
+        ck.yield_host_id = inst.yield_host_id
+        ck.yield_drop_ret = inst.yield_drop_ret
+        $ya := []WasmVal{}
+        for yi in 0:inst.yield_args.len { ya.push(inst.yield_args[yi]) }
+        ck.yield_args = ya
+        $yr := []int{}
+        for yi in 0:inst.yield_res_types.len { yr.push(inst.yield_res_types[yi]) }
+        ck.yield_res_types = yr
+        ck.active = true
+        ck.yielded = true
+        ck.done = false
+        inst.yield_active = false
+        << 0
+    }
+    local_base := int((lbp - stk_u) >> usize(3))
+    if inst.halted { << local_base }
+    if ret_arity > 0 {
+        src_p := spp - usize(ret_arity * 8)
+        unsafe {
+            for ri in 0:ret_arity {
+                *((lbp + usize(ri * 8)) as *raw i64) = *((src_p + usize(ri * 8)) as *raw i64)
+            }
+        }
+    }
+    << local_base + ret_arity
+}
+
+fn wasm_sync_globals_in(inst $&WasmInstance) {
+    $need_slots := 0
+    for gi in 0:inst.globals.len { need_slots += wasm_val_slots(inst.globals[gi].kind) }
+    if inst.vm_globals.len != need_slots {
+        inst.vm_globals = []i64{}
+        for gi in 0:inst.globals.len {
+            inst.vm_globals.push(wasm_val_to_bits(&inst.globals[gi]))
+            if inst.globals[gi].kind == WASM_T_V128 {
+                inst.vm_globals.push(inst.globals[gi].hi)
+            }
+        }
+    } else {
+        $si := 0
+        for gi in 0:inst.globals.len {
+            inst.vm_globals[si] = wasm_val_to_bits(&inst.globals[gi])
+            si += 1
+            if inst.globals[gi].kind == WASM_T_V128 {
+                inst.vm_globals[si] = inst.globals[gi].hi
+                si += 1
+            }
+        }
+    }
+}
+
+fn wasm_sync_globals_out(inst $&WasmInstance) {
+    $si := 0
+    for gi in 0:inst.globals.len {
+        if inst.globals[gi].kind == WASM_T_V128 {
+            if si + 1 < inst.vm_globals.len {
+                inst.globals[gi] = wasm_bits_to_val_pair(WASM_T_V128, inst.vm_globals[si], inst.vm_globals[si + 1])
+            }
+            si += 2
+        } else {
+            if si < inst.vm_globals.len {
+                inst.globals[gi] = wasm_bits_to_val(inst.globals[gi].kind, inst.vm_globals[si])
+            }
+            si += 1
+        }
+    }
+}
+
+fn wasm_exec_func(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    func_idx int,
+    args &[]WasmVal,
+    depth int
+) []WasmVal {
+    if depth >= WASM_MAX_CALL_DEPTH {
+        inst.err = "call stack exhausted"
+        inst.halted = true
+        << []WasmVal{}
+    }
+    if func_idx < m.num_imported_funcs {
+        << wasm_call_host(m, inst, func_idx, args)
+    }
+    def_idx := func_idx - m.num_imported_funcs
+    if def_idx < 0 || def_idx >= m.codes.len || def_idx >= m.func_types.len {
+        inst.err = "invalid function index " + str(func_idx)
+        inst.halted = true
+        << []WasmVal{}
+    }
+    tidx := m.func_types[def_idx]
+    if tidx < 0 || tidx >= m.types.len {
+        inst.err = "invalid type index"
+        inst.halted = true
+        << []WasmVal{}
+    }
+    wasm_sync_globals_in(inst)
+    $np := 0
+    for pi in 0:m.types[tidx].params.len { np += wasm_val_slots(m.types[tidx].params[pi]) }
+    $ret_slots := 0
+    $res_types := []int{}
+    for ri in 0:m.types[tidx].results.len {
+        rt := m.types[tidx].results[ri]
+        res_types.push(rt)
+        ret_slots += wasm_val_slots(rt)
+    }
+    while inst.vm_stk.len < np + 8 { inst.vm_stk.push(i64(0)) }
+    $sp_in := 0
+    for pi in 0:m.types[tidx].params.len {
+        pt := m.types[tidx].params[pi]
+        if pt == WASM_T_V128 {
+            if pi < args.len {
+                inst.vm_stk[sp_in] = args[pi].iv
+                inst.vm_stk[sp_in + 1] = args[pi].hi
+            } else {
+                inst.vm_stk[sp_in] = i64(0)
+                inst.vm_stk[sp_in + 1] = i64(0)
+            }
+            sp_in += 2
+        } else {
+            if pi < args.len { inst.vm_stk[sp_in] = wasm_val_to_bits(&args[pi]) }
+            else { inst.vm_stk[sp_in] = i64(0) }
+            sp_in += 1
+        }
+    }
+    end_sp := wasm_exec_ir(m, inst, func_idx, np, depth)
+    wasm_sync_globals_out(inst)
+    $out := []WasmVal{}
+    if !inst.halted && ret_slots > 0 && end_sp >= ret_slots {
+        $roff := end_sp - ret_slots
+        for ri in 0:res_types.len {
+            rt := res_types[ri]
+            if rt == WASM_T_V128 {
+                out.push(wasm_bits_to_val_pair(rt, inst.vm_stk[roff], inst.vm_stk[roff + 1]))
+                roff += 2
+            } else {
+                out.push(wasm_bits_to_val(rt, inst.vm_stk[roff]))
+                roff += 1
+            }
+        }
+    }
+    << out
+}
+
+fn wasm_collect_xu_runtime_io(inst $&WasmInstance) {
+    // Legacy Xu playground memory slots (only if WASI stdout/stderr are empty)
+    if inst.stdout.len == 0 && inst.stderr.len == 0 && inst.mem.len >= 450000 {
+        out_len := int(wasm_mem_read_u32(inst, 1024))
+        if out_len > 0 && out_len <= 262144 && 150000 + out_len <= inst.mem.len {
+            inst.stdout = inst.stdout + wasm_mem_read_str(inst, 150000, out_len)
+        }
+        err_len := int(wasm_mem_read_u32(inst, 1032))
+        if err_len > 0 && err_len <= 262144 && 450000 + err_len <= inst.mem.len {
+            inst.stderr = inst.stderr + wasm_mem_read_str(inst, 450000, err_len)
+        }
+    }
+}
+
+pub fn wasm_call_export(m $&WasmModule, inst $&WasmInstance, name string, args &[]WasmVal) WasmExecReport {
+    $rep := WasmExecReport{
+        ok: false, err: "", func_name: name + "", steps: 0, exit_code: 0,
+        results: []WasmVal{}, stdout: "", stderr: "", draw_out: "",
+        mode_out: "", truncated: false
+    }
+    if !m.ok || !inst.ok {
+        rep.err = hcore.aq_sel_s(!m.ok, m.err + "", inst.err + "")
+        << rep
+    }
+    $fidx := -1
+    for ei in 0:m.exports.len {
+        if m.exports[ei].kind == 0 && m.exports[ei].name == name {
+            fidx = m.exports[ei].idx
+            <-
+        }
+    }
+    if fidx < 0 {
+        rep.err = "export function not found: " + name
+        << rep
+    }
+    inst.halted = false
+    inst.err = ""
+    inst.steps = 0
+    res := wasm_exec_func(m, inst, fidx, args, 0)
+    wasm_collect_xu_runtime_io(inst)
+    rep.ok = inst.err.len == 0
+    rep.err = inst.err + ""
+    rep.steps = inst.steps
+    rep.exit_code = inst.exit_code
+    rep.results = res
+    rep.stdout = inst.stdout + ""
+    rep.stderr = inst.stderr + ""
+    rep.draw_out = inst.draw_out + ""
+    rep.mode_out = inst.mode_out + ""
+    rep.truncated = inst.stdout_trunc || inst.stderr_trunc
+    << rep
+}
+
+pub fn wasm_exec_start_func(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    func_idx int,
+    args &[]WasmVal
+) WasmExecCheckpoint {
+    $ck := wasm_empty_checkpoint()
+    if !m.ok || !inst.ok {
+        ck.err = hcore.aq_sel_s(!m.ok, m.err + "", inst.err + "")
+        ck.done = true
+        << ck
+    }
+    tidx := wasm_func_type_idx(m, func_idx)
+    if tidx < 0 || tidx >= m.types.len {
+        ck.err = "invalid function index " + str(func_idx)
+        ck.done = true
+        << ck
+    }
+    $res_types := []int{}
+    for ri in 0:m.types[tidx].results.len { res_types.push(m.types[tidx].results[ri]) }
+    ck.res_types = res_types
+    ck.func_idx = func_idx
+
+    if func_idx < m.num_imported_funcs {
+        if inst.use_host_yield && func_idx >= 0 && func_idx < inst.host_func_ids.len && inst.host_func_ids[func_idx] >= 0 {
+            ck.active = true
+            ck.yielded = true
+            ck.done = false
+            ck.func_idx = -1
+            ck.yield_callee = func_idx
+            ck.yield_host_id = inst.host_func_ids[func_idx]
+            ck.yield_drop_ret = false
+            $ya := []WasmVal{}
+            for pi in 0:args.len { ya.push(args[pi]) }
+            ck.yield_args = ya
+            $yrts := []int{}
+            for ri in 0:ck.res_types.len { yrts.push(ck.res_types[ri]) }
+            ck.yield_res_types = yrts
+            << ck
+        }
+        inst.halted = false
+        inst.err = ""
+        inst.steps = 0
+        ck.results = wasm_call_host(m, inst, func_idx, args)
+        ck.err = inst.err + ""
+        ck.ok = !inst.halted && ck.err.len == 0
+        ck.done = true
+        << ck
+    }
+
+    inst.halted = false
+    inst.err = ""
+    inst.steps = 0
+    inst.yield_active = false
+    wasm_sync_globals_in(inst)
+    $np := 0
+    for pi in 0:m.types[tidx].params.len { np += wasm_val_slots(m.types[tidx].params[pi]) }
+    while inst.vm_stk.len < np + 8 { inst.vm_stk.push(i64(0)) }
+    $sp_in := 0
+    for pi in 0:m.types[tidx].params.len {
+        pt := m.types[tidx].params[pi]
+        if pt == WASM_T_V128 {
+            if pi < args.len {
+                inst.vm_stk[sp_in] = args[pi].iv
+                inst.vm_stk[sp_in + 1] = args[pi].hi
+            } else {
+                inst.vm_stk[sp_in] = i64(0)
+                inst.vm_stk[sp_in + 1] = i64(0)
+            }
+            sp_in += 2
+        } else {
+            if pi < args.len { inst.vm_stk[sp_in] = wasm_val_to_bits(&args[pi]) }
+            else { inst.vm_stk[sp_in] = i64(0) }
+            sp_in += 1
+        }
+    }
+    ck.entry_sp = np
+    ck.depth = 0
+    end_sp := wasm_exec_ir_run(m, inst, func_idx, np, 0, false, $&ck)
+    wasm_sync_globals_out(inst)
+    if ck.yielded { << ck }
+    wasm_collect_xu_runtime_io(inst)
+    $ret_slots := 0
+    for ri in 0:ck.res_types.len { ret_slots += wasm_val_slots(ck.res_types[ri]) }
+    $out := []WasmVal{}
+    if !inst.halted && ret_slots > 0 && end_sp >= ret_slots {
+        $roff := end_sp - ret_slots
+        for ri in 0:ck.res_types.len {
+            rt := ck.res_types[ri]
+            if rt == WASM_T_V128 {
+                out.push(wasm_bits_to_val_pair(rt, inst.vm_stk[roff], inst.vm_stk[roff + 1]))
+                roff += 2
+            } else {
+                out.push(wasm_bits_to_val(rt, inst.vm_stk[roff]))
+                roff += 1
+            }
+        }
+    }
+    ck.results = out
+    ck.err = inst.err + ""
+    ck.ok = !inst.halted && ck.err.len == 0
+    ck.done = true
+    ck.active = false
+    << ck
+}
+
+pub fn wasm_exec_start_export(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    name string,
+    args &[]WasmVal
+) WasmExecCheckpoint {
+    if !m.ok || !inst.ok {
+        $ck := wasm_empty_checkpoint()
+        ck.err = hcore.aq_sel_s(!m.ok, m.err + "", inst.err + "")
+        ck.done = true
+        << ck
+    }
+    $fidx := -1
+    for ei in 0:m.exports.len {
+        if m.exports[ei].kind == 0 && m.exports[ei].name == name {
+            fidx = m.exports[ei].idx
+            <-
+        }
+    }
+    if fidx < 0 {
+        $ck := wasm_empty_checkpoint()
+        ck.err = "export function not found: " + name
+        ck.done = true
+        << ck
+    }
+    << wasm_exec_start_func(m, inst, fidx, args)
+}
+
+pub fn wasm_exec_resume(
+    m $&WasmModule,
+    inst $&WasmInstance,
+    ck $&WasmExecCheckpoint,
+    host_results &[]WasmVal
+) {
+    if !ck.active || !ck.yielded { << }
+    ck.yielded = false
+    if ck.func_idx < 0 {
+        $res := []WasmVal{}
+        for ri in 0:ck.res_types.len {
+            if ri < host_results.len { res.push(host_results[ri]) }
+            else { res.push(WasmVal{kind: ck.res_types[ri], iv: i64(0), fv: 0.0, hi: i64(0)}) }
+        }
+        ck.results = res
+        ck.ok = true
+        ck.done = true
+        ck.active = false
+        <<
+    }
+    if !ck.yield_drop_ret {
+        $n_push := 0
+        for ri in 0:ck.yield_res_types.len { n_push += wasm_val_slots(ck.yield_res_types[ri]) }
+        need_sp := ck.sp_idx + n_push + 8
+        while ck.saved_stk.len < need_sp { ck.saved_stk.push(i64(0)) }
+        for ri in 0:ck.yield_res_types.len {
+            if ck.yield_res_types[ri] == WASM_T_V128 {
+                $lo := i64(0)
+                $hi := i64(0)
+                if ri < host_results.len {
+                    lo = host_results[ri].iv
+                    hi = host_results[ri].hi
+                }
+                ck.saved_stk[ck.sp_idx] = lo
+                ck.saved_stk[ck.sp_idx + 1] = hi
+                ck.sp_idx += 2
+            } else {
+                $bits := i64(0)
+                if ri < host_results.len { bits = wasm_val_to_bits(&host_results[ri]) }
+                ck.saved_stk[ck.sp_idx] = bits
+                ck.sp_idx += 1
+            }
+        }
+    }
+    inst.halted = false
+    inst.err = ""
+    inst.yield_active = false
+    wasm_sync_globals_in(inst)
+    end_sp := wasm_exec_ir_run(m, inst, ck.func_idx, ck.entry_sp, ck.depth, true, ck)
+    wasm_sync_globals_out(inst)
+    if ck.yielded { << }
+    wasm_collect_xu_runtime_io(inst)
+    $ret_slots := 0
+    for ri in 0:ck.res_types.len { ret_slots += wasm_val_slots(ck.res_types[ri]) }
+    $out := []WasmVal{}
+    if !inst.halted && ret_slots > 0 && end_sp >= ret_slots {
+        $roff := end_sp - ret_slots
+        for ri in 0:ck.res_types.len {
+            rt := ck.res_types[ri]
+            if rt == WASM_T_V128 {
+                out.push(wasm_bits_to_val_pair(rt, inst.vm_stk[roff], inst.vm_stk[roff + 1]))
+                roff += 2
+            } else {
+                out.push(wasm_bits_to_val(rt, inst.vm_stk[roff]))
+                roff += 1
+            }
+        }
+    }
+    ck.results = out
+    ck.err = inst.err + ""
+    ck.ok = !inst.halted && ck.err.len == 0
+    ck.done = true
+    ck.active = false
+}
+

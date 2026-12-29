@@ -1,0 +1,430 @@
+@"github.com/xulang-org/horizon/engine"
+
+hcore #"github.com/xulang-org/horizon/core"
+#encoding/json
+
+fn rpc_dispatch_page_method(
+    wv $&WebView,
+    fonts $&EngineFonts,
+    fonts_loaded $&bool,
+    doc &json.Doc,
+    id_j string,
+    meth string,
+    params int,
+    out_quit $&bool
+) string {
+    *out_quit = false
+
+    if meth == "ping" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"pong\":true,\"version\":\"0.20.0\"}"
+    }
+    if meth == "quit" {
+        *out_quit = true
+        << rpc_ok_bool(id_j, "bye", true)
+    }
+    if meth == "navigate" {
+        u := rpc_get_str(doc, params, "url", "")
+        if u.len == 0 { << rpc_err(id_j, "missing url") }
+        ok := wv.navigate(u + "")
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"navigated\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"status_code\":" + str(wv.status_code) +
+            ",\"url\":\"" + eng_json_escape(&wv.url) + "\"" +
+            ",\"title\":\"" + eng_json_escape(&wv.title) + "\"}"
+    }
+    if meth == "load_html" {
+        u := rpc_get_str(doc, params, "url", "about:blank")
+        h := rpc_get_str(doc, params, "html", "")
+        wv.load_html(u + "", &h)
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"url\":\"" + eng_json_escape(&wv.url) + "\",\"title\":\"" + eng_json_escape(&wv.title) + "\"}"
+    }
+    if meth == "eval_js" {
+        code := rpc_get_str(doc, params, "code", "")
+        res := wv.eval_js(&code)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"result\":\"" + eng_json_escape(&res) + "\",\"last_err\":\"" + eng_json_escape(&wv.last_err) + "\"}"
+    }
+    if meth == "query" {
+        sel := rpc_get_str(doc, params, "selector", "")
+        attr := rpc_get_str(doc, params, "attr", "")
+        if sel.len == 0 { << rpc_err(id_j, "missing selector") }
+        cnt := wv.query_selector_count(&sel)
+        ex := cnt > 0
+        txt := hcore.aq_sel_s(ex, wv.query_selector_text(&sel), "")
+        av := hcore.aq_sel_s(ex && attr.len > 0, wv.query_selector_attr(&sel, &attr), "")
+        << "{\"id\":" + id_j + ",\"ok\":true,\"exists\":" + hcore.aq_sel_s(ex, "true", "false") +
+            ",\"count\":" + str(cnt) +
+            ",\"text\":\"" + eng_json_escape(&txt) + "\"" +
+            ",\"attr\":\"" + eng_json_escape(&av) + "\"}"
+    }
+    if meth == "wait_selector" {
+        sel := rpc_get_str(doc, params, "selector", "")
+        mt := rpc_get_int(doc, params, "max_ticks", 25)
+        sm := rpc_get_int(doc, params, "step_ms", 16)
+        if sel.len == 0 { << rpc_err(id_j, "missing selector") }
+        ok := wv.wait_for_selector(&sel, mt, sm)
+        << rpc_ok_bool(id_j, "found", ok)
+    }
+    if meth == "click" {
+        vx := rpc_get_int(doc, params, "x", 0)
+        vy := rpc_get_int(doc, params, "y", 0)
+        ok := wv.click(vx, vy)
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"clicked\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"url\":\"" + eng_json_escape(&wv.url) + "\"}"
+    }
+    if meth == "touch" {
+        ph := rpc_get_int(doc, params, "phase", 0)
+        tid := rpc_get_int(doc, params, "touch_id", 1)
+        vx := rpc_get_int(doc, params, "x", 0)
+        vy := rpc_get_int(doc, params, "y", 0)
+        ok := wv.send_touch(ph, tid, vx, vy)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"handled\":" + hcore.aq_sel_s(ok, "true", "false") + ",\"scroll_y\":" + str(wv.scroll_y) + "}"
+    }
+    if meth == "wheel" {
+        vx := rpc_get_int(doc, params, "x", 0)
+        vy := rpc_get_int(doc, params, "y", 0)
+        dx := rpc_get_int(doc, params, "dx", 0)
+        dy := rpc_get_int(doc, params, "dy", 0)
+        ok := wv.send_wheel(vx, vy, dx, dy)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"scrolled\":" + hcore.aq_sel_s(ok, "true", "false") + ",\"scroll_y\":" + str(wv.scroll_y) + "}"
+    }
+    if meth == "key" {
+        k := rpc_get_str(doc, params, "key", "")
+        mods := rpc_get_int(doc, params, "mods", 0)
+        ok := wv.send_key(k + "", mods)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"handled\":" + hcore.aq_sel_s(ok, "true", "false") + ",\"scroll_y\":" + str(wv.scroll_y) + "}"
+    }
+    if meth == "ime_start" {
+        ok := wv.ime_start()
+        << rpc_ok_bool(id_j, "started", ok)
+    }
+    if meth == "ime_update" {
+        txt := rpc_get_str(doc, params, "text", "")
+        ok := wv.ime_update(txt + "")
+        << rpc_ok_bool(id_j, "updated", ok)
+    }
+    if meth == "ime_commit" {
+        txt := rpc_get_str(doc, params, "text", "")
+        ok := wv.ime_commit(txt + "")
+        << rpc_ok_bool(id_j, "committed", ok)
+    }
+    if meth == "ime_cancel" {
+        ok := wv.ime_cancel()
+        << rpc_ok_bool(id_j, "canceled", ok)
+    }
+    if meth == "resize" {
+        w := rpc_get_int(doc, params, "width", wv.cfg.viewport_w)
+        h := rpc_get_int(doc, params, "height", wv.cfg.viewport_h)
+        dpr := rpc_get_int(doc, params, "dpr", wv.cfg.dpr)
+        wv.resize(w, h, dpr)
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"width\":" + str(wv.cfg.viewport_w) + ",\"height\":" + str(wv.cfg.viewport_h) + "}"
+    }
+    if meth == "set_dark_mode" {
+        dk := rpc_get_bool(doc, params, "dark", false)
+        wv.set_dark_mode(dk)
+        wv.layout()
+        << rpc_ok_bool(id_j, "dark_mode", wv.page_dark)
+    }
+    if meth == "set_zoom" {
+        pct := rpc_get_int(doc, params, "zoom_pct", 100)
+        wv.set_zoom(pct)
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"zoom_pct\":" + str(wv.cfg.zoom_pct) + "}"
+    }
+    if meth == "add_policy" {
+        pat := rpc_get_str(doc, params, "pattern", "")
+        act := rpc_get_int(doc, params, "action", ENG_ACT_BLOCK)
+        hn := rpc_get_str(doc, params, "hdr_name", "")
+        hv := rpc_get_str(doc, params, "hdr_val", "")
+        wv.add_net_policy(pat + "", act, hn + "", hv + "")
+        << rpc_ok_bool(id_j, "added", pat.len > 0)
+    }
+    if meth == "add_user_script" {
+        pat := rpc_get_str(doc, params, "pattern", "*")
+        code := rpc_get_str(doc, params, "code", "")
+        ra := rpc_get_int(doc, params, "run_at", ENG_RUN_DOC_START)
+        wv.add_user_script(pat + "", code + "", ra)
+        << rpc_ok_bool(id_j, "added", code.len > 0)
+    }
+    if meth == "add_user_style" {
+        pat := rpc_get_str(doc, params, "pattern", "*")
+        css := rpc_get_str(doc, params, "css", "")
+        wv.add_user_style(pat + "", css + "")
+        << rpc_ok_bool(id_j, "added", css.len > 0)
+    }
+    if meth == "register_route" {
+        pfx := rpc_get_str(doc, params, "prefix", "")
+        mime := rpc_get_str(doc, params, "mime", "text/html")
+        body := rpc_get_str(doc, params, "body", "")
+        wv.register_route(pfx + "", mime + "", body + "")
+        << rpc_ok_bool(id_j, "registered", pfx.len > 0)
+    }
+    if meth == "set_cookie" {
+        dom := rpc_get_str(doc, params, "domain", "")
+        pth := rpc_get_str(doc, params, "path", "/")
+        nm := rpc_get_str(doc, params, "name", "")
+        val := rpc_get_str(doc, params, "value", "")
+        sec := rpc_get_bool(doc, params, "secure", false)
+        ho := rpc_get_bool(doc, params, "http_only", false)
+        wv.set_cookie(dom + "", pth + "", nm + "", val + "", sec, ho)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"cookie_count\":" + str(wv.cookie_count()) + "}"
+    }
+    if meth == "clear_cookies" {
+        wv.clear_cookies()
+        << rpc_ok_bool(id_j, "cleared", true)
+    }
+    if meth == "drain_host_messages" {
+        msgs := wv.drain_host_messages()
+        $arr := ""
+        for mi in 0:msgs.len {
+            m := &msgs[mi]
+            if mi > 0 { arr.push_str(",") }
+            arr = arr + "{\"channel\":\"" + eng_json_escape(&m.channel) + "\"," +
+                "\"payload\":\"" + eng_json_escape(&m.payload) + "\"," +
+                "\"origin\":\"" + eng_json_escape(&m.origin) + "\"}"
+        }
+        << "{\"id\":" + id_j + ",\"ok\":true,\"messages\":[" + arr + "]}"
+    }
+    if meth == "emit_host_event" {
+        ev := rpc_get_str(doc, params, "event", "")
+        pl := rpc_get_str(doc, params, "payload", "")
+        wv.emit_host_event(ev + "", pl + "")
+        << rpc_ok_bool(id_j, "emitted", ev.len > 0)
+    }
+    if meth == "tick" {
+        dt := rpc_get_int(doc, params, "dt_ms", 16)
+        ch := wv.tick(dt)
+        wv.layout()
+        << rpc_ok_bool(id_j, "changed", ch)
+    }
+    if meth == "screenshot" {
+        sp := rpc_get_str(doc, params, "path", "")
+        if sp.len == 0 || hcore.br_index_of(&sp, "..", 0) >= 0 {
+            << rpc_err(id_j, "invalid screenshot path")
+        }
+        if !rpc_ensure_fonts(fonts, fonts_loaded) {
+            << rpc_err(id_j, "font_load_error")
+        }
+        wv.layout()
+        ok := wv.save_screenshot_png(&sp, &fonts.fstack, $&fonts.fatlas, &fonts.mfstack, $&fonts.matlas)
+        << rpc_ok_bool(id_j, "saved", ok)
+    }
+    if meth == "screenshot_base64" {
+        if !rpc_ensure_fonts(fonts, fonts_loaded) {
+            << rpc_err(id_j, "font_load_error")
+        }
+        b64 := wv.screenshot_png_base64(&fonts.fstack, $&fonts.fatlas, &fonts.mfstack, $&fonts.matlas)
+        if b64.len == 0 {
+            << rpc_err(id_j, "screenshot_encode_error")
+        }
+        pw := hcore.aq_max_i(64, wv.cfg.viewport_w) * hcore.aq_clamp_i(wv.cfg.dpr, 1, 2)
+        ph := hcore.aq_max_i(64, wv.cfg.viewport_h) * hcore.aq_clamp_i(wv.cfg.dpr, 1, 2)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"mime\":\"image/png\",\"width\":" + str(pw) + ",\"height\":" + str(ph) + ",\"base64\":\"" + b64 + "\"}"
+    }
+    if meth == "console_logs" {
+        lim := rpc_get_int(doc, params, "limit", 100)
+        clr := rpc_get_bool(doc, params, "clear", false)
+        logs_j := wv.console_logs_json(lim)
+        if clr { wv.clear_console_logs() }
+        << "{\"id\":" + id_j + ",\"ok\":true,\"logs\":" + logs_j + "}"
+    }
+    if meth == "cookies" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"cookies\":" + wv.cookies_json() + "}"
+    }
+    if meth == "local_storage" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"items\":" + wv.local_storage_json() + "}"
+    }
+    if meth == "set_local_storage" {
+        k := rpc_get_str(doc, params, "key", "")
+        val := rpc_get_str(doc, params, "value", "")
+        if k.len == 0 { << rpc_err(id_j, "missing key") }
+        << rpc_ok_bool(id_j, "set", wv.set_local_storage(k + "", val + ""))
+    }
+    if meth == "clear_local_storage" {
+        wv.clear_local_storage()
+        << rpc_ok_bool(id_j, "cleared", true)
+    }
+    if meth == "wait_js" {
+        expr := rpc_get_str(doc, params, "expr", "")
+        mt := rpc_get_int(doc, params, "max_ticks", 25)
+        sm := rpc_get_int(doc, params, "step_ms", 16)
+        if expr.len == 0 { << rpc_err(id_j, "missing expr") }
+        << rpc_ok_bool(id_j, "matched", wv.wait_for_js(&expr, mt, sm))
+    }
+    if meth == "health" {
+        h := wv.health()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"status\":\"" + engine_health_name(h.status) + "\"" +
+            ",\"consecutive_errors\":" + str(h.consecutive_errors) +
+            ",\"total_errors\":" + str(h.total_errors) +
+            ",\"trip_count\":" + str(h.trip_count) + "}"
+    }
+    if meth == "recover" {
+        << rpc_ok_bool(id_j, "recovered", wv.recover())
+    }
+    if meth == "diagnostics" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"diagnostics\":" + wv.diagnostics_json() + "}"
+    }
+    if meth == "har" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"har\":" + wv.export_har_json() + "}"
+    }
+    if meth == "html" {
+        h := wv.html()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"html\":\"" + eng_json_escape(&h) + "\"}"
+    }
+    if meth == "text" {
+        t := wv.text_content()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"text\":\"" + eng_json_escape(&t) + "\"}"
+    }
+    if meth == "back" {
+        ok := wv.go_back()
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"navigated\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"url\":\"" + eng_json_escape(&wv.url) + "\"}"
+    }
+    if meth == "forward" {
+        ok := wv.go_forward()
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"navigated\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"url\":\"" + eng_json_escape(&wv.url) + "\"}"
+    }
+    if meth == "reload" {
+        ok := wv.reload()
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"navigated\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"url\":\"" + eng_json_escape(&wv.url) + "\"}"
+    }
+    if meth == "query_all" {
+        sel := rpc_get_str(doc, params, "selector", "")
+        lim := rpc_get_int(doc, params, "limit", 50)
+        if sel.len == 0 { << rpc_err(id_j, "missing selector") }
+        elems := wv.query_selector_all_json(&sel, lim)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"elements\":" + elems + "}"
+    }
+    if meth == "click_selector" {
+        sel := rpc_get_str(doc, params, "selector", "")
+        if sel.len == 0 { << rpc_err(id_j, "missing selector") }
+        ok := wv.click_selector(&sel)
+        wv.layout()
+        << "{\"id\":" + id_j + ",\"ok\":true,\"clicked\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"url\":\"" + eng_json_escape(&wv.url) + "\"}"
+    }
+    if meth == "fill_selector" {
+        sel := rpc_get_str(doc, params, "selector", "")
+        val := rpc_get_str(doc, params, "value", "")
+        if sel.len == 0 { << rpc_err(id_j, "missing selector") }
+        ok := wv.fill_selector(&sel, &val)
+        wv.layout()
+        << rpc_ok_bool(id_j, "filled", ok)
+    }
+    if meth == "set_form_factor" {
+        preset := rpc_get_str(doc, params, "preset", "")
+        ok := wv.set_form_factor(&preset)
+        wv.layout()
+        ff_n := engine_form_factor_name(wv.cfg.form_factor)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"changed\":" + hcore.aq_sel_s(ok, "true", "false") +
+            ",\"form_factor\":\"" + eng_json_escape(&ff_n) + "\"" +
+            ",\"width\":" + str(wv.cfg.viewport_w) +
+            ",\"height\":" + str(wv.cfg.viewport_h) + "}"
+    }
+    if meth == "clear_policies" {
+        wv.clear_net_policies()
+        << rpc_ok_bool(id_j, "cleared", true)
+    }
+    if meth == "register_route_file" {
+        pfx := rpc_get_str(doc, params, "prefix", "")
+        pth := rpc_get_str(doc, params, "path", "")
+        if pfx.len == 0 || pth.len == 0 { << rpc_err(id_j, "missing prefix or path") }
+        ok := wv.register_route_file(pfx + "", pth + "")
+        << rpc_ok_bool(id_j, "registered", ok)
+    }
+    if meth == "load_extension" {
+        dir := rpc_get_str(doc, params, "dir", "")
+        if dir.len == 0 { << rpc_err(id_j, "missing dir") }
+        $ext_err := ""
+        if !wv.load_extension_dir(dir + "", $&ext_err) {
+            << rpc_err(id_j, ext_err)
+        }
+        $ext_idx := wv.extensions.len - 1
+        for ei in 0:wv.extensions.len {
+            if wv.extensions[ei].root_dir == dir {
+                ext_idx = ei
+            }
+        }
+        ext_j := eng_ext_info_json(&wv.extensions[ext_idx])
+        << "{\"id\":" + id_j + ",\"ok\":true,\"extension\":" + ext_j + "}"
+    }
+    if meth == "list_extensions" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"extensions\":" + wv.extensions_json() + "}"
+    }
+    if meth == "unload_extension" {
+        name := rpc_get_str(doc, params, "name", "")
+        if name.len == 0 { << rpc_err(id_j, "missing name") }
+        unloaded := wv.unload_extension(name + "")
+        << rpc_ok_bool(id_j, "unloaded", unloaded)
+    }
+    if meth == "set_extension_enabled" {
+        name := rpc_get_str(doc, params, "name", "")
+        if name.len == 0 { << rpc_err(id_j, "missing name") }
+        en_node := doc.get(params, "enabled")
+        if en_node < 0 || !doc.is_bool(en_node) { << rpc_err(id_j, "missing enabled bool") }
+        en := rpc_get_bool(doc, params, "enabled", true)
+        $ext_err := ""
+        if !wv.set_extension_enabled(name + "", en, $&ext_err) {
+            << rpc_err(id_j, ext_err)
+        }
+        $ext_j := "{}"
+        for ei in 0:wv.extensions.len {
+            if wv.extensions[ei].name == name {
+                ext_j = eng_ext_info_json(&wv.extensions[ei])
+                <-
+            }
+        }
+        << "{\"id\":" + id_j + ",\"ok\":true,\"updated\":true,\"extension\":" + ext_j + "}"
+    }
+    if meth == "get_ax_tree" {
+        << "{\"id\":" + id_j + ",\"ok\":true,\"nodes\":" + wv.accessibility_tree_json() + "}"
+    }
+    if meth == "set_input_files" {
+        sel := rpc_get_str(doc, params, "selector", "")
+        if sel.len == 0 { << rpc_err(id_j, "missing selector") }
+        $names := []string{}
+        $mimes := []string{}
+        $datas := []string{}
+        rpc_parse_files_param(doc, doc.get(params, "files"), $&names, $&mimes, $&datas)
+        ok := wv.set_input_files(sel + "", &names, &mimes, &datas)
+        << "{\"id\":" + id_j + ",\"ok\":true,\"updated\":" + hcore.aq_sel_s(ok, "true", "false") + "}"
+    }
+    if meth == "drag_and_drop" {
+        src_sel := rpc_get_str(doc, params, "source", "")
+        dst_sel := rpc_get_str(doc, params, "target", "")
+        if dst_sel.len == 0 { << rpc_err(id_j, "missing target") }
+        ok := wv.drag_and_drop(src_sel + "", dst_sel + "")
+        << "{\"id\":" + id_j + ",\"ok\":true,\"dropped\":" + hcore.aq_sel_s(ok, "true", "false") + "}"
+    }
+    if meth == "reload_extension" {
+        name := rpc_get_str(doc, params, "name", "")
+        if name.len == 0 { << rpc_err(id_j, "missing name") }
+        $ext_err := ""
+        if !wv.reload_extension(name + "", $&ext_err) {
+            << rpc_err(id_j, ext_err)
+        }
+        $ext_j := "{}"
+        for ei in 0:wv.extensions.len {
+            if wv.extensions[ei].name == name {
+                ext_j = eng_ext_info_json(&wv.extensions[ei])
+                <-
+            }
+        }
+        << "{\"id\":" + id_j + ",\"ok\":true,\"reloaded\":true,\"extension\":" + ext_j + "}"
+    }
+    if rpc_is_cdp_method(&meth) {
+        << rpc_dispatch_cdp_page(wv, fonts, fonts_loaded, doc, id_j, meth, params, 1)
+    }
+    if rpc_is_bidi_method(&meth) {
+        << rpc_dispatch_bidi_page(wv, fonts, fonts_loaded, doc, id_j, meth, params, 1)
+    }
+    << rpc_err(id_j, "unknown_method: " + meth)
+}
+

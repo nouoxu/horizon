@@ -1,0 +1,1721 @@
+@"github.com/xulang-org/horizon/browser"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+hdom #"github.com/xulang-org/horizon/dom"
+himg #"github.com/xulang-org/horizon/img"
+hwasm #"github.com/xulang-org/horizon/wasm"
+hnet #"github.com/xulang-org/horizon/net"
+hstyle #"github.com/xulang-org/horizon/style"
+hjs #"github.com/xulang-org/horizon/js"
+hengine #"github.com/xulang-org/horizon/engine"
+#strings
+
+fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, is_private bool, offline_mode bool, custom_ua &string, img_cache $&[]himg.AqImgCacheEntry, cookies $&[]hcore.AqHttpCookie, net_log $&[]hcore.AqNetLogEntry, http_cache $&hnet.BrHttpCache, net_rules &[]hengine.EngineNetPolicyRule, user_scripts &[]hengine.EngineUserScript, user_styles &[]hengine.EngineUserStyle, routes &[]hengine.EngineRouteRule) AqBrowserTab {
+    $st := 200
+    $ip := "xuos-internal"
+    $fb_ttl := url + ""
+    $eff_u := url + ""
+    $tv := false
+    $pdark := os_dark
+    $raw := ""
+    $dom_h := ""
+    $vm := br_fetch_and_init_doc_priv_ha(&url, os_dark, true, defer_post_paint, is_private, offline_mode, custom_ua, img_cache, cookies, net_log, http_cache, net_rules, user_scripts, user_styles, routes, $&eff_u, $&st, $&ip, $&fb_ttl, $&tv, $&pdark, $&raw, $&dom_h)
+    if vm.dom.html_id >= 0 {
+        dt := hdom.js_dom_get_attr(&vm.dom, vm.dom.html_id, "data-theme")
+        if dt == "dark" { pdark = true }
+        else if dt == "light" { pdark = false }
+    }
+    $ttl := fb_ttl + ""
+    $base_h := hcore.br_extract_base_href(&raw, &eff_u)
+    $dom := []hstyle.AqDomLine{}
+    $boxes := []hstyle.AqDomBox{}
+    $imgs := []hstyle.AqDomImg{}
+    $bars := []hstyle.AqDomBar{}
+    $a_ids := []string{}
+    $a_ys := []int{}
+    $pbg_rgb := -1
+    $kfs := []hstyle.BrKeyframeRule{}
+    $mots := []hstyle.BrMotionNode{}
+    $tab_css := hstyle.br_css_cache_new()
+    use_live := dom_h.len == 0 && vm.dom.nodes.len > 0 && vm.dom.body_id >= 0 && (vm.scripts_ran > 0 || vm.dom.dirty || (hcore.br_index_of(&raw, "<", 0) >= 0 && hcore.br_index_of(&raw, ">", 0) > 0))
+    vh := hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720)
+    $ch := 0
+    if use_live {
+        ch = hstyle.br_layout_live_dom_vh($&vm.dom, &eff_u, fb_ttl, vw, vh, pdark, 100, img_cache, $&tab_css, $&ttl, $&base_h, $&dom, $&boxes, $&imgs, $&bars, $&a_ids, $&a_ys, $&pbg_rgb, -1, -1, -1, $&kfs, $&mots)
+    } else {
+        lay_s := hcore.aq_sel_s(dom_h.len > 0, dom_h + "", raw + "")
+        ch = hstyle.br_parse_and_layout_html_vh(&lay_s, &eff_u, fb_ttl, vw, vh, false, pdark, 100, img_cache, $&tab_css, $&ttl, $&dom, $&boxes, $&imgs, $&bars, $&a_ids, $&a_ys, $&pbg_rgb, -1, -1, -1, $&kfs, $&mots)
+    }
+    empty_sn := []hstyle.BrNodeStyleSnap{}
+    init_snaps := hstyle.br_motion_reconcile(&empty_sn, $&mots, &kfs, 0)
+    $frag := ""
+    _ := hcore.br_split_frag(&eff_u, $&frag)
+    init_sc := br_find_anchor_y(&a_ids, &a_ys, &frag)
+    $hist := []string{}
+    hist.push(eff_u + "")
+    $hscrolls := []int{}
+    hscrolls.push(init_sc)
+    has_hov_r := tab_css.has_hover_rules
+    has_act_r := tab_css.has_active_rules
+    has_foc_r := tab_css.has_focus_rules
+    $fav_cidx := -1
+    fav_cc := hcore.aq_sel_i(pdark, 0xF4F4F5, 0x18181B)
+    if use_live {
+        fav_cidx = br_resolve_tab_favicon(&vm.dom, &eff_u, &base_h, st, false, false, img_cache, fav_cc)
+    } else {
+        fav_cidx = br_resolve_tab_favicon(&tab_css.dom, &eff_u, &base_h, st, false, false, img_cache, fav_cc)
+    }
+    $tab_new := AqBrowserTab{
+        title: ttl, url: eff_u + "", base_href: base_h, status_code: st, remote_ip: ip, tls_verified: tv, raw_html: raw, dom_html: dom_h, js_vm: vm,
+        is_source: false, is_reader: false, pinned: false, is_private: is_private, is_muted: false, page_dark: pdark, page_bg_rgb: pbg_rgb, theme_inited: true,
+        scroll_y: init_sc, content_h: ch, layout_w: vw, layout_h: vh, layout_dark: hcore.aq_sel_i(pdark, 1, 0), layout_zoom: 100,
+        lines: dom, boxes: boxes, imgs: imgs, bars: bars,
+        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
+        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
+        anchor_ids: a_ids, anchor_ys: a_ys, has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0, has_non_hdr_sticky: false, has_elevated: false,
+        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
+        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        display_list: hengine.eng_display_list_empty(), dl_valid: false,
+        hist: hist, hist_scrolls: hscrolls, hist_pos: 0,
+        keyframes: kfs, motions: mots, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: init_snaps,
+        hover_nid: -1, active_nid: -1, focus_nid: -1,
+        has_hover_rules: has_hov_r, has_active_rules: has_act_r, has_focus_rules: has_foc_r,
+        anim_nav_seq: 0, css_cache: hstyle.br_css_cache_new(), private_cookies: []hcore.AqHttpCookie{},
+        health: hengine.engine_health_new(),
+        last_active_seq: 0, is_suspended: false, suspended_count: 0,
+        favicon_cidx: fav_cidx,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
+    }
+    tab_new.js_vm.dom.dirty = false
+    br_sync_layout_rects_to_vm($&tab_new, &tab_css.dom, use_live)
+    hstyle.br_swap_css_cache($&tab_new.css_cache, $&tab_css)
+    br_compute_tab_cull_bounds($&tab_new)
+    << tab_new
+}
+
+pub fn br_make_tab(url string, vw int, os_dark bool, img_cache $&[]himg.AqImgCacheEntry, css_cache $&hstyle.AqCssCache, cookies $&[]hcore.AqHttpCookie, net_log $&[]hcore.AqNetLogEntry) AqBrowserTab {
+    _ := css_cache
+    $dummy_hc := hnet.br_http_cache_new(1, 1024)
+    empty_rules := []hengine.EngineNetPolicyRule{}
+    empty_scripts := []hengine.EngineUserScript{}
+    empty_styles := []hengine.EngineUserStyle{}
+    empty_routes := []hengine.EngineRouteRule{}
+    empty_ua := ""
+    << br_make_tab_priv_ha(url, vw, os_dark, false, false, false, &empty_ua, img_cache, cookies, net_log, $&dummy_hc, &empty_rules, &empty_scripts, &empty_styles, &empty_routes)
+}
+pub fn (d $&AqDesktop) browser_update_find_matches() {
+    d.br.find_matches = []int{}
+    if d.br.tabs.len == 0 || d.br.find_q.len == 0 {
+        d.br.find_idx = 0
+        <<
+    }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if d.br.find_case_sens {
+        for li in 0:d.br.tabs[ti].lines.len {
+            txt := d.br.tabs[ti].lines[li].text + ""
+            if hcore.br_index_of(&txt, d.br.find_q + "", 0) >= 0 {
+                d.br.find_matches.push(li)
+            }
+        }
+    } else {
+        ql := hcore.br_to_lower_ascii(&d.br.find_q)
+        for li in 0:d.br.tabs[ti].lines.len {
+            txt := d.br.tabs[ti].lines[li].text + ""
+            if hcore.br_index_of_ci(&txt, ql + "", 0) >= 0 {
+                d.br.find_matches.push(li)
+            }
+        }
+    }
+    if d.br.find_matches.len == 0 {
+        d.br.find_idx = 0
+        <<
+    }
+    if d.br.find_idx < 0 || d.br.find_idx >= d.br.find_matches.len { d.br.find_idx = 0 }
+    ml := d.br.find_matches[d.br.find_idx]
+    vp_h := d.br_vp_h()
+    max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+    d.br.tabs[ti].scroll_y = hcore.aq_clamp_i(d.br.tabs[ti].lines[ml].y - 48, 0, max_sc)
+    d.br.scroll_blit_dy = 0
+}
+
+pub fn (d $&AqDesktop) browser_find_step(delta int) {
+    if d.br.find_matches.len == 0 { << }
+    n := d.br.find_matches.len
+    if n <= 0 { << }
+    d.br.find_idx = (d.br.find_idx + delta + n) % n
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    ml := d.br.find_matches[d.br.find_idx]
+    vp_h := d.br_vp_h()
+    max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+    d.br.tabs[ti].scroll_y = hcore.aq_clamp_i(d.br.tabs[ti].lines[ml].y - 48, 0, max_sc)
+    d.br.scroll_blit_dy = 0
+    d.invalidate_win_content(5)
+}
+
+fn aq_browser_state_init_base(
+    tabs []AqBrowserTab,
+    init_u string,
+    cache []himg.AqImgCacheEntry,
+    css_c hstyle.AqCssCache,
+    cookies []hcore.AqHttpCookie,
+    net_log []hcore.AqNetLogEntry
+) AqBrowserState {
+    prefs := br_prefs_load()
+    init_zoom := prefs.zoom_pct
+    $zh_k := []string{}
+    $zh_v := []int{}
+    for zi in 0:prefs.hz_keys.len { zh_k.push(prefs.hz_keys[zi] + "") }
+    for zi in 0:prefs.hz_vals.len { zh_v.push(prefs.hz_vals[zi]) }
+    $hc_u := []string{}
+    $hc_t := []string{}
+    br_load_history_cache($&hc_u, $&hc_t)
+    << AqBrowserState{
+        tabs: tabs, active_tab: 0, url_buf: init_u + "", url_cur: init_u.len,
+        url_focused: false, url_sel_anchor: -1, url_drag: false, url_scroll_x: 0,
+        url_glyph_str: "", url_glyph_pos: []int{}, url_glyph_xs: []int{},
+        sel_active: false, sel_r0: 0, sel_c0: 0, sel_r1: 0, sel_c1: 0,
+        drag_sel: false, hov_href: "", hov_line_y0: -1, hov_line_y1: -1, nav_seq: 1, dom_input_nid: -1, dom_input_cur: -1, dom_canvas_nid: -1, dom_down_nid: -1,
+        dom_canvas_drag: false, dom_canvas_btn: 0, dom_canvas_x: 0, dom_canvas_y: 0, dom_canvas_w: 640, dom_canvas_h: 360,
+        hov_canvas_nid: -1, dom_iframe_idx: -1, last_doc_mx: -1, last_doc_my: -1, img_cache: cache,
+        play_wasm_loaded: false, play_wasm_url: "", play_wasm_mod: hwasm.wasm_module_empty(),
+        play_last_src: "", play_last_out: "", play_last_meta: "",
+        chrome_menu_open: false, overlay_pointer_down: false, user_bms: br_load_user_bookmarks(), bm_ipc_req: "",
+        find_open: false, find_q: "", find_matches: []int{}, find_idx: 0,
+        find_case_sens: false, ctx_menu_open: false, ctx_menu_kind: 0, ctx_menu_x: 0, ctx_menu_y: 0,
+        ctx_menu_tab: -1, ctx_menu_href: "", ctx_menu_nid: -1, devtools_inspect_nid: -1, alert_msg: "", alert_open: false, ua_preset: prefs.ua_preset,
+        sb_drag: false, sb_drag_off: 0, site_info_open: false, ctx_menu_img_src: "", search_engine: prefs.search_engine,
+        hist_ipc_req: "", omni_sel: -1,
+        scroll_blit_dy: 0,
+        zoom_pct: init_zoom,
+        default_zoom_pct: init_zoom,
+        host_zoom_keys: zh_k,
+        host_zoom_vals: zh_v,
+        select_open: false,
+        select_nid: -1,
+        select_x: 0,
+        select_y: 0,
+        select_w: 160,
+        select_opt_nids: []int{},
+        select_opt_lbls: []string{},
+        select_sel_idx: 0,
+        select_scroll: 0,
+        devtools_scroll: 0,
+        tab_drag_idx: -1,
+        tab_drag_start_x: 0,
+        ctx_menu_bm_idx: -1,
+        closed_tabs: []string{},
+        css_cache: css_c,
+        cookies: cookies,
+        net_log: net_log,
+        http_cache: hnet.br_http_cache_new(64, 8388608),
+        net_rules: []hengine.EngineNetPolicyRule{},
+        user_scripts: []hengine.EngineUserScript{},
+        user_styles: []hengine.EngineUserStyle{},
+        extensions: []hengine.EngineExtensionInfo{},
+        routes: []hengine.EngineRouteRule{},
+        offline_mode: false,
+        custom_ua: "",
+        devtools_open: false,
+        devtools_input: "",
+        devtools_focused: false,
+        devtools_hist: []string{},
+        devtools_hist_idx: -1,
+        devtools_tab: 0,
+        devtools_net_sel: -1,
+        last_vis_boxes: 0,
+        last_vis_lines: 0,
+        render_frames: 0,
+        anim_tick: 0,
+        has_vis_anim: false,
+        anim_dirty_y0: hplat.aq_fb_h(),
+        anim_dirty_y1: 0,
+        prev_anim_y0: hplat.aq_fb_h(),
+        prev_anim_y1: 0,
+        xum_bridge_down: false,
+        webfonts: hengine.eng_webfonts_new(),
+        bookmarks_bar_mode: prefs.bm_mode,
+        show_status_bar: prefs.status_bar,
+        cmd_palette_open: false,
+        cmd_palette_q: "",
+        cmd_palette_sel: 0,
+        tab_activity_seq: 1,
+        max_live_bg_tabs: 4,
+        idle_trim_count: 0,
+        idle_restore_count: 0,
+        ime_composing: false,
+        ime_preedit: "",
+        hist_cache_urls: hc_u,
+        hist_cache_titles: hc_t,
+        hist_cache_valid: true
+    }
+}
+
+pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
+    $cache := []himg.AqImgCacheEntry{}
+    $css_c := hstyle.br_css_cache_new()
+    $cookies := []hcore.AqHttpCookie{}
+    $net_log := []hcore.AqNetLogEntry{}
+    $tabs := []AqBrowserTab{}
+    $hist := []string{}
+    hist.push(init_url + "")
+    $hscrolls := []int{}
+    hscrolls.push(0)
+    tabs.push(AqBrowserTab{
+        title: "Loading...", url: init_url + "", base_href: init_url + "", status_code: 0, remote_ip: "", tls_verified: false,
+        raw_html: "", dom_html: "", js_vm: hjs.js_vm_new(init_url + "", &"", true),
+        is_source: false, is_reader: false, pinned: false, is_private: false, is_muted: false, page_dark: true, page_bg_rgb: -1, theme_inited: false,
+        scroll_y: 0, content_h: 400, layout_w: hplat.aq_fb_w() - 48, layout_h: hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720), layout_dark: 1, layout_zoom: 100,
+        lines: []hstyle.AqDomLine{}, boxes: []hstyle.AqDomBox{}, imgs: []hstyle.AqDomImg{}, bars: []hstyle.AqDomBar{},
+        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
+        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
+        anchor_ids: []string{}, anchor_ys: []int{}, has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0,
+        has_non_hdr_sticky: false, has_elevated: false,
+        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
+        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        display_list: hengine.eng_display_list_empty(), dl_valid: false,
+        hist: hist, hist_scrolls: hscrolls, hist_pos: 0,
+        keyframes: []hstyle.BrKeyframeRule{}, motions: []hstyle.BrMotionNode{}, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: []hstyle.BrNodeStyleSnap{},
+        hover_nid: -1, active_nid: -1, focus_nid: -1,
+        has_hover_rules: false, has_active_rules: false, has_focus_rules: false,
+        anim_nav_seq: 0, css_cache: hstyle.br_css_cache_new(), private_cookies: []hcore.AqHttpCookie{},
+        health: hengine.engine_health_new(),
+        last_active_seq: 1, is_suspended: false, suspended_count: 0,
+        favicon_cidx: -1,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
+    })
+    << aq_browser_state_init_base(tabs, init_url, cache, css_c, cookies, net_log)
+}
+
+pub fn aq_browser_state_new(is_macos bool) AqBrowserState {
+    _ := is_macos
+    $cache := []himg.AqImgCacheEntry{}
+    $css_c := hstyle.br_css_cache_new()
+    $cookies := []hcore.AqHttpCookie{}
+    $net_log := []hcore.AqNetLogEntry{}
+    $tabs := []AqBrowserTab{}
+    init_vw := hplat.aq_fb_w() - 48
+    if br_pref_restore_session() {
+        saved_u := br_session_load_urls()
+        for si in 0:saved_u.len {
+            tabs.push(br_make_tab(saved_u[si] + "", init_vw, true, $&cache, $&css_c, $&cookies, $&net_log))
+        }
+    }
+    if tabs.len == 0 {
+        tabs.push(br_make_tab("horizon://home", init_vw, true, $&cache, $&css_c, $&cookies, $&net_log))
+    }
+    tabs[0].last_active_seq = 1
+    init_u := tabs[0].url + ""
+    << aq_browser_state_init_base(tabs, init_u, cache, css_c, cookies, net_log)
+}
+
+fn br_gc_has_str(arr &[]string, v &string) bool {
+    for i in 0:arr.len {
+        if arr[i] == *v { << true }
+    }
+    << false
+}
+
+fn br_gc_has_int(arr &[]int, v int) bool {
+    for i in 0:arr.len {
+        if arr[i] == v { << true }
+    }
+    << false
+}
+
+fn br_gc_parse_vid(k &string) int {
+    c1 := hcore.br_index_of(k, ":", 0)
+    if c1 < 0 || c1 + 1 >= (*k).len { << -1 }
+    c2 := hcore.br_index_of(k, ":", c1 + 1)
+    if c2 <= c1 + 1 { << -1 }
+    << hcore.aq_parse_int(&(*k)[c1 + 1 : c2])
+}
+
+fn br_release_tab_resources(tab $&AqBrowserTab) {
+    br_close_tab_iframes(tab)
+    hjs.js_vm_release($&tab.js_vm)
+    tab.raw_html = ""
+    tab.dom_html = ""
+    tab.lines = []hstyle.AqDomLine{}
+    tab.boxes = []hstyle.AqDomBox{}
+    tab.imgs = []hstyle.AqDomImg{}
+    tab.bars = []hstyle.AqDomBar{}
+    tab.boxes_pmax = []int{}
+    tab.boxes_smin = []int{}
+    tab.bars_pmax = []int{}
+    tab.bars_smin = []int{}
+    tab.imgs_pmax = []int{}
+    tab.imgs_smin = []int{}
+    tab.lines_pmax = []int{}
+    tab.lines_smin = []int{}
+    tab.anchor_ids = []string{}
+    tab.anchor_ys = []int{}
+    tab.elev_layers = []int{}
+    tab.elev_box_ids = []int{}
+    tab.elev_bar_ids = []int{}
+    tab.elev_img_ids = []int{}
+    tab.elev_line_ids = []int{}
+    tab.elev_neg_count = 0
+    tab.elev_box_off = []int{}
+    tab.elev_bar_off = []int{}
+    tab.elev_img_off = []int{}
+    tab.elev_line_off = []int{}
+    tab.display_list = hengine.eng_display_list_empty()
+    tab.dl_valid = false
+    tab.keyframes = []hstyle.BrKeyframeRule{}
+    tab.motions = []hstyle.BrMotionNode{}
+    tab.motion_frames = []hstyle.BrAnimFrameState{}
+    tab.node_snaps = []hstyle.BrNodeStyleSnap{}
+    tab.css_cache = hstyle.br_css_cache_new()
+}
+
+pub fn br_gc_img_cache(br $&AqBrowserState, keep_host &string) {
+    n := br.img_cache.len
+    if n == 0 { << }
+    $keep := []bool{}
+    for _ in 0:n { keep.push(false) }
+
+    $live_vm_ids := []int{}
+    $live_hosts := []string{}
+    if keep_host.len > 0 {
+        live_hosts.push(*keep_host + "")
+    }
+    for ti in 0:br.tabs.len {
+        if br.tabs[ti].url.len == 0 { -> }
+        fci := br.tabs[ti].favicon_cidx
+        if fci >= 0 && fci < n { keep[fci] = true }
+        for ii in 0:br.tabs[ti].imgs.len {
+            ci := br.tabs[ti].imgs[ii].cache_idx
+            if ci >= 0 && ci < n { keep[ci] = true }
+        }
+        for bi in 0:br.tabs[ti].boxes.len {
+            bci := br.tabs[ti].boxes[bi].bg_img_cidx
+            if bci >= 0 && bci < n { keep[bci] = true }
+        }
+        vid := br.tabs[ti].js_vm.vm_id
+        if vid > 0 && (br.tabs[ti].js_vm.canvases.len > 0 || br.tabs[ti].js_vm.media_players.len > 0) {
+            if !br_gc_has_int(&live_vm_ids, vid) {
+                live_vm_ids.push(vid)
+            }
+        }
+        th := hcore.br_host_from_url(&br.tabs[ti].url)
+        if th.len > 0 && !br_gc_has_str(&live_hosts, &th) {
+            live_hosts.push(th)
+        }
+    }
+
+    $kept_raw_bytes := 0
+    for i in 0:n {
+        if keep[i] { -> }
+        k := &br.img_cache[i].key
+        if hcore.aq_starts_with(k, "canvas:") || hcore.aq_starts_with(k, "media:") {
+            vid := br_gc_parse_vid(k)
+            if vid > 0 && br_gc_has_int(&live_vm_ids, vid) {
+                keep[i] = true
+            }
+        } else if hcore.aq_starts_with(k, "raw:") {
+            u_part := (*k)[4:(*k).len]
+            uh := hcore.br_host_from_url(&u_part)
+            rlen := br.img_cache[i].raw_body.len
+            if uh.len > 0 && rlen <= 512 * 1024 && br_gc_has_str(&live_hosts, &uh) && kept_raw_bytes + rlen <= 1536 * 1024 {
+                keep[i] = true
+                kept_raw_bytes += rlen
+            }
+        } else if hcore.aq_starts_with(k, "wf:") {
+            bar := hcore.br_index_of(k, "|", 3)
+            if bar > 0 && bar + 1 < (*k).len {
+                u_part := (*k)[bar + 1 : (*k).len]
+                uh := hcore.br_host_from_url(&u_part)
+                if uh.len > 0 && br_gc_has_str(&live_hosts, &uh) {
+                    keep[i] = true
+                }
+            }
+        }
+    }
+
+    $remap := []int{}
+    $new_cache := []himg.AqImgCacheEntry{}
+    for i in 0:n {
+        if keep[i] {
+            remap.push(new_cache.len)
+            $ent := himg.AqImgCacheEntry{
+                key: br.img_cache[i].key + "",
+                w: br.img_cache[i].w,
+                h: br.img_cache[i].h,
+                ok: br.img_cache[i].ok,
+                is_opaque: br.img_cache[i].is_opaque,
+                pixels: []u32{},
+                raw_body: "",
+                anim_pixels: []u32{},
+                anim_delays: []int{},
+                anim_frame_count: br.img_cache[i].anim_frame_count,
+                anim_idx: br.img_cache[i].anim_idx,
+                anim_next_ms: br.img_cache[i].anim_next_ms,
+                anim_loop: br.img_cache[i].anim_loop,
+                anim_loops_done: br.img_cache[i].anim_loops_done
+            }
+            unsafe {
+                hcore.wasm_swap_desc((&ent.pixels) as *raw u64, (&br.img_cache[i].pixels) as *raw u64)
+                hcore.wasm_swap_desc((&ent.raw_body) as *raw u64, (&br.img_cache[i].raw_body) as *raw u64)
+                hcore.wasm_swap_desc((&ent.anim_pixels) as *raw u64, (&br.img_cache[i].anim_pixels) as *raw u64)
+                hcore.wasm_swap_desc((&ent.anim_delays) as *raw u64, (&br.img_cache[i].anim_delays) as *raw u64)
+            }
+            new_cache.push(ent)
+        } else {
+            remap.push(-1)
+        }
+    }
+    br.img_cache = new_cache
+    for ti in 0:br.tabs.len {
+        fci := br.tabs[ti].favicon_cidx
+        if fci >= 0 && fci < remap.len {
+            br.tabs[ti].favicon_cidx = remap[fci]
+        } else if fci >= remap.len {
+            br.tabs[ti].favicon_cidx = -1
+        }
+        for ii in 0:br.tabs[ti].imgs.len {
+            ci := br.tabs[ti].imgs[ii].cache_idx
+            if ci >= 0 && ci < remap.len {
+                br.tabs[ti].imgs[ii].cache_idx = remap[ci]
+            } else if ci >= remap.len {
+                br.tabs[ti].imgs[ii].cache_idx = -1
+            }
+        }
+        for bi in 0:br.tabs[ti].boxes.len {
+            bci := br.tabs[ti].boxes[bi].bg_img_cidx
+            if bci >= 0 && bci < remap.len {
+                br.tabs[ti].boxes[bi].bg_img_cidx = remap[bci]
+            } else if bci >= remap.len {
+                br.tabs[ti].boxes[bi].bg_img_cidx = -1
+            }
+        }
+    }
+}
+
+pub fn br_gc_browser_resources(br $&AqBrowserState, keep_host &string) {
+    br_gc_img_cache(br, keep_host)
+
+    $keep_pg := false
+    $keep_wasm := false
+    for ti in 0:br.tabs.len {
+        u := &br.tabs[ti].url
+        if (*u).len == 0 { -> }
+        if hcore.br_index_of(u, "playground", 0) >= 0 {
+            keep_pg = true
+        }
+        if br.tabs[ti].js_vm.wasm_mods.len > 0 || br.tabs[ti].js_vm.wasm_insts.len > 0 || br.tabs[ti].js_vm.pg_sessions.len > 0 {
+            keep_wasm = true
+        }
+    }
+    if !keep_pg && br.play_wasm_loaded {
+        br.play_wasm_loaded = false
+        br.play_wasm_url = ""
+        br.play_wasm_mod = hwasm.wasm_module_empty()
+        br.play_last_src = ""
+        br.play_last_out = ""
+        br.play_last_meta = ""
+    }
+    if !keep_wasm && !br.play_wasm_loaded {
+        hwasm.wasm_jit_release()
+    }
+
+    $wf_cnt := 0
+    for i in 0:br.img_cache.len {
+        if hcore.aq_starts_with(&br.img_cache[i].key, "wf:") {
+            wf_cnt += 1
+        }
+    }
+    if (wf_cnt == 0 || wf_cnt < br.webfonts.loaded.len) && (br.webfonts.loaded.len > 0 || br.webfonts.stacks.len > 0 || br.webfonts.fams.len > 0) {
+        br.webfonts = hengine.eng_webfonts_new()
+        br.webfonts.last_cache_len = -1
+        br.webfonts.reset_pending = true
+    }
+}
+
+fn br_empty_tab() AqBrowserTab {
+    << AqBrowserTab{
+        title: "", url: "", base_href: "", status_code: 0, remote_ip: "", tls_verified: false,
+        raw_html: "", dom_html: "", js_vm: hjs.js_vm_bare(),
+        is_source: false, is_reader: false, pinned: false, is_private: false, is_muted: false, page_dark: false, page_bg_rgb: -1, theme_inited: false,
+        scroll_y: 0, content_h: 0, layout_w: 0, layout_h: 0, layout_dark: 0, layout_zoom: 100,
+        lines: []hstyle.AqDomLine{}, boxes: []hstyle.AqDomBox{}, imgs: []hstyle.AqDomImg{}, bars: []hstyle.AqDomBar{},
+        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
+        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
+        anchor_ids: []string{}, anchor_ys: []int{},
+        has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0, has_non_hdr_sticky: false, has_elevated: false,
+        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
+        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        display_list: hengine.eng_display_list_empty(), dl_valid: false,
+        hist: []string{}, hist_scrolls: []int{}, hist_pos: 0,
+        keyframes: []hstyle.BrKeyframeRule{}, motions: []hstyle.BrMotionNode{}, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: []hstyle.BrNodeStyleSnap{},
+        hover_nid: -1, active_nid: -1, focus_nid: -1,
+        has_hover_rules: false, has_active_rules: false, has_focus_rules: false,
+        anim_nav_seq: 0, css_cache: hstyle.br_css_cache_new(), private_cookies: []hcore.AqHttpCookie{},
+        health: hengine.engine_health_new(),
+        last_active_seq: 0, is_suspended: false, suspended_count: 0,
+        favicon_cidx: -1,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
+    }
+}
+
+fn br_swap_tab_raw(a $&AqBrowserTab, b $&AqBrowserTab, tab_sz usize) {
+    au := (a as *raw AqBrowserTab) as usize
+    bu := (b as *raw AqBrowserTab) as usize
+    if au == bu || tab_sz == usize(0) { << }
+    nwords := int(tab_sz / usize(8))
+    unsafe {
+        for wi in 0:nwords {
+            off := usize(wi * 8)
+            tmp := *((au + off) as *raw u64)
+            *((au + off) as *raw u64) = *((bu + off) as *raw u64)
+            *((bu + off) as *raw u64) = tmp
+        }
+    }
+}
+
+fn br_clone_dom_line(src &hstyle.AqDomLine) hstyle.AqDomLine {
+    $cs := []string{}
+    for i in 0:src.cells.len { cs.push(src.cells[i] + "") }
+    $lks := []hstyle.AqDomSpanLink{}
+    for i in 0:src.links.len {
+        lk := &src.links[i]
+        lks.push(hstyle.AqDomSpanLink{x0: lk.x0, x1: lk.x1, px0: lk.px0, px1: lk.px1, href: lk.href + ""})
+    }
+    $sps := hstyle.br_clone_spans(&src.spans)
+    << hstyle.AqDomLine{
+        kind: src.kind, x: src.x, y: src.y, w: src.w, h: src.h, x_pad: src.x_pad, r_pad: src.r_pad,
+        font_sz: src.font_sz, bold: src.bold, is_italic: src.is_italic, align: src.align, text_deco: src.text_deco, letter_sp: src.letter_sp, fg: src.fg, has_fg: src.has_fg,
+        box_bg: src.box_bg, has_bg: src.has_bg, box_bg_alpha: src.box_bg_alpha, box_border: src.box_border, has_border: src.has_border,
+        box_border_l: src.box_border_l, has_border_l: src.has_border_l, box_pos: src.box_pos, radius: src.radius,
+        has_clip: src.has_clip, clip_x0: src.clip_x0, clip_y0: src.clip_y0, clip_x1: src.clip_x1, clip_y1: src.clip_y1, clip_radius: src.clip_radius,
+        paint_layer: src.paint_layer, paint_sub: src.paint_sub, paint_seq: src.paint_seq, sticky_mode: src.sticky_mode, sticky_top: src.sticky_top, sticky_orig_y: src.sticky_orig_y, sticky_max_y: src.sticky_max_y,
+        text: src.text + "", cells: cs, links: lks, spans: sps,
+        font_fam: src.font_fam + "",
+        dom_nid: src.dom_nid, motion_id: src.motion_id, scroll_host_bidx: src.scroll_host_bidx, inner_clip_moves: src.inner_clip_moves, cached_text_w: src.cached_text_w, cursor_kind: src.cursor_kind, writing_mode: src.writing_mode
+    }
+}
+
+fn br_clone_tab(src &AqBrowserTab) AqBrowserTab {
+    $lns := []hstyle.AqDomLine{}
+    for i in 0:src.lines.len { lns.push(br_clone_dom_line(&src.lines[i])) }
+    $bxs := []hstyle.AqDomBox{}
+    for i in 0:src.boxes.len { bxs.push(hstyle.br_clone_box(&src.boxes[i])) }
+    $ims := []hstyle.AqDomImg{}
+    for i in 0:src.imgs.len {
+        im := &src.imgs[i]
+        ims.push(hstyle.AqDomImg{
+            x: im.x, y: im.y, w: im.w, h: im.h, cache_idx: im.cache_idx, href: im.href + "", radius: im.radius,
+            has_clip: im.has_clip, clip_x0: im.clip_x0, clip_y0: im.clip_y0, clip_x1: im.clip_x1, clip_y1: im.clip_y1, clip_radius: im.clip_radius,
+            paint_layer: im.paint_layer, paint_sub: im.paint_sub, paint_seq: im.paint_seq, sticky_mode: im.sticky_mode, sticky_top: im.sticky_top, sticky_orig_y: im.sticky_orig_y, sticky_max_y: im.sticky_max_y,
+            dom_nid: im.dom_nid, motion_id: im.motion_id, scroll_host_bidx: im.scroll_host_bidx, inner_clip_moves: im.inner_clip_moves, cursor_kind: im.cursor_kind,
+            filter_css: im.filter_css + "", clip_path_css: im.clip_path_css + "", mix_blend_mode: im.mix_blend_mode
+        })
+    }
+    $brs := []hstyle.AqDomBar{}
+    for i in 0:src.bars.len {
+        br := &src.bars[i]
+        brs.push(hstyle.AqDomBar{
+            x: br.x, y: br.y, w: br.w, h: br.h, pct: br.pct, parity_pct: br.parity_pct,
+            fill_rgb: br.fill_rgb, track_rgb: br.track_rgb, is_xu: br.is_xu, dom_nid: br.dom_nid, motion_id: br.motion_id, scroll_host_bidx: br.scroll_host_bidx, inner_clip_moves: br.inner_clip_moves,
+            has_clip: br.has_clip, clip_x0: br.clip_x0, clip_y0: br.clip_y0, clip_x1: br.clip_x1, clip_y1: br.clip_y1, clip_radius: br.clip_radius,
+            paint_layer: br.paint_layer, paint_sub: br.paint_sub, paint_seq: br.paint_seq, sticky_mode: br.sticky_mode, sticky_top: br.sticky_top, sticky_orig_y: br.sticky_orig_y, sticky_max_y: br.sticky_max_y,
+            cursor_kind: br.cursor_kind
+        })
+    }
+    $aids := []string{}
+    for i in 0:src.anchor_ids.len { aids.push(src.anchor_ids[i] + "") }
+    $ays := []int{}
+    for i in 0:src.anchor_ys.len { ays.push(src.anchor_ys[i]) }
+    $hs := []string{}
+    for i in 0:src.hist.len { hs.push(src.hist[i] + "") }
+    $hsc := []int{}
+    for i in 0:src.hist_scrolls.len { hsc.push(src.hist_scrolls[i]) }
+    $tab_c := AqBrowserTab{
+        title: src.title + "", url: src.url + "", base_href: src.base_href + "", status_code: src.status_code,
+        remote_ip: src.remote_ip + "", tls_verified: src.tls_verified, raw_html: src.raw_html + "", dom_html: src.dom_html + "",
+        js_vm: hjs.js_vm_clone(&src.js_vm), is_source: src.is_source, is_reader: src.is_reader, pinned: src.pinned, is_private: src.is_private, is_muted: src.is_muted,
+        page_dark: src.page_dark, page_bg_rgb: src.page_bg_rgb, theme_inited: src.theme_inited,
+        scroll_y: src.scroll_y, content_h: src.content_h, layout_w: src.layout_w, layout_h: src.layout_h,
+        layout_dark: src.layout_dark, layout_zoom: src.layout_zoom, lines: lns, boxes: bxs, imgs: ims, bars: brs,
+        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
+        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
+        anchor_ids: aids, anchor_ys: ays, has_sticky: src.has_sticky, sticky_hdr_h: src.sticky_hdr_h, sticky_hdr_min_sc: src.sticky_hdr_min_sc, has_non_hdr_sticky: src.has_non_hdr_sticky, has_elevated: src.has_elevated,
+        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
+        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        display_list: hengine.eng_display_list_empty(), dl_valid: false,
+        hist: hs, hist_scrolls: hsc, hist_pos: src.hist_pos,
+        keyframes: hstyle.br_clone_keyframes(&src.keyframes), motions: []hstyle.BrMotionNode{}, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: []hstyle.BrNodeStyleSnap{},
+        hover_nid: src.hover_nid, active_nid: src.active_nid, focus_nid: src.focus_nid,
+        has_hover_rules: src.has_hover_rules, has_active_rules: src.has_active_rules, has_focus_rules: src.has_focus_rules,
+        anim_nav_seq: src.anim_nav_seq, css_cache: hstyle.br_css_cache_new(),
+        private_cookies: hnet.br_clone_cookies(&src.private_cookies),
+        health: hengine.engine_health_new(),
+        last_active_seq: src.last_active_seq, is_suspended: src.is_suspended, suspended_count: src.suspended_count,
+        favicon_cidx: src.favicon_cidx,
+        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
+        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
+        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
+        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        active_iframe: -1
+    }
+    br_compute_tab_cull_bounds($&tab_c)
+    << tab_c
+}
+
+pub fn (d $&AqDesktop) br_recall_zoom_for_url(url &string) {
+    $want := d.br.default_zoom_pct
+    if hcore.br_is_remote_url(url) {
+        raw_h := hcore.br_host_from_url(url)
+        hl := hcore.br_to_lower_ascii(&raw_h)
+        if hl.len > 0 {
+            for i in 0:d.br.host_zoom_keys.len {
+                if d.br.host_zoom_keys[i] == hl {
+                    want = hcore.aq_clamp_i(d.br.host_zoom_vals[i], 75, 150)
+                    <-
+                }
+            }
+        }
+    }
+    if want != d.br.zoom_pct {
+        d.br.zoom_pct = want
+    }
+}
+
+pub fn (d $&AqDesktop) browser_set_zoom(new_pct int) {
+    zp := hcore.aq_clamp_i(new_pct, 75, 150)
+    $is_rem := false
+    $rem_h := ""
+    if d.br.tabs.len > 0 {
+        cu_z := d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].url + ""
+        if hcore.br_is_remote_url(&cu_z) {
+            raw_h := hcore.br_host_from_url(&cu_z)
+            rem_h = hcore.br_to_lower_ascii(&raw_h)
+            is_rem = rem_h.len > 0
+        }
+    }
+    if is_rem {
+        $nk := []string{}
+        $nv := []int{}
+        $updated := false
+        for i in 0:d.br.host_zoom_keys.len {
+            if d.br.host_zoom_keys[i] == rem_h {
+                if zp != d.br.default_zoom_pct {
+                    nk.push(rem_h + "")
+                    nv.push(zp)
+                }
+                updated = true
+            } else if nk.len < 64 {
+                nk.push(d.br.host_zoom_keys[i] + "")
+                nv.push(d.br.host_zoom_vals[i])
+            }
+        }
+        if !updated && zp != d.br.default_zoom_pct {
+            if nk.len >= 64 {
+                $nk2 := []string{}
+                $nv2 := []int{}
+                for j in 1:nk.len {
+                    nk2.push(nk[j] + "")
+                    nv2.push(nv[j])
+                }
+                nk = nk2
+                nv = nv2
+            }
+            nk.push(rem_h + "")
+            nv.push(zp)
+        }
+        d.br.host_zoom_keys = nk
+        d.br.host_zoom_vals = nv
+        br_pref_save_host_zooms(&d.br.host_zoom_keys, &d.br.host_zoom_vals)
+    } else {
+        d.br.default_zoom_pct = zp
+        br_pref_set_zoom_pct(zp)
+    }
+    if zp != d.br.zoom_pct {
+        d.br.zoom_pct = zp
+        d.browser_ensure_layout()
+        d.invalidate_win_content(5)
+    }
+    d.show_hud("Zoom: " + str(zp) + "%")
+}
+pub fn (d $&AqDesktop) browser_save_session() {
+    $out := ""
+    $cnt := 0
+    for i in 0:d.br.tabs.len {
+        if d.br.tabs[i].is_private { -> }
+        u := hcore.br_strip_url_userinfo(&strings.trim_space(&d.br.tabs[i].url))
+        if u.len > 0 && cnt < hcore.BR_MAX_TABS {
+            out = out + u + "\n"
+            cnt += 1
+        }
+    }
+    _ := br_try_write_file(hnet.br_tmp_path("horizon_session.txt"), out)
+}
+
+pub fn (d $&AqDesktop) browser_restore_session() {
+    urls := br_session_load_urls()
+    if urls.len == 0 {
+        d.show_hud("No saved tab session found")
+        <<
+    }
+    for ri in 0:d.br.tabs.len {
+        br_release_tab_resources($&d.br.tabs[ri])
+        d.br.tabs[ri].url = ""
+    }
+    d.br.tabs = []AqBrowserTab{}
+    d.br.css_cache = hstyle.br_css_cache_new()
+    br_gc_browser_resources($&d.br, &"")
+    vw := hcore.aq_max_i(320, d.wins[5].w - 16)
+    dm := d.dark_mode
+    br_ref := $&d.br
+    $cks_r := hnet.br_clone_cookies(&br_ref.cookies)
+    $nlog_r := hnet.br_clone_net_log(&br_ref.net_log)
+    $hc_r := hnet.br_http_cache_new(128, 16777216)
+    br_swap_http_cache($&hc_r, $&br_ref.http_cache)
+    rules_r := hengine.eng_clone_net_rules(&br_ref.net_rules)
+    us_r := hengine.eng_clone_user_scripts(&br_ref.user_scripts)
+    ust_r := hengine.eng_clone_user_styles(&br_ref.user_styles)
+    routes_r := hengine.eng_clone_routes(&br_ref.routes)
+    off_r := br_ref.offline_mode
+    cua_r := br_ref.custom_ua + ""
+    $ntabs := []AqBrowserTab{}
+    for i in 0:urls.len {
+        ntabs.push(br_make_tab_priv_ha(urls[i] + "", vw, dm, true, false, off_r, &cua_r, $&br_ref.img_cache, $&cks_r, $&nlog_r, $&hc_r, &rules_r, &us_r, &ust_r, &routes_r))
+    }
+    br_swap_http_cache($&br_ref.http_cache, $&hc_r)
+    br_ref.cookies = cks_r
+    br_ref.net_log = nlog_r
+    d.br.tabs = ntabs
+    d.br.active_tab = 0
+    first_u := d.br.tabs[0].url + ""
+    d.br.url_buf = first_u + ""
+    d.br.url_cur = first_u.len
+    d.br.url_focused = false
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.sel_active = false
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    d.show_hud("Restored " + str(d.br.tabs.len) + " tabs from session")
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_open_url(raw_url string, in_new_tab bool) {
+    d.focus_win(5)
+    if raw_url.len == 0 {
+        if d.br.tabs.len > 0 {
+            ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            d.br.url_buf = d.br.tabs[ti].url + ""
+            d.br.url_cur = d.br.url_buf.len
+            d.br.url_sel_anchor = -1
+            d.br.url_drag = false
+            d.br.url_scroll_x = 0
+        }
+        d.browser_ensure_layout()
+        d.invalidate_scene()
+        <<
+    }
+    url := hnet.br_normalize_input_url_ex(&raw_url, &d.br.search_engine)
+    if in_new_tab && d.br.tabs.len < hcore.BR_MAX_TABS {
+        vw := hcore.aq_max_i(320, d.wins[5].w - 16)
+        dm := d.dark_mode
+        br_ref := $&d.br
+        $cks_o := hnet.br_clone_cookies(&br_ref.cookies)
+        $nlog_o := hnet.br_clone_net_log(&br_ref.net_log)
+        $hc_o := hnet.br_http_cache_new(128, 16777216)
+        br_swap_http_cache($&hc_o, $&br_ref.http_cache)
+        rules_o := hengine.eng_clone_net_rules(&br_ref.net_rules)
+        us_o := hengine.eng_clone_user_scripts(&br_ref.user_scripts)
+        ust_o := hengine.eng_clone_user_styles(&br_ref.user_styles)
+        routes_o := hengine.eng_clone_routes(&br_ref.routes)
+        off_o := br_ref.offline_mode
+        cua_o := br_ref.custom_ua + ""
+        nt := br_make_tab_priv_ha(url + "", vw, dm, true, false, off_o, &cua_o, $&br_ref.img_cache, $&cks_o, $&nlog_o, $&hc_o, &rules_o, &us_o, &ust_o, &routes_o)
+        br_swap_http_cache($&br_ref.http_cache, $&hc_o)
+        br_ref.cookies = cks_o
+        br_ref.net_log = nlog_o
+        eff_u := nt.url + ""
+        d.br.tabs.push(nt)
+        d.br.active_tab = d.br.tabs.len - 1
+        d.br.url_buf = eff_u + ""
+        d.br.url_cur = eff_u.len
+        d.br.url_focused = false
+        d.br.url_sel_anchor = -1
+        d.br.url_drag = false
+        d.br.url_scroll_x = 0
+        d.br.select_open = false
+        d.br.tab_drag_idx = -1
+        d.br.sel_active = false
+        d.br_recall_zoom_for_url(&eff_u)
+        d.browser_save_session()
+        d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+        } else {
+        d.browser_navigate(url, true)
+    }
+    d.invalidate_scene()
+}
+
+pub fn (d $&AqDesktop) browser_new_tab(raw_url string) {
+    url := hcore.aq_sel_s(raw_url.len > 0, raw_url, "horizon://home")
+    if d.br.tabs.len >= hcore.BR_MAX_TABS {
+        d.show_hud("Maximum " + str(hcore.BR_MAX_TABS) + " tabs open — navigating current tab")
+        d.browser_navigate(url, true)
+        <<
+    }
+    vw := hcore.aq_max_i(320, d.wins[5].w - 16)
+    dm := d.dark_mode
+    br_ref := $&d.br
+    $cks_t := hnet.br_clone_cookies(&br_ref.cookies)
+    $nlog_t := hnet.br_clone_net_log(&br_ref.net_log)
+    $hc_t := hnet.br_http_cache_new(128, 16777216)
+    br_swap_http_cache($&hc_t, $&br_ref.http_cache)
+    rules_t := hengine.eng_clone_net_rules(&br_ref.net_rules)
+    us_t := hengine.eng_clone_user_scripts(&br_ref.user_scripts)
+    ust_t := hengine.eng_clone_user_styles(&br_ref.user_styles)
+    routes_t := hengine.eng_clone_routes(&br_ref.routes)
+    off_t := br_ref.offline_mode
+    cua_t := br_ref.custom_ua + ""
+    nt := br_make_tab_priv_ha(url + "", vw, dm, true, false, off_t, &cua_t, $&br_ref.img_cache, $&cks_t, $&nlog_t, $&hc_t, &rules_t, &us_t, &ust_t, &routes_t)
+    br_swap_http_cache($&br_ref.http_cache, $&hc_t)
+    br_ref.cookies = cks_t
+    br_ref.net_log = nlog_t
+    eff_u := nt.url + ""
+    d.br.tabs.push(nt)
+    d.br.active_tab = d.br.tabs.len - 1
+    d.br.url_buf = eff_u + ""
+    d.br.url_cur = eff_u.len
+    d.br.url_focused = true
+    if eff_u == "horizon://home" || eff_u == "horizon://portal" {
+        br_url_select_all(d)
+    } else {
+        d.br.url_sel_anchor = -1
+    }
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.devtools_focused = false
+    d.br.dom_input_nid = -1
+    d.br.chrome_menu_open = false
+    d.br.ctx_menu_open = false
+    d.br.site_info_open = false
+    d.br.select_open = false
+    d.br.tab_drag_idx = -1
+    d.br.sel_active = false
+    d.br_recall_zoom_for_url(&eff_u)
+    d.browser_save_session()
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+        d.br.tab_activity_seq += 1
+        d.br.tabs[ti_seq].last_active_seq = d.br.tab_activity_seq
+    }
+    _ := d.br_trim_idle_tabs()
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_new_private_tab(raw_url string) {
+    url := hcore.aq_sel_s(raw_url.len > 0, raw_url, "horizon://home")
+    if d.br.tabs.len >= hcore.BR_MAX_TABS {
+        d.show_hud("Maximum " + str(hcore.BR_MAX_TABS) + " tabs open")
+        <<
+    }
+    vw := hcore.aq_max_i(320, d.wins[5].w - 16)
+    dm := d.dark_mode
+    br_ref := $&d.br
+    $cks_t := []hcore.AqHttpCookie{}
+    $nlog_t := []hcore.AqNetLogEntry{}
+    $hc_t := hnet.br_http_cache_new(1, 1024)
+    rules_t := hengine.eng_clone_net_rules(&br_ref.net_rules)
+    us_t := hengine.eng_clone_user_scripts(&br_ref.user_scripts)
+    ust_t := hengine.eng_clone_user_styles(&br_ref.user_styles)
+    routes_t := hengine.eng_clone_routes(&br_ref.routes)
+    off_t := br_ref.offline_mode
+    cua_t := br_ref.custom_ua + ""
+    $nt := br_make_tab_priv_ha(url + "", vw, dm, true, true, off_t, &cua_t, $&br_ref.img_cache, $&cks_t, $&nlog_t, $&hc_t, &rules_t, &us_t, &ust_t, &routes_t)
+    nt.private_cookies = cks_t
+    eff_u := nt.url + ""
+    d.br.tabs.push(nt)
+    d.br.active_tab = d.br.tabs.len - 1
+    d.br.url_buf = eff_u + ""
+    d.br.url_cur = eff_u.len
+    d.br.url_focused = true
+    if eff_u == "horizon://home" || eff_u == "horizon://portal" {
+        br_url_select_all(d)
+    } else {
+        d.br.url_sel_anchor = -1
+    }
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.devtools_focused = false
+    d.br.dom_input_nid = -1
+    d.br.chrome_menu_open = false
+    d.br.ctx_menu_open = false
+    d.br.site_info_open = false
+    d.br.select_open = false
+    d.br.tab_drag_idx = -1
+    d.br.sel_active = false
+    d.br_recall_zoom_for_url(&eff_u)
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+        d.br.tab_activity_seq += 1
+        d.br.tabs[ti_seq].last_active_seq = d.br.tab_activity_seq
+    }
+    _ := d.br_trim_idle_tabs()
+    d.show_hud("Private Tab opened (history & session not saved)")
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_move_tab(idx int, delta int) bool {
+    n := d.br.tabs.len
+    if n < 2 || idx < 0 || idx >= n { << false }
+    dst := idx + delta
+    if dst < 0 || dst >= n { << false }
+    if d.br.tabs[idx].pinned != d.br.tabs[dst].pinned { << false }
+    $tab_sz := usize(0)
+    unsafe {
+        p0 := (($&d.br.tabs[0]) as *raw AqBrowserTab) as usize
+        p1 := (($&d.br.tabs[1]) as *raw AqBrowserTab) as usize
+        if p1 > p0 { tab_sz = p1 - p0 }
+    }
+    if tab_sz > usize(0) && (tab_sz & usize(7)) == usize(0) {
+        $tmp_a := br_empty_tab()
+        $tmp_b := br_empty_tab()
+        br_swap_tab_raw($&tmp_a, $&d.br.tabs[idx], tab_sz)
+        br_swap_tab_raw($&tmp_b, $&d.br.tabs[dst], tab_sz)
+        br_swap_tab_raw($&d.br.tabs[idx], $&tmp_b, tab_sz)
+        br_swap_tab_raw($&d.br.tabs[dst], $&tmp_a, tab_sz)
+    } else {
+        $tmp := br_clone_tab(&d.br.tabs[idx])
+        $nt := []AqBrowserTab{}
+        for i in 0:n {
+            if i == idx { nt.push(br_clone_tab(&d.br.tabs[dst])) }
+            else if i == dst { nt.push(br_clone_tab(&tmp)) }
+            else { nt.push(br_clone_tab(&d.br.tabs[i])) }
+        }
+        d.br.tabs = nt
+    }
+    if d.br.active_tab == idx { d.br.active_tab = dst }
+    else if d.br.active_tab == dst { d.br.active_tab = idx }
+    d.browser_save_session()
+    d.invalidate_win_content(5)
+    << true
+}
+
+pub fn (d $&AqDesktop) browser_duplicate_tab() {
+    if d.br.tabs.len == 0 { << }
+    if d.br.tabs.len >= hcore.BR_MAX_TABS {
+        d.show_hud("Maximum " + str(hcore.BR_MAX_TABS) + " tabs open")
+        <<
+    }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    cur_u := d.br.tabs[ti].url + ""
+    d.browser_open_url(cur_u + "", true)
+    d.show_hud("Duplicated tab: " + br_short_bm_label(&cur_u))
+}
+
+pub fn (d $&AqDesktop) browser_reopen_closed_tab() {
+    if d.br.closed_tabs.len == 0 {
+        d.show_hud("No recently closed tabs")
+        <<
+    }
+    last_u := d.br.closed_tabs[d.br.closed_tabs.len - 1] + ""
+    $nc := []string{}
+    for i in 0:(d.br.closed_tabs.len - 1) {
+        nc.push(d.br.closed_tabs[i] + "")
+    }
+    d.br.closed_tabs = nc
+    d.browser_new_tab(last_u + "")
+    d.br.url_focused = false
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.show_hud("Reopened tab: " + br_short_bm_label(&last_u))
+}
+
+pub fn (d $&AqDesktop) browser_toggle_mute_tab(idx int) {
+    if idx < 0 || idx >= d.br.tabs.len { << }
+    next_m := !d.br.tabs[idx].is_muted
+    d.br.tabs[idx].is_muted = next_m
+    for mi in 0:d.br.tabs[idx].js_vm.media_players.len {
+        d.br.tabs[idx].js_vm.media_players[mi].muted = next_m
+    }
+    d.show_hud(hcore.aq_sel_s(next_m, "Tab muted", "Tab unmuted"))
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_close_tab(idx int) {
+    d.br.alert_open = false
+    d.br.select_open = false
+    if idx >= 0 && idx < d.br.tabs.len {
+        if d.br.tabs[idx].pinned {
+            d.show_hud("Tab is pinned — unpin to close")
+            <<
+        }
+        cu := d.br.tabs[idx].url + ""
+        was_priv := d.br.tabs[idx].is_private
+        br_release_tab_resources($&d.br.tabs[idx])
+        if cu.len > 0 && !was_priv {
+            if d.br.closed_tabs.len >= 12 {
+                $nc := []string{}
+                for ci in 1:d.br.closed_tabs.len { nc.push(d.br.closed_tabs[ci] + "") }
+                d.br.closed_tabs = nc
+            }
+            d.br.closed_tabs.push(cu)
+        }
+    }
+    if d.br.tabs.len <= 1 {
+        if d.br.tabs.len == 1 {
+            d.br.tabs[0].url = ""
+        }
+        d.br.css_cache = hstyle.br_css_cache_new()
+        d.br.has_vis_anim = false
+        d.br.dom_input_nid = -1
+        d.br.dom_canvas_nid = -1
+        d.br.dom_down_nid = -1
+        d.br.hov_canvas_nid = -1
+        br_gc_browser_resources($&d.br, &"")
+        hnet.br_ka_pool_close_current()
+        d.wins[5].vis = 0
+        d.br.url_focused = false
+        d.br.url_sel_anchor = -1
+        d.br.url_drag = false
+        d.br.url_scroll_x = 0
+        d.invalidate_scene()
+        <<
+    }
+    $tab_sz := usize(0)
+    unsafe {
+        p0 := (($&d.br.tabs[0]) as *raw AqBrowserTab) as usize
+        p1 := (($&d.br.tabs[1]) as *raw AqBrowserTab) as usize
+        if p1 > p0 { tab_sz = p1 - p0 }
+    }
+    $nt := []AqBrowserTab{}
+    if tab_sz > usize(0) && (tab_sz & usize(7)) == usize(0) {
+        $keep_cnt := 0
+        for i in 0:d.br.tabs.len {
+            if i != idx { keep_cnt += 1 }
+        }
+        for _ in 0:keep_cnt { nt.push(br_empty_tab()) }
+        $dst := 0
+        for i in 0:d.br.tabs.len {
+            if i != idx {
+                br_swap_tab_raw($&nt[dst], $&d.br.tabs[i], tab_sz)
+                dst += 1
+            }
+        }
+    } else {
+        for i in 0:d.br.tabs.len {
+            if i != idx { nt.push(br_clone_tab(&d.br.tabs[i])) }
+        }
+    }
+    nt_len := nt.len
+    d.br.tabs = nt
+    d.br.has_vis_anim = false
+    d.br.dom_input_nid = -1
+    d.br.dom_canvas_nid = -1
+    d.br.hov_canvas_nid = -1
+    br_gc_browser_resources($&d.br, &"")
+    if d.br.active_tab >= nt_len { d.br.active_tab = nt_len - 1 }
+    else if idx < d.br.active_tab { d.br.active_tab -= 1 }
+    cur_u := d.br.tabs[d.br.active_tab].url + ""
+    d.br.url_cur = cur_u.len
+    d.br.url_buf = cur_u
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.sel_active = false
+    d.browser_save_session()
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    d.invalidate_win_content(5)
+}
+
+fn (d $&AqDesktop) br_prune_tabs_keep_mask(keep &[]bool, track_idx int) int {
+    n := d.br.tabs.len
+    if n == 0 { << 0 }
+    $keep_cnt := 0
+    for i in 0:n {
+        if i < keep.len && keep[i] { keep_cnt += 1 }
+    }
+    if keep_cnt == 0 { << 0 }
+    $tab_sz := usize(0)
+    if n >= 2 {
+        unsafe {
+            p0 := (($&d.br.tabs[0]) as *raw AqBrowserTab) as usize
+            p1 := (($&d.br.tabs[1]) as *raw AqBrowserTab) as usize
+            if p1 > p0 { tab_sz = p1 - p0 }
+        }
+    }
+    $new_track := 0
+    $nt := []AqBrowserTab{}
+    if tab_sz > usize(0) && (tab_sz & usize(7)) == usize(0) {
+        for _ in 0:keep_cnt { nt.push(br_empty_tab()) }
+        $dst := 0
+        for i in 0:n {
+            if i < keep.len && keep[i] {
+                if i == track_idx { new_track = dst }
+                br_swap_tab_raw($&nt[dst], $&d.br.tabs[i], tab_sz)
+                dst += 1
+            }
+        }
+    } else {
+        for i in 0:n {
+            if i < keep.len && keep[i] {
+                if i == track_idx { new_track = nt.len }
+                nt.push(br_clone_tab(&d.br.tabs[i]))
+            }
+        }
+    }
+    d.br.tabs = nt
+    << new_track
+}
+
+pub fn (d $&AqDesktop) browser_toggle_pin_tab(idx int) {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(idx, 0, d.br.tabs.len - 1)
+    was_pinned := d.br.tabs[ti].pinned
+    d.br.tabs[ti].pinned = !was_pinned
+    now_pinned := !was_pinned
+    n := d.br.tabs.len
+    $act_new := d.br.active_tab
+    if n >= 2 {
+        // Reorder tabs so all pinned tabs sit at the left while tracking active_tab.
+        $order := []int{}
+        for i in 0:n {
+            if d.br.tabs[i].pinned { order.push(i) }
+        }
+        for i in 0:n {
+            if !d.br.tabs[i].pinned { order.push(i) }
+        }
+        $changed := false
+        for i in 0:n {
+            if order[i] != i {
+                changed = true
+                <-
+            }
+        }
+        if changed {
+            $tab_sz := usize(0)
+            unsafe {
+                p0 := (($&d.br.tabs[0]) as *raw AqBrowserTab) as usize
+                p1 := (($&d.br.tabs[1]) as *raw AqBrowserTab) as usize
+                if p1 > p0 { tab_sz = p1 - p0 }
+            }
+            $nt := []AqBrowserTab{}
+            if tab_sz > usize(0) && (tab_sz & usize(7)) == usize(0) {
+                for _ in 0:n { nt.push(br_empty_tab()) }
+                for di in 0:n {
+                    si := order[di]
+                    if si == d.br.active_tab { act_new = di }
+                    br_swap_tab_raw($&nt[di], $&d.br.tabs[si], tab_sz)
+                }
+            } else {
+                for di in 0:n {
+                    si := order[di]
+                    if si == d.br.active_tab { act_new = di }
+                    nt.push(br_clone_tab(&d.br.tabs[si]))
+                }
+            }
+            d.br.tabs = nt
+        }
+    }
+    d.br.active_tab = hcore.aq_clamp_i(act_new, 0, d.br.tabs.len - 1)
+    d.browser_save_session()
+    d.show_hud(hcore.aq_sel_s(now_pinned, "Pinned tab", "Unpinned tab"))
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_close_other_tabs(keep_idx int) {
+    if d.br.tabs.len <= 1 {
+        d.show_hud("Only one tab open")
+        <<
+    }
+    ki := hcore.aq_clamp_i(keep_idx, 0, d.br.tabs.len - 1)
+    $keep := []bool{}
+    $closed_n := 0
+    for i in 0:d.br.tabs.len {
+        k := i == ki || d.br.tabs[i].pinned
+        keep.push(k)
+        if !k {
+            cu := d.br.tabs[i].url + ""
+            was_p_o := d.br.tabs[i].is_private
+            br_release_tab_resources($&d.br.tabs[i])
+            if cu.len > 0 && !was_p_o {
+                if d.br.closed_tabs.len >= 12 {
+                    $nc := []string{}
+                    for ci in 1:d.br.closed_tabs.len { nc.push(d.br.closed_tabs[ci] + "") }
+                    d.br.closed_tabs = nc
+                }
+                d.br.closed_tabs.push(cu)
+            }
+            closed_n += 1
+        }
+    }
+    if closed_n == 0 {
+        d.show_hud("No other unpinned tabs to close")
+        <<
+    }
+    new_ki := d.br_prune_tabs_keep_mask(&keep, ki)
+    d.br.has_vis_anim = false
+    d.br.dom_input_nid = -1
+    d.br.dom_canvas_nid = -1
+    d.br.hov_canvas_nid = -1
+    br_gc_browser_resources($&d.br, &"")
+    d.br.active_tab = new_ki
+    cur_u := d.br.tabs[new_ki].url + ""
+    d.br.url_cur = cur_u.len
+    d.br.url_buf = cur_u
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.sel_active = false
+    d.br.scroll_blit_dy = 0
+    d.browser_save_session()
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    d.show_hud("Closed " + str(closed_n) + " other tab(s)")
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_close_tabs_to_right(idx int) {
+    if d.br.tabs.len <= 1 {
+        d.show_hud("No tabs to the right")
+        <<
+    }
+    ki := hcore.aq_clamp_i(idx, 0, d.br.tabs.len - 1)
+    $keep := []bool{}
+    $closed_n := 0
+    for i in 0:d.br.tabs.len {
+        k := i <= ki || d.br.tabs[i].pinned
+        keep.push(k)
+        if !k {
+            cu := d.br.tabs[i].url + ""
+            was_p_r := d.br.tabs[i].is_private
+            br_release_tab_resources($&d.br.tabs[i])
+            if cu.len > 0 && !was_p_r {
+                if d.br.closed_tabs.len >= 12 {
+                    $nc := []string{}
+                    for ci in 1:d.br.closed_tabs.len { nc.push(d.br.closed_tabs[ci] + "") }
+                    d.br.closed_tabs = nc
+                }
+                d.br.closed_tabs.push(cu)
+            }
+            closed_n += 1
+        }
+    }
+    if closed_n == 0 {
+        d.show_hud("No unpinned tabs to the right")
+        <<
+    }
+    track := hcore.aq_sel_i(d.br.active_tab > ki && !d.br.tabs[d.br.active_tab].pinned, ki, d.br.active_tab)
+    new_act := d.br_prune_tabs_keep_mask(&keep, track)
+    d.br.has_vis_anim = false
+    d.br.dom_input_nid = -1
+    d.br.dom_canvas_nid = -1
+    d.br.hov_canvas_nid = -1
+    br_gc_browser_resources($&d.br, &"")
+    d.br.active_tab = hcore.aq_clamp_i(new_act, 0, d.br.tabs.len - 1)
+    cur_u := d.br.tabs[d.br.active_tab].url + ""
+    d.br.url_cur = cur_u.len
+    d.br.url_buf = cur_u
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.sel_active = false
+    d.br.scroll_blit_dy = 0
+    d.browser_save_session()
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    d.show_hud("Closed " + str(closed_n) + " tab(s) to the right")
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) br_suspend_tab(ti int) bool {
+    if ti < 0 || ti >= d.br.tabs.len { << false }
+    if ti == d.br.active_tab { << false }
+    if d.br.tabs[ti].is_suspended || d.br.tabs[ti].pinned || d.br.tabs[ti].url.len == 0 { << false }
+    br_release_tab_resources($&d.br.tabs[ti])
+    d.br.tabs[ti].is_suspended = true
+    d.br.tabs[ti].suspended_count += 1
+    d.br.idle_trim_count += 1
+    << true
+}
+
+pub fn (d $&AqDesktop) br_trim_idle_tabs() int {
+    if d.br.max_live_bg_tabs < 0 { << 0 }
+    $trimmed := 0
+    while true {
+        $live_bg := 0
+        $victim := -1
+        $victim_seq := 0
+        for i in 0:d.br.tabs.len {
+            if i == d.br.active_tab || d.br.tabs[i].is_suspended || d.br.tabs[i].pinned || d.br.tabs[i].url.len == 0 {
+                ->
+            }
+            live_bg += 1
+            if victim < 0 || d.br.tabs[i].last_active_seq < victim_seq {
+                victim = i
+                victim_seq = d.br.tabs[i].last_active_seq
+            }
+        }
+        if live_bg <= d.br.max_live_bg_tabs || victim < 0 { <- }
+        if !d.br_suspend_tab(victim) { <- }
+        trimmed += 1
+    }
+    if trimmed > 0 && d.br.tabs.len > 0 {
+        ati := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        keep_u := d.br.tabs[ati].url + ""
+        keep_host := hcore.br_host_from_url(&keep_u)
+        br_gc_browser_resources($&d.br, &keep_host)
+    }
+    << trimmed
+}
+
+pub fn (d $&AqDesktop) br_restore_tab_if_suspended(ti int) bool {
+    if ti < 0 || ti >= d.br.tabs.len || !d.br.tabs[ti].is_suspended { << false }
+    saved_url := d.br.tabs[ti].url + ""
+    saved_scroll := d.br.tabs[ti].scroll_y
+    saved_hist_pos := d.br.tabs[ti].hist_pos
+    d.br.tabs[ti].is_suspended = false
+    d.br.idle_restore_count += 1
+    if saved_url.len > 0 {
+        d.br.active_tab = ti
+        d.browser_navigate_ex(saved_url, false, true)
+        if ti < d.br.tabs.len {
+            vp_h := hcore.aq_max_i(80, d.wins[5].h - 122)
+            max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+            d.br.tabs[ti].scroll_y = hcore.aq_clamp_i(saved_scroll, 0, max_sc)
+            if saved_hist_pos >= 0 && saved_hist_pos < d.br.tabs[ti].hist.len {
+                d.br.tabs[ti].hist_pos = saved_hist_pos
+            }
+        }
+    }
+    << true
+}
+
+pub fn (d $&AqDesktop) browser_switch_tab(idx int) {
+    if idx < 0 || idx >= d.br.tabs.len { << }
+    d.br.active_tab = idx
+    d.br.tab_activity_seq += 1
+    d.br.tabs[idx].last_active_seq = d.br.tab_activity_seq
+    u := d.br.tabs[idx].url + ""
+    d.br.url_cur = u.len
+    d.br_recall_zoom_for_url(&u)
+    d.br.url_buf = u
+    d.br.url_focused = false
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.dom_input_nid = -1
+    d.br.dom_canvas_nid = -1
+    d.br.devtools_inspect_nid = -1
+    d.br.devtools_focused = false
+    d.br.chrome_menu_open = false
+    d.br.ctx_menu_open = false
+    d.br.site_info_open = false
+    d.br.select_open = false
+    d.br.select_scroll = 0
+    d.br.devtools_scroll = 0
+    d.br.alert_open = false
+    d.br.tab_drag_idx = -1
+    d.br.sel_active = false
+    d.br.drag_sel = false
+    if d.br.find_open {
+        d.browser_update_find_matches()
+    }
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    _ := d.br_restore_tab_if_suspended(idx)
+    _ := d.br_trim_idle_tabs()
+    d.browser_ensure_layout()
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_go_back() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    ohp := d.br.tabs[ti].hist_pos
+    if ohp > 0 {
+        if ohp < d.br.tabs[ti].hist_scrolls.len {
+            d.br.tabs[ti].hist_scrolls[ohp] = d.br.tabs[ti].scroll_y
+        }
+        nhp := ohp - 1
+        d.br.tabs[ti].hist_pos = nhp
+        target := d.br.tabs[ti].hist[nhp] + ""
+        d.browser_navigate(target, false)
+        if nhp < d.br.tabs[ti].hist_scrolls.len {
+            vp_h := hcore.aq_max_i(80, d.wins[5].h - 122)
+            max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+            d.br.tabs[ti].scroll_y = hcore.aq_clamp_i(d.br.tabs[ti].hist_scrolls[nhp], 0, max_sc)
+            d.invalidate_win_content(5)
+        }
+    }
+}
+
+pub fn (d $&AqDesktop) browser_go_forward() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    ohp := d.br.tabs[ti].hist_pos
+    if ohp + 1 < d.br.tabs[ti].hist.len {
+        if ohp >= 0 && ohp < d.br.tabs[ti].hist_scrolls.len {
+            d.br.tabs[ti].hist_scrolls[ohp] = d.br.tabs[ti].scroll_y
+        }
+        nhp := ohp + 1
+        d.br.tabs[ti].hist_pos = nhp
+        target := d.br.tabs[ti].hist[nhp] + ""
+        d.browser_navigate(target, false)
+        if nhp < d.br.tabs[ti].hist_scrolls.len {
+            vp_h := hcore.aq_max_i(80, d.wins[5].h - 122)
+            max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+            d.br.tabs[ti].scroll_y = hcore.aq_clamp_i(d.br.tabs[ti].hist_scrolls[nhp], 0, max_sc)
+            d.invalidate_win_content(5)
+        }
+    }
+}
+
+pub fn (d $&AqDesktop) browser_toggle_source() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    ns := !d.br.tabs[ti].is_source
+    d.br.tabs[ti].is_source = ns
+    if ns { d.br.tabs[ti].is_reader = false }
+    d.br.tabs[ti].layout_w = -1
+    d.br.tabs[ti].layout_h = -1
+    d.br.tabs[ti].scroll_y = 0
+    d.br.sel_active = false
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    d.browser_ensure_layout()
+    d.invalidate_win_content(5)
+    d.show_hud(hcore.aq_sel_s(ns, "JetBrains Mono HTML5 Source Inspector enabled", "Rendered 2D Box-Model View enabled"))
+}
+
+pub fn (d $&AqDesktop) browser_toggle_reader() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    nr := !d.br.tabs[ti].is_reader
+    d.br.tabs[ti].is_reader = nr
+    if nr { d.br.tabs[ti].is_source = false }
+    d.br.tabs[ti].layout_w = -1
+    d.br.tabs[ti].layout_h = -1
+    d.br.tabs[ti].scroll_y = 0
+    d.br.sel_active = false
+    d.br.nav_seq += 1
+    if d.br.tabs.len > 0 {
+        ti_seq := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        d.br.tabs[ti_seq].anim_nav_seq = d.br.nav_seq
+    }
+    d.browser_ensure_layout()
+    d.invalidate_win_content(5)
+    d.show_hud(hcore.aq_sel_s(nr, "Reader View enabled (Cmd+Shift+E to exit)", "Reader View disabled"))
+}
+
+pub fn (d $&AqDesktop) browser_edit_in_editor() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    t := &d.br.tabs[ti]
+    $dst := hnet.br_tmp_path("index.html")
+    if hcore.aq_starts_with(&t.url, "file://") {
+        fp := t.url[7:t.url.len]
+        if hnet.br_is_safe_tmp_path(&fp) { dst = fp }
+    } else {
+        dst = hnet.br_tmp_path("page_src.html")
+        if !br_try_write_file(dst + "", t.raw_html + "") { << }
+        d.reload_files()
+    }
+    d.open_in_xu_editor(dst)
+}
+
+pub fn (d $&AqDesktop) browser_print_text_snapshot() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    t := &d.br.tabs[ti]
+    cur_url := t.url + ""
+    $out := "# " + t.title + "\nURL: " + cur_url + "\n\n"
+    $n_lns := hcore.aq_min_i(t.lines.len, 240)
+    for li in 0:n_lns {
+        txt := strings.trim_space(&t.lines[li].text)
+        if txt.len > 0 { out = out + txt + "\n" }
+    }
+    if out.len > 256 { d.ed_clip = out[0:256] } else { d.ed_clip = out + "" }
+    if xu_target_os() == 6 {
+        d.br.bm_ipc_req = "dl_save=" + cur_url
+        d.show_hud("Exported text snapshot (" + str(n_lns) + " lines) -> clipboard & IPC")
+        <<
+    }
+    print_p := hnet.br_tmp_path("page_print.txt")
+    if !br_try_write_file(print_p + "", out) {
+        d.show_hud("Print export failed")
+        <<
+    }
+    d.reload_files()
+    d.show_hud("Printed text snapshot (" + str(n_lns) + " lines) -> " + print_p)
+}
+
+fn br_sanitize_dl_filename(cand &string) string {
+    $safe := ""
+    for i in 0:cand.len {
+        c := (*cand)[i] & 255
+        is_ok := (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 45 || c == 95
+        if is_ok && safe.len < 48 { safe.push_byte(c) }
+    }
+    if safe.len == 0 { safe = "saved_page.html" }
+    << safe
+}
+
+fn br_download_filename_for_url(url &string) string {
+    $frag := ""
+    clean := hcore.br_split_frag(url, $&frag)
+    qm := hcore.br_index_of(&clean, "?", 0)
+    $base_u := clean + ""
+    if qm > 0 { base_u = clean[0:qm] }
+    sl := hcore.aq_last_index_of_ch(&base_u, 47)
+    $cand := ""
+    if sl >= 0 && sl + 1 < base_u.len {
+        cand = base_u[sl + 1 : base_u.len]
+    }
+    if cand.len == 0 {
+        h := hcore.br_host_from_url(&base_u)
+        if h.len > 0 { cand = h + ".html" }
+        else { cand = "saved_page.html" }
+    }
+    $safe := br_sanitize_dl_filename(&cand)
+    if hcore.br_index_of(&safe, ".", 0) < 0 { safe = safe + ".html" }
+    << hnet.br_tmp_path("dl_" + safe)
+}
+
+pub fn (d $&AqDesktop) browser_download_url(raw_url string, suggested_name string) bool {
+    t_url := strings.trim_space(&raw_url)
+    if t_url.len == 0 { << false }
+    $cur_u := "horizon://home"
+    if d.br.tabs.len > 0 {
+        cur_u = d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].url + ""
+    }
+    t_low := hcore.br_to_lower_ascii(&t_url)
+    $res_u := t_url + ""
+    if !hcore.aq_starts_with(&t_low, "data:") {
+        res_u = hcore.br_resolve_url(&cur_u, &t_url)
+    }
+    if res_u.len == 0 || !hcore.br_is_allowed_target_url(&cur_u, &res_u) {
+        d.show_hud("Download blocked by URL policy")
+        << false
+    }
+    $dst := ""
+    sugg_tr := strings.trim_space(&suggested_name)
+    if sugg_tr.len > 0 {
+        dst = hnet.br_tmp_path("dl_" + br_sanitize_dl_filename(&sugg_tr))
+    } else {
+        dst = br_download_filename_for_url(&res_u)
+    }
+    res_low := hcore.br_to_lower_ascii(&res_u)
+    $payload := ""
+    if hcore.aq_starts_with(&res_low, "data:") {
+        payload = hnet.br_decode_data_uri_asset(&res_u)
+    } else if hcore.aq_starts_with(&res_low, "file://") {
+        payload = hplat.try_read(res_u[7:res_u.len], "")
+    } else if hcore.aq_starts_with(&res_low, "horizon://") {
+        $f_u := ""
+        $f_st := 0
+        $f_ip := ""
+        $f_ttl := ""
+        $f_cs := ""
+        $f_csp := ""
+        br_ref := $&d.br
+        $cks_d := hnet.br_clone_cookies(&br_ref.cookies)
+        $nlog_d := hnet.br_clone_net_log(&br_ref.net_log)
+        $hc_d := hnet.br_http_cache_new(128, 16777216)
+        br_swap_http_cache($&hc_d, $&br_ref.http_cache)
+        rules_d := hengine.eng_clone_net_rules(&br_ref.net_rules)
+        empty_tabs_d := []AqBrowserTab{}
+        off_d := br_ref.offline_mode
+        cua_d := br_ref.custom_ua + ""
+        payload = br_fetch_url_content_cookies_ha_meta(&res_u, $&cks_d, br_ref.img_cache.len, $&nlog_d, $&hc_d, &rules_d, &empty_tabs_d, false, false, off_d, &cua_d, $&f_u, $&f_st, $&f_ip, $&f_ttl, $&f_cs, $&f_csp)
+        br_swap_http_cache($&br_ref.http_cache, $&hc_d)
+        br_ref.cookies = cks_d
+        br_ref.net_log = nlog_d
+    } else {
+        $dl_st := 0
+        $dl_err := ""
+        payload = hnet.br_fetch_binary_asset_for(&cur_u, &res_u, $&dl_st, $&dl_err)
+    }
+    if !br_try_write_file(dst + "", payload + "") {
+        if xu_target_os() == 6 {
+            d.br.bm_ipc_req = "dl_save=" + res_u
+            d.show_hud("Queued download via Lattice IPC -> " + dst)
+            << true
+        }
+        d.show_hud("Download failed: " + dst)
+        << false
+    }
+    dl_p := hnet.br_tmp_path("downloads.txt")
+    old_dl := hplat.try_read(dl_p + "", "")
+    $disp_u := res_u + ""
+    if res_u.len > 96 { disp_u = res_u[0:96] + "..." }
+    _ := br_try_write_file(dl_p, old_dl + dst + "|" + disp_u + "|" + str(payload.len) + "\n")
+    d.reload_files()
+    d.show_hud("Downloaded (" + str(payload.len) + " B) -> " + dst)
+    << true
+}
+
+pub fn br_try_write_file(path string, data string) bool {
+    << hplat.atomic_write_file(path, data)
+}
+
+pub fn (d $&AqDesktop) browser_save_page() {
+    if d.br.tabs.len == 0 { << }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    cur_u := d.br.tabs[ti].url + ""
+    raw_h := d.br.tabs[ti].raw_html + ""
+    dst := br_download_filename_for_url(&cur_u)
+    wrote_ok := br_try_write_file(dst + "", raw_h + "")
+    if !wrote_ok {
+        if xu_target_os() == 6 {
+            d.br.bm_ipc_req = "dl_save=" + cur_u
+            d.show_hud("Queued download via Lattice IPC -> " + dst)
+            <<
+        }
+        d.show_hud("Save failed: " + dst)
+        <<
+    }
+    dl_p := hnet.br_tmp_path("downloads.txt")
+    old_dl := hplat.try_read(dl_p + "", "")
+    _ := br_try_write_file(dl_p, old_dl + dst + "|" + cur_u + "|" + str(raw_h.len) + "\n")
+    d.reload_files()
+    d.show_hud("Saved (" + str(raw_h.len) + " B) -> " + dst)
+}

@@ -1,0 +1,1903 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+hmedia #"github.com/xulang-org/horizon/media"
+
+fn js_call_native_ev_fast(vm $&JsVm, fn_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    nm := &fn_v.s
+    aux := fn_v.aux
+    if hcore.aq_starts_with(nm, "dom.") {
+        meth := (*nm)[4:nm.len]
+        if meth == "dispatchEvent" && args.len >= 1 {
+            if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+                tv := js_obj_get(vm, args[0].id, &"type")
+                ev_t := hcore.aq_sel_s(tv.kind == JS_STR, tv.s + "", js_to_str(vm, &args[0]))
+                if ev_t.len > 0 && aux >= 0 && aux < vm.dom.nodes.len {
+                    prev := js_dispatch_dom_ev_obj(vm, aux, args[0].id, ev_t, false)
+                    << jv_bool(!prev)
+                }
+            } else {
+                ev_t := js_to_str(vm, &args[0])
+                if ev_t.len > 0 && aux >= 0 && aux < vm.dom.nodes.len {
+                    ev_oid := js_new_obj(vm, -1)
+                    js_obj_set(vm, ev_oid, "type", jv_str(ev_t + ""))
+                    js_obj_set(vm, ev_oid, "bubbles", jv_bool(false))
+                    js_obj_set(vm, ev_oid, "cancelable", jv_bool(false))
+                    js_obj_set(vm, ev_oid, "defaultPrevented", jv_bool(false))
+                    js_obj_set(vm, ev_oid, "preventDefault", jv_native("ev.preventDefault", ev_oid))
+                    js_obj_set(vm, ev_oid, "stopPropagation", jv_native("ev.stopPropagation", 0))
+                    js_obj_set(vm, ev_oid, "stopImmediatePropagation", jv_native("ev.stopImmediatePropagation", 0))
+                    prev := js_dispatch_dom_ev_obj(vm, aux, ev_oid, ev_t, false)
+                    << jv_bool(!prev)
+                }
+            }
+            << jv_bool(true)
+        }
+        if meth == "addEventListener" && args.len >= 2 {
+            ev := js_to_str(vm, &args[0])
+            if js_is_ev_listener(vm, &args[1]) {
+                $cap := false
+                $once := false
+                $pas := false
+                $sig_oid := -1
+                js_parse_ev_opts(vm, args, 2, $&cap, $&once, $&pas, $&sig_oid)
+                if sig_oid >= 0 && sig_oid < vm.objs.len && js_obj_get(vm, sig_oid, &"aborted").b {
+                    << jv_undef()
+                }
+                cb_idx := js_dom_store_ev_cb(vm, &args[1])
+                flags := hcore.aq_sel_i(cap, 1, 0) + hcore.aq_sel_i(once, 2, 0) + hcore.aq_sel_i(pas, 4, 0)
+                hdom.js_dom_add_listener_ex($&vm.dom, aux, ev, cb_idx, flags)
+                if sig_oid >= 0 {
+                    js_abort_attach_dom(vm, sig_oid, aux, ev, cb_idx, hcore.aq_sel_i(cap, 1, 0))
+                }
+            }
+            << jv_undef()
+        }
+        if meth == "removeEventListener" && args.len >= 1 {
+            ev := js_to_str(vm, &args[0])
+            $cap := false
+            $once := false
+            $pas := false
+            $sig_oid := -1
+            js_parse_ev_opts(vm, args, 2, $&cap, $&once, $&pas, $&sig_oid)
+            if args.len < 2 {
+                hdom.js_dom_remove_listener($&vm.dom, aux, ev, -1)
+            } else {
+                cb_idx := js_dom_find_ev_cb(vm, &args[1])
+                if cb_idx >= 0 {
+                    hdom.js_dom_remove_listener_ex($&vm.dom, aux, ev, cb_idx, hcore.aq_sel_i(cap, 1, 0))
+                }
+            }
+            << jv_undef()
+        }
+        if meth == "click" {
+            _ := js_dispatch_click(vm, aux)
+            << jv_undef()
+        }
+        if meth == "createEvent" {
+            ev_oid := js_new_obj(vm, -1)
+            js_obj_set(vm, ev_oid, "__ctor", jv_str("Event"))
+            js_obj_set(vm, ev_oid, "type", jv_str(""))
+            js_obj_set(vm, ev_oid, "bubbles", jv_bool(false))
+            js_obj_set(vm, ev_oid, "cancelable", jv_bool(false))
+            js_obj_set(vm, ev_oid, "detail", jv_num(0.0))
+            js_obj_set(vm, ev_oid, "view", jv_null())
+            js_obj_set(vm, ev_oid, "defaultPrevented", jv_bool(false))
+            js_obj_set(vm, ev_oid, "target", jv_null())
+            js_obj_set(vm, ev_oid, "currentTarget", jv_null())
+            js_obj_set(vm, ev_oid, "eventPhase", jv_num(0.0))
+            js_obj_set(vm, ev_oid, "initEvent", jv_native("ev.initEvent", ev_oid))
+            js_obj_set(vm, ev_oid, "initUIEvent", jv_native("ev.initUIEvent", ev_oid))
+            js_obj_set(vm, ev_oid, "initMouseEvent", jv_native("ev.initUIEvent", ev_oid))
+            js_obj_set(vm, ev_oid, "initMutationEvent", jv_native("ev.initEvent", ev_oid))
+            js_obj_set(vm, ev_oid, "preventDefault", jv_native("ev.preventDefault", ev_oid))
+            js_obj_set(vm, ev_oid, "stopPropagation", jv_native("ev.stopPropagation", 0))
+            js_obj_set(vm, ev_oid, "stopImmediatePropagation", jv_native("ev.stopImmediatePropagation", 0))
+            << jv_obj(ev_oid)
+        }
+        *handled = false
+        << jv_undef()
+    }
+    if *nm == "et.dispatch" && args.len >= 1 {
+        << jv_bool(js_et_dispatch(vm, aux, jv_clone(&args[0])))
+    }
+    if *nm == "ev.initEvent" && aux >= 0 && aux < vm.objs.len {
+        js_obj_set(vm, aux, "type", jv_str(js_arg_str(vm, args, 0, "")))
+        js_obj_set(vm, aux, "bubbles", jv_bool(js_arg_bool(args, 1, false)))
+        js_obj_set(vm, aux, "cancelable", jv_bool(js_arg_bool(args, 2, false)))
+        << jv_undef()
+    }
+    if *nm == "ev.initUIEvent" && aux >= 0 && aux < vm.objs.len {
+        js_obj_set(vm, aux, "type", jv_str(js_arg_str(vm, args, 0, "")))
+        js_obj_set(vm, aux, "bubbles", jv_bool(js_arg_bool(args, 1, false)))
+        js_obj_set(vm, aux, "cancelable", jv_bool(js_arg_bool(args, 2, false)))
+        if args.len >= 4 { js_obj_set(vm, aux, "view", jv_clone(&args[3])) }
+        if args.len >= 5 { js_obj_set(vm, aux, "detail", jv_num(js_to_num(&args[4]))) }
+        << jv_undef()
+    }
+    *handled = false
+    << jv_undef()
+}
+
+fn js_call_native_cl_sty(vm $&JsVm, fn_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    nm := &fn_v.s
+    aux := fn_v.aux
+    if hcore.aq_starts_with(nm, "cl.") || hcore.aq_starts_with(nm, "rl.") {
+        is_rel := hcore.aq_starts_with(nm, "rl.")
+        t_attr := hcore.aq_sel_s(is_rel, "rel", "class")
+        meth := (*nm)[3:nm.len]
+        cls := js_arg_str(vm, args, 0, "")
+        if meth == "contains" { << jv_bool(hdom.js_dom_token_contains(&vm.dom, aux, t_attr, cls)) }
+        if meth == "add" {
+            for i in 0:args.len {
+                cs := js_to_str(vm, &args[i])
+                hdom.js_dom_token_add($&vm.dom, aux, t_attr, cs)
+            }
+            << jv_undef()
+        }
+        if meth == "remove" {
+            for i in 0:args.len {
+                cs := js_to_str(vm, &args[i])
+                hdom.js_dom_token_remove($&vm.dom, aux, t_attr, cs)
+            }
+            << jv_undef()
+        }
+        if meth == "toggle" {
+            has_f := args.len >= 2
+            fv := js_arg_bool(args, 1, false)
+            << jv_bool(hdom.js_dom_token_toggle($&vm.dom, aux, t_attr, cls, has_f, fv))
+        }
+        if meth == "item" {
+            idx := js_arg_int(args, 0, -1)
+            raw_c := hdom.js_dom_get_attr(&vm.dom, aux, t_attr)
+            toks := js_split_ws_tokens(&raw_c)
+            if idx >= 0 && idx < toks.len { << jv_str(toks[idx]) }
+            << jv_null()
+        }
+        if meth == "replace" {
+            if args.len < 2 { << jv_bool(false) }
+            old_c := js_to_str(vm, &args[0])
+            new_c := js_to_str(vm, &args[1])
+            if old_c.len == 0 || new_c.len == 0 { << jv_bool(false) }
+            if !hdom.js_dom_token_contains(&vm.dom, aux, t_attr, old_c + "") { << jv_bool(false) }
+            raw_c := hdom.js_dom_get_attr(&vm.dom, aux, t_attr)
+            toks := js_split_ws_tokens(&raw_c)
+            $out_s := ""
+            $wrote_new := false
+            for i in 0:toks.len {
+                $t := toks[i] + ""
+                if t == old_c { t = new_c + "" }
+                if t == new_c {
+                    if wrote_new { -> }
+                    wrote_new = true
+                }
+                if out_s.len > 0 { out_s = out_s + " " }
+                out_s = out_s + t
+            }
+            hdom.js_dom_set_attr($&vm.dom, aux, t_attr, out_s)
+            << jv_bool(true)
+        }
+        if meth == "toString" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, aux, t_attr))
+        }
+        if meth == "forEach" && args.len >= 1 {
+            raw_c := hdom.js_dom_get_attr(&vm.dom, aux, t_attr)
+            toks := js_split_ws_tokens(&raw_c)
+            $targ := jv_undef()
+            if args.len >= 2 { targ = jv_clone(&args[1]) }
+            cl_v := JsVal{kind: JS_DOM_CLASSLIST, b: false, n: 0.0, s: "", extra: "", id: aux, aux: 0}
+            for i in 0:toks.len {
+                _ := js_call_val(vm, jv_clone(&args[0]), jv_clone(&targ), &[jv_str(toks[i]), jv_num(f64(i)), jv_clone(&cl_v)])
+                if vm.sig != JS_SIG_NONE { << jv_undef() }
+            }
+            << jv_undef()
+        }
+        if meth == "keys" || meth == "values" || meth == "entries" {
+            raw_c := hdom.js_dom_get_attr(&vm.dom, aux, t_attr)
+            toks := js_split_ws_tokens(&raw_c)
+            $out := []JsVal{}
+            for i in 0:toks.len {
+                if meth == "keys" { out.push(jv_num(f64(i))) }
+                else if meth == "values" { out.push(jv_str(toks[i])) }
+                else { out.push(jv_arr(js_new_arr(vm, [jv_num(f64(i)), jv_str(toks[i])]))) }
+            }
+            << js_make_arr_iter(vm, out)
+        }
+        << jv_undef()
+    }
+
+    // style methods (sty.*)
+    if hcore.aq_starts_with(nm, "sty.") {
+        meth := (*nm)[4:nm.len]
+        if meth == "setProperty" && args.len >= 2 {
+            sp := js_to_str(vm, &args[0])
+            sv := js_to_str(vm, &args[1])
+            hdom.js_dom_style_set($&vm.dom, aux, sp, sv)
+            << jv_undef()
+        }
+        if meth == "getPropertyValue" && args.len >= 1 {
+            sp := js_to_str(vm, &args[0])
+            << jv_str(hdom.js_dom_style_get(&vm.dom, aux, sp))
+        }
+        if meth == "removeProperty" && args.len >= 1 {
+            sp := js_to_str(vm, &args[0])
+            << jv_str(hdom.js_dom_style_remove($&vm.dom, aux, sp))
+        }
+        << jv_undef()
+    }
+
+    // DOM Element & Document methods (dom.*)
+    *handled = false
+    << jv_undef()
+}
+
+fn js_call_native_dom_a(vm $&JsVm, meth string, aux int, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+        if meth == "getElementById" && args.len >= 1 {
+            id_s := js_to_str(vm, &args[0])
+            nid := hdom.js_dom_get_by_id_in(&vm.dom, aux, &id_s)
+            if nid < 0 { << jv_null() }
+            << jv_dom(nid)
+        }
+        if meth == "querySelector" && args.len >= 1 {
+            sel := js_to_str(vm, &args[0])
+            nid := hdom.js_dom_query_one(&vm.dom, aux, &sel)
+            if nid < 0 { << jv_null() }
+            << jv_dom(nid)
+        }
+        if meth == "querySelectorAll" && args.len >= 1 {
+            sel := js_to_str(vm, &args[0])
+            ids := hdom.js_dom_query_all(&vm.dom, aux, &sel)
+            $items := []JsVal{}
+            for i in 0:ids.len { items.push(jv_dom(ids[i])) }
+            << jv_arr(js_new_arr(vm, items))
+        }
+        if meth == "closest" && args.len >= 1 {
+            sel := js_to_str(vm, &args[0])
+            nid := hdom.js_dom_closest(&vm.dom, aux, &sel)
+            if nid < 0 { << jv_null() }
+            << jv_dom(nid)
+        }
+        if meth == "applyBatch" {
+            << js_exec_dom_batch_array(vm, args)
+        }
+        if meth == "batchMutations" {
+            if args.len >= 1 && (args[0].kind == JS_FUNC || args[0].kind == JS_NATIVE) {
+                vm.dom.batch_depth += 1
+                before_dirty := vm.dom.doc_dirty_mask
+                rv := js_call_val(vm, jv_clone(&args[0]), jv_dom(aux), &[]JsVal{})
+                if vm.dom.batch_depth > 0 { vm.dom.batch_depth -= 1 }
+                vm.bridge_batch_commits += 1
+                if vm.dom.doc_dirty_mask != before_dirty || vm.dom.dirty {
+                    vm.bridge_batched_ops += 1
+                }
+                << rv
+            }
+            << jv_undef()
+        }
+        if meth == "createElement" && args.len >= 1 {
+            ts := js_to_str(vm, &args[0])
+            if !js_is_valid_xml_name(&ts) {
+                << js_throw_dom_exc(vm, "InvalidCharacterError", 5, "The string contains invalid characters.")
+            }
+            nid := hdom.js_dom_create_elem($&vm.dom, ts + "")
+            if aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document" {
+                oeoid := js_dom_ensure_exp(vm, nid)
+                js_obj_set(vm, oeoid, "__owner_doc", jv_num(f64(aux)))
+            }
+            ts_l := hcore.br_to_lower_ascii(&ts)
+            if hcore.br_index_of(&ts_l, "-", 0) >= 0 {
+                ce_c := js_ce_find_ctor(vm, &ts_l)
+                if js_is_callable_vm(vm, &ce_c) {
+                    js_ce_upgrade_node(vm, nid, &ce_c)
+                }
+            }
+            << jv_dom(nid)
+        }
+        if meth == "createTextNode" && args.len >= 1 {
+            ts := js_to_str(vm, &args[0])
+            nid := hdom.js_dom_create_text($&vm.dom, ts)
+            if aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document" {
+                oeoid := js_dom_ensure_exp(vm, nid)
+                js_obj_set(vm, oeoid, "__owner_doc", jv_num(f64(aux)))
+            }
+            << jv_dom(nid)
+        }
+        if meth == "createComment" {
+            cs := js_arg_str(vm, args, 0, "")
+            cid := hdom.js_dom_create_comment($&vm.dom, cs)
+            if aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document" {
+                oeoid := js_dom_ensure_exp(vm, cid)
+                js_obj_set(vm, oeoid, "__owner_doc", jv_num(f64(aux)))
+            }
+            << jv_dom(cid)
+        }
+        if meth == "open" && (aux == 0 || (aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document")) {
+            for ci in 0:vm.dom.nodes[aux].children.len {
+                oc := vm.dom.nodes[aux].children[ci]
+                if oc >= 0 && oc < vm.dom.nodes.len { vm.dom.nodes[oc].parent = -1 }
+            }
+            vm.dom.nodes[aux].children = []int{}
+            if aux == 0 {
+                vm.dom.html_id = -1
+                vm.dom.head_id = -1
+                vm.dom.body_id = -1
+            }
+            deoid := js_dom_ensure_exp(vm, aux)
+            js_obj_set(vm, deoid, "__doc_open", jv_bool(true))
+            vm.dom.dirty = true
+            << jv_dom(aux)
+        }
+        if meth == "write" || meth == "writeln" {
+            $wh := ""
+            for wi in 0:args.len {
+                $wp := ""
+                if !js_tt_enforce_sink(vm, "TrustedHTML", "Document " + meth, &args[wi], $&wp) {
+                    << jv_undef()
+                }
+                wh = wh + wp
+            }
+            if meth == "writeln" { wh = wh + "\n" }
+            if wh.len > 0 {
+                if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document" {
+                    deoid := js_dom_find_exp(vm, aux)
+                    if deoid >= 0 && js_obj_get(vm, deoid, &"__doc_open").b {
+                        js_subdoc_write_html(vm, aux, &wh)
+                        << jv_undef()
+                    }
+                }
+                $fdoc := hdom.js_dom_new()
+                froot := hdom.js_dom_create_elem($&fdoc, "#fragment")
+                hdom.js_dom_parse_fragment($&fdoc, froot, &wh, false)
+                $target_parent := vm.dom.body_id
+                $after_nid := -1
+                if aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document" {
+                    target_parent = hdom.js_dom_query_one(&vm.dom, aux, &"body")
+                    if target_parent < 0 { target_parent = hdom.js_dom_query_one(&vm.dom, aux, &"html") }
+                    if target_parent < 0 { target_parent = aux }
+                } else {
+                    if vm.cur_script_nid > 0 && vm.cur_script_nid < vm.dom.nodes.len {
+                        sp := vm.dom.nodes[vm.cur_script_nid].parent
+                        if sp >= 0 && sp < vm.dom.nodes.len && hdom.js_dom_is_connected(&vm.dom, vm.cur_script_nid) {
+                            $in_head := false
+                            $hc := sp
+                            for _ in 0:32 {
+                                if hc <= 0 || hc >= vm.dom.nodes.len { <- }
+                                if vm.dom.nodes[hc].tag == "head" { in_head = true
+                                    <- }
+                                hc = vm.dom.nodes[hc].parent
+                            }
+                            if !in_head {
+                                target_parent = sp
+                                after_nid = vm.cur_script_nid
+                            }
+                        }
+                    }
+                    if target_parent < 0 || target_parent >= vm.dom.nodes.len {
+                        target_parent = hdom.js_dom_query_one(&vm.dom, 0, &"body")
+                        if target_parent < 0 { target_parent = hcore.aq_max_i(0, vm.dom.html_id) }
+                    }
+                }
+                $ref_a := after_nid
+                for fi in 0:fdoc.nodes[froot].children.len {
+                    fc := fdoc.nodes[froot].children[fi]
+                    imp_id := hdom.js_dom_import_subtree(&fdoc, fc, $&vm.dom, true, 0)
+                    if imp_id >= 0 {
+                        if ref_a >= 0 {
+                            _ := hdom.js_dom_insert_after($&vm.dom, target_parent, imp_id, ref_a)
+                            ref_a = imp_id
+                        } else {
+                            _ := hdom.js_dom_append_child($&vm.dom, target_parent, imp_id)
+                        }
+                    }
+                }
+                vm.dom.dirty = true
+                js_ce_on_connect(vm, target_parent)
+                js_maybe_dispatch_slotchange(vm, target_parent)
+            }
+            << jv_undef()
+        }
+        if meth == "getItems" {
+            $want := []string{}
+            if args.len >= 1 && args[0].kind != JS_UNDEF && args[0].kind != JS_NULL {
+                ts := js_to_str(vm, &args[0])
+                want = js_split_ws_tokens(&ts)
+            }
+            $out := []JsVal{}
+            root_g := hcore.aq_sel_i(aux >= 0 && aux < vm.dom.nodes.len, aux, 0)
+            js_microdata_get_items_rec(vm, root_g, &want, $&out)
+            << jv_arr(js_new_arr(vm, out))
+        }
+        if meth == "getSVGDocument" {
+            if !js_subdoc_is_same_origin(vm, aux) { << jv_null() }
+            sd_id := js_ensure_subdoc(vm, aux)
+            if sd_id >= 0 {
+                for ei in 0:vm.dom.nodes[sd_id].children.len {
+                    ec := vm.dom.nodes[sd_id].children[ei]
+                    if ec >= 0 && ec < vm.dom.nodes.len && vm.dom.nodes[ec].tag == "svg" {
+                        << jv_dom(sd_id)
+                    }
+                }
+            }
+            << jv_null()
+        }
+        if meth == "createDocumentFragment" {
+            nid := hdom.js_dom_create_elem($&vm.dom, "#fragment")
+            << jv_dom(nid)
+        }
+        if meth == "appendChild" && args.len >= 1 && args[0].kind == JS_DOM {
+            if !js_dom_check_hierarchy(vm, aux, args[0].id, -1) { << jv_undef() }
+            old_p := vm.dom.nodes[args[0].id].parent
+            old_i := js_dom_child_index(&vm.dom, old_p, args[0].id)
+            ins_i := vm.dom.nodes[aux].children.len
+            cid := hdom.js_dom_append_child($&vm.dom, aux, args[0].id)
+            if old_p >= 0 && old_i >= 0 { js_ranges_on_remove(vm, old_p, cid, old_i) }
+            js_ranges_on_insert(vm, aux, ins_i)
+            js_notify_mutation_ex(vm, aux, "childList", "", [cid], []int{}, "")
+            if vm.dom.nodes[aux].tag == "style" { js_sync_style_sheet(vm, aux) }
+            js_maybe_run_dynamic_script(vm, aux, cid)
+            js_schedule_subdocs_in_subtree(vm, cid)
+            js_ce_on_connect(vm, cid)
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_dom(cid)
+        }
+        if meth == "insertBefore" && args.len >= 1 && args[0].kind == JS_DOM {
+            if !js_dom_check_hierarchy(vm, aux, args[0].id, -1) { << jv_undef() }
+            $ref_id := -1
+            if args.len >= 2 && args[1].kind == JS_DOM {
+                ref_id = args[1].id
+                if ref_id < 0 || ref_id >= vm.dom.nodes.len || vm.dom.nodes[ref_id].parent != aux {
+                    << js_throw_dom_exc(vm, "NotFoundError", 8, "The node before which the new node is to be inserted is not a child of this node.")
+                }
+            }
+            old_p := vm.dom.nodes[args[0].id].parent
+            old_i := js_dom_child_index(&vm.dom, old_p, args[0].id)
+            $ins_i := vm.dom.nodes[aux].children.len
+            if ref_id >= 0 {
+                ri_p := js_dom_child_index(&vm.dom, aux, ref_id)
+                if ri_p >= 0 { ins_i = ri_p }
+            }
+            rid := hdom.js_dom_insert_before($&vm.dom, aux, args[0].id, ref_id)
+            if old_p >= 0 && old_i >= 0 { js_ranges_on_remove(vm, old_p, rid, old_i) }
+            js_ranges_on_insert(vm, aux, ins_i)
+            js_notify_mutation_ex(vm, aux, "childList", "", [rid], []int{}, "")
+            if vm.dom.nodes[aux].tag == "style" { js_sync_style_sheet(vm, aux) }
+            js_maybe_run_dynamic_script(vm, aux, rid)
+            js_schedule_subdocs_in_subtree(vm, rid)
+            js_ce_on_connect(vm, rid)
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_dom(rid)
+        }
+        if meth == "removeChild" && args.len >= 1 && args[0].kind == JS_DOM {
+            ch_id := args[0].id
+            if ch_id < 0 || ch_id >= vm.dom.nodes.len || vm.dom.nodes[ch_id].parent != aux {
+                << js_throw_dom_exc(vm, "NotFoundError", 8, "The node to be removed is not a child of this node.")
+            }
+            old_i := js_dom_child_index(&vm.dom, aux, ch_id)
+            js_ni_pre_remove(vm, ch_id)
+            js_ce_on_disconnect(vm, ch_id)
+            rid := hdom.js_dom_remove_child($&vm.dom, aux, ch_id)
+            if old_i >= 0 { js_ranges_on_remove(vm, aux, ch_id, old_i) }
+            js_notify_mutation_ex(vm, aux, "childList", "", []int{}, [rid], "")
+            if vm.dom.nodes[aux].tag == "style" { js_sync_style_sheet(vm, aux) }
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_dom(rid)
+        }
+        if meth == "hasChildNodes" {
+            << jv_bool(aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].children.len > 0)
+        }
+        if meth == "replaceChild" && args.len >= 2 && args[0].kind == JS_DOM && args[1].kind == JS_DOM {
+            old_c := args[1].id
+            if old_c < 0 || old_c >= vm.dom.nodes.len || vm.dom.nodes[old_c].parent != aux {
+                << js_throw_dom_exc(vm, "NotFoundError", 8, "The node to be replaced is not a child of this node.")
+            }
+            if !js_dom_check_hierarchy(vm, aux, args[0].id, old_c) { << jv_undef() }
+            js_ce_on_disconnect(vm, old_c)
+            old_r := hdom.js_dom_replace_child($&vm.dom, aux, args[0].id, old_c)
+            js_notify_mutation(vm, aux, "childList", "")
+            if vm.dom.nodes[aux].tag == "style" { js_sync_style_sheet(vm, aux) }
+            js_maybe_run_dynamic_script(vm, aux, args[0].id)
+            js_schedule_subdocs_in_subtree(vm, args[0].id)
+            js_ce_on_connect(vm, args[0].id)
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_dom(old_r)
+        }
+        if meth == "replaceChildren" && aux >= 0 && aux < vm.dom.nodes.len {
+            $new_cids := []int{}
+            for i in 0:args.len {
+                cid := js_dom_arg_nid(vm, &args[i])
+                if cid >= 0 && !js_dom_check_hierarchy(vm, aux, cid, -1) { << jv_undef() }
+                if cid >= 0 { new_cids.push(cid) }
+            }
+            for ci in 0:vm.dom.nodes[aux].children.len {
+                oc := vm.dom.nodes[aux].children[ci]
+                if oc >= 0 && oc < vm.dom.nodes.len && vm.dom.nodes[oc].parent == aux {
+                    js_ce_on_disconnect(vm, oc)
+                    vm.dom.nodes[oc].parent = -1
+                }
+            }
+            vm.dom.nodes[aux].children = []int{}
+            vm.dom.dirty = true
+            vm.dom.style_ver += 1
+            for i in 0:new_cids.len {
+                cid := new_cids[i]
+                _ := hdom.js_dom_append_child($&vm.dom, aux, cid)
+                js_maybe_run_dynamic_script(vm, aux, cid)
+                js_schedule_subdocs_in_subtree(vm, cid)
+                js_ce_on_connect(vm, cid)
+            }
+            js_notify_mutation(vm, aux, "childList", "")
+            if vm.dom.nodes[aux].tag == "style" { js_sync_style_sheet(vm, aux) }
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_undef()
+        }
+        if (meth == "before" || meth == "after" || meth == "replaceWith") && aux > 0 && aux < vm.dom.nodes.len {
+            pid := vm.dom.nodes[aux].parent
+            if pid >= 0 && pid < vm.dom.nodes.len {
+                if meth == "before" {
+                    for i in 0:args.len {
+                        cid := js_dom_arg_nid(vm, &args[i])
+                        if cid >= 0 && !js_dom_check_hierarchy(vm, pid, cid, -1) { << jv_undef() }
+                        _ := hdom.js_dom_insert_before($&vm.dom, pid, cid, aux)
+                        js_maybe_run_dynamic_script(vm, pid, cid)
+                        js_schedule_subdocs_in_subtree(vm, cid)
+                    }
+                } else {
+                    $ref := aux
+                    for i in 0:args.len {
+                        cid := js_dom_arg_nid(vm, &args[i])
+                        if cid >= 0 && !js_dom_check_hierarchy(vm, pid, cid, -1) { << jv_undef() }
+                        $next_ref := cid
+                        if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == "#fragment" {
+                            fclen := vm.dom.nodes[cid].children.len
+                            if fclen > 0 {
+                                next_ref = vm.dom.nodes[cid].children[fclen - 1]
+                            } else {
+                                next_ref = ref
+                            }
+                        }
+                        _ := hdom.js_dom_insert_after($&vm.dom, pid, cid, ref)
+                        ref = next_ref
+                        js_maybe_run_dynamic_script(vm, pid, cid)
+                        js_schedule_subdocs_in_subtree(vm, cid)
+                    }
+                    if meth == "replaceWith" {
+                        js_ce_on_disconnect(vm, aux)
+                        _ := hdom.js_dom_remove_child($&vm.dom, pid, aux)
+                    }
+                }
+                js_notify_mutation(vm, pid, "childList", "")
+                if vm.dom.nodes[pid].tag == "style" { js_sync_style_sheet(vm, pid) }
+                js_ce_on_connect(vm, pid)
+                js_maybe_dispatch_slotchange(vm, pid)
+            }
+            << jv_undef()
+        }
+        if meth == "prepend" && aux >= 0 && aux < vm.dom.nodes.len {
+            $first_c := -1
+            if vm.dom.nodes[aux].children.len > 0 { first_c = vm.dom.nodes[aux].children[0] }
+            for i in 0:args.len {
+                cid := js_dom_arg_nid(vm, &args[i])
+                if cid >= 0 && !js_dom_check_hierarchy(vm, aux, cid, -1) { << jv_undef() }
+                _ := hdom.js_dom_insert_before($&vm.dom, aux, cid, first_c)
+                js_maybe_run_dynamic_script(vm, aux, cid)
+                js_schedule_subdocs_in_subtree(vm, cid)
+                js_ce_on_connect(vm, cid)
+            }
+            js_notify_mutation(vm, aux, "childList", "")
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_undef()
+        }
+        if meth == "append" && aux >= 0 && aux < vm.dom.nodes.len {
+            for i in 0:args.len {
+                cid := js_dom_arg_nid(vm, &args[i])
+                if cid >= 0 && !js_dom_check_hierarchy(vm, aux, cid, -1) { << jv_undef() }
+                _ := hdom.js_dom_append_child($&vm.dom, aux, cid)
+                js_maybe_run_dynamic_script(vm, aux, cid)
+                js_schedule_subdocs_in_subtree(vm, cid)
+                js_ce_on_connect(vm, cid)
+            }
+            js_notify_mutation(vm, aux, "childList", "")
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_undef()
+        }
+        if meth == "getAttribute" && args.len >= 1 {
+            k := js_to_str(vm, &args[0])
+            if !hdom.js_dom_has_attr(&vm.dom, aux, k + "") { << jv_null() }
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, aux, k))
+        }
+        if meth == "setAttribute" && args.len >= 2 {
+            ak := js_to_str(vm, &args[0])
+            av := js_to_str(vm, &args[1])
+            had_old := hdom.js_dom_has_attr(&vm.dom, aux, ak + "")
+            old_av := hcore.aq_sel_s(had_old, hdom.js_dom_get_attr(&vm.dom, aux, ak + ""), "")
+            hdom.js_dom_set_attr($&vm.dom, aux, ak + "", av + "")
+            js_notify_mutation_ex(vm, aux, "attributes", ak + "", []int{}, []int{}, old_av + "")
+            js_ce_on_attr_change(vm, aux, &ak, &old_av, had_old, &av, true)
+            ak_l := hcore.br_to_lower_ascii(&ak)
+            if ak_l == "open" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "details" {
+                js_details_close_named_peers(vm, aux)
+            }
+            if ak_l == "slot" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].parent >= 0 {
+                js_maybe_dispatch_slotchange(vm, vm.dom.nodes[aux].parent)
+            }
+            << jv_undef()
+        }
+        if meth == "hasAttribute" && args.len >= 1 {
+            ak := js_to_str(vm, &args[0])
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, aux, ak))
+        }
+        if meth == "removeAttribute" && args.len >= 1 {
+            ak := js_to_str(vm, &args[0])
+            had_old := hdom.js_dom_has_attr(&vm.dom, aux, ak + "")
+            old_av := hcore.aq_sel_s(had_old, hdom.js_dom_get_attr(&vm.dom, aux, ak + ""), "")
+            hdom.js_dom_remove_attr($&vm.dom, aux, ak + "")
+            js_notify_mutation_ex(vm, aux, "attributes", ak + "", []int{}, []int{}, old_av + "")
+            js_ce_on_attr_change(vm, aux, &ak, &old_av, had_old, &"", false)
+            if hcore.br_to_lower_ascii(&ak) == "slot" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].parent >= 0 {
+                js_maybe_dispatch_slotchange(vm, vm.dom.nodes[aux].parent)
+            }
+            << jv_undef()
+        }
+        if meth == "toggleAttribute" && args.len >= 1 {
+            ak := js_to_str(vm, &args[0])
+            has_now := hdom.js_dom_has_attr(&vm.dom, aux, ak + "")
+            old_av := hcore.aq_sel_s(has_now, hdom.js_dom_get_attr(&vm.dom, aux, ak + ""), "")
+            $want := !has_now
+            if args.len >= 2 { want = js_to_bool(&args[1]) }
+            if want { hdom.js_dom_set_attr($&vm.dom, aux, ak + "", "") }
+            else { hdom.js_dom_remove_attr($&vm.dom, aux, ak + "") }
+            js_notify_mutation_ex(vm, aux, "attributes", ak + "", []int{}, []int{}, old_av + "")
+            js_ce_on_attr_change(vm, aux, &ak, &old_av, has_now, &"", want)
+            << jv_bool(want)
+        }
+        if meth == "getAttributeNames" {
+            $ans := []JsVal{}
+            if aux >= 0 && aux < vm.dom.nodes.len {
+                for ai in 0:vm.dom.nodes[aux].attr_keys.len {
+                    ans.push(jv_str(vm.dom.nodes[aux].attr_keys[ai] + ""))
+                }
+            }
+            << jv_arr(js_new_arr(vm, ans))
+        }
+        if meth == "matches" && args.len >= 1 {
+            sel := js_to_str(vm, &args[0])
+            << jv_bool(hdom.js_dom_matches(&vm.dom, 0, aux, &sel))
+        }
+        if meth == "contains" && args.len >= 1 && args[0].kind == JS_DOM {
+            << jv_bool(hdom.js_dom_contains(&vm.dom, aux, args[0].id))
+        }
+        if meth == "isSameNode" {
+            << jv_bool(args.len >= 1 && args[0].kind == JS_DOM && args[0].id == aux)
+        }
+        if meth == "isEqualNode" {
+            if args.len < 1 || args[0].kind != JS_DOM { << jv_bool(false) }
+            << jv_bool(js_v012_dom_is_equal(vm, aux, args[0].id))
+        }
+        if meth == "normalize" {
+            js_v012_dom_normalize(vm, aux)
+            << jv_undef()
+        }
+        if meth == "compareDocumentPosition" && args.len >= 1 && args[0].kind == JS_DOM {
+            other := args[0].id
+            if other == aux { << jv_num(0.0) }
+            if aux < 0 || aux >= vm.dom.nodes.len || other < 0 || other >= vm.dom.nodes.len {
+                << jv_num(1.0)
+            }
+            if hdom.js_dom_contains(&vm.dom, aux, other) { << jv_num(20.0) }
+            if hdom.js_dom_contains(&vm.dom, other, aux) { << jv_num(10.0) }
+            $pa := []int{}
+            $ca := aux
+            for _ in 0:512 {
+                if ca < 0 || ca >= vm.dom.nodes.len { <- }
+                pa.push(ca)
+                ca = vm.dom.nodes[ca].parent
+            }
+            $pb := []int{}
+            $cb := other
+            for _ in 0:512 {
+                if cb < 0 || cb >= vm.dom.nodes.len { <- }
+                pb.push(cb)
+                cb = vm.dom.nodes[cb].parent
+            }
+            $ra := pa.len - 1
+            $rb := pb.len - 1
+            if ra < 0 || rb < 0 || pa[ra] != pb[rb] {
+                << jv_num(hcore.aq_sel_f(aux < other, 37.0, 35.0))
+            }
+            while ra > 0 && rb > 0 && pa[ra - 1] == pb[rb - 1] {
+                ra -= 1
+                rb -= 1
+            }
+            lca := pa[ra]
+            child_a := pa[ra - 1]
+            child_b := pb[rb - 1]
+            for ci in 0:vm.dom.nodes[lca].children.len {
+                c_id := vm.dom.nodes[lca].children[ci]
+                if c_id == child_a { << jv_num(4.0) }
+                if c_id == child_b { << jv_num(2.0) }
+            }
+            << jv_num(hcore.aq_sel_f(aux < other, 37.0, 35.0))
+        }
+        if meth == "remove" {
+            if aux > 0 && aux < vm.dom.nodes.len {
+                old_p := vm.dom.nodes[aux].parent
+                old_i := js_dom_child_index(&vm.dom, old_p, aux)
+                js_ni_pre_remove(vm, aux)
+                js_ce_on_disconnect(vm, aux)
+                hdom.js_dom_remove_node($&vm.dom, aux)
+                if old_p >= 0 && old_i >= 0 { js_ranges_on_remove(vm, old_p, aux, old_i) }
+                if old_p >= 0 { js_maybe_dispatch_slotchange(vm, old_p) }
+            }
+            << jv_undef()
+        }
+        if meth == "showModal" || meth == "show" {
+            hdom.js_dom_set_attr($&vm.dom, aux, "open", "")
+            if meth == "showModal" {
+                hdom.js_dom_set_attr($&vm.dom, aux, "__xjs_dialog_modal", "1")
+            } else {
+                hdom.js_dom_remove_attr($&vm.dom, aux, "__xjs_dialog_modal")
+            }
+            << jv_undef()
+        }
+        if meth == "close" {
+            if aux == 0 || (aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document") {
+                deoid := js_dom_ensure_exp(vm, aux)
+                js_obj_set(vm, deoid, "__doc_open", jv_bool(false))
+                << jv_undef()
+            }
+            was_open := hdom.js_dom_has_attr(&vm.dom, aux, "open")
+            if args.len > 0 {
+                deoid := js_dom_ensure_exp(vm, aux)
+                js_obj_set(vm, deoid, "returnValue", jv_str(js_to_str(vm, &args[0])))
+            }
+            hdom.js_dom_remove_attr($&vm.dom, aux, "open")
+            hdom.js_dom_remove_attr($&vm.dom, aux, "__xjs_dialog_modal")
+            if was_open {
+                ev_obj := js_new_obj(vm, -1)
+                js_obj_set(vm, ev_obj, "type", jv_str("close"))
+                js_obj_set(vm, ev_obj, "bubbles", jv_bool(false))
+                js_obj_set(vm, ev_obj, "cancelable", jv_bool(false))
+                js_obj_set(vm, ev_obj, "defaultPrevented", jv_bool(false))
+                js_obj_set(vm, ev_obj, "preventDefault", jv_native("ev.preventDefault", ev_obj))
+                js_obj_set(vm, ev_obj, "stopPropagation", jv_native("ev.stopPropagation", 0))
+                js_obj_set(vm, ev_obj, "stopImmediatePropagation", jv_native("ev.stopImmediatePropagation", 0))
+                _ := js_dispatch_dom_ev_obj(vm, aux, ev_obj, "close", false)
+            }
+            << jv_undef()
+        }
+        if meth == "getNumberOfChars" {
+            txt := hdom.js_dom_get_text(&vm.dom, aux)
+            << jv_num(f64(js_utf16_len(&txt)))
+        }
+        if meth == "getComputedTextLength" || meth == "getSubStringLength" {
+            txt := hdom.js_dom_get_text(&vm.dom, aux)
+            << jv_num(f64(js_utf16_len(&txt) * 10))
+        }
+        if meth == "focus" {
+            if hdom.js_dom_is_inert(&vm.dom, aux) { << jv_undef() }
+            prev_act := vm.active_nid
+            if prev_act != aux {
+                if prev_act >= 0 && prev_act < vm.dom.nodes.len {
+                    _ := js_dispatch_event(vm, prev_act, "blur", "")
+                    _ := js_dispatch_event(vm, prev_act, "focusout", "")
+                }
+                vm.active_nid = aux
+                vm.dom.focus_nid = aux
+                vm.dom.focus_visible = false
+            } else {
+                vm.dom.focus_nid = aux
+                vm.dom.focus_visible = false
+            }
+            _ := js_dispatch_event(vm, aux, "focus", "")
+            _ := js_dispatch_event(vm, aux, "focusin", "")
+            << jv_undef()
+        }
+        if meth == "blur" {
+            if vm.active_nid == aux { vm.active_nid = -1 }
+            _ := js_dispatch_event(vm, aux, "blur", "")
+            _ := js_dispatch_event(vm, aux, "focusout", "")
+            << jv_undef()
+        }
+        if meth == "setSelectionRange" && args.len >= 2 {
+            $eoid := -1
+            for ei in 0:vm.dom_exp_nids.len {
+                if vm.dom_exp_nids[ei] == aux { eoid = vm.dom_exp_oids[ei]
+                    <- }
+            }
+            if eoid < 0 {
+                eoid = js_new_obj(vm, -1)
+                vm.dom_exp_nids.push(aux)
+                vm.dom_exp_oids.push(eoid)
+            }
+            js_obj_set(vm, eoid, "selectionStart", jv_num(js_to_num(&args[0])))
+            js_obj_set(vm, eoid, "selectionEnd", jv_num(js_to_num(&args[1])))
+            << jv_undef()
+        }
+        if meth == "setRangeText" && args.len >= 1 {
+            rep_s := js_to_str(vm, &args[0])
+            $cur_txt := hcore.aq_sel_s(hdom.js_dom_has_attr(&vm.dom, aux, "value"), hdom.js_dom_get_attr(&vm.dom, aux, "value"), hdom.js_dom_get_text(&vm.dom, aux))
+            $s0 := 0
+            $s1 := cur_txt.len
+            $has_exp := false
+            for ei in 0:vm.dom_exp_nids.len {
+                if vm.dom_exp_nids[ei] == aux {
+                    ssv := js_obj_get(vm, vm.dom_exp_oids[ei], &"selectionStart")
+                    sev := js_obj_get(vm, vm.dom_exp_oids[ei], &"selectionEnd")
+                    if ssv.kind == JS_NUM { s0 = int(ssv.n) }
+                    if sev.kind == JS_NUM { s1 = int(sev.n) }
+                    has_exp = true
+                    <-
+                }
+            }
+            if !has_exp { s0 = cur_txt.len }
+            if args.len >= 3 {
+                s0 = int(js_to_num(&args[1]))
+                s1 = int(js_to_num(&args[2]))
+            }
+            s0 = hcore.aq_clamp_i(s0, 0, cur_txt.len)
+            s1 = hcore.aq_clamp_i(s1, s0, cur_txt.len)
+            next_s := cur_txt[0:s0] + rep_s + cur_txt[s1:cur_txt.len]
+            hdom.js_dom_set_attr($&vm.dom, aux, "value", next_s + "")
+            if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "textarea" {
+                hdom.js_dom_set_text($&vm.dom, aux, next_s + "")
+            }
+            sel_m := js_arg_str(vm, args, 3, "preserve")
+            $new_s := s0
+            $new_e := s0 + rep_s.len
+            if sel_m == "start" { new_e = s0 }
+            else if sel_m == "end" {
+                new_s = s0 + rep_s.len
+                new_e = new_s
+            }
+            $eoid2 := -1
+            for ei in 0:vm.dom_exp_nids.len {
+                if vm.dom_exp_nids[ei] == aux { eoid2 = vm.dom_exp_oids[ei]
+                    <- }
+            }
+            if eoid2 < 0 {
+                eoid2 = js_new_obj(vm, -1)
+                vm.dom_exp_nids.push(aux)
+                vm.dom_exp_oids.push(eoid2)
+            }
+            js_obj_set(vm, eoid2, "selectionStart", jv_num(f64(new_s)))
+            js_obj_set(vm, eoid2, "selectionEnd", jv_num(f64(new_e)))
+            << jv_undef()
+        }
+        if meth == "select" {
+            $cur_txt := hcore.aq_sel_s(hdom.js_dom_has_attr(&vm.dom, aux, "value"), hdom.js_dom_get_attr(&vm.dom, aux, "value"), hdom.js_dom_get_text(&vm.dom, aux))
+            $eoid := -1
+            for ei in 0:vm.dom_exp_nids.len {
+                if vm.dom_exp_nids[ei] == aux { eoid = vm.dom_exp_oids[ei]
+                    <- }
+            }
+            if eoid < 0 {
+                eoid = js_new_obj(vm, -1)
+                vm.dom_exp_nids.push(aux)
+                vm.dom_exp_oids.push(eoid)
+            }
+            js_obj_set(vm, eoid, "selectionStart", jv_num(0.0))
+            js_obj_set(vm, eoid, "selectionEnd", jv_num(f64(cur_txt.len)))
+            << jv_undef()
+        }
+        if meth == "setPointerCapture" || meth == "releasePointerCapture" || meth == "scrollIntoView" || meth == "scrollIntoViewIfNeeded" {
+            << jv_undef()
+        }
+        if meth == "requestFullscreen" {
+            vm.fullscreen_nid = aux
+            _ := js_dispatch_event(vm, aux, "fullscreenchange", "")
+            << js_v060_res_prom(vm, jv_undef())
+        }
+        if meth == "requestPointerLock" {
+            vm.pointer_lock_nid = aux
+            if vm.dom.nodes.len > 0 { _ := js_dispatch_event(vm, 0, "pointerlockchange", "") }
+            << js_v060_res_prom(vm, jv_undef())
+        }
+        if meth == "checkVisibility" {
+            $o_oid := -1
+            if args.len >= 1 && args[0].kind == JS_OBJ { o_oid = args[0].id }
+            << jv_bool(js_v080_check_visibility(vm, aux, o_oid))
+        }
+        if meth == "caretPositionFromPoint" {
+            $cx := 0.0
+            $cy := 0.0
+            if args.len >= 1 { cx = js_to_num(&args[0]) }
+            if args.len >= 2 { cy = js_to_num(&args[1]) }
+            << js_v080_make_caret_pos(vm, cx, cy)
+        }
+        if meth == "evaluate" {
+            xp_expr := js_arg_str(vm, args, 0, "")
+            $ctx_nid := aux
+            if args.len >= 2 && args[1].kind == JS_DOM { ctx_nid = args[1].id }
+            req_t := js_arg_int(args, 3, 0)
+            << js_v080_xpath_eval(vm, xp_expr, ctx_nid, req_t)
+        }
+        if meth == "getElementsByTagName" && args.len >= 1 {
+            tg := js_to_str(vm, &args[0])
+            ids := hdom.js_dom_query_all(&vm.dom, aux, &tg)
+            $items := []JsVal{}
+            for i in 0:ids.len { items.push(jv_dom(ids[i])) }
+            << jv_arr(js_new_arr(vm, items))
+        }
+        if meth == "getElementsByClassName" && args.len >= 1 {
+            raw_cls := js_to_str(vm, &args[0])
+            toks := js_split_ws_tokens(&raw_cls)
+            if toks.len == 0 { << jv_arr(js_new_arr(vm, []JsVal{})) }
+            $sel_c := ""
+            for ti in 0:toks.len { sel_c = sel_c + "." + toks[ti] }
+            ids := hdom.js_dom_query_all(&vm.dom, aux, &sel_c)
+            $items := []JsVal{}
+            for i in 0:ids.len { items.push(jv_dom(ids[i])) }
+            << jv_arr(js_new_arr(vm, items))
+        }
+        if meth == "getBoundingClientRect" {
+            $hidden_or_det := !hdom.js_dom_is_connected(&vm.dom, aux)
+            if !hidden_or_det {
+                $dcur := aux
+                for _ in 0:512 {
+                    if dcur <= 0 || dcur >= vm.dom.nodes.len { <- }
+                    if js_compute_style_prop(vm, dcur, &"display") == "none" {
+                        hidden_or_det = true
+                        <-
+                    }
+                    dcur = vm.dom.nodes[dcur].parent
+                }
+            }
+            if hidden_or_det {
+                rz := js_new_obj(vm, -1)
+                js_obj_set(vm, rz, "top", jv_num(0.0))
+                js_obj_set(vm, rz, "bottom", jv_num(0.0))
+                js_obj_set(vm, rz, "left", jv_num(0.0))
+                js_obj_set(vm, rz, "right", jv_num(0.0))
+                js_obj_set(vm, rz, "width", jv_num(0.0))
+                js_obj_set(vm, rz, "height", jv_num(0.0))
+                js_obj_set(vm, rz, "x", jv_num(0.0))
+                js_obj_set(vm, rz, "y", jv_num(0.0))
+                << jv_obj(rz)
+            }
+            $rx := 0
+            $ry := 0
+            $rw := 100
+            $rh := 20
+            if !js_dom_rect_find(vm, aux, $&rx, $&ry, $&rw, $&rh) {
+                if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "canvas" {
+                    rw = 640
+                    rh = 360
+                    for ci in 0:vm.canvases.len {
+                        if vm.canvases[ci].dom_nid == aux {
+                            rw = vm.canvases[ci].w
+                            rh = vm.canvases[ci].h
+                            <-
+                        }
+                    }
+                } else if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "svg" {
+                    sw_s := hdom.js_dom_get_attr(&vm.dom, aux, "width")
+                    sh_s := hdom.js_dom_get_attr(&vm.dom, aux, "height")
+                    $sw_n := 300
+                    $sh_n := 150
+                    if sw_s.len > 0 { sw_n = int(hcore.br_css_parse_f64(&sw_s)) }
+                    if sh_s.len > 0 { sh_n = int(hcore.br_css_parse_f64(&sh_s)) }
+                    rw = hcore.aq_max_i(0, sw_n)
+                    rh = hcore.aq_max_i(0, sh_n)
+                } else if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "mspace" {
+                    mw_s := hdom.js_dom_get_attr(&vm.dom, aux, "width")
+                    mh_s := hdom.js_dom_get_attr(&vm.dom, aux, "height")
+                    rw = hcore.aq_sel_i(mw_s.len > 0, int(hcore.br_css_parse_f64(&mw_s)), 0)
+                    rh = hcore.aq_sel_i(mh_s.len > 0, int(hcore.br_css_parse_f64(&mh_s)), 0)
+                } else {
+                    ew := js_dom_estimate_dim(vm, aux, true, 0)
+                    eh := js_dom_estimate_dim(vm, aux, false, 0)
+                    if ew > 0.0 { rw = int(ew) }
+                    if eh > 0.0 { rh = int(eh) }
+                }
+            }
+            pos_v := js_compute_style_prop(vm, aux, &"position")
+            if pos_v != "fixed" {
+                rx = rx - vm.scroll_x
+                ry = ry - vm.scroll_y
+            }
+            r := js_new_obj(vm, -1)
+            js_obj_set(vm, r, "top", jv_num(f64(ry)))
+            js_obj_set(vm, r, "bottom", jv_num(f64(ry + rh)))
+            js_obj_set(vm, r, "left", jv_num(f64(rx)))
+            js_obj_set(vm, r, "right", jv_num(f64(rx + rw)))
+            js_obj_set(vm, r, "width", jv_num(f64(rw)))
+            js_obj_set(vm, r, "height", jv_num(f64(rh)))
+            js_obj_set(vm, r, "x", jv_num(f64(rx)))
+            js_obj_set(vm, r, "y", jv_num(f64(ry)))
+            << jv_obj(r)
+        }
+        if meth == "getClientRects" {
+            dp := js_compute_style_prop(vm, aux, &"display")
+            if dp == "none" { << jv_arr(js_new_arr(vm, []JsVal{})) }
+            r := js_call_native(vm, &jv_native("dom.getBoundingClientRect", aux), jv_dom(aux), &[]JsVal{})
+            << jv_arr(js_new_arr(vm, [r]))
+        }
+        if meth == "createElementNS" && args.len >= 2 {
+            ns_s := hcore.aq_sel_s(args[0].kind == JS_NULL || args[0].kind == JS_UNDEF, "", js_to_str(vm, &args[0]))
+            ts := js_to_str(vm, &args[1])
+            q_err := js_validate_xml_qname(&ns_s, &ts)
+            if q_err == 5 {
+                << js_throw_dom_exc(vm, "InvalidCharacterError", 5, "The qualified name contains invalid characters.")
+            }
+            if q_err == 14 {
+                << js_throw_dom_exc(vm, "NamespaceError", 14, "The namespace URI or qualified name is invalid.")
+            }
+            nid := hdom.js_dom_create_elem($&vm.dom, ts + "")
+            eoid := js_dom_ensure_exp(vm, nid)
+            if ns_s.len > 0 && ns_s != "http://www.w3.org/1999/xhtml" {
+                js_obj_set(vm, eoid, "__ns", jv_str(ns_s))
+            }
+            js_obj_set(vm, eoid, "__orig_tag", jv_str(ts))
+            if aux > 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "#document" {
+                js_obj_set(vm, eoid, "__owner_doc", jv_num(f64(aux)))
+            }
+            << jv_dom(nid)
+        }
+        if (meth == "insertAdjacentElement" || meth == "insertAdjacentText") && args.len >= 2 && aux >= 0 && aux < vm.dom.nodes.len {
+            pos_s := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+            $new_nid := -1
+            if meth == "insertAdjacentElement" && args[1].kind == JS_DOM {
+                new_nid = args[1].id
+            } else if meth == "insertAdjacentText" {
+                ts := js_to_str(vm, &args[1])
+                new_nid = hdom.js_dom_create_text($&vm.dom, ts)
+            }
+            if new_nid >= 0 {
+                pid := vm.dom.nodes[aux].parent
+                if pos_s == "beforebegin" && pid >= 0 {
+                    _ := hdom.js_dom_insert_before($&vm.dom, pid, new_nid, aux)
+                } else if pos_s == "afterend" && pid >= 0 {
+                    _ := hdom.js_dom_insert_after($&vm.dom, pid, new_nid, aux)
+                } else if pos_s == "afterbegin" {
+                    $fc := -1
+                    if vm.dom.nodes[aux].children.len > 0 { fc = vm.dom.nodes[aux].children[0] }
+                    _ := hdom.js_dom_insert_before($&vm.dom, aux, new_nid, fc)
+                } else {
+                    _ := hdom.js_dom_append_child($&vm.dom, aux, new_nid)
+                }
+            }
+            if meth == "insertAdjacentElement" {
+                if new_nid < 0 { << jv_null() }
+                << jv_dom(new_nid)
+            }
+            << jv_undef()
+        }
+        if meth == "reset" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "form" {
+            js_form_reset(vm, aux)
+            << jv_undef()
+        }
+        if meth == "insertAdjacentHTML" && args.len >= 2 && aux >= 0 && aux < vm.dom.nodes.len {
+            pos_s := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+            if pos_s != "beforebegin" && pos_s != "afterbegin" && pos_s != "beforeend" && pos_s != "afterend" {
+                << js_throw_dom_exc(vm, "SyntaxError", 12, "The value provided ('" + pos_s + "') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.")
+            }
+            pid := vm.dom.nodes[aux].parent
+            if (pos_s == "beforebegin" || pos_s == "afterend") && (pid < 0 || pid >= vm.dom.nodes.len) {
+                << js_throw_dom_exc(vm, "NoModificationAllowedError", 7, "The element has no parent.")
+            }
+            hs := js_to_str(vm, &args[1])
+            ctx_nid := hcore.aq_sel_i(pos_s == "beforebegin" || pos_s == "afterend", pid, aux)
+            ctx_tag := vm.dom.nodes[ctx_nid].tag + ""
+            imp_ids := js_parse_html_fragment_ctx(vm, ctx_tag, &hs)
+            if pos_s == "beforebegin" && pid >= 0 {
+                for ii in 0:imp_ids.len { _ := hdom.js_dom_insert_before($&vm.dom, pid, imp_ids[ii], aux) }
+                js_notify_mutation(vm, pid, "childList", "")
+            } else if pos_s == "afterend" && pid >= 0 {
+                $ref_a := aux
+                for ii in 0:imp_ids.len {
+                    _ := hdom.js_dom_insert_after($&vm.dom, pid, imp_ids[ii], ref_a)
+                    ref_a = imp_ids[ii]
+                }
+                js_notify_mutation(vm, pid, "childList", "")
+            } else if pos_s == "afterbegin" {
+                $first_c := -1
+                if vm.dom.nodes[aux].children.len > 0 { first_c = vm.dom.nodes[aux].children[0] }
+                for ii in 0:imp_ids.len { _ := hdom.js_dom_insert_before($&vm.dom, aux, imp_ids[ii], first_c) }
+                js_notify_mutation(vm, aux, "childList", "")
+            } else {
+                for ii in 0:imp_ids.len { _ := hdom.js_dom_append_child($&vm.dom, aux, imp_ids[ii]) }
+                js_notify_mutation(vm, aux, "childList", "")
+            }
+            << jv_undef()
+        }
+        if meth == "getContext" {
+            kind_s := hcore.br_to_lower_ascii(&js_arg_str(vm, args, 0, "2d"))
+            if kind_s == "webgl" || kind_s == "experimental-webgl" {
+                << js_webgl_create_context(vm, aux, args)
+            }
+            if kind_s == "webgl2" {
+                << js_webgl2_create_context(vm, aux, args)
+            }
+            if kind_s == "webgpu" {
+                cid := js_canvas_ensure(vm, aux)
+                << js_webgpu_create_canvas_ctx(vm, cid, aux, jv_dom(aux))
+            }
+            if kind_s == "2d" || kind_s == "bitmaprenderer" {
+                cid := js_canvas_ensure(vm, aux)
+                << js_canvas_create_2d_ctx_for_cid(vm, cid, jv_dom(aux), "CanvasRenderingContext2D")
+            }
+            << jv_null()
+        }
+    *handled = false
+    << jv_undef()
+}
+
+fn js_canvas_create_2d_ctx_for_cid(vm $&JsVm, cid int, canvas_val JsVal, ctor_name string) JsVal {
+    ctx := js_new_obj(vm, -1)
+    js_obj_set(vm, ctx, "__ctor", jv_str(ctor_name))
+    js_obj_set(vm, ctx, "__cid", jv_num(f64(cid)))
+    js_obj_set(vm, ctx, "canvas", canvas_val)
+    js_obj_set(vm, ctx, "globalCompositeOperation", jv_str("source-over"))
+    js_obj_set(vm, ctx, "drawFocusIfNeeded", jv_native("noop", 0))
+    js_obj_set(vm, ctx, "addHitRegion", jv_native("noop", 0))
+    js_obj_set(vm, ctx, "fillStyle", jv_str("#000000"))
+    js_obj_set(vm, ctx, "strokeStyle", jv_str("#000000"))
+    js_obj_set(vm, ctx, "lineWidth", jv_num(1.0))
+    js_obj_set(vm, ctx, "font", jv_str("10px sans-serif"))
+    js_obj_set(vm, ctx, "textAlign", jv_str("left"))
+    js_obj_set(vm, ctx, "textBaseline", jv_str("alphabetic"))
+    js_obj_set(vm, ctx, "globalAlpha", jv_num(1.0))
+    js_obj_set(vm, ctx, "shadowBlur", jv_num(0.0))
+    js_obj_set(vm, ctx, "shadowColor", jv_str("rgba(0, 0, 0, 0)"))
+    js_obj_set(vm, ctx, "shadowOffsetX", jv_num(0.0))
+    js_obj_set(vm, ctx, "shadowOffsetY", jv_num(0.0))
+    js_obj_set(vm, ctx, "fillRect", jv_native("ctx.fillRect", ctx))
+    js_obj_set(vm, ctx, "strokeRect", jv_native("ctx.strokeRect", ctx))
+    js_obj_set(vm, ctx, "clearRect", jv_native("ctx.clearRect", ctx))
+    js_obj_set(vm, ctx, "beginPath", jv_native("ctx.beginPath", ctx))
+    js_obj_set(vm, ctx, "closePath", jv_native("ctx.closePath", ctx))
+    js_obj_set(vm, ctx, "moveTo", jv_native("ctx.moveTo", ctx))
+    js_obj_set(vm, ctx, "lineTo", jv_native("ctx.lineTo", ctx))
+    js_obj_set(vm, ctx, "arc", jv_native("ctx.arc", ctx))
+    js_obj_set(vm, ctx, "fill", jv_native("ctx.fill", ctx))
+    js_obj_set(vm, ctx, "stroke", jv_native("ctx.stroke", ctx))
+    js_obj_set(vm, ctx, "fillText", jv_native("ctx.fillText", ctx))
+    js_obj_set(vm, ctx, "strokeText", jv_native("ctx.strokeText", ctx))
+    js_obj_set(vm, ctx, "save", jv_native("ctx.save", ctx))
+    js_obj_set(vm, ctx, "restore", jv_native("ctx.restore", ctx))
+    js_obj_set(vm, ctx, "translate", jv_native("ctx.translate", ctx))
+    js_obj_set(vm, ctx, "rotate", jv_native("ctx.rotate", ctx))
+    js_obj_set(vm, ctx, "scale", jv_native("ctx.scale", ctx))
+    js_obj_set(vm, ctx, "setTransform", jv_native("ctx.setTransform", ctx))
+    js_obj_set(vm, ctx, "getTransform", jv_native("ctx.getTransform", ctx))
+    js_obj_set(vm, ctx, "transform", jv_native("ctx.transform", ctx))
+    js_obj_set(vm, ctx, "resetTransform", jv_native("ctx.resetTransform", ctx))
+    js_obj_set(vm, ctx, "roundRect", jv_native("ctx.roundRect", ctx))
+    js_obj_set(vm, ctx, "drawImage", jv_native("ctx.drawImage", ctx))
+    js_obj_set(vm, ctx, "measureText", jv_native("ctx.measureText", ctx))
+    js_obj_set(vm, ctx, "createImageData", jv_native("ctx.createImageData", ctx))
+    js_obj_set(vm, ctx, "getImageData", jv_native("ctx.getImageData", ctx))
+    js_obj_set(vm, ctx, "putImageData", jv_native("ctx.putImageData", ctx))
+    js_obj_set(vm, ctx, "createLinearGradient", jv_native("ctx.gradient", 0))
+    js_obj_set(vm, ctx, "createRadialGradient", jv_native("ctx.grad_rad", 0))
+    js_obj_set(vm, ctx, "createPattern", jv_native("ctx.createPattern", ctx))
+    js_obj_set(vm, ctx, "bezierCurveTo", jv_native("ctx.bezierCurveTo", ctx))
+    js_obj_set(vm, ctx, "quadraticCurveTo", jv_native("ctx.quadraticCurveTo", ctx))
+    js_obj_set(vm, ctx, "arcTo", jv_native("ctx.arcTo", ctx))
+    js_obj_set(vm, ctx, "rect", jv_native("ctx.rect", ctx))
+    js_obj_set(vm, ctx, "clip", jv_native("ctx.clip", ctx))
+    js_obj_set(vm, ctx, "isPointInPath", jv_native("ctx.isPointInPath", ctx))
+    js_obj_set(vm, ctx, "setLineDash", jv_native("ctx.setLineDash", ctx))
+    js_obj_set(vm, ctx, "getLineDash", jv_native("ctx.getLineDash", ctx))
+    js_obj_set(vm, ctx, "ellipse", jv_native("ctx.ellipse", ctx))
+    js_obj_set(vm, ctx, "getParameter", jv_native("noop", 0))
+    js_obj_set(vm, ctx, "getSupportedExtensions", jv_native("obs.take", 0))
+    << jv_obj(ctx)
+}
+
+fn js_make_image_bitmap_obj(vm $&JsVm, w int, h int, pix []u32) JsVal {
+    bid := vm.img_bitmaps.len
+    vm.img_bitmaps.push(JsImgBitmap{w: w, h: h, pixels: pix, closed: false})
+    ib_o := js_new_obj(vm, -1)
+    js_obj_set(vm, ib_o, "__ctor", jv_str("ImageBitmap"))
+    js_obj_set(vm, ib_o, "__ib_id", jv_num(f64(bid)))
+    js_obj_set(vm, ib_o, "width", jv_num(f64(w)))
+    js_obj_set(vm, ib_o, "height", jv_num(f64(h)))
+    js_obj_set(vm, ib_o, "close", jv_native("ib.close", ib_o))
+    << jv_obj(ib_o)
+}
+
+fn js_call_native_dom_b(vm $&JsVm, meth string, aux int, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+        if meth == "animate" {
+            $kf_arg := jv_undef()
+            if args.len >= 1 { kf_arg = jv_clone(&args[0]) }
+            $opt_arg := jv_undef()
+            if args.len >= 2 { opt_arg = jv_clone(&args[1]) }
+            eff_o := js_make_keyframe_effect(vm, jv_dom(aux), &kf_arg, &opt_arg)
+            ao := js_make_animation(vm, eff_o, jv_undef(), true)
+            << jv_obj(ao)
+        }
+        if meth == "getAnimations" {
+            << js_waapi_get_animations_for(vm, aux)
+        }
+        if meth == "createSVGRect" {
+            << jv_obj(js_new_obj(vm, -1))
+        }
+        if meth == "attachShadow" {
+            if aux >= 0 && aux < vm.dom.nodes.len {
+                prev_sr := hdom.js_dom_get_attr(&vm.dom, aux, "__xjs_shadow_root")
+                if prev_sr.len > 0 {
+                    psid := hcore.aq_parse_int(&prev_sr)
+                    if psid >= 0 && psid < vm.dom.nodes.len {
+                        << js_throw_dom_exc(vm, "NotSupportedError", 9, "Shadow root cannot be created on a host which already hosts a shadow tree.")
+                    }
+                }
+                $smode := "open"
+                if args.len >= 1 && args[0].kind == JS_OBJ {
+                    mv := js_obj_get(vm, args[0].id, &"mode")
+                    if mv.kind == JS_STR && mv.s == "closed" { smode = "closed" }
+                }
+                srid := hdom.js_dom_create_elem($&vm.dom, "#shadow-root")
+                hdom.js_dom_set_attr($&vm.dom, srid, "__xjs_shadow_host", str(aux))
+                hdom.js_dom_set_attr($&vm.dom, srid, "__xjs_shadow_mode", smode)
+                hdom.js_dom_set_attr($&vm.dom, aux, "__xjs_shadow_root", str(srid))
+                vm.dom.dirty = true
+                vm.dom.style_ver += 1
+                << jv_dom(srid)
+            }
+            << jv_obj(js_new_obj(vm, -1))
+        }
+        if meth == "assignedNodes" || meth == "assignedElements" {
+            flatten := args.len >= 1 && args[0].kind == JS_OBJ && js_to_bool(&js_obj_get(vm, args[0].id, &"flatten"))
+            nids := hdom.js_dom_slot_assigned_nodes(&vm.dom, aux, flatten)
+            $out_n := []JsVal{}
+            only_el := meth == "assignedElements"
+            for i in 0:nids.len {
+                ni := nids[i]
+                if ni >= 0 && ni < vm.dom.nodes.len {
+                    if !only_el || !vm.dom.nodes[ni].is_text {
+                        out_n.push(jv_dom(ni))
+                    }
+                }
+            }
+            << jv_arr(js_new_arr(vm, out_n))
+        }
+        if meth == "getRootNode" {
+            composed := args.len >= 1 && args[0].kind == JS_OBJ && js_to_bool(&js_obj_get(vm, args[0].id, &"composed"))
+            $cur_g := aux
+            for _ in 0:512 {
+                if cur_g < 0 || cur_g >= vm.dom.nodes.len { <- }
+                if cur_g == 0 || vm.dom.nodes[cur_g].tag == "#document" { << jv_dom(cur_g) }
+                if vm.dom.nodes[cur_g].tag == "#shadow-root" {
+                    if !composed { << jv_dom(cur_g) }
+                    hn := hdom.js_dom_get_shadow_host(&vm.dom, cur_g)
+                    if hn < 0 { << jv_dom(cur_g) }
+                    cur_g = hn
+                    ->
+                }
+                p_g := vm.dom.nodes[cur_g].parent
+                if p_g < 0 { << jv_dom(cur_g) }
+                cur_g = p_g
+            }
+            << jv_dom(aux)
+        }
+        if meth == "showPopover" {
+            js_popover_show(vm, aux, true)
+            << jv_undef()
+        }
+        if meth == "hidePopover" {
+            js_popover_hide(vm, aux, true)
+            << jv_undef()
+        }
+        if meth == "togglePopover" {
+            if js_popover_mode(&vm.dom, aux).len == 0 {
+                << js_throw_dom_exc(vm, "NotSupportedError", 9, "Element does not have a popover attribute.")
+            }
+            $want := !hdom.js_dom_is_popover_open(&vm.dom, aux)
+            if args.len >= 1 && args[0].kind != JS_UNDEF {
+                if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+                    fv := js_obj_get(vm, args[0].id, &"force")
+                    if fv.kind != JS_UNDEF { want = js_to_bool(&fv) }
+                } else {
+                    want = js_to_bool(&args[0])
+                }
+            }
+            if want { js_popover_show(vm, aux, true) }
+            else { js_popover_hide(vm, aux, true) }
+            if vm.sig != JS_SIG_NONE { << jv_undef() }
+            << jv_bool(hdom.js_dom_is_popover_open(&vm.dom, aux))
+        }
+        if meth == "getSelection" {
+            << jv_obj(js_sel_get_or_create(vm))
+        }
+        if meth == "createRange" {
+            << js_new_range_obj(vm, aux)
+        }
+        if meth == "createNodeIterator" && args.len >= 1 && args[0].kind == JS_DOM {
+            wts := hcore.aq_sel_f(args.len >= 2 && args[1].kind != JS_UNDEF, js_to_num(&args[1]), 4294967295.0)
+            $fv := jv_null()
+            if args.len >= 3 { fv = jv_clone(&args[2]) }
+            nio := js_new_obj(vm, -1)
+            js_obj_set(vm, nio, "__ctor", jv_str("NodeIterator"))
+            js_obj_set(vm, nio, "root", jv_dom(args[0].id))
+            js_obj_set(vm, nio, "referenceNode", jv_dom(args[0].id))
+            js_obj_set(vm, nio, "pointerBeforeReferenceNode", jv_bool(true))
+            js_obj_set(vm, nio, "whatToShow", jv_num(wts))
+            js_obj_set(vm, nio, "filter", fv)
+            js_obj_set(vm, nio, "__ni_detached", jv_bool(false))
+            js_obj_set(vm, nio, "nextNode", jv_native("ni.nextNode", nio))
+            js_obj_set(vm, nio, "previousNode", jv_native("ni.previousNode", nio))
+            js_obj_set(vm, nio, "detach", jv_native("ni.detach", nio))
+            if vm.node_iterators.len < 128 { vm.node_iterators.push(nio) }
+            << jv_obj(nio)
+        }
+        if meth == "createTreeWalker" && args.len >= 1 && args[0].kind == JS_DOM {
+            wts := hcore.aq_sel_f(args.len >= 2 && args[1].kind != JS_UNDEF, js_to_num(&args[1]), 4294967295.0)
+            $fv := jv_null()
+            if args.len >= 3 { fv = jv_clone(&args[2]) }
+            two := js_new_obj(vm, -1)
+            js_obj_set(vm, two, "__ctor", jv_str("TreeWalker"))
+            js_obj_set(vm, two, "root", jv_dom(args[0].id))
+            js_obj_set(vm, two, "currentNode", jv_dom(args[0].id))
+            js_obj_set(vm, two, "whatToShow", jv_num(wts))
+            js_obj_set(vm, two, "filter", fv)
+            js_obj_set(vm, two, "parentNode", jv_native("tw.parentNode", two))
+            js_obj_set(vm, two, "firstChild", jv_native("tw.firstChild", two))
+            js_obj_set(vm, two, "lastChild", jv_native("tw.lastChild", two))
+            js_obj_set(vm, two, "previousSibling", jv_native("tw.previousSibling", two))
+            js_obj_set(vm, two, "nextSibling", jv_native("tw.nextSibling", two))
+            js_obj_set(vm, two, "previousNode", jv_native("tw.previousNode", two))
+            js_obj_set(vm, two, "nextNode", jv_native("tw.nextNode", two))
+            << jv_obj(two)
+        }
+        if meth == "splitText" && args.len >= 1 && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].is_text {
+            raw_t := vm.dom.nodes[aux].text + ""
+            off := int(js_to_num(&args[0]))
+            if off < 0 || off > raw_t.len {
+                << js_throw_dom_exc(vm, "IndexSizeError", 1, "Offset out of bounds.")
+            }
+            vm.dom.nodes[aux].text = raw_t[0:off]
+            nt := hdom.js_dom_create_text($&vm.dom, raw_t[off:raw_t.len])
+            pid := vm.dom.nodes[aux].parent
+            if pid >= 0 && pid < vm.dom.nodes.len {
+                _ := hdom.js_dom_insert_after($&vm.dom, pid, nt, aux)
+            }
+            hdom.js_dom_bump_style_ver_if_needed($&vm.dom, aux)
+            js_ranges_on_split_text(vm, aux, off, nt)
+            vm.dom.dirty = true
+            << jv_dom(nt)
+        }
+        if (meth == "deleteData" || meth == "insertData" || meth == "replaceData" || meth == "appendData") && aux >= 0 && aux < vm.dom.nodes.len {
+            if vm.dom.nodes[aux].is_text || vm.dom.nodes[aux].tag == "#comment" {
+                raw_t := vm.dom.nodes[aux].text + ""
+                if meth == "appendData" && args.len >= 1 {
+                    app := js_to_str(vm, &args[0])
+                    vm.dom.nodes[aux].text = raw_t + app
+                } else if meth == "deleteData" && args.len >= 2 {
+                    off := hcore.aq_clamp_i(int(js_to_num(&args[0])), 0, raw_t.len)
+                    cnt := hcore.aq_clamp_i(int(js_to_num(&args[1])), 0, raw_t.len - off)
+                    vm.dom.nodes[aux].text = raw_t[0:off] + raw_t[off + cnt : raw_t.len]
+                    js_ranges_on_text_replace(vm, aux, off, cnt, 0)
+                } else if meth == "insertData" && args.len >= 2 {
+                    off := hcore.aq_clamp_i(int(js_to_num(&args[0])), 0, raw_t.len)
+                    ins := js_to_str(vm, &args[1])
+                    vm.dom.nodes[aux].text = raw_t[0:off] + ins + raw_t[off:raw_t.len]
+                    js_ranges_on_text_replace(vm, aux, off, 0, ins.len)
+                } else if meth == "replaceData" && args.len >= 3 {
+                    off := hcore.aq_clamp_i(int(js_to_num(&args[0])), 0, raw_t.len)
+                    cnt := hcore.aq_clamp_i(int(js_to_num(&args[1])), 0, raw_t.len - off)
+                    rep := js_to_str(vm, &args[2])
+                    vm.dom.nodes[aux].text = raw_t[0:off] + rep + raw_t[off + cnt : raw_t.len]
+                    js_ranges_on_text_replace(vm, aux, off, cnt, rep.len)
+                }
+                hdom.js_dom_bump_style_ver_if_needed($&vm.dom, aux)
+                vm.dom.dirty = true
+                p_cd := vm.dom.nodes[aux].parent
+                if p_cd >= 0 { js_maybe_dispatch_slotchange(vm, p_cd) }
+            }
+            << jv_undef()
+        }
+        if meth == "toBlob" {
+            << jv_obj(js_new_obj(vm, -1))
+        }
+        if meth == "exitFullscreen" {
+            vm.fullscreen_nid = -1
+            if vm.dom.nodes.len > 0 { _ := js_dispatch_event(vm, 0, "fullscreenchange", "") }
+            << js_v060_res_prom(vm, jv_undef())
+        }
+        if meth == "exitPointerLock" {
+            if vm.pointer_lock_nid >= 0 {
+                vm.pointer_lock_nid = -1
+                if vm.dom.nodes.len > 0 { _ := js_dispatch_event(vm, 0, "pointerlockchange", "") }
+            }
+            << jv_undef()
+        }
+        if meth == "hasFocus" || meth == "queryCommandEnabled" || meth == "queryCommandIndeterm" {
+            << jv_bool(true)
+        }
+        if meth == "execCommand" {
+            cmd_s := js_arg_str(vm, args, 0, "")
+            val_s := js_arg_str(vm, args, 2, "")
+            << jv_bool(js_edit_exec_command(vm, cmd_s, val_s))
+        }
+        if meth == "queryCommandSupported" {
+            cmd_s := js_arg_str(vm, args, 0, "")
+            << jv_bool(js_edit_query_supported(&cmd_s))
+        }
+        if meth == "queryCommandState" {
+            cmd_s := js_arg_str(vm, args, 0, "")
+            << jv_bool(js_edit_query_state(vm, cmd_s))
+        }
+        if meth == "attachInternals" {
+            if aux < 0 || aux >= vm.dom.nodes.len || vm.dom.nodes[aux].is_text { << jv_undef() }
+            eoid_ei := js_dom_ensure_exp(vm, aux)
+            prev_ei := js_obj_get(vm, eoid_ei, &"__xjs_internals")
+            if prev_ei.kind == JS_OBJ {
+                << js_throw_dom_exc(vm, "NotSupportedError", 11, "ElementInternals for the specified element was already attached.")
+            }
+            ei_o := js_new_obj(vm, -1)
+            cst_o := js_new_obj(vm, -1)
+            js_obj_set(vm, cst_o, "__ctor", jv_str("CustomStateSet"))
+            js_obj_set(vm, cst_o, "__cst_nid", jv_num(f64(aux)))
+            cur_st := hdom.js_dom_get_attr(&vm.dom, aux, "__xjs_custom_states")
+            cur_toks := js_cst_split(&cur_st)
+            js_obj_set(vm, cst_o, "size", jv_num(f64(cur_toks.len)))
+            js_obj_set(vm, cst_o, "add", jv_native("cst.add", aux))
+            js_obj_set(vm, cst_o, "delete", jv_native("cst.delete", aux))
+            js_obj_set(vm, cst_o, "has", jv_native("cst.has", aux))
+            js_obj_set(vm, cst_o, "clear", jv_native("cst.clear", aux))
+            js_obj_set(vm, cst_o, "forEach", jv_native("cst.forEach", aux))
+            js_obj_set(vm, cst_o, "values", jv_native("cst.values", aux))
+            js_obj_set(vm, cst_o, "keys", jv_native("cst.keys", aux))
+            js_obj_set(vm, cst_o, "entries", jv_native("cst.entries", aux))
+            js_obj_set(vm, cst_o, js_sym_key(JS_SYM_ITERATOR), jv_native("cst.values", aux))
+
+            vs_o := js_new_obj(vm, -1)
+            js_obj_set(vm, vs_o, "__ctor", jv_str("ValidityState"))
+            vkeys := ["valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"]
+            for vi in 0:vkeys.len { js_obj_set(vm, vs_o, vkeys[vi] + "", jv_bool(false)) }
+            js_obj_set(vm, vs_o, "valid", jv_bool(true))
+
+            js_obj_set(vm, ei_o, "__ctor", jv_str("ElementInternals"))
+            js_obj_set(vm, ei_o, "__ei_nid", jv_num(f64(aux)))
+            js_obj_set(vm, ei_o, "states", jv_obj(cst_o))
+            js_obj_set(vm, ei_o, "validity", jv_obj(vs_o))
+            js_obj_set(vm, ei_o, "validationMessage", jv_str(""))
+            js_obj_set(vm, ei_o, "willValidate", jv_bool(true))
+            js_obj_set(vm, ei_o, "setFormValue", jv_native("ei.setFormValue", aux))
+            js_obj_set(vm, ei_o, "setValidity", jv_native("ei.setValidity", aux))
+            js_obj_set(vm, ei_o, "checkValidity", jv_native("ei.checkValidity", aux))
+            js_obj_set(vm, ei_o, "reportValidity", jv_native("ei.reportValidity", aux))
+            js_obj_set(vm, eoid_ei, "__xjs_internals", jv_obj(ei_o))
+            << jv_obj(ei_o)
+        }
+        if meth == "moveBefore" && args.len >= 1 && aux >= 0 && aux < vm.dom.nodes.len {
+            mv_nid := js_dom_arg_nid(vm, &args[0])
+            if mv_nid <= 0 || mv_nid >= vm.dom.nodes.len { << jv_undef() }
+            $ref_nid := -1
+            if args.len >= 2 && args[1].kind == JS_DOM { ref_nid = args[1].id }
+            if !js_dom_check_hierarchy(vm, aux, mv_nid, -1) { << jv_undef() }
+            // Atomic DOM move preserving active focus & custom element connection state!
+            _ := hdom.js_dom_insert_before($&vm.dom, aux, mv_nid, ref_nid)
+            hdom.js_dom_bump_style_ver_if_needed($&vm.dom, aux)
+            js_notify_mutation(vm, aux, "childList", "")
+            js_maybe_dispatch_slotchange(vm, aux)
+            << jv_dom(mv_nid)
+        }
+        if meth == "setHTMLUnsafe" && args.len >= 1 && aux >= 0 && aux < vm.dom.nodes.len {
+            html_s := js_to_str(vm, &args[0])
+            $old_kids := []int{}
+            for oi in 0:vm.dom.nodes[aux].children.len { old_kids.push(vm.dom.nodes[aux].children[oi]) }
+            for oc in old_kids {
+                js_ce_on_disconnect(vm, oc)
+                if oc >= 0 && oc < vm.dom.nodes.len { vm.dom.nodes[oc].parent = -1 }
+            }
+            vm.dom.nodes[aux].children = []int{}
+            hdom.js_dom_parse_fragment($&vm.dom, aux, &html_s, false)
+            vm.dom.dirty = true
+            vm.dom.style_ver += 1
+            js_ce_on_connect(vm, aux)
+            js_notify_mutation(vm, aux, "childList", "")
+            << jv_undef()
+        }
+        if meth == "getHTML" && aux >= 0 && aux < vm.dom.nodes.len {
+            $ser_sr := false
+            $match_srs := []int{}
+            if args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 {
+                opt_id := args[0].id
+                ser_sr = js_to_bool(&js_obj_get(vm, opt_id, &"serializableShadowRoots"))
+                srs_v := js_obj_get(vm, opt_id, &"shadowRoots")
+                if srs_v.kind == JS_ARR && srs_v.id >= 0 && srs_v.id < vm.arrs.len {
+                    sr_aid := srs_v.id
+                    for si in 0:vm.arrs[sr_aid].items.len {
+                        it := &vm.arrs[sr_aid].items[si]
+                        if it.kind == JS_DOM { match_srs.push(it.id) }
+                    }
+                }
+            }
+            << jv_str(hdom.js_dom_get_html(&vm.dom, aux, ser_sr, &match_srs))
+        }
+        if meth == "startViewTransition" {
+            vt_o := js_new_obj(vm, -1)
+            js_obj_set(vm, vt_o, "__ctor", jv_str("ViewTransition"))
+            p_ucd := js_make_promise(vm)
+            p_ready := js_make_promise(vm)
+            p_fin := js_make_promise(vm)
+            js_obj_set(vm, p_ucd, "__handled", jv_bool(true))
+            js_obj_set(vm, p_ready, "__handled", jv_bool(true))
+            js_obj_set(vm, p_fin, "__handled", jv_bool(true))
+            js_obj_set(vm, vt_o, "updateCallbackDone", jv_obj(p_ucd))
+            js_obj_set(vm, vt_o, "ready", jv_obj(p_ready))
+            js_obj_set(vm, vt_o, "finished", jv_obj(p_fin))
+            js_obj_set(vm, vt_o, "types", jv_arr(js_new_arr(vm, []JsVal{})))
+            js_obj_set(vm, vt_o, "__skipped", jv_bool(false))
+            js_obj_set(vm, vt_o, "skipTransition", jv_native("vt.skip", vt_o))
+            if args.len >= 1 && js_is_callable_vm(vm, &args[0]) {
+                js_obj_set(vm, vt_o, "__cb", jv_clone(&args[0]))
+            }
+            js_enqueue_microtask(vm, JsMicrotask{kind: 0, np: -1, cb: jv_native("vt.runCb", vt_o), arg: jv_undef(), arg2: jv_undef(), is_rej: false, is_fin: false})
+            << jv_obj(vt_o)
+        }
+        if meth == "computedStyleMap" {
+            << js_v050_make_style_prop_map(vm, aux, true)
+        }
+        if meth == "queryCommandValue" {
+            cmd_s := js_arg_str(vm, args, 0, "")
+            << jv_str(js_edit_query_value(vm, cmd_s))
+        }
+        if meth == "elementsFromPoint" {
+            << jv_arr(js_new_arr(vm, []JsVal{}))
+        }
+        if meth == "toDataURL" {
+            mime_u := hcore.br_to_lower_ascii(&js_arg_str(vm, args, 0, "image/png"))
+            if mime_u == "image/jpeg" || mime_u == "image/jpg" {
+                << jv_str("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=")
+            }
+            if mime_u == "image/webp" {
+                << jv_str("data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=")
+            }
+            $cid_p := -1
+            for ci in 0:vm.canvases.len {
+                if vm.canvases[ci].dom_nid == aux {
+                    cid_p = ci
+                    <-
+                }
+            }
+            if cid_p >= 0 {
+                pw := vm.canvases[cid_p].w
+                ph := vm.canvases[cid_p].h
+                << jv_str(js_encode_png_data_url(&vm.canvases[cid_p].pixels, pw, ph))
+            }
+            << jv_str("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        }
+        if meth == "captureStream" {
+            fps_c := hcore.aq_sel_i(args.len >= 1, int(js_to_num(&args[0])), 15)
+            << js_rtc_make_canvas_stream(vm, aux, fps_c)
+        }
+        if meth == "canPlayType" {
+            mt := js_arg_str(vm, args, 0, "")
+            << jv_str(hmedia.br_media_can_play_type(&mt))
+        }
+        if meth == "play" {
+            midx := js_media_ensure(vm, aux)
+            if midx >= 0 {
+                if vm.media_players[midx].ended {
+                    hmedia.br_media_seek($&vm.media_players[midx], 0)
+                }
+                vm.media_players[midx].paused = false
+                vm.media_players[midx].ended = false
+                vm.media_players[midx].was_playing = true
+                vm.media_players[midx].dirty = true
+                _ := hmedia.br_media_tick($&vm.media_players[midx], 20)
+                _ := js_dispatch_event(vm, aux, "play", "")
+                _ := js_dispatch_event(vm, aux, "playing", "")
+                vm.dom.dirty = true
+            }
+            p := js_make_promise(vm)
+            js_promise_settle(vm, p, false, jv_undef())
+            << jv_obj(p)
+        }
+        if meth == "pause" {
+            midx := js_media_ensure(vm, aux)
+            if midx >= 0 {
+                vm.media_players[midx].paused = true
+                vm.media_players[midx].was_playing = false
+                vm.media_players[midx].dirty = true
+                _ := js_dispatch_event(vm, aux, "pause", "")
+                vm.dom.dirty = true
+            }
+            << jv_undef()
+        }
+        if meth == "load" {
+            midx := js_media_ensure(vm, aux)
+            if midx >= 0 {
+                vm.media_players[midx].loaded_src = ""
+                js_media_load_from_dom(vm, aux, true)
+                vm.dom.dirty = true
+            }
+            << jv_undef()
+        }
+        if meth == "checkValidity" || meth == "reportValidity" {
+            $vf := []bool{}
+            $vm_s := ""
+            ok_v := js_compute_validity(vm, aux, $&vf, $&vm_s)
+            if !ok_v { _ := js_dispatch_event(vm, aux, "invalid", "") }
+            << jv_bool(ok_v)
+        }
+        if meth == "hasFeature" { << jv_bool(true) }
+        if meth == "setCustomValidity" {
+            msg_c := js_arg_str(vm, args, 0, "")
+            if aux >= 0 && aux < vm.dom.nodes.len {
+                vm.dom.nodes[aux].custom_validity = msg_c + ""
+                vm.dom.dirty = true
+            }
+            $found_cv := false
+            for ci in 0:vm.custom_valid_nids.len {
+                if vm.custom_valid_nids[ci] == aux {
+                    vm.custom_valid_msgs[ci] = msg_c + ""
+                    found_cv = true
+                    <-
+                }
+            }
+            if !found_cv {
+                vm.custom_valid_nids.push(aux)
+                vm.custom_valid_msgs.push(msg_c)
+            }
+            << jv_undef()
+        }
+        if meth == "stepUp" || meth == "stepDown" {
+            dir_s := hcore.aq_sel_f(meth == "stepUp", 1.0, -1.0)
+            n_mul := js_arg_int(args, 0, 1)
+            step_s := hdom.js_dom_get_attr(&vm.dom, aux, "step")
+            st := hcore.aq_sel_f(step_s.len > 0 && step_s != "any", js_parse_f64_str(&step_s), 1.0)
+            cur_v := js_ctrl_value(vm, aux)
+            nv := hcore.aq_sel_f(cur_v.len > 0, js_parse_f64_str(&cur_v), 0.0) + dir_s * st * f64(n_mul)
+            nv_s := js_format_num(nv)
+            hdom.js_dom_set_ctrl_value($&vm.dom, aux, nv_s + "")
+            seoid := js_dom_ensure_exp(vm, aux)
+            js_obj_set(vm, seoid, "__cur_val", jv_str(nv_s + ""))
+            js_obj_set(vm, seoid, "__val_dirty", jv_bool(true))
+            << jv_undef()
+        }
+        if meth == "createDocumentType" && args.len >= 3 {
+            qn := js_to_str(vm, &args[0])
+            pub_id := js_to_str(vm, &args[1])
+            sys_id := js_to_str(vm, &args[2])
+            q_err := js_validate_xml_qname(&"http://www.w3.org/1999/xhtml", &qn)
+            if q_err == 5 {
+                << js_throw_dom_exc(vm, "InvalidCharacterError", 5, "Invalid doctype qualified name.")
+            }
+            if q_err == 14 {
+                << js_throw_dom_exc(vm, "NamespaceError", 14, "Invalid doctype qualified name.")
+            }
+            dt := hdom.js_dom_create_elem($&vm.dom, "!doctype")
+            hdom.js_dom_set_attr($&vm.dom, dt, "__dt_name", qn)
+            hdom.js_dom_set_attr($&vm.dom, dt, "__dt_pub", pub_id)
+            hdom.js_dom_set_attr($&vm.dom, dt, "__dt_sys", sys_id)
+            << jv_dom(dt)
+        }
+        if meth == "createDocument" {
+            ns_s := hcore.aq_sel_s(args.len == 0 || args[0].kind == JS_NULL || args[0].kind == JS_UNDEF, "", js_to_str(vm, &args[0]))
+            qn_s := hcore.aq_sel_s(args.len < 2 || args[1].kind == JS_NULL || args[1].kind == JS_UNDEF, "", js_to_str(vm, &args[1]))
+            d_nid := hdom.js_dom_create_elem($&vm.dom, "#document")
+            if args.len >= 3 && args[2].kind == JS_DOM && args[2].id >= 0 && args[2].id < vm.dom.nodes.len {
+                _ := hdom.js_dom_append_child($&vm.dom, d_nid, args[2].id)
+            }
+            if qn_s.len > 0 {
+                q_err := js_validate_xml_qname(&ns_s, &qn_s)
+                if q_err == 5 {
+                    << js_throw_dom_exc(vm, "InvalidCharacterError", 5, "Invalid qualified name.")
+                }
+                if q_err == 14 {
+                    << js_throw_dom_exc(vm, "NamespaceError", 14, "Invalid qualified name or namespace.")
+                }
+                rn := hdom.js_dom_create_elem($&vm.dom, qn_s)
+                re := js_dom_ensure_exp(vm, rn)
+                if ns_s.len > 0 { js_obj_set(vm, re, "__ns", jv_str(ns_s)) }
+                js_obj_set(vm, re, "__orig_tag", jv_str(qn_s))
+                js_obj_set(vm, re, "__owner_doc", jv_num(f64(d_nid)))
+                _ := hdom.js_dom_append_child($&vm.dom, d_nid, rn)
+            }
+            << jv_dom(d_nid)
+        }
+        if meth == "createHTMLDocument" {
+            d_nid := hdom.js_dom_create_elem($&vm.dom, "#document")
+            h_nid := hdom.js_dom_create_elem($&vm.dom, "html")
+            hd_nid := hdom.js_dom_create_elem($&vm.dom, "head")
+            b_nid := hdom.js_dom_create_elem($&vm.dom, "body")
+            _ := hdom.js_dom_append_child($&vm.dom, d_nid, h_nid)
+            _ := hdom.js_dom_append_child($&vm.dom, h_nid, hd_nid)
+            if args.len >= 1 {
+                t_txt := js_to_str(vm, &args[0])
+                if t_txt.len > 0 {
+                    t_nid := hdom.js_dom_create_elem($&vm.dom, "title")
+                    tt_nid := hdom.js_dom_create_text($&vm.dom, t_txt)
+                    _ := hdom.js_dom_append_child($&vm.dom, t_nid, tt_nid)
+                    _ := hdom.js_dom_append_child($&vm.dom, hd_nid, t_nid)
+                }
+            }
+            _ := hdom.js_dom_append_child($&vm.dom, h_nid, b_nid)
+            << jv_dom(d_nid)
+        }
+        if meth == "submit" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "form" {
+            _ := js_trigger_form_submit(vm, aux, -1, false)
+            << jv_undef()
+        }
+        if meth == "requestSubmit" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "form" {
+            $sub_nid := -1
+            if args.len >= 1 && args[0].kind != JS_UNDEF && args[0].kind != JS_NULL {
+                if args[0].kind != JS_DOM {
+                    << js_throw_error(vm, "TypeError", "parameter 1 is not of type 'HTMLElement'.")
+                }
+                cand := args[0].id
+                $is_sub_btn := false
+                if cand >= 0 && cand < vm.dom.nodes.len {
+                    ctg := &vm.dom.nodes[cand].tag
+                    cty := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, cand, "type"))
+                    is_sub_btn = (*ctg == "input" && (cty == "submit" || cty == "image")) || (*ctg == "button" && (cty == "" || cty == "submit"))
+                }
+                if !is_sub_btn {
+                    << js_throw_error(vm, "TypeError", "The specified element is not a submit button.")
+                }
+                if hdom.js_dom_find_form_owner(&vm.dom, cand) != aux {
+                    << js_throw_dom_exc(vm, "NotFoundError", 8, "The specified element is not owned by this form element.")
+                }
+                sub_nid = cand
+            }
+            _ := js_trigger_form_submit(vm, aux, sub_nid, true)
+            << jv_undef()
+        }
+        if meth == "add" && args.len >= 1 && args[0].kind == JS_DOM && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "select" {
+            opt_id := args[0].id
+            $ref_id := -1
+            if args.len >= 2 && args[1].kind == JS_DOM {
+                ref_id = args[1].id
+            } else if args.len >= 2 && args[1].kind == JS_NUM {
+                opts := js_dom_select_options(&vm.dom, aux)
+                oi := int(js_to_num(&args[1]))
+                if oi >= 0 && oi < opts.len { ref_id = opts[oi] }
+            }
+            if ref_id >= 0 && vm.dom.nodes[ref_id].parent >= 0 {
+                rpar := vm.dom.nodes[ref_id].parent
+                _ := hdom.js_dom_insert_before($&vm.dom, rpar, opt_id, ref_id)
+            } else {
+                _ := hdom.js_dom_append_child($&vm.dom, aux, opt_id)
+            }
+            << jv_undef()
+        }
+        if meth == "createCaption" || meth == "createTHead" || meth == "createTFoot" {
+            if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "table" {
+                tname := hcore.aq_sel_s(meth == "createCaption", "caption", hcore.aq_sel_s(meth == "createTHead", "thead", "tfoot"))
+                for ci in 0:vm.dom.nodes[aux].children.len {
+                    cid := vm.dom.nodes[aux].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == tname { << jv_dom(cid) }
+                }
+                nn := hdom.js_dom_create_elem($&vm.dom, tname + "")
+                if tname == "caption" {
+                    $fc := -1
+                    if vm.dom.nodes[aux].children.len > 0 { fc = vm.dom.nodes[aux].children[0] }
+                    _ := hdom.js_dom_insert_before($&vm.dom, aux, nn, fc)
+                } else if tname == "thead" {
+                    $ref_h := -1
+                    for ci in 0:vm.dom.nodes[aux].children.len {
+                        cid := vm.dom.nodes[aux].children[ci]
+                        ct := vm.dom.nodes[cid].tag + ""
+                        if ct != "caption" && ct != "colgroup" {
+                            ref_h = cid
+                            <-
+                        }
+                    }
+                    _ := hdom.js_dom_insert_before($&vm.dom, aux, nn, ref_h)
+                } else {
+                    $ref_f := -1
+                    for ci in 0:vm.dom.nodes[aux].children.len {
+                        cid := vm.dom.nodes[aux].children[ci]
+                        ct := vm.dom.nodes[cid].tag + ""
+                        if ct != "caption" && ct != "colgroup" && ct != "thead" {
+                            ref_f = cid
+                            <-
+                        }
+                    }
+                    _ := hdom.js_dom_insert_before($&vm.dom, aux, nn, ref_f)
+                }
+                << jv_dom(nn)
+            }
+            << jv_null()
+        }
+        if meth == "deleteCaption" || meth == "deleteTHead" || meth == "deleteTFoot" {
+            if aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "table" {
+                tname := hcore.aq_sel_s(meth == "deleteCaption", "caption", hcore.aq_sel_s(meth == "deleteTHead", "thead", "tfoot"))
+                for ci in 0:vm.dom.nodes[aux].children.len {
+                    cid := vm.dom.nodes[aux].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == tname {
+                        _ := hdom.js_dom_remove_child($&vm.dom, aux, cid)
+                        <-
+                    }
+                }
+            }
+            << jv_undef()
+        }
+        if meth == "insertRow" && aux >= 0 && aux < vm.dom.nodes.len {
+            idx := js_arg_int(args, 0, -1)
+            if vm.dom.nodes[aux].tag == "table" {
+                trows := js_table_rows(&vm.dom, aux)
+                tr_id := hdom.js_dom_create_elem($&vm.dom, "tr")
+                eff_idx := hcore.aq_sel_i(idx == -1, trows.len, idx)
+                if eff_idx >= 0 && eff_idx < trows.len {
+                    ref_r := trows[eff_idx]
+                    rpar := vm.dom.nodes[ref_r].parent
+                    _ := hdom.js_dom_insert_before($&vm.dom, rpar, tr_id, ref_r)
+                } else if trows.len > 0 {
+                    last_r := trows[trows.len - 1]
+                    lpar := vm.dom.nodes[last_r].parent
+                    _ := hdom.js_dom_append_child($&vm.dom, lpar, tr_id)
+                } else {
+                    $tb := -1
+                    for ci in 0:vm.dom.nodes[aux].children.len {
+                        cid := vm.dom.nodes[aux].children[ci]
+                        if vm.dom.nodes[cid].tag == "tbody" { tb = cid }
+                    }
+                    if tb < 0 {
+                        tb = hdom.js_dom_create_elem($&vm.dom, "tbody")
+                        _ := hdom.js_dom_append_child($&vm.dom, aux, tb)
+                    }
+                    _ := hdom.js_dom_append_child($&vm.dom, tb, tr_id)
+                }
+                << jv_dom(tr_id)
+            }
+            if vm.dom.nodes[aux].tag == "thead" || vm.dom.nodes[aux].tag == "tbody" || vm.dom.nodes[aux].tag == "tfoot" {
+                srows := js_section_rows(&vm.dom, aux)
+                tr_id := hdom.js_dom_create_elem($&vm.dom, "tr")
+                eff_idx := hcore.aq_sel_i(idx == -1, srows.len, idx)
+                if eff_idx >= 0 && eff_idx < srows.len {
+                    _ := hdom.js_dom_insert_before($&vm.dom, aux, tr_id, srows[eff_idx])
+                } else {
+                    _ := hdom.js_dom_append_child($&vm.dom, aux, tr_id)
+                }
+                << jv_dom(tr_id)
+            }
+            << jv_null()
+        }
+        if meth == "deleteRow" && aux >= 0 && aux < vm.dom.nodes.len {
+            idx := js_arg_int(args, 0, -1)
+            $target_rows := js_table_rows(&vm.dom, aux)
+            if vm.dom.nodes[aux].tag != "table" { target_rows = js_section_rows(&vm.dom, aux) }
+            eff_idx := hcore.aq_sel_i(idx == -1, target_rows.len - 1, idx)
+            if eff_idx >= 0 && eff_idx < target_rows.len {
+                rid := target_rows[eff_idx]
+                rpar := vm.dom.nodes[rid].parent
+                _ := hdom.js_dom_remove_child($&vm.dom, rpar, rid)
+            }
+            << jv_undef()
+        }
+        if meth == "insertCell" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "tr" {
+            idx := js_arg_int(args, 0, -1)
+            $cells := []int{}
+            for ci in 0:vm.dom.nodes[aux].children.len {
+                cid := vm.dom.nodes[aux].children[ci]
+                if vm.dom.nodes[cid].tag == "td" || vm.dom.nodes[cid].tag == "th" { cells.push(cid) }
+            }
+            td_id := hdom.js_dom_create_elem($&vm.dom, "td")
+            eff_idx := hcore.aq_sel_i(idx == -1, cells.len, idx)
+            if eff_idx >= 0 && eff_idx < cells.len {
+                _ := hdom.js_dom_insert_before($&vm.dom, aux, td_id, cells[eff_idx])
+            } else {
+                _ := hdom.js_dom_append_child($&vm.dom, aux, td_id)
+            }
+            << jv_dom(td_id)
+        }
+        if meth == "deleteCell" && aux >= 0 && aux < vm.dom.nodes.len && vm.dom.nodes[aux].tag == "tr" {
+            idx := js_arg_int(args, 0, -1)
+            $cells := []int{}
+            for ci in 0:vm.dom.nodes[aux].children.len {
+                cid := vm.dom.nodes[aux].children[ci]
+                if vm.dom.nodes[cid].tag == "td" || vm.dom.nodes[cid].tag == "th" { cells.push(cid) }
+            }
+            eff_idx := hcore.aq_sel_i(idx == -1, cells.len - 1, idx)
+            if eff_idx >= 0 && eff_idx < cells.len {
+                _ := hdom.js_dom_remove_child($&vm.dom, aux, cells[eff_idx])
+            }
+            << jv_undef()
+        }
+        if meth == "cloneNode" && aux >= 0 && aux < vm.dom.nodes.len {
+            deep := args.len >= 1 && js_to_bool(&args[0])
+            << jv_dom(hdom.js_dom_clone_node($&vm.dom, aux, deep, 0))
+        }
+        << jv_undef()
+}
+

@@ -1,0 +1,320 @@
+@"github.com/xulang-org/horizon/img"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+
+pub const BR_IMG_CACHE_MAX_BYTES = 32 * 1024 * 1024
+
+pub struct AqImgCacheEntry {
+    pub key string
+    pub w int
+    pub h int
+    pub ok bool
+    pub is_opaque bool
+    pub pixels []u32
+    pub raw_body string
+    pub anim_pixels []u32
+    pub anim_delays []int
+    pub anim_frame_count int
+    pub anim_idx int
+    pub anim_next_ms int
+    pub anim_loop int
+    pub anim_loops_done int
+}
+
+
+pub fn br_cache_find(cache &[]AqImgCacheEntry, key &string) int {
+    klen := key.len
+    if klen == 0 {
+        for i in 0:cache.len {
+            if cache[i].key.len == 0 { << i }
+        }
+        << -1
+    }
+    klast := (*key)[klen - 1] & 255
+    kmid := (*key)[klen >> 1] & 255
+    for i in 0:cache.len {
+        ck := &cache[i].key
+        if ck.len == klen && ((*ck)[klen - 1] & 255) == klast && ((*ck)[klen >> 1] & 255) == kmid && *ck == *key {
+            << i
+        }
+    }
+    << -1
+}
+
+fn br_cache_is_pinned(key &string) bool {
+    << hcore.aq_starts_with(key, "canvas:") || hcore.aq_starts_with(key, "media:")
+}
+
+fn br_cache_evict_slot(cache &[]AqImgCacheEntry, key &string, prefer_raw bool) int {
+    if cache.len == 0 { << -1 }
+    $h := 2166136261
+    for i in 0:key.len {
+        h = (h * 16777619) ^ ((*key)[i] & 255)
+    }
+    if h < 0 { h = -h }
+    start := h % cache.len
+    if prefer_raw {
+        for off in 0:cache.len {
+            idx := (start + off) % cache.len
+            if cache[idx].key.len > 0 && !cache[idx].ok && !br_cache_is_pinned(&cache[idx].key) { << idx }
+        }
+    }
+    for off in 0:cache.len {
+        idx := (start + off) % cache.len
+        if cache[idx].key.len > 0 && !br_cache_is_pinned(&cache[idx].key) { << idx }
+    }
+    << -1
+}
+
+pub fn br_cache_total_bytes(cache &[]AqImgCacheEntry) int {
+    $tot := 0
+    for i in 0:cache.len {
+        tot += cache[i].pixels.len * 4 + cache[i].raw_body.len + cache[i].anim_pixels.len * 4
+    }
+    << tot
+}
+
+fn br_cache_max_slots() int {
+    << hcore.aq_sel_i(xu_target_os() == 6, 128, 512)
+}
+
+fn br_cache_active_slots(cache &[]AqImgCacheEntry) int {
+    $cnt := 0
+    for i in 0:cache.len {
+        if cache[i].key.len > 0 { cnt += 1 }
+    }
+    << cnt
+}
+
+fn br_cache_find_empty_slot(cache &[]AqImgCacheEntry) int {
+    for i in 0:cache.len {
+        if cache[i].key.len == 0 && cache[i].pixels.len == 0 && cache[i].raw_body.len == 0 {
+            << i
+        }
+    }
+    << -1
+}
+
+fn br_cache_clear_slot(cache $&[]AqImgCacheEntry, idx int) {
+    if idx < 0 || idx >= cache.len { << }
+    cache[idx].key = ""
+    cache[idx].w = 0
+    cache[idx].h = 0
+    cache[idx].ok = false
+    cache[idx].is_opaque = false
+    cache[idx].pixels = []u32{}
+    cache[idx].raw_body = ""
+    cache[idx].anim_pixels = []u32{}
+    cache[idx].anim_delays = []int{}
+    cache[idx].anim_frame_count = 0
+    cache[idx].anim_idx = 0
+    cache[idx].anim_next_ms = 0
+    cache[idx].anim_loop = 0
+    cache[idx].anim_loops_done = 0
+}
+
+pub fn br_cache_evict_to_max_bytes(cache $&[]AqImgCacheEntry, max_bytes int) {
+    eff_max := hcore.aq_sel_i(max_bytes > 0, max_bytes, BR_IMG_CACHE_MAX_BYTES)
+    empty_k := ""
+    max_g := cache.len + 1
+    for _ in 0:max_g {
+        if br_cache_active_slots(cache) == 0 { <- }
+        if br_cache_total_bytes(cache) <= eff_max { <- }
+        slot := br_cache_evict_slot(cache, &empty_k, true)
+        if slot < 0 || slot >= cache.len || br_cache_is_pinned(&cache[slot].key) { <- }
+        br_cache_clear_slot(cache, slot)
+    }
+}
+
+fn br_cache_evict_budget(cache $&[]AqImgCacheEntry, key &string, need_bytes int, need_slot bool) {
+    max_s := br_cache_max_slots()
+    max_g := cache.len + 1
+    for _ in 0:max_g {
+        active := br_cache_active_slots(cache)
+        if active == 0 { <- }
+        tot := br_cache_total_bytes(cache)
+        slot_ok := !need_slot || active < max_s || br_cache_find_empty_slot(cache) >= 0
+        if slot_ok && tot + need_bytes <= BR_IMG_CACHE_MAX_BYTES { <- }
+        slot := br_cache_evict_slot(cache, key, true)
+        if slot < 0 || slot >= cache.len || br_cache_is_pinned(&cache[slot].key) { <- }
+        br_cache_clear_slot(cache, slot)
+    }
+}
+
+pub fn br_cache_store(cache $&[]AqImgCacheEntry, key string, w int, h int, ok bool, pixels []u32) int {
+    if key.len == 0 { << -1 }
+    in_bytes := pixels.len * 4
+    if in_bytes > BR_IMG_CACHE_MAX_BYTES { << -1 }
+    op := ok && w > 0 && h > 0 && pixels.len >= w * h && br_pixels_all_opaque(&pixels)
+    $ex := br_cache_find(cache, &key)
+    if ex >= 0 {
+        old_bytes := cache[ex].pixels.len * 4 + cache[ex].raw_body.len + cache[ex].anim_pixels.len * 4
+        extra := hcore.aq_max_i(0, in_bytes - old_bytes)
+        if extra > 0 {
+            br_cache_evict_budget(cache, &key, extra, false)
+            ex = br_cache_find(cache, &key)
+        }
+        if ex >= 0 {
+            cache[ex].w = w
+            cache[ex].h = h
+            cache[ex].ok = ok
+            cache[ex].is_opaque = op
+            cache[ex].pixels = pixels
+            cache[ex].raw_body = ""
+            cache[ex].anim_pixels = []u32{}
+            cache[ex].anim_delays = []int{}
+            cache[ex].anim_frame_count = 0
+            cache[ex].anim_idx = 0
+            cache[ex].anim_next_ms = 0
+            cache[ex].anim_loop = 0
+            cache[ex].anim_loops_done = 0
+            << ex
+        }
+    }
+    br_cache_evict_budget(cache, &key, in_bytes, true)
+    empty := br_cache_find_empty_slot(cache)
+    if empty >= 0 {
+        cache[empty].key = key
+        cache[empty].w = w
+        cache[empty].h = h
+        cache[empty].ok = ok
+        cache[empty].is_opaque = op
+        cache[empty].pixels = pixels
+        cache[empty].raw_body = ""
+        cache[empty].anim_pixels = []u32{}
+        cache[empty].anim_delays = []int{}
+        cache[empty].anim_frame_count = 0
+        cache[empty].anim_idx = 0
+        cache[empty].anim_next_ms = 0
+        cache[empty].anim_loop = 0
+        cache[empty].anim_loops_done = 0
+        << empty
+    }
+    cache.push(AqImgCacheEntry{
+        key: key, w: w, h: h, ok: ok, is_opaque: op, pixels: pixels, raw_body: "",
+        anim_pixels: []u32{}, anim_delays: []int{}, anim_frame_count: 0,
+        anim_idx: 0, anim_next_ms: 0, anim_loop: 0, anim_loops_done: 0
+    })
+    << cache.len - 1
+}
+
+pub fn br_cache_store_gif_anim(
+    cache $&[]AqImgCacheEntry,
+    key string,
+    w int,
+    h int,
+    all_pixels []u32,
+    delays []int,
+    nframes int,
+    loop_cnt int,
+    now_ms int
+) int {
+    if key.len == 0 || w <= 0 || h <= 0 || nframes <= 1 || all_pixels.len < w * h { << -1 }
+    frame_len := w * h
+    $f0 := []u32{}
+    f0.reserve(frame_len)
+    for i in 0:frame_len { f0.push(all_pixels[i]) }
+    idx := br_cache_store(cache, key, w, h, true, f0)
+    if idx < 0 || idx >= cache.len { << idx }
+    in_anim := all_pixels.len * 4
+    k_copy := cache[idx].key + ""
+    if in_anim <= BR_IMG_CACHE_MAX_BYTES / 2 {
+        br_cache_evict_budget(cache, &k_copy, in_anim, false)
+    }
+    $pos := br_cache_find(cache, &k_copy)
+    if pos < 0 { << -1 }
+    cache[pos].anim_pixels = all_pixels
+    cache[pos].anim_delays = delays
+    cache[pos].anim_frame_count = nframes
+    cache[pos].anim_idx = 0
+    cache[pos].anim_loop = loop_cnt
+    cache[pos].anim_loops_done = 0
+    $d0 := 100
+    if cache[pos].anim_delays.len > 0 && cache[pos].anim_delays[0] > 0 {
+        d0 = cache[pos].anim_delays[0]
+    }
+    cache[pos].anim_next_ms = now_ms + d0
+    << pos
+}
+
+pub fn br_img_cache_has_anim_gifs(cache &[]AqImgCacheEntry) bool {
+    for i in 0:cache.len {
+        if cache[i].ok && cache[i].anim_frame_count > 1 { << true }
+    }
+    << false
+}
+
+pub fn br_img_cache_tick_gifs(cache $&[]AqImgCacheEntry, now_ms int) bool {
+    $changed := false
+    for i in 0:cache.len {
+        nf := cache[i].anim_frame_count
+        if !cache[i].ok || nf <= 1 || cache[i].w <= 0 || cache[i].h <= 0 { -> }
+        if now_ms < cache[i].anim_next_ms { -> }
+        if cache[i].anim_loop > 0 && cache[i].anim_loops_done >= cache[i].anim_loop { -> }
+        $next_f := cache[i].anim_idx + 1
+        if next_f >= nf {
+            next_f = 0
+            if cache[i].anim_loop > 0 {
+                cache[i].anim_loops_done += 1
+                if cache[i].anim_loops_done >= cache[i].anim_loop { -> }
+            }
+        }
+        frame_len := cache[i].w * cache[i].h
+        src_off := next_f * frame_len
+        if src_off + frame_len <= cache[i].anim_pixels.len && cache[i].pixels.len >= frame_len {
+            for pi in 0:frame_len {
+                cache[i].pixels[pi] = cache[i].anim_pixels[src_off + pi]
+            }
+            cache[i].anim_idx = next_f
+            $d_ms := 100
+            if next_f < cache[i].anim_delays.len && cache[i].anim_delays[next_f] > 0 {
+                d_ms = cache[i].anim_delays[next_f]
+            }
+            cache[i].anim_next_ms = now_ms + d_ms
+            changed = true
+        }
+    }
+    << changed
+}
+
+pub fn br_cache_store_raw(cache $&[]AqImgCacheEntry, key string, raw_body string) {
+    max_raw := hcore.aq_sel_i(xu_target_os() == 6, 2097152, 8388608)
+    if key.len == 0 || raw_body.len > max_raw { << }
+    $ex := br_cache_find(cache, &key)
+    if ex >= 0 {
+        extra := hcore.aq_max_i(0, raw_body.len - cache[ex].raw_body.len)
+        if extra > 0 {
+            br_cache_evict_budget(cache, &key, extra, false)
+            ex = br_cache_find(cache, &key)
+        }
+        if ex >= 0 {
+            cache[ex].raw_body = raw_body
+            <<
+        }
+    }
+    br_cache_evict_budget(cache, &key, raw_body.len, true)
+    empty := br_cache_find_empty_slot(cache)
+    if empty >= 0 {
+        cache[empty].key = key
+        cache[empty].w = 0
+        cache[empty].h = 0
+        cache[empty].ok = false
+        cache[empty].is_opaque = false
+        cache[empty].pixels = []u32{}
+        cache[empty].raw_body = raw_body
+        cache[empty].anim_pixels = []u32{}
+        cache[empty].anim_delays = []int{}
+        cache[empty].anim_frame_count = 0
+        cache[empty].anim_idx = 0
+        cache[empty].anim_next_ms = 0
+        cache[empty].anim_loop = 0
+        cache[empty].anim_loops_done = 0
+        <<
+    }
+    cache.push(AqImgCacheEntry{
+        key: key, w: 0, h: 0, ok: false, is_opaque: false, pixels: []u32{}, raw_body: raw_body,
+        anim_pixels: []u32{}, anim_delays: []int{}, anim_frame_count: 0,
+        anim_idx: 0, anim_next_ms: 0, anim_loop: 0, anim_loops_done: 0
+    })
+}

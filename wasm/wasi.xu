@@ -1,0 +1,830 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+#strings
+
+fn wasm_mem_write_u8(inst $&WasmInstance, addr int, val int) {
+    if addr < 0 || addr >= inst.mem.len { << }
+    inst.mem[addr] = u8(val & 255)
+}
+
+fn wasm_mem_read_u32(inst &WasmInstance, addr int) i64 {
+    if addr < 0 || addr + 4 > inst.mem.len { << i64(0) }
+    b0 := i64(inst.mem[addr]) & 255
+    b1 := i64(inst.mem[addr + 1]) & 255
+    b2 := i64(inst.mem[addr + 2]) & 255
+    b3 := i64(inst.mem[addr + 3]) & 255
+    << b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+fn wasm_mem_read_u64(inst &WasmInstance, addr int) i64 {
+    lo := wasm_mem_read_u32(inst, addr)
+    hi := wasm_mem_read_u32(inst, addr + 4)
+    << lo | (hi << 32)
+}
+
+fn wasm_mem_write_u32(inst $&WasmInstance, addr int, v i64) {
+    if addr < 0 || addr + 4 > inst.mem.len { << }
+    inst.mem[addr] = u8(v & 255)
+    inst.mem[addr + 1] = u8((v >> 8) & 255)
+    inst.mem[addr + 2] = u8((v >> 16) & 255)
+    inst.mem[addr + 3] = u8((v >> 24) & 255)
+}
+
+fn wasm_mem_write_u64(inst $&WasmInstance, addr int, v i64) {
+    wasm_mem_write_u32(inst, addr, v)
+    wasm_mem_write_u32(inst, addr + 4, v >> 32)
+}
+
+fn wasm_mem_read_str(inst &WasmInstance, addr int, n int) string {
+    if addr < 0 || n <= 0 || addr >= inst.mem.len { << "" }
+    lim := hcore.aq_min_i(inst.mem.len, addr + hcore.aq_min_i(n, 65536))
+    take := lim - addr
+    if take <= 0 { << "" }
+    sp_ch := " "
+    $s := strings.repeat(&sp_ch, take)
+    unsafe {
+        s_ptr := *(&s as *raw u64)
+        m_ptr := *(&inst.mem as *raw u64)
+        if s_ptr != u64(0) && m_ptr != u64(0) && s.len == take {
+            wasm_fast_copy(usize(s_ptr), usize(m_ptr) + usize(addr), take)
+            << s
+        }
+    }
+    $fb := ""
+    for i in addr:lim {
+        fb.push_byte(int(inst.mem[i]) & 255)
+    }
+    << fb
+}
+
+fn wasm_sandbox_max_pages() int {
+    << hcore.aq_sel_i(xu_target_os() == 6, WASM_XUOS_MAX_PAGES, WASM_MAX_PAGES)
+}
+
+pub fn wasm_mem_grow(inst $&WasmInstance, delta int) int {
+    if delta < 0 { << -1 }
+    old_p := inst.mem_pages
+    new_p := old_p + delta
+    cap_p := wasm_sandbox_max_pages()
+    if new_p > inst.mem_max_pages || new_p > cap_p { << -1 }
+    if delta == 0 { << old_p }
+    old_bytes := inst.mem.len
+    need_bytes := new_p * WASM_PAGE_SIZE
+    if need_bytes > old_bytes {
+        $cur_ptr := u64(0)
+        $cur_cap := 0
+        unsafe {
+            d := ($&inst.mem) as *raw u64
+            cur_ptr = *d
+            cur_cap = int(*(((d as usize) + usize(16)) as *raw u64))
+        }
+        if cur_ptr != u64(0) && cur_cap >= need_bytes {
+            unsafe {
+                d := ($&inst.mem) as *raw u64
+                wasm_fast_zero(usize(cur_ptr) + usize(old_bytes), need_bytes - old_bytes)
+                *(((d as usize) + usize(8)) as *raw u64) = u64(need_bytes)
+            }
+        } else {
+            max_bytes := hcore.aq_min_i(inst.mem_max_pages, cap_p) * WASM_PAGE_SIZE
+            $cap_bytes := need_bytes
+            if xu_target_os() == 6 && old_bytes == 0 && need_bytes >= 4194304 {
+                cap_bytes = max_bytes
+            } else if xu_target_os() == 6 || xu_target_os() == 0 {
+                cap_bytes = hcore.aq_max_i(old_bytes + hcore.aq_min_i(old_bytes, 8388608), need_bytes)
+            } else {
+                cap_bytes = hcore.aq_max_i(old_bytes * 2, need_bytes)
+            }
+            if cap_bytes > max_bytes { cap_bytes = max_bytes }
+            if cap_bytes < need_bytes { cap_bytes = need_bytes }
+
+            if cur_cap == 0 || cur_ptr == u64(0) {
+                inst.mem.reserve(cap_bytes)
+                $fast_ok := false
+                unsafe {
+                    d := ($&inst.mem) as *raw u64
+                    ptr := *d
+                    cap_v := int(*(((d as usize) + usize(16)) as *raw u64))
+                    if ptr != u64(0) && cap_v >= need_bytes {
+                        wasm_fast_zero(usize(ptr) + usize(old_bytes), need_bytes - old_bytes)
+                        *(((d as usize) + usize(8)) as *raw u64) = u64(need_bytes)
+                        fast_ok = true
+                    }
+                }
+                if !fast_ok {
+                    add_bytes := need_bytes - old_bytes
+                    for i in 0:add_bytes { inst.mem.push(u8(0)) }
+                }
+            } else {
+                // On targets without mremap or with bounded single-VMAR allocations (e.g. XUOS
+                // 256 MiB VMAR limit), reserve() on a non-empty vec doubles cur_cap blindly in
+                // core desc_reserve and can exceed the cap. Allocate a fresh exact-capped buffer and swap descriptors.
+                $new_mem := []u8{}
+                new_mem.reserve(cap_bytes)
+                $swap_ok := false
+                unsafe {
+                    nd := ($&new_mem) as *raw u64
+                    nptr := *nd
+                    ncap := int(*(((nd as usize) + usize(16)) as *raw u64))
+                    if nptr != u64(0) && ncap >= need_bytes {
+                        if old_bytes > 0 {
+                            wasm_fast_copy(usize(nptr), usize(cur_ptr), old_bytes)
+                        }
+                        wasm_fast_zero(usize(nptr) + usize(old_bytes), need_bytes - old_bytes)
+                        *(((nd as usize) + usize(8)) as *raw u64) = u64(need_bytes)
+                        hcore.wasm_swap_desc(($&inst.mem) as *raw u64, nd)
+                        swap_ok = true
+                    }
+                }
+                if !swap_ok {
+                    add_bytes := need_bytes - old_bytes
+                    for i in 0:add_bytes { inst.mem.push(u8(0)) }
+                }
+            }
+        }
+    }
+    inst.mem_pages = new_p
+    << old_p
+}
+
+pub fn wasm_instantiate(m $&WasmModule) WasmInstance {
+    binds := WasmImportBindings{
+        func_host_ids: []int{}, has_mem: false, mem: []u8{}, mem_pages: 0, mem_max_pages: 0,
+        has_table: false, table: []int{}, table_max: 65536, tables: []WasmTable{}, global_vals: []WasmVal{}
+    }
+    << wasm_instantiate_with_imports(m, WASM_MAX_STEPS, &binds, true)
+}
+
+pub fn wasm_instantiate_limited(m $&WasmModule, step_limit int) WasmInstance {
+    binds := WasmImportBindings{
+        func_host_ids: []int{}, has_mem: false, mem: []u8{}, mem_pages: 0, mem_max_pages: 0,
+        has_table: false, table: []int{}, table_max: 65536, tables: []WasmTable{}, global_vals: []WasmVal{}
+    }
+    << wasm_instantiate_with_imports(m, step_limit, &binds, true)
+}
+
+pub fn wasm_instantiate_with_imports(
+    m $&WasmModule,
+    step_limit int,
+    binds &WasmImportBindings,
+    run_start bool
+) WasmInstance {
+    cap_p := wasm_sandbox_max_pages()
+    eff_lim := hcore.aq_sel_i(step_limit > 0, step_limit, WASM_MAX_STEPS)
+    $vstk := []i64{}
+    vstk.reserve(16384)
+    for si in 0:4096 { vstk.push(i64(0)) }
+    $cfrw := []u64{}
+    cfrw.reserve(WASM_MAX_CALL_DEPTH * 4)
+    for ci in 0:(WASM_MAX_CALL_DEPTH * 4) {
+        cfrw.push(u64(0))
+    }
+    $hfids := []int{}
+    $has_y := false
+    for fi in 0:m.num_imported_funcs {
+        $hid := -1
+        if fi < binds.func_host_ids.len { hid = binds.func_host_ids[fi] }
+        hfids.push(hid)
+        if hid >= 0 { has_y = true }
+    }
+    $inst := wasm_instance_empty()
+    inst.step_limit = eff_lim
+    inst.mem_max_pages = cap_p
+    inst.rng_state = u64(0x1E3779B97F4A7C15)
+    inst.vm_stk = vstk
+    inst.cf_raw = cfrw
+    inst.use_host_yield = has_y
+    inst.host_func_ids = hfids
+    if !m.ok {
+        inst.err = m.err + ""
+        << inst
+    }
+    if binds.has_mem && m.mem_is_imported {
+        if binds.mem_pages < m.mem_min_pages || binds.mem_pages > m.mem_max_pages {
+            inst.err = "imported memory size incompatible with module limits"
+            << inst
+        }
+        if m.mem_max_pages < 65536 && binds.mem_max_pages > m.mem_max_pages {
+            inst.err = "imported memory maximum exceeds module limits"
+            << inst
+        }
+        $mc := []u8{}
+        if binds.mem.len > 0 {
+            mc.reserve(binds.mem.len)
+            for mi in 0:binds.mem.len { mc.push(binds.mem[mi]) }
+        }
+        inst.mem = mc
+        inst.mem_pages = binds.mem_pages
+        inst.mem_max_pages = hcore.aq_min_i(cap_p, hcore.aq_min_i(binds.mem_max_pages, m.mem_max_pages))
+    } else {
+        $init_pages := hcore.aq_sel_i(m.has_mem, m.mem_min_pages, 1)
+        if init_pages < 0 || init_pages > cap_p {
+            inst.err = "wasm initial memory exceeds sandbox cap (" + str(init_pages) + " > " + str(cap_p) + " pages)"
+            << inst
+        }
+        inst.mem_max_pages = hcore.aq_min_i(cap_p, hcore.aq_max_i(init_pages, m.mem_max_pages))
+        _ := wasm_mem_grow($&inst, init_pages)
+    }
+
+    // Initialize imported + defined globals
+    for gi in 0:m.globals.len {
+        g := &m.globals[gi]
+        if gi < binds.global_vals.len {
+            gv := binds.global_vals[gi]
+            inst.globals.push(WasmVal{kind: g.val_type, iv: gv.iv, fv: gv.fv, hi: gv.hi})
+        } else if g.init_global_idx >= 0 && g.init_global_idx < inst.globals.len {
+            src_g := inst.globals[g.init_global_idx]
+            inst.globals.push(WasmVal{kind: g.val_type, iv: src_g.iv, fv: src_g.fv, hi: src_g.hi})
+        } else {
+            inst.globals.push(WasmVal{kind: g.val_type, iv: g.init_iv, fv: g.init_fv, hi: g.init_hi})
+        }
+    }
+
+    // Initialize tables (multi-table + legacy table 0 mirror)
+    $tbls := []WasmTable{}
+    for ti in 0:m.tables.len {
+        td := &m.tables[ti]
+        $tmax := hcore.aq_sel_i(td.has_max, hcore.aq_min_i(65536, td.max_len), 65536)
+        if td.min_len < 0 || td.min_len > 65536 {
+            inst.err = "wasm table size exceeds sandbox cap"
+            << inst
+        }
+        $ents := []i64{}
+        if ti < binds.tables.len && td.is_imported {
+            bt := &binds.tables[ti]
+            if bt.elem_type != td.elem_type {
+                inst.err = "imported table element type mismatch"
+                << inst
+            }
+            if bt.entries.len < td.min_len {
+                inst.err = "imported table smaller than module minimum"
+                << inst
+            }
+            if td.has_max && (!bt.has_max || bt.max_len > td.max_len) {
+                inst.err = "imported table maximum incompatible with module limits"
+                << inst
+            }
+            for ei in 0:bt.entries.len { ents.push(bt.entries[ei]) }
+            tmax = hcore.aq_sel_i(bt.has_max, hcore.aq_min_i(tmax, bt.max_len), tmax)
+        } else if ti == 0 && binds.has_table && td.is_imported && td.elem_type == WASM_T_FUNCREF {
+            if binds.table.len < td.min_len {
+                inst.err = "imported table smaller than module minimum"
+                << inst
+            }
+            for ei in 0:binds.table.len {
+                fv := binds.table[ei]
+                ents.push(wasm_sel_i64(fv >= 0, i64(fv + 1), i64(0)))
+            }
+            tmax = hcore.aq_min_i(tmax, binds.table_max)
+        } else {
+            ents.reserve(td.min_len)
+            for ei in 0:td.min_len { ents.push(i64(0)) }
+        }
+        tbls.push(WasmTable{
+            elem_type: td.elem_type, entries: ents,
+            has_max: td.has_max || (ti < binds.tables.len && td.is_imported && binds.tables[ti].has_max),
+            max_len: tmax
+        })
+    }
+    inst.tables = tbls
+    if inst.tables.len > 0 { inst.table_max = inst.tables[0].max_len }
+    else { inst.table_max = hcore.aq_min_i(65536, m.table_max) }
+
+    $ddrops := []bool{}
+    for di in 0:m.datas.len { ddrops.push(false) }
+    inst.data_dropped = ddrops
+    $edrops := []bool{}
+    for ei in 0:m.elems.len {
+        el := &m.elems[ei]
+        edrops.push(el.mode == 3 || el.mode == 7)
+    }
+    inst.elem_dropped = edrops
+
+    for ei in 0:m.elems.len {
+        el := &m.elems[ei]
+        is_act := el.mode == 0 || el.mode == 2 || el.mode == 4 || el.mode == 6
+        if is_act {
+            $eoff := el.offset
+            if el.offset_global_idx >= 0 && el.offset_global_idx < inst.globals.len {
+                eoff = int(wasm_u32(inst.globals[el.offset_global_idx].iv))
+            }
+            tidx := el.table_idx
+            if tidx < 0 || tidx >= inst.tables.len || eoff < 0 || eoff + el.item_refs.len > inst.tables[tidx].entries.len {
+                inst.err = "out of bounds table access"
+                << inst
+            }
+            for fi in 0:el.item_refs.len {
+                $val := el.item_refs[fi]
+                if fi < el.item_gidxs.len {
+                    gi := el.item_gidxs[fi]
+                    if gi >= 0 && gi < inst.globals.len { val = inst.globals[gi].iv }
+                }
+                inst.tables[tidx].entries[eoff + fi] = val
+            }
+            inst.elem_dropped[ei] = true
+        }
+    }
+    if inst.tables.len > 0 && inst.tables[0].elem_type == WASM_T_FUNCREF {
+        $tc := []int{}
+        tc.reserve(inst.tables[0].entries.len)
+        for ti in 0:inst.tables[0].entries.len {
+            ev := inst.tables[0].entries[ti]
+            tc.push(hcore.aq_sel_i(ev > i64(0), int(ev - i64(1)), -1))
+        }
+        inst.table = tc
+    }
+
+    // Copy active data segments into linear memory via bulk 64-bit word copy
+    $m_ptr := u64(0)
+    $raw_ptr := u64(0)
+    unsafe {
+        m_ptr = *(&inst.mem as *raw u64)
+        raw_ptr = *(&m.raw as *raw u64)
+    }
+    for di in 0:m.datas.len {
+        ds := &m.datas[di]
+        if ds.mem_idx >= 0 {
+            $doff := ds.offset
+            if ds.offset_global_idx >= 0 && ds.offset_global_idx < inst.globals.len {
+                doff = int(wasm_u32(inst.globals[ds.offset_global_idx].iv))
+            }
+            if doff < 0 || ds.data_len < 0 || doff + ds.data_len > inst.mem.len {
+                inst.err = "out of bounds memory access"
+                << inst
+            }
+            if ds.data_len > 0 && m_ptr != u64(0) && raw_ptr != u64(0) {
+                wasm_fast_copy(usize(m_ptr) + usize(doff), usize(raw_ptr) + usize(ds.data_start), ds.data_len)
+            }
+            inst.data_dropped[di] = true
+        }
+    }
+
+    inst.ok = true
+    if run_start && m.start_func >= 0 {
+        _ := wasm_exec_func(m, $&inst, m.start_func, &[]WasmVal{}, 0)
+        if inst.halted && inst.err.len > 0 {
+            inst.ok = false
+        }
+    }
+    << inst
+}
+
+fn wasm_clz32(x i64) i64 {
+    u := wasm_u32(x)
+    if u == 0 { << i64(32) }
+    $c := i64(0)
+    $b := i64(0x80000000)
+    while b > 0 && (u & b) == 0 {
+        c += 1
+        b = b >> 1
+    }
+    << c
+}
+
+fn wasm_ctz32(x i64) i64 {
+    u := wasm_u32(x)
+    if u == 0 { << i64(32) }
+    $c := i64(0)
+    $v := u
+    while (v & 1) == 0 {
+        c += 1
+        v = v >> 1
+    }
+    << c
+}
+
+fn wasm_popcnt64(x i64, bits int) i64 {
+    $c := i64(0)
+    for i in 0:bits {
+        if ((x >> i) & 1) != 0 { c += 1 }
+    }
+    << c
+}
+
+fn wasm_wasi_norm_path(raw &string) string {
+    $s := strings.trim_space(raw)
+    for g in 0:8 {
+        if hcore.aq_starts_with(&s, "./") { s = s[2:s.len] }
+        else if hcore.aq_starts_with(&s, "/") { s = s[1:s.len] }
+        else { <- }
+    }
+    << s
+}
+
+fn wasm_wasi_write_filestat(inst $&WasmInstance, out int, ftype int, fsize int) {
+    for bi in 0:64 { wasm_mem_write_u8(inst, out + bi, 0) }
+    wasm_mem_write_u8(inst, out + 16, ftype)
+    wasm_mem_write_u64(inst, out + 24, i64(1))
+    wasm_mem_write_u64(inst, out + 32, i64(fsize))
+}
+
+fn wasm_wasi_write_str_vec(inst $&WasmInstance, is_env bool, ptrs_addr int, buf_addr int) {
+    $cur := buf_addr
+    n := hcore.aq_sel_i(is_env, inst.wasi_env.len, inst.wasi_argv.len)
+    for i in 0:n {
+        wasm_mem_write_u32(inst, ptrs_addr + i * 4, i64(cur))
+        $s := ""
+        if is_env { s = inst.wasi_env[i] + "" } else { s = inst.wasi_argv[i] + "" }
+        for bi in 0:s.len {
+            wasm_mem_write_u8(inst, cur + bi, s[bi] & 255)
+        }
+        wasm_mem_write_u8(inst, cur + s.len, 0)
+        cur += s.len + 1
+    }
+}
+
+fn wasm_wasi_ret(code int) []WasmVal {
+    << [WasmVal{kind: WASM_T_I32, iv: i64(code), fv: 0.0, hi: i64(0)}]
+}
+
+fn wasm_handle_fd5_chunk(inst $&WasmInstance, chunk &string) bool {
+    active_len := hcore.aq_sel_i(inst.draw_in_frame, inst.draw_pending.len, inst.draw_committed.len)
+    if active_len + inst.draw_partial.len + chunk.len > 262144 { << false }
+    s := inst.draw_partial + *chunk
+    $start := 0
+    for i in 0:s.len {
+        if s[i] == 10 {
+            $end_i := i
+            if end_i > start && s[end_i - 1] == 13 { end_i -= 1 }
+            ln := s[start:end_i]
+            if ln == "begin" {
+                inst.draw_in_frame = true
+                inst.draw_pending = "begin\n"
+            } else if ln == "cancel" {
+                inst.draw_in_frame = false
+                inst.draw_pending = ""
+            } else if ln == "present" && inst.draw_in_frame {
+                if inst.draw_pending.len + 8 > 262144 { << false }
+                dp := $&inst.draw_pending
+                dp.push_str("present\n")
+                inst.draw_committed = inst.draw_pending + ""
+                inst.draw_pending = ""
+                inst.draw_in_frame = false
+            } else if inst.draw_in_frame {
+                if inst.draw_pending.len + ln.len + 1 > 262144 { << false }
+                dp := $&inst.draw_pending
+                dp.push_str(ln)
+                dp.push_byte(10)
+            } else {
+                if inst.draw_committed.len + ln.len + 1 > 262144 { << false }
+                dc := $&inst.draw_committed
+                dc.push_str(ln)
+                dc.push_byte(10)
+            }
+            start = i + 1
+        }
+    }
+    inst.draw_partial = s[start:s.len]
+    << true
+}
+
+fn wasm_finalize_draw_out(inst &WasmInstance) string {
+    if inst.draw_committed.len > 0 { << inst.draw_committed + "" }
+    << inst.draw_pending + inst.draw_partial
+}
+
+fn wasm_call_host(
+    m &WasmModule,
+    inst $&WasmInstance,
+    func_idx int,
+    args &[]WasmVal
+) []WasmVal {
+    $hid := WHOST_NONE
+    $tidx := -1
+    if func_idx >= 0 && func_idx < m.import_host_ids.len {
+        hid = m.import_host_ids[func_idx]
+        if func_idx < m.import_type_idxs.len {
+            tidx = m.import_type_idxs[func_idx]
+        }
+    }
+
+    if hid == WHOST_FD_WRITE && args.len >= 4 {
+        fd := int(args[0].iv)
+        iovs := int(wasm_u32(args[1].iv))
+        iovs_len := int(wasm_u32(args[2].iv))
+        nwritten_ptr := int(wasm_u32(args[3].iv))
+        if fd != 1 && fd != 2 && fd != 5 && fd != 6 {
+            << wasm_wasi_ret(8)
+        }
+        $total := 0
+        lim_s := hcore.aq_sel_i(inst.step_limit > 0, inst.step_limit, WASM_MAX_STEPS)
+        for i in 0:iovs_len {
+            inst.steps += 1
+            if inst.steps > lim_s {
+                inst.err = "step limit exceeded"
+                inst.halted = true
+                << wasm_wasi_ret(0)
+            }
+            base_p := int(wasm_mem_read_u32(inst, iovs + i * 8))
+            blen := int(wasm_mem_read_u32(inst, iovs + i * 8 + 4))
+            chunk := wasm_mem_read_str(inst, base_p, blen)
+            if fd == 2 {
+                serr := $&inst.stderr
+                if serr.len + chunk.len <= 262144 {
+                    serr.push_str(chunk)
+                } else {
+                    rem := 262144 - serr.len
+                    if rem > 0 { serr.push_str(chunk[0:rem]) }
+                    inst.stderr_trunc = true
+                }
+            } else if fd == 5 {
+                if !wasm_handle_fd5_chunk(inst, &chunk) {
+                    wasm_mem_write_u32(inst, nwritten_ptr, i64(total))
+                    << wasm_wasi_ret(hcore.aq_sel_i(total > 0, 0, 51))
+                }
+            } else if fd == 6 {
+                mo := $&inst.mode_out
+                if mo.len + chunk.len <= 262144 {
+                    mo.push_str(chunk)
+                }
+            } else {
+                sout := $&inst.stdout
+                if sout.len + chunk.len <= 262144 {
+                    sout.push_str(chunk)
+                } else {
+                    rem := 262144 - sout.len
+                    if rem > 0 { sout.push_str(chunk[0:rem]) }
+                    inst.stdout_trunc = true
+                }
+            }
+            total += chunk.len
+        }
+        wasm_mem_write_u32(inst, nwritten_ptr, i64(total))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_FD_READ && args.len >= 4 {
+        fd := int(args[0].iv)
+        iovs := int(wasm_u32(args[1].iv))
+        iovs_len := int(wasm_u32(args[2].iv))
+        nread_ptr := int(wasm_u32(args[3].iv))
+        is_in := fd == 4 && inst.wasi_input_open
+        is_ev := fd == 7 && inst.wasi_events_open
+        if !is_in && !is_ev {
+            << wasm_wasi_ret(8)
+        }
+        $src_len := hcore.aq_sel_i(is_in, inst.wasi_input.len, inst.wasi_events.len)
+        $cur_pos := hcore.aq_sel_i(is_in, inst.wasi_input_pos, inst.wasi_events_pos)
+        $total := 0
+        lim_s := hcore.aq_sel_i(inst.step_limit > 0, inst.step_limit, WASM_MAX_STEPS)
+        for i in 0:iovs_len {
+            base_p := int(wasm_mem_read_u32(inst, iovs + i * 8))
+            blen := int(wasm_mem_read_u32(inst, iovs + i * 8 + 4))
+            rem := src_len - cur_pos
+            if rem <= 0 { <- }
+            take := hcore.aq_min_i(blen, rem)
+            inst.steps += take
+            if inst.steps > lim_s {
+                inst.err = "step limit exceeded"
+                inst.halted = true
+                << wasm_wasi_ret(0)
+            }
+            if take > 0 && base_p >= 0 && base_p + take <= inst.mem.len {
+                $copied := false
+                unsafe {
+                    m_ptr := *(&inst.mem as *raw u64)
+                    $s_ptr := u64(0)
+                    if is_in { s_ptr = *(&inst.wasi_input as *raw u64) }
+                    else { s_ptr = *(&inst.wasi_events as *raw u64) }
+                    if m_ptr != u64(0) && s_ptr != u64(0) {
+                        wasm_fast_copy(usize(m_ptr) + usize(base_p), usize(s_ptr) + usize(cur_pos), take)
+                        copied = true
+                    }
+                }
+                if !copied {
+                    if is_in {
+                        for bi in 0:take { wasm_mem_write_u8(inst, base_p + bi, inst.wasi_input[cur_pos + bi] & 255) }
+                    } else {
+                        for bi in 0:take { wasm_mem_write_u8(inst, base_p + bi, inst.wasi_events[cur_pos + bi] & 255) }
+                    }
+                }
+            }
+            cur_pos += take
+            total += take
+        }
+        if is_in { inst.wasi_input_pos = cur_pos } else { inst.wasi_events_pos = cur_pos }
+        wasm_mem_write_u32(inst, nread_ptr, i64(total))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_FD_SEEK && args.len >= 4 {
+        fd := int(args[0].iv)
+        off64 := args[1].iv
+        whence := int(wasm_u32(args[2].iv))
+        newoff_ptr := int(wasm_u32(args[3].iv))
+        is_in := fd == 4 && inst.wasi_input_open
+        is_ev := fd == 7 && inst.wasi_events_open
+        if !is_in && !is_ev {
+            << wasm_wasi_ret(8)
+        }
+        cur_p := hcore.aq_sel_i(is_in, inst.wasi_input_pos, inst.wasi_events_pos)
+        flen := hcore.aq_sel_i(is_in, inst.wasi_input.len, inst.wasi_events.len)
+        $base := 0
+        if whence == 0 { base = 0 }
+        else if whence == 1 { base = cur_p }
+        else if whence == 2 { base = flen }
+        else { << wasm_wasi_ret(28) }
+        nxt := base + int(off64)
+        if nxt < 0 || nxt > flen { << wasm_wasi_ret(28) }
+        if is_in { inst.wasi_input_pos = nxt } else { inst.wasi_events_pos = nxt }
+        wasm_mem_write_u64(inst, newoff_ptr, i64(nxt))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_FD_CLOSE && args.len >= 1 {
+        fd := int(args[0].iv)
+        if fd == 4 {
+            inst.wasi_input_open = false
+            inst.wasi_input_pos = 0
+            << wasm_wasi_ret(0)
+        }
+        if fd == 7 {
+            inst.wasi_events_open = false
+            inst.wasi_events_pos = 0
+            << wasm_wasi_ret(0)
+        }
+        if fd == 1 || fd == 2 || fd == 3 || fd == 5 || fd == 6 {
+            << wasm_wasi_ret(0)
+        }
+        << wasm_wasi_ret(8)
+    }
+    if hid == WHOST_FD_PRESTAT_GET && args.len >= 2 {
+        fd := int(args[0].iv)
+        out := int(wasm_u32(args[1].iv))
+        if fd != 3 { << wasm_wasi_ret(8) }
+        wasm_mem_write_u32(inst, out, i64(0))
+        wasm_mem_write_u32(inst, out + 4, i64(1))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_FD_PRESTAT_DIR_NAME && args.len >= 3 {
+        fd := int(args[0].iv)
+        out := int(wasm_u32(args[1].iv))
+        sz := int(wasm_u32(args[2].iv))
+        if fd != 3 { << wasm_wasi_ret(8) }
+        if sz < 1 { << wasm_wasi_ret(28) }
+        wasm_mem_write_u8(inst, out, 47)
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_FD_FDSTAT_GET && args.len >= 2 {
+        fd := int(args[0].iv)
+        out := int(wasm_u32(args[1].iv))
+        for bi in 0:24 { wasm_mem_write_u8(inst, out + bi, 0) }
+        if fd == 3 {
+            wasm_mem_write_u8(inst, out, 3)
+            << wasm_wasi_ret(0)
+        }
+        if (fd == 4 && inst.wasi_input_open) || (fd == 7 && inst.wasi_events_open) {
+            wasm_mem_write_u8(inst, out, 4)
+            << wasm_wasi_ret(0)
+        }
+        if fd == 1 || fd == 2 || fd == 5 || fd == 6 {
+            wasm_mem_write_u8(inst, out, 2)
+            << wasm_wasi_ret(0)
+        }
+        << wasm_wasi_ret(8)
+    }
+    if hid == WHOST_FD_FILESTAT_GET && args.len >= 2 {
+        fd := int(args[0].iv)
+        out := int(wasm_u32(args[1].iv))
+        if fd == 3 {
+            wasm_wasi_write_filestat(inst, out, 3, 0)
+            << wasm_wasi_ret(0)
+        }
+        if fd == 4 && inst.wasi_input_open {
+            wasm_wasi_write_filestat(inst, out, 4, inst.wasi_input.len)
+            << wasm_wasi_ret(0)
+        }
+        if fd == 7 && inst.wasi_events_open {
+            wasm_wasi_write_filestat(inst, out, 4, inst.wasi_events.len)
+            << wasm_wasi_ret(0)
+        }
+        << wasm_wasi_ret(8)
+    }
+    if hid == WHOST_PATH_FILESTAT_GET && args.len >= 5 {
+        dirfd := int(args[0].iv)
+        if dirfd != 3 { << wasm_wasi_ret(8) }
+        p_raw := wasm_mem_read_str(inst, int(wasm_u32(args[2].iv)), int(wasm_u32(args[3].iv)))
+        pn := wasm_wasi_norm_path(&p_raw)
+        out := int(wasm_u32(args[4].iv))
+        if pn.len == 0 || pn == "." {
+            wasm_wasi_write_filestat(inst, out, 3, 0)
+            << wasm_wasi_ret(0)
+        }
+        if pn == "program.xu" {
+            wasm_wasi_write_filestat(inst, out, 4, inst.wasi_input.len)
+            << wasm_wasi_ret(0)
+        }
+        if pn == "events.bin" {
+            wasm_wasi_write_filestat(inst, out, 4, inst.wasi_events.len)
+            << wasm_wasi_ret(0)
+        }
+        << wasm_wasi_ret(44)
+    }
+    if hid == WHOST_PATH_OPEN && args.len >= 9 {
+        dirfd := int(args[0].iv)
+        if dirfd != 3 { << wasm_wasi_ret(8) }
+        p_raw := wasm_mem_read_str(inst, int(wasm_u32(args[2].iv)), int(wasm_u32(args[3].iv)))
+        pn := wasm_wasi_norm_path(&p_raw)
+        out_fd := int(wasm_u32(args[8].iv))
+        if pn == "program.xu" {
+            inst.wasi_input_pos = 0
+            inst.wasi_input_open = true
+            wasm_mem_write_u32(inst, out_fd, i64(4))
+            << wasm_wasi_ret(0)
+        }
+        if pn == "events.bin" {
+            inst.wasi_events_pos = 0
+            inst.wasi_events_open = true
+            wasm_mem_write_u32(inst, out_fd, i64(7))
+            << wasm_wasi_ret(0)
+        }
+        << wasm_wasi_ret(44)
+    }
+    if hid == WHOST_ARGS_SIZES_GET && args.len >= 2 {
+        $bsz := 0
+        for i in 0:inst.wasi_argv.len { bsz += inst.wasi_argv[i].len + 1 }
+        wasm_mem_write_u32(inst, int(wasm_u32(args[0].iv)), i64(inst.wasi_argv.len))
+        wasm_mem_write_u32(inst, int(wasm_u32(args[1].iv)), i64(bsz))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_ARGS_GET && args.len >= 2 {
+        wasm_wasi_write_str_vec(inst, false, int(wasm_u32(args[0].iv)), int(wasm_u32(args[1].iv)))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_ENVIRON_SIZES_GET && args.len >= 2 {
+        $bsz := 0
+        for i in 0:inst.wasi_env.len { bsz += inst.wasi_env[i].len + 1 }
+        wasm_mem_write_u32(inst, int(wasm_u32(args[0].iv)), i64(inst.wasi_env.len))
+        wasm_mem_write_u32(inst, int(wasm_u32(args[1].iv)), i64(bsz))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_ENVIRON_GET && args.len >= 2 {
+        wasm_wasi_write_str_vec(inst, true, int(wasm_u32(args[0].iv)), int(wasm_u32(args[1].iv)))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_CLOCK_TIME_GET && args.len >= 3 {
+        wasm_mem_write_u64(inst, int(wasm_u32(args[2].iv)), i64(1700000000000000000) + i64(inst.steps) * i64(100))
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_RANDOM_GET && args.len >= 2 {
+        bp := int(wasm_u32(args[0].iv))
+        bl := int(wasm_u32(args[1].iv))
+        if bp < 0 || bl < 0 || bp + bl > inst.mem.len {
+            << wasm_wasi_ret(28)
+        }
+        lim_s := hcore.aq_sel_i(inst.step_limit > 0, inst.step_limit, WASM_MAX_STEPS)
+        if inst.steps + bl > lim_s {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            << wasm_wasi_ret(0)
+        }
+        inst.steps += bl
+        for bi in 0:bl {
+            $x := inst.rng_state
+            x = x ^ (x << u64(13))
+            x = x ^ (x >> u64(7))
+            x = x ^ (x << u64(17))
+            inst.rng_state = x
+            wasm_mem_write_u8(inst, bp + bi, int(x & u64(255)))
+        }
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_SCHED_YIELD {
+        << wasm_wasi_ret(0)
+    }
+    if hid == WHOST_PROC_EXIT && args.len >= 1 {
+        rc := int(args[0].iv)
+        if rc == 2 && strings.contains(&inst.stderr, "fatal error: out of memory") {
+            inst.exit_code = 1
+            if !strings.contains(&inst.stderr, "Xu playground memory limit exceeded") {
+                serr := $&inst.stderr
+                serr.push_str("\nXu playground memory limit exceeded\n")
+            }
+        } else {
+            inst.exit_code = rc
+        }
+        inst.halted = true
+        << []WasmVal{}
+    }
+    if hid == WHOST_PRINT_I32 && args.len >= 1 {
+        sout := $&inst.stdout
+        sout.push_str(str(int(wasm_sext32(args[0].iv))) + "\n")
+        << []WasmVal{}
+    }
+    if hid == WHOST_PRINT_STR && args.len >= 2 {
+        s := wasm_mem_read_str(inst, int(wasm_u32(args[0].iv)), int(wasm_u32(args[1].iv)))
+        sout := $&inst.stdout
+        sout.push_str(s)
+        << []WasmVal{}
+    }
+    if hid == WHOST_WASI_STUB {
+        << wasm_wasi_ret(52)
+    }
+
+    // Default stub matching expected result count
+    $res := []WasmVal{}
+    if tidx >= 0 && tidx < m.types.len {
+        for ri in 0:m.types[tidx].results.len {
+            res.push(WasmVal{kind: m.types[tidx].results[ri], iv: i64(0), fv: 0.0, hi: i64(0)})
+        }
+    }
+    << res
+}
+

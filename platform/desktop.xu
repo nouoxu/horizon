@@ -21,11 +21,6 @@ const KEY_TEXT_GAMMA_LUT = "horizon.text_gamma_lut.v1"
 const KEY_SVG_FONT_SLOTS = "horizon.svg_font_slots.v1"
 const KEY_FONT_CAL = "horizon.font_cal.v1"
 
-pub const AQ_GLYPH_L1_SLOTS = 4096
-pub const AQ_GLYPH_L1_SLOT_BYTES = 80
-pub const AQ_TEXT_GAMMA_LUT_BYTES = 5120
-pub const AQ_FONT_CAL_BYTES = 32768
-
 const HD_LIVE_CB = 0
 const HD_LIVE_UD = 8
 const HD_LIVE_IN = 16
@@ -839,20 +834,7 @@ pub fn host_desktop_encode_png_bytes(raster $&SwRaster) string {
     total := sw * sh
     sp := " "
     $rgba := strings.repeat(&sp, total * 4)
-    unsafe {
-        desc := ($&rgba) as *raw u64
-        dp_base := usize(*desc)
-        src_u := base as usize
-        $sp_u := src_u
-        $dp_u := dp_base
-        end_sp := src_u + usize(total * 4)
-        while sp_u < end_sp {
-            px := *(sp_u as *raw u32)
-            *(dp_u as *raw u32) = u32(0xFF000000) | ((px & u32(0x00FF0000)) >> u32(16)) | (px & u32(0x0000FF00)) | ((px & u32(0x000000FF)) << u32(16))
-            sp_u += usize(4)
-            dp_u += usize(4)
-        }
-    }
+    argb_to_rgba8_str_full(base, total, $&rgba)
     png_bytes := png.encode_rgba_bytes(&rgba, sw, sh) >>> (err) {
         println("[XUBROWSER] PNG encode failed: " + err.msg())
         << ""

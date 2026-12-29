@@ -1,0 +1,1407 @@
+@"github.com/xulang-org/horizon/browser"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+hdom #"github.com/xulang-org/horizon/dom"
+hstyle #"github.com/xulang-org/horizon/style"
+hjs #"github.com/xulang-org/horizon/js"
+#unicode/utf8
+
+fn br_filter_printable_utf8(raw &string) string {
+    $out := ""
+    $i := 0
+    while i < raw.len {
+        b := (*raw)[i] & 255
+        if b < 128 {
+            if b >= 32 && b < 127 {
+                out.push_byte(b)
+            }
+            i += 1
+        } else {
+            w := utf8.decode_width(raw, i) >>> (err) { << out }
+            if w <= 0 { i += 1 }
+            else {
+                end_i := hcore.aq_min_i(raw.len, i + w)
+                out = out + (*raw)[i:end_i]
+                i = end_i
+            }
+        }
+    }
+    << out
+}
+
+fn (d $&AqDesktop) br_clear_chrome_overlays() {
+    d.br.chrome_menu_open = false
+    d.br.ctx_menu_open = false
+    d.br.site_info_open = false
+    d.br.select_open = false
+    d.br.cmd_palette_open = false
+}
+
+pub fn (d $&AqDesktop) browser_on_text_input(txt &string) bool {
+    if d.br.cmd_palette_open {
+        clean_cp := br_filter_printable_utf8(txt)
+        if clean_cp.len > 0 && d.br.cmd_palette_q.len + clean_cp.len <= 64 {
+            d.br.cmd_palette_q = d.br.cmd_palette_q + clean_cp
+            d.br.cmd_palette_sel = 0
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.select_open || d.br.alert_open { << true }
+    clean := br_filter_printable_utf8(txt)
+    if clean.len == 0 { << false }
+    if d.br.devtools_open && d.br.devtools_focused {
+        if d.br.devtools_input.len + clean.len <= 256 {
+            d.br.devtools_input = d.br.devtools_input + clean
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if d.br.url_focused {
+        _ := br_url_delete_sel(d)
+        if d.br.url_buf.len + clean.len <= 512 {
+            c := hstyle.br_utf8_safe_cut(&d.br.url_buf, hcore.aq_clamp_i(d.br.url_cur, 0, d.br.url_buf.len))
+            d.br.url_buf = d.br.url_buf[0:c] + clean + d.br.url_buf[c:d.br.url_buf.len]
+            d.br.url_cur = c + clean.len
+            d.br.url_sel_anchor = -1
+            d.br.omni_sel = -1
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if d.br.find_open {
+        if d.br.find_q.len + clean.len <= 96 {
+            d.br.find_q = d.br.find_q + clean
+            d.browser_update_find_matches()
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if d.br.dom_canvas_nid >= 0 && d.br.tabs.len > 0 {
+        if clean.len == 1 && (clean[0] & 255) >= 32 && (clean[0] & 255) < 127 {
+            << d.browser_on_key(clean[0] & 255, 0, false)
+        }
+        << true
+    }
+    if d.br.dom_input_nid >= 0 && d.br.tabs.len > 0 {
+        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        in_nid := d.br.dom_input_nid
+        br_ref := $&d.br
+        $edited := false
+        if true {
+            tab_ref := $&br_ref.tabs[ti]
+            is_ta_node := in_nid >= 0 && in_nid < tab_ref.js_vm.dom.nodes.len && tab_ref.js_vm.dom.nodes[in_nid].tag == "textarea"
+            $cur_v := hdom.js_dom_get_ctrl_value(&tab_ref.js_vm.dom, in_nid)
+            $max_in_len := hcore.aq_sel_i(is_ta_node, 65536, 4096)
+            ml_s := hdom.js_dom_get_attr(&tab_ref.js_vm.dom, in_nid, "maxlength")
+            if ml_s.len > 0 {
+                ml_n := hcore.aq_parse_int(&ml_s)
+                if ml_n > 0 && ml_n < max_in_len { max_in_len = ml_n }
+            }
+            if cur_v.len + clean.len <= max_in_len {
+                raw_cp := br_ref.dom_input_cur
+                cur_p := hstyle.br_utf8_safe_cut(&cur_v, hcore.aq_clamp_i(hcore.aq_sel_i(raw_cp < 0 || raw_cp > cur_v.len, cur_v.len, raw_cp), 0, cur_v.len))
+                next_v := cur_v[0:cur_p] + clean + cur_v[cur_p:cur_v.len]
+                br_ref.dom_input_cur = cur_p + clean.len
+                if is_ta_node {
+                    vm_d := $&tab_ref.js_vm
+                    hdom.js_dom_set_text($&vm_d.dom, in_nid, next_v + "")
+                }
+                hjs.js_dispatch_input($&tab_ref.js_vm, in_nid, next_v)
+                _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                hjs.js_tick_raf($&tab_ref.js_vm, 2)
+                edited = true
+            }
+        }
+        if edited {
+            br_ref.sync_tab_canvases(ti)
+            if br_ref.tabs[ti].dom_html.len > 0 {
+                br_ref.tabs[ti].dom_html = hdom.js_dom_serialize(&br_ref.tabs[ti].js_vm.dom)
+            }
+            br_ref.tabs[ti].layout_w = -1
+            d.browser_ensure_layout()
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if d.br.dom_input_nid < 0 && d.br.tabs.len > 0 {
+        ti_ce := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        foc_ce := d.br.tabs[ti_ce].focus_nid
+        if foc_ce > 0 && foc_ce < d.br.tabs[ti_ce].js_vm.dom.nodes.len && hdom.js_dom_is_editable(&d.br.tabs[ti_ce].js_vm.dom, foc_ce) {
+            if hjs.js_edit_contenteditable_key_mod($&d.br.tabs[ti_ce].js_vm, foc_ce, clean + "", false) {
+                _ := d.br_sync_tab_after_js(ti_ce)
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+    }
+    if clean == " " {
+        if d.br.tabs.len > 0 && d.br_tab_has_modal_overlay(hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)) {
+            << true
+        }
+        << d.browser_on_wheel(-5)
+    }
+    << false
+}
+
+fn br_is_word_byte(b int) bool {
+    << (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+fn br_prev_word_pos(s &string, cur int) int {
+    $p := hstyle.br_utf8_safe_cut(s, hcore.aq_clamp_i(cur, 0, s.len))
+    while p > 0 && !br_is_word_byte((*s)[p - 1] & 255) {
+        p = hstyle.br_utf8_prev_idx(s, p)
+    }
+    while p > 0 && br_is_word_byte((*s)[p - 1] & 255) {
+        p = hstyle.br_utf8_prev_idx(s, p)
+    }
+    << p
+}
+
+fn br_next_word_pos(s &string, cur int) int {
+    $p := hstyle.br_utf8_safe_cut(s, hcore.aq_clamp_i(cur, 0, s.len))
+    while p < s.len && !br_is_word_byte((*s)[p] & 255) {
+        p = hstyle.br_utf8_next_idx(s, p)
+    }
+    while p < s.len && br_is_word_byte((*s)[p] & 255) {
+        p = hstyle.br_utf8_next_idx(s, p)
+    }
+    << p
+}
+
+pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
+    if d.br.alert_open {
+        if key == 27 || key == 13 || key == 10 || key == 32 {
+            d.br.alert_open = false
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if d.br.cmd_palette_open {
+        if key == 27 || (has_cmd && (key == 107 || key == 75)) || (has_cmd && (key == 112 || key == 80) && (mods & hcore.AQ_MOD_SHIFT) != 0) {
+            d.br.cmd_palette_open = false
+            d.br.cmd_palette_q = ""
+            d.br.cmd_palette_sel = 0
+            d.invalidate_win_content(5)
+            << true
+        }
+        items_cp := d.br_palette_items(&d.br.cmd_palette_q)
+        n_cp := items_cp.len
+        if has_cmd && (key == 118 || key == 86) {
+            sys_c := hplat.host_clipboard_get()
+            if sys_c.len > 0 { d.ed_clip = sys_c }
+            if d.ed_clip.len > 0 {
+                ln_cp := br_filter_printable_utf8(&d.ed_clip)
+                if ln_cp.len > 0 {
+                    d.br.cmd_palette_q = d.br.cmd_palette_q + ln_cp
+                    if d.br.cmd_palette_q.len > 64 {
+                        d.br.cmd_palette_q = d.br.cmd_palette_q[0 : hstyle.br_utf8_safe_cut(&d.br.cmd_palette_q, 64)]
+                    }
+                    d.br.cmd_palette_sel = 0
+                    d.invalidate_win_content(5)
+                }
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_DOWN {
+            if n_cp > 0 {
+                d.br.cmd_palette_sel = (d.br.cmd_palette_sel + 1) % n_cp
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_UP {
+            if n_cp > 0 {
+                if d.br.cmd_palette_sel <= 0 { d.br.cmd_palette_sel = n_cp - 1 } else { d.br.cmd_palette_sel -= 1 }
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == 13 || key == 10 {
+            if n_cp > 0 {
+                sel_i := hcore.aq_clamp_i(d.br.cmd_palette_sel, 0, n_cp - 1)
+                d.br_palette_exec(&items_cp[sel_i])
+            }
+            << true
+        }
+        if key == 8 || key == 127 {
+            if d.br.cmd_palette_q.len > 0 {
+                cut_cp := hstyle.br_utf8_prev_idx(&d.br.cmd_palette_q, d.br.cmd_palette_q.len)
+                d.br.cmd_palette_q = d.br.cmd_palette_q[0:cut_cp]
+                d.br.cmd_palette_sel = 0
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key >= 32 && key < 127 && !has_cmd && d.br.cmd_palette_q.len < 64 {
+            d.br.cmd_palette_q = d.br.cmd_palette_q + hcore.aq_ascii_char(key)
+            d.br.cmd_palette_sel = 0
+            d.invalidate_win_content(5)
+            << true
+        }
+        << true
+    }
+    if d.br.ctx_menu_open {
+        if key == 27 || !has_cmd {
+            if key == 27 {
+                d.br.ctx_menu_open = false
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        d.br.ctx_menu_open = false
+        d.invalidate_win_content(5)
+    }
+    if d.br.chrome_menu_open {
+        if key == 27 || !has_cmd {
+            if key == 27 {
+                d.br.chrome_menu_open = false
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        d.br.chrome_menu_open = false
+        d.invalidate_win_content(5)
+    }
+    if d.br.site_info_open {
+        if key == 27 || !has_cmd {
+            if key == 27 {
+                d.br.site_info_open = false
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        d.br.site_info_open = false
+        d.invalidate_win_content(5)
+    }
+    if d.br.select_open {
+        if key == 27 {
+            d.br.select_open = false
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == hcore.AQ_KEY_DOWN {
+            n_so := d.br.select_opt_nids.len
+            if n_so > 0 {
+                d.br.select_sel_idx = (d.br.select_sel_idx + 1) % n_so
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_UP {
+            n_so := d.br.select_opt_nids.len
+            if n_so > 0 {
+                if d.br.select_sel_idx <= 0 { d.br.select_sel_idx = n_so - 1 } else { d.br.select_sel_idx -= 1 }
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == 13 || key == 10 || key == 32 {
+            d.br_apply_select_option(d.br.select_sel_idx)
+            << true
+        }
+        if !has_cmd { << true }
+        d.br.select_open = false
+        d.invalidate_win_content(5)
+    }
+    if d.br.devtools_open && !d.br.find_open && !d.br.url_focused && key == 27 {
+        d.br.devtools_open = false
+        d.invalidate_win_content(5)
+        << true
+    }
+    if key == hcore.AQ_KEY_F5 {
+        if (mods & hcore.AQ_MOD_SHIFT) != 0 { d.browser_hard_reload() } else { d.browser_reload() }
+        << true
+    }
+    if key == hcore.AQ_KEY_F12 {
+        d.br.devtools_open = !d.br.devtools_open
+        d.br.chrome_menu_open = false
+        d.show_hud(hcore.aq_sel_s(d.br.devtools_open, "DevTools Console opened", "DevTools Console closed"))
+        d.invalidate_win_content(5)
+        << true
+    }
+    if has_cmd {
+        if key >= 49 && key <= 57 {
+            if key == 57 {
+                if d.br.tabs.len > 0 {
+                    d.browser_switch_tab(d.br.tabs.len - 1)
+                }
+            } else {
+                t_idx := key - 49
+                if t_idx < d.br.tabs.len {
+                    d.browser_switch_tab(t_idx)
+                }
+            }
+            << true
+        }
+        if key == 102 || key == 70 {
+            d.br.find_open = true
+            d.br.url_focused = false
+            d.br.url_sel_anchor = -1
+            d.br.url_drag = false
+            d.br.url_scroll_x = 0
+            d.br.devtools_focused = false
+            d.br.dom_input_nid = -1
+            d.br_clear_chrome_overlays()
+            d.browser_update_find_matches()
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == 103 || key == 71 {
+            if d.br.find_q.len > 0 {
+                if !d.br.find_open {
+                    d.br.find_open = true
+                    d.browser_update_find_matches()
+                }
+                d.browser_find_step(hcore.aq_sel_i((mods & hcore.AQ_MOD_SHIFT) != 0, -1, 1))
+            }
+            << true
+        }
+        if key == 121 || key == 89 {
+            d.browser_navigate("horizon://history", true)
+            << true
+        }
+        if key == 105 || key == 73 {
+            if (mods & (hcore.AQ_MOD_ALT | hcore.AQ_MOD_SHIFT)) != 0 {
+                d.br.devtools_open = !d.br.devtools_open
+                d.br.chrome_menu_open = false
+                d.show_hud(hcore.aq_sel_s(d.br.devtools_open, "DevTools Console opened", "DevTools Console closed"))
+                d.invalidate_win_content(5)
+                << true
+            }
+        }
+        if key == 44 {
+            d.br_clear_chrome_overlays()
+            d.browser_navigate("horizon://settings", true)
+            << true
+        }
+        if key == 106 || key == 74 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.br.devtools_open = !d.br.devtools_open
+                d.br.chrome_menu_open = false
+                d.show_hud(hcore.aq_sel_s(d.br.devtools_open, "DevTools Console opened", "DevTools Console closed"))
+                d.invalidate_win_content(5)
+            } else {
+                d.browser_navigate("horizon://downloads", true)
+            }
+            << true
+        }
+        if key == 9 {
+            ntabs := d.br.tabs.len
+            if ntabs > 1 && ntabs > 0 {
+                $nt_pos := ntabs
+                if nt_pos > 0 {
+                    step := hcore.aq_sel_i((mods & hcore.AQ_MOD_SHIFT) != 0, -1, 1)
+                    nt := (d.br.active_tab + step + nt_pos) % nt_pos
+                    d.browser_switch_tab(nt)
+                }
+                << true
+            }
+        }
+        if key == 110 || key == 78 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.browser_new_private_tab("horizon://home")
+            } else {
+                d.browser_new_tab("horizon://home")
+            }
+            << true
+        }
+        if key == 116 || key == 84 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.browser_reopen_closed_tab()
+            } else {
+                d.browser_new_tab("horizon://home")
+            }
+            << true
+        }
+        if key == 119 || key == 87 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.browser_close_other_tabs(d.br.active_tab)
+            } else {
+                d.browser_close_tab(d.br.active_tab)
+            }
+            << true
+        }
+        if key == 107 || key == 75 {
+            d.br_palette_toggle()
+            << true
+        }
+        if key == 108 || key == 76 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.dark_mode = !d.dark_mode
+                br_pref_set_theme_mode(hcore.aq_sel_s(d.dark_mode, "dark", "light"))
+                d.show_hud(hcore.aq_sel_s(d.dark_mode, "Theme: Obsidian Dark", "Theme: Titanium Paper Light"))
+                d.invalidate_scene()
+            } else {
+                d.br.devtools_focused = false
+                d.br.dom_input_nid = -1
+                d.br_clear_chrome_overlays()
+                d.br_refresh_history_cache()
+                d.br.url_focused = true
+                br_url_select_all(d)
+                d.br.url_drag = false
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if (key == 98 || key == 66) && (mods & hcore.AQ_MOD_SHIFT) != 0 {
+            lay_b := d.br_chrome_layout()
+            next_m := hcore.aq_sel_i(lay_b.bm_visible, HZ_BM_MODE_NEVER, HZ_BM_MODE_ALWAYS)
+            d.br.bookmarks_bar_mode = next_m
+            br_pref_set_bookmarks_bar_mode(next_m)
+            for tbi in 0:d.br.tabs.len {
+                d.br.tabs[tbi].layout_w = -1
+            }
+            d.show_hud(hcore.aq_sel_s(next_m == HZ_BM_MODE_ALWAYS, "Bookmarks bar shown", "Bookmarks bar hidden"))
+            d.invalidate_scene()
+            << true
+        }
+        if key == 114 || key == 82 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.browser_hard_reload()
+            } else {
+                d.browser_reload()
+            }
+            << true
+        }
+        if (key == 101 || key == 69) && (mods & hcore.AQ_MOD_SHIFT) != 0 {
+            d.browser_toggle_reader()
+            << true
+        }
+        if key == 117 || key == 85 {
+            if d.br.url_focused {
+                d.br.url_buf = ""
+                d.br.url_cur = 0
+                d.br.url_sel_anchor = -1
+                d.br.url_drag = false
+                d.br.url_scroll_x = 0
+                d.invalidate_win_content(5)
+                << true
+            }
+            d.browser_toggle_source()
+            << true
+        }
+        if key == 115 || key == 83 {
+            d.browser_save_page()
+            << true
+        }
+        if key == 112 || key == 80 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.br_palette_toggle()
+            } else {
+                d.browser_print_text_snapshot()
+            }
+            << true
+        }
+        if key == 111 || key == 79 {
+            d.browser_navigate("file:///tmp/index.html", true)
+            << true
+        }
+        if key == 104 || key == 72 {
+            d.browser_navigate("horizon://home", true)
+            << true
+        }
+        if key == 61 || key == 43 {
+            d.browser_set_zoom(d.br.zoom_pct + 10)
+            << true
+        }
+        if key == 45 {
+            d.browser_set_zoom(d.br.zoom_pct - 10)
+            << true
+        }
+        if key == 48 {
+            d.browser_set_zoom(100)
+            << true
+        }
+        if key == 100 || key == 68 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.browser_duplicate_tab()
+            } else {
+                d.br_toggle_bookmark()
+            }
+            << true
+        }
+        if key == 99 || key == 67 {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 && d.br.tabs.len > 0 {
+                cu_cp := d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].url + ""
+                d.ed_clip = cu_cp + ""
+                _ := hplat.host_clipboard_set(&d.ed_clip)
+                d.show_hud("Copied URL: " + cu_cp)
+                << true
+            }
+            << d.browser_copy_selection()
+        }
+        if (key == 109 || key == 77) && (mods & hcore.AQ_MOD_SHIFT) != 0 {
+            d.browser_toggle_mute_tab(d.br.active_tab)
+            << true
+        }
+        if key == 120 || key == 88 {
+            << d.browser_cut_selection()
+        }
+        if key == 118 || key == 86 {
+            << d.browser_paste_clipboard()
+        }
+        if key == 97 || key == 65 {
+            << d.browser_select_all()
+        }
+        if d.br.url_focused && (key == hcore.AQ_KEY_LEFT || key == hcore.AQ_KEY_RIGHT) {
+            has_sh_c := (mods & hcore.AQ_MOD_SHIFT) != 0
+            if has_sh_c && d.br.url_sel_anchor < 0 { d.br.url_sel_anchor = d.br.url_cur }
+            if !has_sh_c { d.br.url_sel_anchor = -1 }
+            if xu_target_os() == 0 {
+                d.br.url_cur = hcore.aq_sel_i(key == hcore.AQ_KEY_LEFT, 0, d.br.url_buf.len)
+            } else if key == hcore.AQ_KEY_LEFT {
+                d.br.url_cur = br_prev_word_pos(&d.br.url_buf, d.br.url_cur)
+            } else {
+                d.br.url_cur = br_next_word_pos(&d.br.url_buf, d.br.url_cur)
+            }
+            if has_sh_c && d.br.url_sel_anchor == d.br.url_cur { d.br.url_sel_anchor = -1 }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if d.br.url_focused && (key == 8 || key == 127) && xu_target_os() == 0 {
+            if !br_url_delete_sel(d) && d.br.url_cur > 0 {
+                c_b := hstyle.br_utf8_safe_cut(&d.br.url_buf, hcore.aq_clamp_i(d.br.url_cur, 0, d.br.url_buf.len))
+                d.br.url_buf = d.br.url_buf[c_b:d.br.url_buf.len]
+                d.br.url_cur = 0
+            }
+            d.br.omni_sel = -1
+            d.invalidate_win_content(5)
+            << true
+        }
+        if d.br.dom_input_nid >= 0 && d.br.tabs.len > 0 && (key == hcore.AQ_KEY_LEFT || key == hcore.AQ_KEY_RIGHT) {
+            ti_di := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            cv_di := hdom.js_dom_get_ctrl_value(&d.br.tabs[ti_di].js_vm.dom, d.br.dom_input_nid)
+            cur_di := hcore.aq_clamp_i(hcore.aq_sel_i(d.br.dom_input_cur < 0 || d.br.dom_input_cur > cv_di.len, cv_di.len, d.br.dom_input_cur), 0, cv_di.len)
+            if xu_target_os() == 0 {
+                d.br.dom_input_cur = hcore.aq_sel_i(key == hcore.AQ_KEY_LEFT, 0, cv_di.len)
+            } else if key == hcore.AQ_KEY_LEFT {
+                d.br.dom_input_cur = br_prev_word_pos(&cv_di, cur_di)
+            } else {
+                d.br.dom_input_cur = br_next_word_pos(&cv_di, cur_di)
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == 91 || key == hcore.AQ_KEY_LEFT {
+            ntabs_l := d.br.tabs.len
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                if ntabs_l > 1 {
+                    if ntabs_l > 0 {
+                        d.browser_switch_tab((d.br.active_tab - 1 + ntabs_l) % ntabs_l)
+                    }
+                } else {
+                    d.browser_go_back()
+                }
+            } else {
+                d.browser_go_back()
+            }
+            << true
+        }
+        if key == 93 || key == hcore.AQ_KEY_RIGHT {
+            ntabs_r := d.br.tabs.len
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                if ntabs_r > 1 {
+                    if ntabs_r > 0 {
+                        d.browser_switch_tab((d.br.active_tab + 1) % ntabs_r)
+                    }
+                } else {
+                    d.browser_go_forward()
+                }
+            } else {
+                d.browser_go_forward()
+            }
+            << true
+        }
+        << false
+    }
+
+    if !has_cmd && (mods & hcore.AQ_MOD_ALT) != 0 && (mods & hcore.AQ_MOD_SHIFT) == 0 && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 {
+        if key == hcore.AQ_KEY_LEFT {
+            d.browser_go_back()
+            << true
+        }
+        if key == hcore.AQ_KEY_RIGHT {
+            d.browser_go_forward()
+            << true
+        }
+    }
+
+    if !has_cmd && (mods & hcore.AQ_MOD_ALT) != 0 && (mods & hcore.AQ_MOD_SHIFT) != 0 {
+        if key == hcore.AQ_KEY_LEFT {
+            _ := d.browser_move_tab(d.br.active_tab, -1)
+            << true
+        }
+        if key == hcore.AQ_KEY_RIGHT {
+            _ := d.browser_move_tab(d.br.active_tab, 1)
+            << true
+        }
+    }
+
+    if d.br.devtools_open && d.br.devtools_focused {
+        if key == 27 {
+            d.br.devtools_focused = false
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == hcore.AQ_KEY_UP {
+            if d.br.devtools_hist.len > 0 {
+                if d.br.devtools_hist_idx < 0 {
+                    d.br.devtools_hist_idx = d.br.devtools_hist.len - 1
+                } else if d.br.devtools_hist_idx > 0 {
+                    d.br.devtools_hist_idx -= 1
+                }
+                d.br.devtools_input = d.br.devtools_hist[d.br.devtools_hist_idx] + ""
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_DOWN {
+            if d.br.devtools_hist_idx >= 0 {
+                d.br.devtools_hist_idx += 1
+                if d.br.devtools_hist_idx >= d.br.devtools_hist.len {
+                    d.br.devtools_hist_idx = -1
+                    d.br.devtools_input = ""
+                } else {
+                    d.br.devtools_input = d.br.devtools_hist[d.br.devtools_hist_idx] + ""
+                }
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == 9 {
+            d.br.devtools_input = br_devtools_tab_complete(&d.br.devtools_input)
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == 13 || key == 10 {
+            code_in := d.br.devtools_input + ""
+            d.br.devtools_input = ""
+            d.browser_devtools_eval(code_in)
+            << true
+        }
+        if key == 8 || key == 127 {
+            if d.br.devtools_input.len > 0 {
+                cut_dt := hstyle.br_utf8_prev_idx(&d.br.devtools_input, d.br.devtools_input.len)
+                d.br.devtools_input = d.br.devtools_input[0:cut_dt]
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key >= 32 && key < 127 && d.br.devtools_input.len < 256 {
+            d.br.devtools_input = d.br.devtools_input + hcore.aq_ascii_char(key)
+            d.invalidate_win_content(5)
+            << true
+        }
+        << true
+    }
+
+    if d.br.url_focused {
+        if key == 13 || key == 10 {
+            $target := d.br.url_buf + ""
+            if d.br.omni_sel >= 0 {
+                $su := []string{}
+                $st := []string{}
+                d.br_omnibox_suggestions($&su, $&st)
+                if d.br.omni_sel < su.len {
+                    target = su[d.br.omni_sel] + ""
+                }
+            }
+            d.br.omni_sel = -1
+            d.br.url_sel_anchor = -1
+            d.br.url_drag = false
+            d.br.url_scroll_x = 0
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                d.browser_open_url(target, true)
+            } else {
+                d.browser_navigate(target, true)
+            }
+            << true
+        }
+        if key == 27 {
+            d.br.url_focused = false
+            d.br.url_sel_anchor = -1
+            d.br.url_drag = false
+            d.br.url_scroll_x = 0
+            d.br.omni_sel = -1
+            if d.br.tabs.len > 0 {
+                ti_e := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+                if d.br.tabs[ti_e].url.len > 0 {
+                    d.br.url_buf = d.br.tabs[ti_e].url + ""
+                    d.br.url_cur = d.br.url_buf.len
+                }
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == 9 {
+            $su := []string{}
+            $st := []string{}
+            d.br_omnibox_suggestions($&su, $&st)
+            su_n := su.len
+            if su_n > 0 {
+                if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                    if d.br.omni_sel <= 0 { d.br.omni_sel = su_n - 1 } else { d.br.omni_sel -= 1 }
+                } else {
+                    if d.br.omni_sel < 0 || d.br.omni_sel >= su_n {
+                        d.br.omni_sel = 0
+                    } else if d.br.url_buf == su[d.br.omni_sel] {
+                        d.br.omni_sel = (d.br.omni_sel + 1) % su_n
+                    }
+                }
+                d.br.url_buf = su[d.br.omni_sel] + ""
+                d.br.url_cur = d.br.url_buf.len
+                d.br.url_sel_anchor = -1
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_DOWN {
+            $su := []string{}
+            $st := []string{}
+            d.br_omnibox_suggestions($&su, $&st)
+            nsu := su.len
+            if nsu > 0 {
+                d.br.omni_sel = (d.br.omni_sel + 1) % nsu
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_UP {
+            $su := []string{}
+            $st := []string{}
+            d.br_omnibox_suggestions($&su, $&st)
+            if su.len > 0 {
+                if d.br.omni_sel <= 0 { d.br.omni_sel = su.len - 1 } else { d.br.omni_sel -= 1 }
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_LEFT {
+            has_sh := (mods & hcore.AQ_MOD_SHIFT) != 0
+            if has_sh {
+                if d.br.url_sel_anchor < 0 { d.br.url_sel_anchor = d.br.url_cur }
+                if (mods & hcore.AQ_MOD_ALT) != 0 {
+                    d.br.url_cur = br_prev_word_pos(&d.br.url_buf, d.br.url_cur)
+                } else {
+                    d.br.url_cur = hstyle.br_utf8_prev_idx(&d.br.url_buf, d.br.url_cur)
+                }
+                if d.br.url_sel_anchor == d.br.url_cur { d.br.url_sel_anchor = -1 }
+            } else {
+                $us0 := 0
+                $us1 := 0
+                if br_url_has_sel(d, $&us0, $&us1) {
+                    d.br.url_cur = us0
+                } else if (mods & hcore.AQ_MOD_ALT) != 0 {
+                    d.br.url_cur = br_prev_word_pos(&d.br.url_buf, d.br.url_cur)
+                } else {
+                    d.br.url_cur = hstyle.br_utf8_prev_idx(&d.br.url_buf, d.br.url_cur)
+                }
+                d.br.url_sel_anchor = -1
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == hcore.AQ_KEY_RIGHT {
+            has_sh := (mods & hcore.AQ_MOD_SHIFT) != 0
+            if has_sh {
+                if d.br.url_sel_anchor < 0 { d.br.url_sel_anchor = d.br.url_cur }
+                if (mods & hcore.AQ_MOD_ALT) != 0 {
+                    d.br.url_cur = br_next_word_pos(&d.br.url_buf, d.br.url_cur)
+                } else {
+                    d.br.url_cur = hstyle.br_utf8_next_idx(&d.br.url_buf, d.br.url_cur)
+                }
+                if d.br.url_sel_anchor == d.br.url_cur { d.br.url_sel_anchor = -1 }
+            } else {
+                $us0 := 0
+                $us1 := 0
+                if br_url_has_sel(d, $&us0, $&us1) {
+                    d.br.url_cur = us1
+                } else if (mods & hcore.AQ_MOD_ALT) != 0 {
+                    d.br.url_cur = br_next_word_pos(&d.br.url_buf, d.br.url_cur)
+                } else {
+                    d.br.url_cur = hstyle.br_utf8_next_idx(&d.br.url_buf, d.br.url_cur)
+                }
+                d.br.url_sel_anchor = -1
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == hcore.AQ_KEY_HOME {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                if d.br.url_sel_anchor < 0 { d.br.url_sel_anchor = d.br.url_cur }
+                d.br.url_cur = 0
+                if d.br.url_sel_anchor == d.br.url_cur { d.br.url_sel_anchor = -1 }
+            } else {
+                d.br.url_cur = 0
+                d.br.url_sel_anchor = -1
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == hcore.AQ_KEY_END {
+            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
+                if d.br.url_sel_anchor < 0 { d.br.url_sel_anchor = d.br.url_cur }
+                d.br.url_cur = d.br.url_buf.len
+                if d.br.url_sel_anchor == d.br.url_cur { d.br.url_sel_anchor = -1 }
+            } else {
+                d.br.url_cur = d.br.url_buf.len
+                d.br.url_sel_anchor = -1
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == 8 || key == 127 {
+            if br_url_delete_sel(d) {
+                d.br.omni_sel = -1
+                d.invalidate_win_content(5)
+                << true
+            }
+            c := hstyle.br_utf8_safe_cut(&d.br.url_buf, hcore.aq_clamp_i(d.br.url_cur, 0, d.br.url_buf.len))
+            if c > 0 {
+                $prev_c := hstyle.br_utf8_prev_idx(&d.br.url_buf, c)
+                if (mods & hcore.AQ_MOD_ALT) != 0 {
+                    prev_c = br_prev_word_pos(&d.br.url_buf, c)
+                }
+                d.br.url_buf = d.br.url_buf[0:prev_c] + d.br.url_buf[c : d.br.url_buf.len]
+                d.br.url_cur = prev_c
+                d.br.omni_sel = -1
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key == hcore.AQ_KEY_DEL {
+            if br_url_delete_sel(d) {
+                d.br.omni_sel = -1
+                d.invalidate_win_content(5)
+                << true
+            }
+            c := hstyle.br_utf8_safe_cut(&d.br.url_buf, hcore.aq_clamp_i(d.br.url_cur, 0, d.br.url_buf.len))
+            if c < d.br.url_buf.len {
+                next_c := hstyle.br_utf8_next_idx(&d.br.url_buf, c)
+                d.br.url_buf = d.br.url_buf[0:c] + d.br.url_buf[next_c : d.br.url_buf.len]
+                d.br.omni_sel = -1
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key >= 32 && key < 127 {
+            _ := br_url_delete_sel(d)
+            if d.br.url_buf.len < 512 {
+                ch := hcore.aq_ascii_char(key)
+                c := hstyle.br_utf8_safe_cut(&d.br.url_buf, hcore.aq_clamp_i(d.br.url_cur, 0, d.br.url_buf.len))
+                d.br.url_buf = d.br.url_buf[0:c] + ch + d.br.url_buf[c:d.br.url_buf.len]
+                d.br.url_cur = c + 1
+                d.br.omni_sel = -1
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        << false
+    }
+
+    if d.br.find_open {
+        if key == 27 {
+            d.br.find_open = false
+            d.invalidate_win_content(5)
+            << true
+        }
+        if key == 13 || key == 10 {
+            d.browser_find_step(hcore.aq_sel_i((mods & hcore.AQ_MOD_SHIFT) != 0, -1, 1))
+            << true
+        }
+        if key == hcore.AQ_KEY_UP {
+            d.browser_find_step(-1)
+            << true
+        }
+        if key == hcore.AQ_KEY_DOWN {
+            d.browser_find_step(1)
+            << true
+        }
+        if key == 8 || key == 127 {
+            if d.br.find_q.len > 0 {
+                cut_fq := hstyle.br_utf8_prev_idx(&d.br.find_q, d.br.find_q.len)
+                d.br.find_q = d.br.find_q[0:cut_fq]
+                d.browser_update_find_matches()
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        if key >= 32 && key < 127 && d.br.find_q.len < 96 {
+            d.br.find_q = d.br.find_q + hcore.aq_ascii_char(key)
+            d.browser_update_find_matches()
+            d.invalidate_win_content(5)
+            << true
+        }
+        << true
+    }
+
+    ti_if_k := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if d.br.tabs.len > 0 && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 && key != 27 {
+        ai_k := d.br.tabs[ti_if_k].active_iframe
+        if ai_k >= 0 && ai_k < d.br.tabs[ti_if_k].iframes.len {
+            kn_if := br_dom_key_name(key)
+            if kn_if.len > 0 {
+                if d.br.tabs[ti_if_k].iframes[ai_k].send_key(kn_if, mods) {
+                    br_drain_iframe_open_url(d, ti_if_k, ai_k)
+                    d.invalidate_win_content(5)
+                    << true
+                }
+            }
+        }
+    }
+    if d.br.dom_canvas_nid >= 0 && d.br.tabs.len > 0 {
+        ti_c := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        cn_nid := d.br.dom_canvas_nid
+        $kname := ""
+        if key == 27 { kname = "Escape" }
+        else if key == hcore.AQ_KEY_LEFT { kname = "ArrowLeft" }
+        else if key == hcore.AQ_KEY_RIGHT { kname = "ArrowRight" }
+        else if key == hcore.AQ_KEY_UP { kname = "ArrowUp" }
+        else if key == hcore.AQ_KEY_DOWN { kname = "ArrowDown" }
+        else if key == hcore.AQ_KEY_HOME { kname = "Home" }
+        else if key == hcore.AQ_KEY_END { kname = "End" }
+        else if key == hcore.AQ_KEY_PGUP { kname = "PageUp" }
+        else if key == hcore.AQ_KEY_PGDN { kname = "PageDown" }
+        else if key == hcore.AQ_KEY_DEL { kname = "Delete" }
+        else if key == 8 || key == 127 { kname = "Backspace" }
+        else if key == 13 || key == 10 { kname = "Enter" }
+        else if key == 9 { kname = "Tab" }
+        else if key == 32 { kname = " " }
+        else if key > 32 && key < 127 { kname = hcore.aq_ascii_char(key) }
+        if kname.len > 0 {
+            $esc_prev := false
+            if true {
+                tab_ref := $&d.br.tabs[ti_c]
+                tab_ref.js_vm.dom.dirty = false
+                esc_prev = hjs.js_dispatch_keydown_ex($&tab_ref.js_vm, cn_nid, kname, (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+                _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                hjs.js_tick_raf($&tab_ref.js_vm, 2)
+            }
+            if key == 27 && ((mods & hcore.AQ_MOD_SHIFT) != 0 || !esc_prev) {
+                d.br.dom_canvas_nid = -1
+            }
+            _ := d.br_sync_tab_after_js(ti_c)
+            d.invalidate_win_content(5)
+            << true
+        }
+        << false
+    }
+
+    if d.br.dom_input_nid >= 0 && d.br.tabs.len > 0 {
+        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        in_nid := d.br.dom_input_nid
+        if key == 27 {
+            d.br.dom_input_nid = -1
+            if d.br.tabs[ti].focus_nid >= 0 {
+                old_hv_k := d.br.tabs[ti].hover_nid
+                old_act_k := d.br.tabs[ti].active_nid
+                old_foc_k := d.br.tabs[ti].focus_nid
+                d.br.tabs[ti].focus_nid = -1
+                if d.br.tabs[ti].has_focus_rules { _ := d.browser_restyle_dyn_state_ex(ti, old_hv_k, old_act_k, old_foc_k) }
+            }
+            br_ref := $&d.br
+            if true {
+                tab_ref := $&br_ref.tabs[ti]
+                _ := hjs.js_dispatch_keydown($&tab_ref.js_vm, in_nid, "Escape")
+                _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                hjs.js_tick_raf($&tab_ref.js_vm, 2)
+            }
+            _ := d.br_sync_tab_after_js(ti)
+            d.invalidate_win_content(5)
+            << true
+        }
+        is_ta_node := in_nid >= 0 && in_nid < d.br.tabs[ti].js_vm.dom.nodes.len && d.br.tabs[ti].js_vm.dom.nodes[in_nid].tag == "textarea"
+        if is_ta_node && has_cmd && (key == 13 || key == 10) {
+            if true {
+                tab_ref := $&d.br.tabs[ti]
+                tab_ref.js_vm.dom.dirty = false
+                _ := hjs.js_dispatch_keydown_ex($&tab_ref.js_vm, in_nid, "Enter", (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+                _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                hjs.js_tick_raf($&tab_ref.js_vm, 2)
+            }
+            _ := d.br_sync_tab_after_js(ti)
+            d.invalidate_win_content(5)
+            << true
+        }
+        if !is_ta_node && (key == 13 || key == 10) {
+            $dom_dirty_e := false
+            $form_dest := ""
+            if true {
+                br_ref := $&d.br
+                if true {
+                    tab_ref := $&br_ref.tabs[ti]
+                    tab_ref.js_vm.dom.dirty = false
+                    tab_ref.js_vm.pending_form_sub = ""
+                    kd_prev := hjs.js_dispatch_keydown_ex($&tab_ref.js_vm, in_nid, "Enter", (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+                    if !kd_prev && tab_ref.js_vm.pending_form_sub.len == 0 {
+                        f_own := hdom.js_dom_find_form_owner(&tab_ref.js_vm.dom, in_nid)
+                        if f_own >= 0 {
+                            _ := hjs.js_trigger_form_submit($&tab_ref.js_vm, f_own, -1, true)
+                        }
+                    }
+                    _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                    hjs.js_tick_raf($&tab_ref.js_vm, 2)
+                }
+            }
+            dom_dirty_e = d.br_sync_tab_after_js(ti)
+            form_dest = d.br.tabs[ti].js_vm.pending_form_sub + ""
+            d.br.tabs[ti].js_vm.pending_form_sub = ""
+            if form_dest.len > 0 {
+                _ := d.browser_exec_form_sub(form_dest)
+                << true
+            }
+            if dom_dirty_e {
+                d.invalidate_win_content(5)
+                << true
+            }
+            d.invalidate_win_content(5)
+            << true
+        }
+        if !is_ta_node && key == 9 {
+            step_t := hcore.aq_sel_i((mods & hcore.AQ_MOD_SHIFT) != 0, -1, 1)
+            << d.browser_focus_next_input(step_t)
+        }
+        $tab_handled := false
+        $any_edited := false
+        if true {
+            br_ref := $&d.br
+            $tab_sync := false
+            if true {
+                tab_ref := $&br_ref.tabs[ti]
+                $cur_v := hdom.js_dom_get_ctrl_value(&tab_ref.js_vm.dom, in_nid)
+                $next_v := cur_v + ""
+                $edited := false
+                $cur_p := hstyle.br_utf8_safe_cut(&next_v, hcore.aq_clamp_i(hcore.aq_sel_i(br_ref.dom_input_cur < 0 || br_ref.dom_input_cur > next_v.len, next_v.len, br_ref.dom_input_cur), 0, next_v.len))
+                $max_in_len := hcore.aq_sel_i(is_ta_node, 65536, 4096)
+                ml_s2 := hdom.js_dom_get_attr(&tab_ref.js_vm.dom, in_nid, "maxlength")
+                if ml_s2.len > 0 {
+                    ml_n2 := hcore.aq_parse_int(&ml_s2)
+                    if ml_n2 > 0 && ml_n2 < max_in_len { max_in_len = ml_n2 }
+                }
+                if key == 8 || key == 127 {
+                    if cur_p > 0 {
+                        prev_c := hcore.aq_sel_i((mods & hcore.AQ_MOD_ALT) != 0, br_prev_word_pos(&next_v, cur_p), hstyle.br_utf8_prev_idx(&next_v, cur_p))
+                        next_v = next_v[0:prev_c] + next_v[cur_p:next_v.len]
+                        br_ref.dom_input_cur = prev_c
+                        edited = true
+                    }
+                } else if key == hcore.AQ_KEY_DEL {
+                    if cur_p < next_v.len {
+                        next_c := hstyle.br_utf8_next_idx(&next_v, cur_p)
+                        next_v = next_v[0:cur_p] + next_v[next_c:next_v.len]
+                        br_ref.dom_input_cur = cur_p
+                        edited = true
+                    }
+                } else if key == hcore.AQ_KEY_LEFT {
+                    br_ref.dom_input_cur = hcore.aq_sel_i((mods & hcore.AQ_MOD_ALT) != 0, br_prev_word_pos(&next_v, cur_p), hstyle.br_utf8_prev_idx(&next_v, cur_p))
+                    tab_handled = true
+                } else if key == hcore.AQ_KEY_RIGHT {
+                    br_ref.dom_input_cur = hcore.aq_sel_i((mods & hcore.AQ_MOD_ALT) != 0, br_next_word_pos(&next_v, cur_p), hstyle.br_utf8_next_idx(&next_v, cur_p))
+                    tab_handled = true
+                } else if key == hcore.AQ_KEY_HOME {
+                    br_ref.dom_input_cur = 0
+                    tab_handled = true
+                } else if key == hcore.AQ_KEY_END {
+                    br_ref.dom_input_cur = next_v.len
+                    tab_handled = true
+                } else if key == hcore.AQ_KEY_DOWN || key == hcore.AQ_KEY_UP {
+                    ak_n := hcore.aq_sel_s(key == hcore.AQ_KEY_DOWN, "ArrowDown", "ArrowUp")
+                    _ := hjs.js_dispatch_keydown_ex($&tab_ref.js_vm, in_nid, ak_n, (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+                    _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                    hjs.js_tick_raf($&tab_ref.js_vm, 2)
+                    tab_sync = true
+                    tab_handled = true
+                } else if is_ta_node && key == 9 && next_v.len + 4 <= max_in_len {
+                    prev_t := hjs.js_dispatch_keydown_ex($&tab_ref.js_vm, in_nid, "Tab", false, (mods & hcore.AQ_MOD_SHIFT) != 0, false, false)
+                    if !prev_t {
+                        next_v = next_v[0:cur_p] + "    " + next_v[cur_p:next_v.len]
+                        br_ref.dom_input_cur = cur_p + 4
+                        edited = true
+                    } else {
+                        _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                        hjs.js_tick_raf($&tab_ref.js_vm, 2)
+                        tab_sync = true
+                        tab_handled = true
+                    }
+                } else if is_ta_node && (key == 13 || key == 10) && next_v.len < max_in_len {
+                    next_v = next_v[0:cur_p] + "\n" + next_v[cur_p:next_v.len]
+                    br_ref.dom_input_cur = cur_p + 1
+                    edited = true
+                } else if key >= 32 && key < 127 && next_v.len < max_in_len {
+                    next_v = next_v[0:cur_p] + hcore.aq_ascii_char(key) + next_v[cur_p:next_v.len]
+                    br_ref.dom_input_cur = cur_p + 1
+                    edited = true
+                }
+                if edited {
+                    if is_ta_node {
+                        vm_d := $&tab_ref.js_vm
+                        hdom.js_dom_set_text($&vm_d.dom, in_nid, next_v + "")
+                    }
+                    hjs.js_dispatch_input($&tab_ref.js_vm, in_nid, next_v)
+                    _ := hjs.js_drain_timers_budget($&tab_ref.js_vm, 16.0, 16)
+                    hjs.js_tick_raf($&tab_ref.js_vm, 2)
+                    tab_sync = true
+                    any_edited = true
+                }
+            }
+            if tab_sync {
+                _ := d.br_sync_tab_after_js(ti)
+            }
+        }
+        if tab_handled || any_edited {
+            d.invalidate_win_content(5)
+            << true
+        }
+        << true
+    }
+
+    if !has_cmd && d.br.dom_input_nid < 0 && d.br.tabs.len > 0 {
+        ti_ce := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        foc_ce := d.br.tabs[ti_ce].focus_nid
+        if foc_ce > 0 && foc_ce < d.br.tabs[ti_ce].js_vm.dom.nodes.len && hdom.js_dom_is_editable(&d.br.tabs[ti_ce].js_vm.dom, foc_ce) {
+            $ce_key := ""
+            if key == 8 || key == 127 { ce_key = "Backspace" }
+            else if key == hcore.AQ_KEY_DEL { ce_key = "Delete" }
+            else if key == 13 || key == 10 { ce_key = "Enter" }
+            else if key >= 32 && key < 127 { ce_key = hcore.aq_ascii_char(key) }
+            if ce_key.len > 0 {
+                $ce_sync := false
+                if true {
+                    tab_ce := $&d.br.tabs[ti_ce]
+                    kd_p := hjs.js_dispatch_keydown_ex($&tab_ce.js_vm, foc_ce, ce_key + "", (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+                    if !kd_p {
+                        _ := hjs.js_edit_contenteditable_key_mod($&tab_ce.js_vm, foc_ce, ce_key + "", (mods & hcore.AQ_MOD_SHIFT) != 0)
+                    }
+                    _ := hjs.js_drain_timers_budget($&tab_ce.js_vm, 16.0, 16)
+                    hjs.js_tick_raf($&tab_ce.js_vm, 2)
+                    ce_sync = true
+                }
+                if ce_sync {
+                    _ := d.br_sync_tab_after_js(ti_ce)
+                }
+                d.invalidate_win_content(5)
+                << true
+            }
+        }
+    }
+
+    if key == 27 && d.br.tabs.len > 0 {
+        ti_esc := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        $closed_dlg := false
+        if true {
+            tab_esc := $&d.br.tabs[ti_esc]
+            $di := tab_esc.js_vm.dom.nodes.len - 1
+            while di >= 0 {
+                if tab_esc.js_vm.dom.nodes[di].tag == "dialog" && hdom.js_dom_has_attr(&tab_esc.js_vm.dom, di, "open") {
+                    tab_esc.js_vm.dom.dirty = false
+                    cancel_prev := hjs.js_dispatch_event($&tab_esc.js_vm, di, "cancel", "")
+                    if !cancel_prev {
+                        hdom.js_dom_remove_attr($&tab_esc.js_vm.dom, di, "open")
+                        tab_esc.js_vm.dom.dirty = true
+                        _ := hjs.js_dispatch_event($&tab_esc.js_vm, di, "close", "")
+                    }
+                    _ := hjs.js_drain_timers_budget($&tab_esc.js_vm, 16.0, 16)
+                    hjs.js_tick_raf($&tab_esc.js_vm, 2)
+                    closed_dlg = true
+                    <-
+                }
+                di -= 1
+            }
+        }
+        if closed_dlg {
+            _ := d.br_sync_tab_after_js(ti_esc)
+            d.invalidate_win_content(5)
+            << true
+        }
+    }
+
+    if (!has_cmd && key == 47) && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 && d.br.tabs.len > 0 {
+        ti_dk := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        k_s := "/"
+        $k_handled := false
+        if true {
+            tab_dk := $&d.br.tabs[ti_dk]
+            tab_dk.js_vm.dom.dirty = false
+            k_handled = hjs.js_dispatch_keydown_ex($&tab_dk.js_vm, 0, k_s, (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+            _ := hjs.js_drain_timers_budget($&tab_dk.js_vm, 16.0, 16)
+            hjs.js_tick_raf($&tab_dk.js_vm, 2)
+        }
+        if d.br_sync_tab_after_js(ti_dk) || k_handled {
+            d.invalidate_win_content(5)
+            << true
+        }
+    }
+
+    if key == 9 && !has_cmd && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 && d.br.tabs.len > 0 {
+        step_p := hcore.aq_sel_i((mods & hcore.AQ_MOD_SHIFT) != 0, -1, 1)
+        if d.browser_focus_next_input(step_p) { << true }
+    }
+
+    if key == hcore.AQ_KEY_DOWN || key == hcore.AQ_KEY_UP || key == hcore.AQ_KEY_PGDN || key == 32 || key == hcore.AQ_KEY_PGUP || key == hcore.AQ_KEY_HOME || key == hcore.AQ_KEY_END {
+        if d.br.tabs.len > 0 {
+            ti_mk := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            dlg_mk := d.br_top_open_dialog_nid(ti_mk)
+            if dlg_mk >= 0 {
+                if key == hcore.AQ_KEY_DOWN || key == hcore.AQ_KEY_UP {
+                    ak_m := hcore.aq_sel_s(key == hcore.AQ_KEY_DOWN, "ArrowDown", "ArrowUp")
+                    if true {
+                        tab_mk := $&d.br.tabs[ti_mk]
+                        _ := hjs.js_dispatch_keydown_ex($&tab_mk.js_vm, dlg_mk, ak_m, (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+                        _ := hjs.js_drain_timers_budget($&tab_mk.js_vm, 16.0, 16)
+                        hjs.js_tick_raf($&tab_mk.js_vm, 2)
+                    }
+                    _ := d.br_sync_tab_after_js(ti_mk)
+                    d.invalidate_win_content(5)
+                }
+                << true
+            }
+            if d.br_tab_has_modal_overlay(ti_mk) { << true }
+        }
+    }
+
+    if key == hcore.AQ_KEY_DOWN {
+        << d.browser_on_wheel(-1)
+    }
+    if key == hcore.AQ_KEY_UP {
+        << d.browser_on_wheel(1)
+    }
+    if key == hcore.AQ_KEY_PGDN {
+        << d.browser_on_wheel(-5)
+    }
+    if key == 32 {
+        << d.browser_on_wheel(hcore.aq_sel_i((mods & hcore.AQ_MOD_SHIFT) != 0, 5, -5))
+    }
+    if key == hcore.AQ_KEY_PGUP {
+        << d.browser_on_wheel(5)
+    }
+    if key == hcore.AQ_KEY_HOME && d.br.tabs.len > 0 {
+        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        if d.br.tabs[ti].scroll_y != 0 {
+            d.br.tabs[ti].scroll_y = 0
+            if true {
+                tab_hm := $&d.br.tabs[ti]
+                scx_hm := tab_hm.js_vm.scroll_x
+                hjs.js_set_scroll_pos($&tab_hm.js_vm, scx_hm, 0)
+                hjs.js_dispatch_scroll_event($&tab_hm.js_vm)
+            }
+            d.invalidate_win_band(5, d.br_vp_top(), d.br_vp_bot())
+            << true
+        }
+        << false
+    }
+    if key == hcore.AQ_KEY_END && d.br.tabs.len > 0 {
+        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        vp_h := d.br_vp_h()
+        ch_now := d.br.tabs[ti].content_h
+        ns_end := hcore.aq_max_i(0, ch_now - vp_h)
+        if d.br.tabs[ti].scroll_y != ns_end {
+            d.br.tabs[ti].scroll_y = ns_end
+            if true {
+                tab_ed := $&d.br.tabs[ti]
+                scx_ed := tab_ed.js_vm.scroll_x
+                hjs.js_set_scroll_pos($&tab_ed.js_vm, scx_ed, ns_end)
+                hjs.js_dispatch_scroll_event($&tab_ed.js_vm)
+            }
+            d.invalidate_win_band(5, d.br_vp_top(), d.br_vp_bot())
+            << true
+        }
+        << false
+    }
+    << false
+}
+
+fn br_dom_key_name(key int) string {
+    if key == 27 { << "Escape" }
+    if key == hcore.AQ_KEY_LEFT { << "ArrowLeft" }
+    if key == hcore.AQ_KEY_RIGHT { << "ArrowRight" }
+    if key == hcore.AQ_KEY_UP { << "ArrowUp" }
+    if key == hcore.AQ_KEY_DOWN { << "ArrowDown" }
+    if key == hcore.AQ_KEY_HOME { << "Home" }
+    if key == hcore.AQ_KEY_END { << "End" }
+    if key == hcore.AQ_KEY_PGUP { << "PageUp" }
+    if key == hcore.AQ_KEY_PGDN { << "PageDown" }
+    if key == hcore.AQ_KEY_DEL { << "Delete" }
+    if key == 8 || key == 127 { << "Backspace" }
+    if key == 13 || key == 10 { << "Enter" }
+    if key == 9 { << "Tab" }
+    if key == 32 { << " " }
+    if key > 32 && key < 127 { << hcore.aq_ascii_char(key) }
+    << ""
+}
+
+pub fn (d $&AqDesktop) browser_on_key_up(key int, mods int) bool {
+    if d.br.tabs.len == 0 { << false }
+    if d.br.url_focused || d.br.find_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.select_open || d.br.alert_open || d.br.cmd_palette_open {
+        << false
+    }
+    kname := br_dom_key_name(key)
+    if kname.len == 0 { << false }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    ai_ku := d.br.tabs[ti].active_iframe
+    if ai_ku >= 0 && ai_ku < d.br.tabs[ti].iframes.len && key != 27 {
+        _ := d.br.tabs[ti].iframes[ai_ku].send_key_up(kname, mods)
+        d.invalidate_win_content(5)
+        << true
+    }
+    $tgt := d.br.dom_canvas_nid
+    if tgt < 0 { tgt = d.br.dom_input_nid }
+    if tgt < 0 && d.br.tabs[ti].js_vm.active_nid >= 0 { tgt = d.br.tabs[ti].js_vm.active_nid }
+    if tgt < 0 && d.br.tabs[ti].js_vm.dom.body_id >= 0 { tgt = d.br.tabs[ti].js_vm.dom.body_id }
+    if tgt < 0 { tgt = 0 }
+    $handled_u := false
+    if true {
+        tab_u := $&d.br.tabs[ti]
+        tab_u.js_vm.dom.dirty = false
+        handled_u = hjs.js_dispatch_keyup_ex($&tab_u.js_vm, tgt, kname, (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+        _ := hjs.js_drain_timers_budget($&tab_u.js_vm, 16.0, 8)
+    }
+    if d.br_sync_tab_after_js(ti) || handled_u {
+        d.invalidate_win_content(5)
+        << true
+    }
+    << false
+}
+
+pub fn (d $&AqDesktop) browser_ime_update(preedit string) bool {
+    if d.br.tabs.len == 0 { << false }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if d.br.dom_input_nid >= 0 { d.br.tabs[ti].js_vm.dom.focus_nid = d.br.dom_input_nid }
+    ok := hjs.js_ime_update($&d.br.tabs[ti].js_vm, preedit + "")
+    d.br.ime_composing = ok
+    d.br.ime_preedit = hcore.aq_sel_s(ok, preedit + "", "")
+    if ok {
+        d.br.tabs[ti].layout_w = -1
+        d.invalidate_win_content(5)
+    }
+    << ok
+}
+
+pub fn (d $&AqDesktop) browser_ime_commit(committed string) bool {
+    if d.br.tabs.len == 0 { << false }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if d.br.dom_input_nid >= 0 { d.br.tabs[ti].js_vm.dom.focus_nid = d.br.dom_input_nid }
+    ok := hjs.js_ime_commit($&d.br.tabs[ti].js_vm, committed)
+    d.br.ime_composing = false
+    d.br.ime_preedit = ""
+    if ok {
+        d.br.tabs[ti].layout_w = -1
+        d.invalidate_win_content(5)
+    }
+    << ok
+}
+
+pub fn (d $&AqDesktop) browser_ime_cancel() bool {
+    d.br.ime_composing = false
+    d.br.ime_preedit = ""
+    if d.br.tabs.len == 0 { << false }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    ok := hjs.js_ime_cancel($&d.br.tabs[ti].js_vm)
+    if ok {
+        d.br.tabs[ti].layout_w = -1
+        d.invalidate_win_content(5)
+    }
+    << ok
+}

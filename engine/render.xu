@@ -73,9 +73,6 @@ pub struct EngDisplayItem {
 
 pub struct EngDisplayList {
     pub items []EngDisplayItem
-    pub band_offs []int
-    pub band_items []int
-    pub dyn_items []int
     pub band_count int
     pub built_gen int
     pub src_boxes int
@@ -100,9 +97,6 @@ pub struct EngTileCache {
 pub fn eng_display_list_empty() EngDisplayList {
     << EngDisplayList{
         items: []EngDisplayItem{},
-        band_offs: []int{},
-        band_items: []int{},
-        dyn_items: []int{},
         band_count: 0,
         built_gen: -1,
         src_boxes: 0,
@@ -211,53 +205,6 @@ pub fn eng_scroll_container_inplace(boxes $&[]hstyle.AqDomBox, box_idx int, new_
     }
     boxes[box_idx].scroll_top = clamped
     << clamped != old_st
-}
-
-fn eng_push_unique_key(keys $&[]int, last_k $&int, k int) {
-    if k == *last_k { << }
-    *last_k = k
-    for i in 0:keys.len {
-        if keys[i] == k { << }
-    }
-    keys.push(k)
-}
-
-fn eng_collect_paint_keys(
-    boxes &[]hstyle.AqDomBox,
-    bars &[]hstyle.AqDomBar,
-    imgs &[]hstyle.AqDomImg,
-    lines &[]hstyle.AqDomLine
-) []int {
-    $keys := []int{}
-    $last_k := -999999999
-    for i in 0:boxes.len {
-        eng_push_unique_key($&keys, $&last_k, hstyle.br_paint_key(boxes[i].paint_layer, boxes[i].paint_sub))
-    }
-    for i in 0:bars.len {
-        eng_push_unique_key($&keys, $&last_k, hstyle.br_paint_key(bars[i].paint_layer, bars[i].paint_sub))
-    }
-    for i in 0:imgs.len {
-        eng_push_unique_key($&keys, $&last_k, hstyle.br_paint_key(imgs[i].paint_layer, imgs[i].paint_sub))
-    }
-    for i in 0:lines.len {
-        eng_push_unique_key($&keys, $&last_k, hstyle.br_paint_key(lines[i].paint_layer, lines[i].paint_sub))
-    }
-    if keys.len == 0 {
-        keys.push(0)
-        << keys
-    }
-    if keys.len > 1 {
-        for i in 1:keys.len {
-            kv := keys[i]
-            $j := i - 1
-            while j >= 0 && keys[j] > kv {
-                keys[j + 1] = keys[j]
-                j -= 1
-            }
-            keys[j + 1] = kv
-        }
-    }
-    << keys
 }
 
 fn eng_find_wf_stack_idx(wf_fams &[]string, fam &string) int {
@@ -1872,53 +1819,9 @@ pub fn eng_build_display_list(
     eng_sort_display_items($&items)
 
     nbands := hcore.aq_clamp_i((max_doc_y / ENG_BAND_PX) + 2, 1, 8192)
-    $counts := []int{}
-    for _ in 0:nbands {
-        counts.push(0)
-    }
-    $dyn_items := []int{}
-    for idx_i in 0:items.len {
-        it := &items[idx_i]
-        if it.dynamic_pos {
-            dyn_items.push(idx_i)
-        } else {
-            b0 := hcore.aq_clamp_i(it.doc_y0 / ENG_BAND_PX, 0, nbands - 1)
-            b1 := hcore.aq_clamp_i(it.doc_y1 / ENG_BAND_PX, 0, nbands - 1)
-            for bi_b in b0:(b1 + 1) {
-                counts[bi_b] = counts[bi_b] + 1
-            }
-        }
-    }
-    $band_offs := []int{}
-    $acc := 0
-    for bi_b in 0:nbands {
-        band_offs.push(acc)
-        acc += counts[bi_b]
-        counts[bi_b] = 0
-    }
-    band_offs.push(acc)
-    $band_items := []int{}
-    for _ in 0:acc {
-        band_items.push(0)
-    }
-    for idx_i in 0:items.len {
-        it := &items[idx_i]
-        if !it.dynamic_pos {
-            b0 := hcore.aq_clamp_i(it.doc_y0 / ENG_BAND_PX, 0, nbands - 1)
-            b1 := hcore.aq_clamp_i(it.doc_y1 / ENG_BAND_PX, 0, nbands - 1)
-            for bi_b in b0:(b1 + 1) {
-                pos := band_offs[bi_b] + counts[bi_b]
-                band_items[pos] = idx_i
-                counts[bi_b] = counts[bi_b] + 1
-            }
-        }
-    }
 
     << EngDisplayList{
         items: items,
-        band_offs: band_offs,
-        band_items: band_items,
-        dyn_items: dyn_items,
         band_count: nbands,
         built_gen: built_gen,
         src_boxes: boxes.len,
@@ -2323,7 +2226,7 @@ fn eng_fnv_mix_img_ref(h u64, cidx int, img_cache &[]himg.AqImgCacheEntry, canva
     cur = eng_fnv_mix_i(cur, ent.pixels.len)
     if hcore.aq_starts_with(&ent.key, "canvas:") {
         cur = eng_fnv_mix_i(cur, canvas_gen)
-    } else if hcore.aq_starts_with(&ent.key, "video:") {
+    } else if hcore.aq_starts_with(&ent.key, "media:") || hcore.aq_starts_with(&ent.key, "video:") {
         cur = eng_fnv_mix_i(cur, canvas_gen)
         cur = eng_fnv_mix_i(cur, anim_ms)
     }
@@ -2856,14 +2759,6 @@ pub fn (v $&WebView) render_to_buffer(
         draw_canvas_bg: true
     }
 
-    eng_build_batch2d(
-        &v.display_list,
-        &v.boxes, &v.bars, &v.imgs, &v.lines,
-        &v.img_cache, &v.motion_frames,
-        &opts, $&v.batcher2d
-    )
-    v.batch2d_draws = hgfx.gfx_batcher2d_draw_calls(&v.batcher2d)
-
     cols := (vw + ENG_TILE_PX - 1) / ENG_TILE_PX
     rows := (vh + ENG_TILE_PX - 1) / ENG_TILE_PX
     ntiles := cols * rows
@@ -2873,10 +2768,13 @@ pub fn (v $&WebView) render_to_buffer(
 
     if !v.tile_cache.valid || v.tile_cache.vw != vw || v.tile_cache.vh != vh || v.tile_cache.dpr != dpr || v.tile_cache.pixels.len != npix || v.tile_cache.tile_hashes.len != ntiles {
         $pix := []u32{}
+        pix.reserve(npix)
+        bg_px := u32(0xFF000000) | u32(page_bg & 0xFFFFFF)
         for _ in 0:npix {
-            pix.push(u32(0xFF000000) | u32(page_bg & 0xFFFFFF))
+            pix.push(bg_px)
         }
         $ths := []u64{}
+        ths.reserve(ntiles)
         for _ in 0:ntiles {
             ths.push(u64(0))
         }
@@ -2903,6 +2801,15 @@ pub fn (v $&WebView) render_to_buffer(
         }
     }
     v.dirty_tiles_painted = dirty_cnt
+    if dirty_cnt > 0 || v.batch2d_draws == 0 {
+        eng_build_batch2d(
+            &v.display_list,
+            &v.boxes, &v.bars, &v.imgs, &v.lines,
+            &v.img_cache, &v.motion_frames,
+            &opts, $&v.batcher2d
+        )
+        v.batch2d_draws = hgfx.gfx_batcher2d_draw_calls(&v.batcher2d)
+    }
 
     $cache_u := usize(0)
     unsafe { cache_u = usize(*((&v.tile_cache.pixels) as *raw u64)) }

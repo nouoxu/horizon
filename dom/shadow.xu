@@ -1,0 +1,119 @@
+@"github.com/xulang-org/horizon/dom"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+pub fn js_dom_get_shadow_root(doc &JsDomDoc, host_nid int) int {
+    if host_nid < 0 || host_nid >= doc.nodes.len { << -1 }
+    srs := js_dom_get_attr(doc, host_nid, "__xjs_shadow_root")
+    if srs.len == 0 { << -1 }
+    srid := hcore.aq_parse_int(&srs)
+    if srid >= 0 && srid < doc.nodes.len && doc.nodes[srid].tag == "#shadow-root" { << srid }
+    << -1
+}
+
+pub fn js_dom_get_shadow_host(doc &JsDomDoc, sr_nid int) int {
+    if sr_nid < 0 || sr_nid >= doc.nodes.len || doc.nodes[sr_nid].tag != "#shadow-root" { << -1 }
+    hs := js_dom_get_attr(doc, sr_nid, "__xjs_shadow_host")
+    if hs.len == 0 { << -1 }
+    hnid := hcore.aq_parse_int(&hs)
+    if hnid >= 0 && hnid < doc.nodes.len { << hnid }
+    << -1
+}
+
+pub fn js_dom_containing_shadow_root(doc &JsDomDoc, nid int) int {
+    $cur := nid
+    for _ in 0:512 {
+        if cur < 0 || cur >= doc.nodes.len { << -1 }
+        if doc.nodes[cur].tag == "#shadow-root" { << cur }
+        cur = doc.nodes[cur].parent
+    }
+    << -1
+}
+
+fn js_dom_find_first_slot_rec(doc &JsDomDoc, nid int, slot_name &string, depth int) int {
+    if depth > 64 || nid < 0 || nid >= doc.nodes.len { << -1 }
+    n := &doc.nodes[nid]
+    if !n.is_text && n.tag == "slot" {
+        if js_dom_get_attr(doc, nid, "name") == *slot_name { << nid }
+    }
+    for i in 0:n.children.len {
+        cid := n.children[i]
+        if cid >= 0 && cid < doc.nodes.len && !doc.nodes[cid].is_text {
+            r := js_dom_find_first_slot_rec(doc, cid, slot_name, depth + 1)
+            if r >= 0 { << r }
+        }
+    }
+    << -1
+}
+
+pub fn js_dom_find_first_slot_by_name(doc &JsDomDoc, sr_nid int, slot_name &string) int {
+    if sr_nid < 0 || sr_nid >= doc.nodes.len || doc.nodes[sr_nid].tag != "#shadow-root" { << -1 }
+    for i in 0:doc.nodes[sr_nid].children.len {
+        cid := doc.nodes[sr_nid].children[i]
+        r := js_dom_find_first_slot_rec(doc, cid, slot_name, 0)
+        if r >= 0 { << r }
+    }
+    << -1
+}
+
+pub fn js_dom_slot_assigned_nodes_rec(doc &JsDomDoc, slot_nid int, flatten bool, depth int) []int {
+    $out := []int{}
+    if depth > 16 || slot_nid < 0 || slot_nid >= doc.nodes.len { << out }
+    if doc.nodes[slot_nid].is_text || doc.nodes[slot_nid].tag != "slot" { << out }
+    srid := js_dom_containing_shadow_root(doc, slot_nid)
+    if srid < 0 { << out }
+    host_nid := js_dom_get_shadow_host(doc, srid)
+    if host_nid < 0 || host_nid >= doc.nodes.len { << out }
+    sname := js_dom_get_attr(doc, slot_nid, "name")
+    if js_dom_find_first_slot_by_name(doc, srid, &sname) != slot_nid { << out }
+    $direct := []int{}
+    for i in 0:doc.nodes[host_nid].children.len {
+        cid := doc.nodes[host_nid].children[i]
+        if cid >= 0 && cid < doc.nodes.len {
+            if doc.nodes[cid].is_text {
+                if sname.len == 0 { direct.push(cid) }
+            } else if js_dom_get_attr(doc, cid, "slot") == sname {
+                direct.push(cid)
+            }
+        }
+    }
+    if !flatten { << direct }
+    $src := direct
+    if src.len == 0 {
+        for i in 0:doc.nodes[slot_nid].children.len {
+            src.push(doc.nodes[slot_nid].children[i])
+        }
+    }
+    for i in 0:src.len {
+        nid_x := src[i]
+        if nid_x >= 0 && nid_x < doc.nodes.len && !doc.nodes[nid_x].is_text && doc.nodes[nid_x].tag == "slot" && js_dom_containing_shadow_root(doc, nid_x) >= 0 {
+            sub := js_dom_slot_assigned_nodes_rec(doc, nid_x, true, depth + 1)
+            for si in 0:sub.len { out.push(sub[si]) }
+        } else {
+            out.push(nid_x)
+        }
+    }
+    << out
+}
+
+pub fn js_dom_slot_assigned_nodes(doc &JsDomDoc, slot_nid int, flatten bool) []int {
+    << js_dom_slot_assigned_nodes_rec(doc, slot_nid, flatten, 0)
+}
+
+pub fn js_dom_node_assigned_slot(doc &JsDomDoc, nid int) int {
+    if nid < 0 || nid >= doc.nodes.len { << -1 }
+    par := doc.nodes[nid].parent
+    srid := js_dom_get_shadow_root(doc, par)
+    if srid < 0 { << -1 }
+    sname := hcore.aq_sel_s(doc.nodes[nid].is_text, "", js_dom_get_attr(doc, nid, "slot"))
+    << js_dom_find_first_slot_by_name(doc, srid, &sname)
+}
+
+pub fn js_dom_is_popover_open(doc &JsDomDoc, nid int) bool {
+    << js_dom_has_attr(doc, nid, "__xjs_popover_open")
+}
+
+// ============================================================
+// W3C Accessibility Engine (WAI-ARIA 1.2 + ACCNAME 1.2 + HTML-AAM 1.0)
+// ============================================================
+

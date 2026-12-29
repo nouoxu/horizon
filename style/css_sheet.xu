@@ -1,0 +1,1784 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+hdom #"github.com/xulang-org/horizon/dom"
+#strings
+
+pub fn br_css_extract_paint_fn(raw &string) string {
+    pos := hcore.br_index_of_ci(raw, "paint(", 0)
+    if pos < 0 { << "" }
+    $i := pos + 6
+    n := raw.len
+    while i < n && (((*raw)[i] & 255) == 32 || ((*raw)[i] & 255) == 9) { i += 1 }
+    if i >= n { << "" }
+    $q := 0
+    if ((*raw)[i] & 255) == 34 || ((*raw)[i] & 255) == 39 {
+        q = (*raw)[i] & 255
+        i += 1
+    }
+    s0 := i
+    while i < n {
+        ch := (*raw)[i] & 255
+        if q != 0 {
+            if ch == q { <- }
+        } else {
+            if ch == 41 || ch == 44 || ch == 32 || ch == 9 { <- }
+        }
+        i += 1
+    }
+    nm := strings.trim_space(&(*raw)[s0:i])
+    if nm.len == 0 { << "" }
+    << "paint://" + nm
+}
+
+pub fn br_css_extract_url_fn(raw &string) string {
+    $search_pos := 0
+    $last_url := ""
+    $last_photo := ""
+    n := raw.len
+    while search_pos < n {
+        pos := hcore.br_index_of_ci(raw, "url(", search_pos)
+        if pos < 0 { <- }
+        $i := pos + 4
+        while i < n && (((*raw)[i] & 255) == 32 || ((*raw)[i] & 255) == 9) { i += 1 }
+        if i >= n { <- }
+        $q := 0
+        if ((*raw)[i] & 255) == 34 || ((*raw)[i] & 255) == 39 {
+            q = (*raw)[i] & 255
+            i += 1
+        }
+        s0 := i
+        while i < n {
+            ch := (*raw)[i] & 255
+            if q != 0 {
+                if ch == q { <- }
+            } else {
+                if ch == 41 { <- }
+            }
+            i += 1
+        }
+        inner := (*raw)[s0:i]
+        u := strings.trim_space(&inner)
+        if u.len > 0 {
+            last_url = u + ""
+            ul := hcore.br_to_lower_ascii(&u)
+            if hcore.br_index_of(&ul, ".jpg", 0) >= 0 || hcore.br_index_of(&ul, ".jpeg", 0) >= 0 || hcore.br_index_of(&ul, ".webp", 0) >= 0 || hcore.br_index_of(&ul, ".bmp", 0) >= 0 {
+                last_photo = u + ""
+            }
+        }
+        search_pos = i + 1
+    }
+    if last_photo.len > 0 { << last_photo }
+    << last_url
+}
+
+pub fn br_css_selector_spec(sel &string) int {
+    $a := 0
+    $b := 0
+    $c := 0
+    $i := 0
+    while i < sel.len {
+        ch := (*sel)[i] & 255
+        if ch == 32 || ch == 9 || ch == 62 || ch == 43 || ch == 126 {
+            i += 1
+            ->
+        }
+        if ch == 35 {
+            i += 1
+            while i < sel.len {
+                ch2 := (*sel)[i] & 255
+                if ch2 == 92 && i + 1 < sel.len {
+                    i += 2
+                    ->
+                }
+                if ch2 == 32 || ch2 == 9 || ch2 == 62 || ch2 == 43 || ch2 == 126 || ch2 == 46 || ch2 == 35 || ch2 == 91 || ch2 == 58 { <- }
+                i += 1
+            }
+            a += 1
+        } else if ch == 46 {
+            i += 1
+            while i < sel.len {
+                ch2 := (*sel)[i] & 255
+                if ch2 == 92 && i + 1 < sel.len {
+                    i += 2
+                    ->
+                }
+                if ch2 == 32 || ch2 == 9 || ch2 == 62 || ch2 == 43 || ch2 == 126 || ch2 == 46 || ch2 == 35 || ch2 == 91 || ch2 == 58 { <- }
+                i += 1
+            }
+            b += 1
+        } else if ch == 91 {
+            rb := hdom.js_dom_find_attr_end(sel, i + 1)
+            if rb < 0 { i = sel.len } else { i = rb + 1 }
+            b += 1
+        } else if ch == 58 {
+            if i + 1 < sel.len && ((*sel)[i + 1] & 255) == 58 {
+                i += 2
+                while i < sel.len {
+                    ch2 := (*sel)[i] & 255
+                    if ch2 == 32 || ch2 == 9 || ch2 == 62 || ch2 == 43 || ch2 == 126 || ch2 == 46 || ch2 == 35 || ch2 == 91 || ch2 == 58 { <- }
+                    if ch2 == 40 {
+                        $dp := 1
+                        i += 1
+                        while i < sel.len && dp > 0 {
+                            ch3 := (*sel)[i] & 255
+                            if ch3 == 40 { dp += 1 } else if ch3 == 41 { dp -= 1 }
+                            i += 1
+                        }
+                        <-
+                    }
+                    i += 1
+                }
+                c += 1
+            } else {
+                i += 1
+                s0 := i
+                $lp := -1
+                $rp := -1
+                while i < sel.len {
+                    ch2 := (*sel)[i] & 255
+                    if ch2 == 40 {
+                        lp = i
+                        $dp := 1
+                        i += 1
+                        while i < sel.len && dp > 0 {
+                            ch3 := (*sel)[i] & 255
+                            if ch3 == 40 { dp += 1 } else if ch3 == 41 { dp -= 1 }
+                            i += 1
+                        }
+                        rp = i - 1
+                        <-
+                    }
+                    if ch2 == 32 || ch2 == 9 || ch2 == 62 || ch2 == 43 || ch2 == 126 || ch2 == 46 || ch2 == 35 || ch2 == 91 || ch2 == 58 { <- }
+                    i += 1
+                }
+                pname := (*sel)[s0 : hcore.aq_sel_i(lp > s0, lp, i)]
+                if pname == "where" {
+                } else if (pname == "not" || pname == "is" || pname == "has") && lp > s0 && rp > lp {
+                    inner := (*sel)[lp + 1 : rp]
+                    alts := hcore.br_css_split_top_level_commas(&inner)
+                    $max_sp := 0
+                    for alt in alts {
+                        asp := br_css_selector_spec(&alt)
+                        if asp > max_sp { max_sp = asp }
+                    }
+                    a += (max_sp >> 20) & 1023
+                    b += (max_sp >> 10) & 1023
+                    c += max_sp & 1023
+                } else if (pname == "nth-child" || pname == "nth-last-child") && lp > s0 && rp > lp {
+                    b += 1
+                    inner := (*sel)[lp + 1 : rp]
+                    $anb := ""
+                    $of_sel := ""
+                    if hdom.js_dom_split_nth_of(&inner, $&anb, $&of_sel) {
+                        alts := hcore.br_css_split_top_level_commas(&of_sel)
+                        $max_sp := 0
+                        for alt in alts {
+                            asp := br_css_selector_spec(&alt)
+                            if asp > max_sp { max_sp = asp }
+                        }
+                        a += (max_sp >> 20) & 1023
+                        b += (max_sp >> 10) & 1023
+                        c += max_sp & 1023
+                    }
+                } else if pname == "before" || pname == "after" || pname == "first-line" || pname == "first-letter" {
+                    c += 1
+                } else {
+                    b += 1
+                }
+            }
+        } else {
+            s0 := i
+            while i < sel.len {
+                ch2 := (*sel)[i] & 255
+                if ch2 == 32 || ch2 == 9 || ch2 == 62 || ch2 == 43 || ch2 == 126 || ch2 == 46 || ch2 == 35 || ch2 == 91 || ch2 == 58 { <- }
+                i += 1
+            }
+            tn := (*sel)[s0:i]
+            if tn.len > 0 && tn != "*" { c += 1 }
+        }
+    }
+    << (hcore.aq_min_i(a, 1023) << 20) | (hcore.aq_min_i(b, 1023) << 10) | hcore.aq_min_i(c, 1023)
+}
+
+pub fn br_css_extract_vars_from_decls_imp(decls &string, vars $&[]AqCssVar, want_imp int, overwrite bool) {
+    parts := strings.split(decls, ";")
+    for p in parts {
+        colon := hcore.br_index_of(&p, ":", 0)
+        if colon > 0 {
+            k_raw := p[0:colon]
+            v_raw := p[colon + 1 : p.len]
+            k := strings.trim_space(&k_raw)
+            if hcore.aq_starts_with(&k, "--") && v_raw.len > 0 {
+                v_low_c := hcore.br_to_lower_ascii(&v_raw)
+                is_imp_v := hcore.br_index_of(&v_low_c, "!important", 0) >= 0
+                if want_imp < 0 || (want_imp == 0 && !is_imp_v) || (want_imp == 1 && is_imp_v) {
+                    v := br_css_strip_important(&v_raw)
+                    if overwrite { br_css_var_set(vars, k, v) }
+                    else { br_css_var_set_if_missing(vars, k, v) }
+                }
+            }
+        }
+    }
+}
+
+fn br_css_extract_vars_from_decls_mode(decls &string, vars $&[]AqCssVar, overwrite bool) {
+    br_css_extract_vars_from_decls_imp(decls, vars, -1, overwrite)
+}
+
+fn br_css_theme_selector_matches(sel_low &string, dark bool) bool {
+    not_light := hcore.br_index_of(sel_low, ":not([data-theme=\"light\"])", 0) >= 0 ||
+                 hcore.br_index_of(sel_low, ":not([data-theme='light'])", 0) >= 0 ||
+                 hcore.br_index_of(sel_low, ":not([data-theme=light])", 0) >= 0
+    if not_light { << dark }
+    not_dark := hcore.br_index_of(sel_low, ":not([data-theme=\"dark\"])", 0) >= 0 ||
+                hcore.br_index_of(sel_low, ":not([data-theme='dark'])", 0) >= 0 ||
+                hcore.br_index_of(sel_low, ":not([data-theme=dark])", 0) >= 0
+    if not_dark { << !dark }
+    is_light := hcore.br_index_of(sel_low, "data-theme=\"light\"", 0) >= 0 ||
+                hcore.br_index_of(sel_low, "data-theme='light'", 0) >= 0 ||
+                hcore.br_index_of(sel_low, "data-theme=light", 0) >= 0 ||
+                hcore.br_index_of(sel_low, "data-color-mode=\"light\"", 0) >= 0 ||
+                hcore.br_index_of(sel_low, "data-color-mode='light'", 0) >= 0 ||
+                hcore.br_index_of(sel_low, "data-color-mode=light", 0) >= 0
+    if is_light { << !dark }
+    is_dark := hcore.br_index_of(sel_low, "data-theme=\"dark\"", 0) >= 0 ||
+               hcore.br_index_of(sel_low, "data-theme='dark'", 0) >= 0 ||
+               hcore.br_index_of(sel_low, "data-theme=dark", 0) >= 0 ||
+               hcore.br_index_of(sel_low, "data-color-mode=\"dark\"", 0) >= 0 ||
+               hcore.br_index_of(sel_low, "data-color-mode='dark'", 0) >= 0 ||
+               hcore.br_index_of(sel_low, "data-color-mode=dark", 0) >= 0
+    if is_dark { << dark }
+    << true
+}
+
+fn br_rule_has_any(tpl &AqCssRule) bool {
+    << tpl.has_fg || tpl.fg_inherit || tpl.fg_transparent || tpl.has_bg || tpl.bg_cleared || tpl.bg_clip_text || tpl.has_border || tpl.border_cleared || tpl.border_color_only ||
+       tpl.has_border_t || tpl.border_t_cleared || tpl.has_border_l || tpl.border_l_cleared ||
+       tpl.has_border_b || tpl.border_b_cleared || tpl.has_border_r || tpl.border_r_cleared ||
+       tpl.border_w > 0 || tpl.border_t_w > 0 || tpl.border_l_w > 0 || tpl.border_b_w > 0 || tpl.border_r_w > 0 ||
+       tpl.border_dashed || tpl.border_dotted || tpl.overflow_hidden || tpl.overflow_x_set || tpl.overflow_y_set ||
+       tpl.has_pad || tpl.has_pad_t || tpl.has_pad_r || tpl.has_pad_b || tpl.has_pad_l || tpl.pad > 0 || tpl.pad_t_pct > 0 || tpl.pad_b_pct > 0 || tpl.has_radius || tpl.font_sz > 0.0 || tpl.has_bold || tpl.bold || tpl.has_italic || tpl.is_italic || tpl.is_mono || tpl.has_align || tpl.align != 0 ||
+       tpl.has_justify || tpl.justify != 0 || tpl.has_mt || tpl.margin_top > 0 || tpl.has_mb || tpl.margin_bottom > 0 || tpl.has_ml || tpl.has_mr || tpl.margin_auto || tpl.margin_l_auto || tpl.margin_r_auto || tpl.margin_t_auto || tpl.margin_b_auto ||
+       tpl.has_width || tpl.width_cleared || tpl.has_min_w || tpl.has_max_w || tpl.max_w > 0 || tpl.has_height || tpl.height_cleared || tpl.min_h > 0 || tpl.max_h > 0 || tpl.has_max_h || tpl.has_box_sizing || tpl.line_h_pct > 0 || tpl.line_h_px > 0 || tpl.has_display || tpl.display_none || tpl.display_mode > 0 ||
+       tpl.flex_dir != 0 || tpl.flex_grow > 0.0 || tpl.flex_shrink >= 0.0 || tpl.flex_wrap || tpl.has_flex_order || tpl.has_flex_basis || tpl.align_items != 0 || tpl.align_self != 0 || tpl.justify_items != 0 || tpl.justify_self != 0 || tpl.has_border_collapse || tpl.has_border_spacing || tpl.has_table_layout || tpl.grid_cols != 0 || tpl.has_grid_col || tpl.has_grid_col_start || tpl.has_grid_col_end || tpl.has_grid_row || tpl.grid_span > 1 || tpl.grid_col_start != 0 || tpl.grid_col_end != 0 || tpl.grid_row_start != 0 || tpl.grid_row_end != 0 || tpl.grid_row_span > 1 || tpl.grid_col_full || tpl.grid_weights.len > 0 || tpl.grid_row_kinds.len > 0 || tpl.grid_auto_rows_px > 0 || tpl.grid_auto_flow_col || tpl.grid_area_cols > 0 || tpl.grid_area.len > 0 || tpl.grid_col_start_name.len > 0 || tpl.grid_col_end_name.len > 0 ||
+       tpl.has_rad_glow || tpl.has_dot_grid || tpl.dot_grid_step > 0 ||
+       tpl.has_gap || tpl.gap > 0 || tpl.row_gap > 0 || tpl.col_gap > 0 || tpl.pos_kind != 0 || tpl.pos_cleared || tpl.has_pos_top || tpl.has_pos_right || tpl.has_pos_bottom || tpl.has_pos_left || tpl.pos_top_cleared || tpl.pos_right_cleared || tpl.pos_bottom_cleared || tpl.pos_left_cleared || tpl.has_z || tpl.tx_dx != 0 || tpl.tx_dy != 0 || tpl.tx_dx_pct != 0.0 || tpl.tx_dy_pct != 0.0 || tpl.has_transform || tpl.has_scale || tpl.has_rotate || tpl.origin_x_pct != 0.5 || tpl.origin_y_pct != 0.5 || tpl.aspect_num > 0 ||
+       tpl.text_transform != 0 || tpl.text_deco != 0 || tpl.has_text_shadow || tpl.filter_kind != 0 || tpl.has_shadow_set || tpl.has_shadow ||
+       tpl.anim_kind != 0 || tpl.has_anim_name || tpl.anim_ms > 0 || tpl.has_anim_delay || tpl.has_anim_iter || tpl.has_anim_dir || tpl.has_anim_fill || tpl.has_anim_play || tpl.has_anim_timing || tpl.has_transition || tpl.has_pointer_events || tpl.has_cursor || tpl.nowrap || tpl.pre_ws || tpl.letter_sp > 0 || tpl.text_indent > 0 || tpl.has_text_indent || tpl.text_indent_hide || tpl.word_break || tpl.text_ellipsis || tpl.list_none || tpl.sr_clipped || tpl.has_vis ||
+       tpl.has_opacity || tpl.opacity < 255 || tpl.has_content || tpl.has_mask_img || tpl.local_var_names.len > 0 || tpl.deferred_decls.len > 0 || tpl.deferred_imp_decls.len > 0 ||
+       tpl.has_float || tpl.clear_mode != 0 || tpl.radius_inherit || tpl.max_w_pct > 0.0 || tpl.font_fam.len > 0 || tpl.bg_clip_padding || tpl.has_obj_pos ||
+       tpl.color_scheme != 0 || tpl.has_svg_fill || tpl.has_svg_stroke ||
+       tpl.font_sz_rel > 0.0 || tpl.width_expr.len > 0 || tpl.max_w_expr.len > 0 || tpl.min_w_expr.len > 0 || tpl.min_w_pct > 0.0 ||
+       tpl.height_expr.len > 0 || tpl.min_h_expr.len > 0 || tpl.min_h_pct > 0.0 || tpl.max_h_expr.len > 0 || tpl.max_h_pct > 0.0 ||
+       tpl.inherit_props.len > 0 || tpl.revert_layer_props.len > 0 || tpl.all_revert ||
+       tpl.container_type != 0 || tpl.container_name.len > 0 || tpl.grid_subgrid_cols || tpl.grid_subgrid_rows ||
+       tpl.filter_css.len > 0 || tpl.has_backdrop_filter || tpl.has_mix_blend || tpl.has_clip_path ||
+       tpl.scroll_snap_type != 0 || tpl.scroll_snap_align != 0 || tpl.scroll_pad_t != 0 || tpl.scroll_margin_t != 0 ||
+       tpl.col_count != 0 || tpl.col_width_px != 0 || tpl.has_col_rule || tpl.col_span_all ||
+       tpl.has_writing_mode || tpl.anchor_name.len > 0 || tpl.position_anchor.len > 0 ||
+       tpl.anchor_top.len > 0 || tpl.anchor_bottom.len > 0 || tpl.anchor_left.len > 0 || tpl.anchor_right.len > 0 || tpl.anchor_w.len > 0 || tpl.anchor_h.len > 0 ||
+       tpl.bg_img_url.len > 0 || tpl.bg_img_size != 0 || tpl.bg_repeat != 0 || tpl.bg_no_repeat || tpl.has_bg_pos || tpl.bg_current_color ||
+       tpl.object_fit != 0 || tpl.overscroll_contain ||
+       tpl.has_anim_timeline || tpl.scroll_tl_name.len > 0 || tpl.view_tl_name.len > 0 || tpl.has_anim_range ||
+       tpl.view_transition_name.len > 0 || tpl.field_sizing_content || tpl.interpolate_size_allow ||
+       tpl.has_persp || tpl.has_3d_tx || tpl.has_transform_style || tpl.has_backface ||
+       tpl.has_dir || tpl.content_vis != 0 || tpl.intrinsic_w > 0 || tpl.intrinsic_h > 0 ||
+       tpl.text_wrap_balance || tpl.has_appearance
+}
+
+fn br_css_has_byte(s &string, b int) bool {
+    for i in 0:s.len {
+        if ((*s)[i] & 255) == b { << true }
+    }
+    << false
+}
+
+fn br_css_normalize_sel_case(s &string) string {
+    if !br_css_has_upper_ascii(s) { << *s + "" }
+    $out := ""
+    $in_q := 0
+    $in_br := 0
+    $after_eq := false
+    $preserve_ident := false
+    $i := 0
+    n := s.len
+    while i < n {
+        c := (*s)[i] & 255
+        if in_q != 0 {
+            out.push_byte(c)
+            if c == 92 && i + 1 < n {
+                i += 1
+                out.push_byte((*s)[i] & 255)
+            } else if c == in_q {
+                in_q = 0
+            }
+            i += 1
+            ->
+        }
+        if c == 34 || c == 39 {
+            in_q = c
+            out.push_byte(c)
+            i += 1
+            ->
+        }
+        if c == 92 && i + 1 < n {
+            out.push_byte(c)
+            i += 1
+            out.push_byte((*s)[i] & 255)
+            i += 1
+            ->
+        }
+        if c == 91 {
+            in_br += 1
+            after_eq = false
+            preserve_ident = false
+            out.push_byte(c)
+            i += 1
+            ->
+        }
+        if c == 93 {
+            if in_br > 0 { in_br -= 1 }
+            if in_br == 0 { after_eq = false }
+            preserve_ident = false
+            out.push_byte(c)
+            i += 1
+            ->
+        }
+        if in_br > 0 {
+            if c == 61 { after_eq = true }
+            if !after_eq && c >= 65 && c <= 90 {
+                out.push_byte(c + 32)
+            } else {
+                out.push_byte(c)
+            }
+            i += 1
+            ->
+        }
+        if c == 46 || c == 35 {
+            preserve_ident = true
+            out.push_byte(c)
+            i += 1
+            ->
+        }
+        if c == 32 || c == 9 || c == 10 || c == 13 || c == 62 || c == 43 || c == 126 || c == 58 || c == 40 || c == 41 || c == 44 {
+            preserve_ident = false
+            out.push_byte(c)
+            i += 1
+            ->
+        }
+        if !preserve_ident && c >= 65 && c <= 90 {
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    << out
+}
+
+fn br_layer_encode_spec(base_spec int, layer_rank int, is_imp bool) int {
+    if is_imp {
+        if layer_rank <= 0 { << (2000000 << 30) | base_spec }
+        << (hcore.aq_max_i(2000001, 3000000 - layer_rank) << 30) | base_spec
+    }
+    if layer_rank <= 0 { << (1000000 << 30) | base_spec }
+    << (layer_rank << 30) | base_spec
+}
+
+fn br_layer_register_one(layers $&[]string, full_nm &string) int {
+    for i in 0:layers.len {
+        if layers[i] == *full_nm { << i + 1 }
+    }
+    idx := layers.len
+    layers.push(*full_nm + "")
+    << idx + 1
+}
+
+fn br_layer_register_under(layers $&[]string, parent_path &string, raw_nm &string) int {
+    nm := strings.trim_space(raw_nm)
+    if nm.len == 0 {
+        seg := "__anon_" + str(layers.len)
+        $full := hcore.aq_sel_s(parent_path.len > 0, *parent_path + "." + seg, seg)
+        << br_layer_register_one(layers, &full)
+    }
+    segs := strings.split(&nm, ".")
+    $cur_pref := *parent_path + ""
+    $last_id := 0
+    for si in 0:segs.len {
+        st := strings.trim_space(&segs[si])
+        if st.len == 0 { -> }
+        if cur_pref.len == 0 { cur_pref = st }
+        else { cur_pref = cur_pref + "." + st }
+        last_id = br_layer_register_one(layers, &cur_pref)
+    }
+    if last_id == 0 {
+        seg := "__anon_" + str(layers.len)
+        $full := hcore.aq_sel_s(parent_path.len > 0, *parent_path + "." + seg, seg)
+        << br_layer_register_one(layers, &full)
+    }
+    << last_id
+}
+
+fn br_layer_parent_prefix(nm &string) string {
+    $dot := -1
+    for i in 0:nm.len {
+        if ((*nm)[i] & 255) == 46 { dot = i }
+    }
+    if dot <= 0 { << "" }
+    << (*nm)[0:dot]
+}
+
+fn br_layer_visit_ranks(layers &[]string, idx int, next_rank $&int, ranks $&[]int, depth int) {
+    if depth > 16 || idx < 0 || idx >= layers.len { << }
+    p := &layers[idx]
+    for ci in 0:layers.len {
+        if ci != idx && br_layer_parent_prefix(&layers[ci]) == *p {
+            br_layer_visit_ranks(layers, ci, next_rank, ranks, depth + 1)
+        }
+    }
+    ranks[idx + 1] = *next_rank
+    *next_rank += 1
+}
+
+fn br_layer_compute_ranks(layers &[]string) []int {
+    $ranks := []int{}
+    ranks.push(0)
+    for _ in 0:layers.len { ranks.push(0) }
+    $next_rank := 1
+    for i in 0:layers.len {
+        if br_layer_parent_prefix(&layers[i]).len == 0 {
+            br_layer_visit_ranks(layers, i, $&next_rank, $&ranks, 0)
+        }
+    }
+    for i in 0:layers.len {
+        if ranks[i + 1] == 0 {
+            ranks[i + 1] = next_rank
+            next_rank += 1
+        }
+    }
+    << ranks
+}
+
+fn br_css_parse_import_stmt(arg_raw &string, out_items $&[]BrCssImportItem) bool {
+    s := strings.trim_space(arg_raw)
+    n := s.len
+    if n == 0 { << false }
+    $i := 0
+    $url := ""
+    c0 := s[0] & 255
+    if c0 == 34 || c0 == 39 {
+        i = 1
+        $esc := false
+        while i < n {
+            ch := s[i] & 255
+            if esc {
+                esc = false
+                url.push_byte(ch)
+                i += 1
+                ->
+            }
+            if ch == 92 {
+                esc = true
+                i += 1
+                ->
+            }
+            if ch == c0 {
+                i += 1
+                <-
+            }
+            url.push_byte(ch)
+            i += 1
+        }
+    } else if hcore.aq_starts_with(&hcore.br_to_lower_ascii(&s), "url(") {
+        i = 4
+        while i < n && (s[i] & 255) <= 32 { i += 1 }
+        $qc := 0
+        if i < n && ((s[i] & 255) == 34 || (s[i] & 255) == 39) {
+            qc = s[i] & 255
+            i += 1
+        }
+        $esc := false
+        while i < n {
+            ch := s[i] & 255
+            if esc {
+                esc = false
+                url.push_byte(ch)
+                i += 1
+                ->
+            }
+            if ch == 92 {
+                esc = true
+                i += 1
+                ->
+            }
+            if qc != 0 {
+                if ch == qc {
+                    i += 1
+                    <-
+                }
+            } else if ch == 41 {
+                <-
+            }
+            url.push_byte(ch)
+            i += 1
+        }
+        while i < n && (s[i] & 255) != 41 { i += 1 }
+        if i < n && (s[i] & 255) == 41 { i += 1 }
+        url = strings.trim_space(&url)
+    } else {
+        << false
+    }
+    if url.len == 0 { << false }
+    $layer_nm := ""
+    $supports_s := ""
+    $rest := strings.trim_space(&s[i:n])
+    $rest_low := hcore.br_to_lower_ascii(&rest)
+    if rest_low == "layer" {
+        layer_nm = "__anon"
+        rest = ""
+        rest_low = ""
+    } else if hcore.aq_starts_with(&rest_low, "layer ") || hcore.aq_starts_with(&rest_low, "layer\t") {
+        layer_nm = "__anon"
+        rest = strings.trim_space(&rest[5:rest.len])
+        rest_low = hcore.br_to_lower_ascii(&rest)
+    } else if hcore.aq_starts_with(&rest_low, "layer(") {
+        $pd := 1
+        $p := 6
+        while p < rest.len && pd > 0 {
+            ch := rest[p] & 255
+            if ch == 40 { pd += 1 }
+            else if ch == 41 { pd -= 1 }
+            if pd > 0 { p += 1 }
+        }
+        if pd == 0 && p >= 6 {
+            ln_raw := rest[6:p]
+            layer_nm = strings.trim_space(&ln_raw)
+            if layer_nm.len == 0 { layer_nm = "__anon" }
+            rest = strings.trim_space(&rest[p + 1 : rest.len])
+            rest_low = hcore.br_to_lower_ascii(&rest)
+        }
+    }
+    if hcore.aq_starts_with(&rest_low, "supports(") {
+        $pd := 1
+        $p := 9
+        while p < rest.len && pd > 0 {
+            ch := rest[p] & 255
+            if ch == 40 { pd += 1 }
+            else if ch == 41 { pd -= 1 }
+            if pd > 0 { p += 1 }
+        }
+        if pd == 0 && p > 9 {
+            sp_raw := rest[9:p]
+            supports_s = strings.trim_space(&sp_raw)
+            rest = strings.trim_space(&rest[p + 1 : rest.len])
+        }
+    }
+    out_items.push(BrCssImportItem{url: url, layer: layer_nm, supports: supports_s, media: rest})
+    << true
+}
+
+pub fn br_css_extract_imports(css &string) []BrCssImportItem {
+    clean := br_strip_css_comments(css)
+    $out := []BrCssImportItem{}
+    $pos := 0
+    n := clean.len
+    while pos < n {
+        while pos < n && ((clean[pos] & 255) <= 32) { pos += 1 }
+        if pos >= n { <- }
+        $is_b := false
+        split_at := br_css_find_brace_or_semi(&clean, pos, $&is_b)
+        if split_at < 0 || is_b { <- }
+        stmt := strings.trim_space(&clean[pos:split_at])
+        stmt_low := hcore.br_to_lower_ascii(&stmt)
+        if hcore.aq_starts_with(&stmt_low, "@charset") || hcore.aq_starts_with(&stmt_low, "@layer") {
+            pos = split_at + 1
+            ->
+        }
+        if hcore.aq_starts_with(&stmt_low, "@import") && (stmt_low.len == 7 || (stmt_low[7] & 255) <= 32 || (stmt_low[7] & 255) == 34 || (stmt_low[7] & 255) == 39 || hcore.aq_starts_with(&stmt_low[7:stmt_low.len], "url(")) {
+            arg := strings.trim_space(&stmt[7:stmt.len])
+            _ := br_css_parse_import_stmt(&arg, $&out)
+            pos = split_at + 1
+            ->
+        }
+        <-
+    }
+    << out
+}
+
+pub fn br_css_strip_leading_imports(css &string) string {
+    clean := br_strip_css_comments(css)
+    $out := ""
+    $pos := 0
+    n := clean.len
+    while pos < n {
+        ws0 := pos
+        while pos < n && ((clean[pos] & 255) <= 32) { pos += 1 }
+        if pos >= n { <- }
+        $is_b := false
+        split_at := br_css_find_brace_or_semi(&clean, pos, $&is_b)
+        if split_at < 0 || is_b {
+            out = out + clean[ws0:n]
+            << out
+        }
+        stmt := strings.trim_space(&clean[pos:split_at])
+        stmt_low := hcore.br_to_lower_ascii(&stmt)
+        if hcore.aq_starts_with(&stmt_low, "@charset") || hcore.aq_starts_with(&stmt_low, "@layer") {
+            out = out + clean[ws0 : split_at + 1]
+            pos = split_at + 1
+            ->
+        }
+        if hcore.aq_starts_with(&stmt_low, "@import") {
+            pos = split_at + 1
+            ->
+        }
+        out = out + clean[ws0:n]
+        << out
+    }
+    << out
+}
+
+fn br_assign_rule_scope_ctx(r $&AqCssRule, sctx &BrRuleScopeCtx) {
+    r.scope_root = sctx.scope_root + ""
+    r.scope_limit = sctx.scope_limit + ""
+    r.cq_name = sctx.cq_name + ""
+    r.cq_cond = sctx.cq_cond + ""
+    r.is_starting_style = sctx.is_starting_style
+}
+
+fn br_emit_css_rules_for_sels_norm(
+    rules $&[]AqCssRule,
+    tpl AqCssRule,
+    has_norm bool,
+    kept_sels &[]string,
+    kept_pseudos &[]int,
+    cur_layer int,
+    sctx &BrRuleScopeCtx
+) {
+    if !has_norm { << }
+    if kept_sels.len == 1 {
+        $one := tpl
+        one.sel = kept_sels[0] + ""
+        one.pseudo_kind = kept_pseudos[0]
+        $sp0 := br_css_selector_spec(&kept_sels[0])
+        if one.pseudo_kind != 0 && (sp0 & 1023) < 1023 { sp0 += 1 }
+        one.spec = sp0
+        one.is_imp = false
+        one.layer_id = cur_layer
+        br_assign_rule_scope_ctx($&one, sctx)
+        br_css_init_rule_key($&one)
+        rules.push(one)
+        <<
+    }
+    for ki in 0:kept_sels.len {
+        $r := br_clone_rule(&tpl)
+        r.sel = kept_sels[ki] + ""
+        r.pseudo_kind = kept_pseudos[ki]
+        $sp := br_css_selector_spec(&kept_sels[ki])
+        if r.pseudo_kind != 0 && (sp & 1023) < 1023 { sp += 1 }
+        r.spec = sp
+        r.is_imp = false
+        r.layer_id = cur_layer
+        br_assign_rule_scope_ctx($&r, sctx)
+        br_css_init_rule_key($&r)
+        rules.push(r)
+    }
+}
+
+fn br_emit_css_rules_for_sels(
+    rules $&[]AqCssRule,
+    tpl AqCssRule,
+    tpl_imp AqCssRule,
+    has_norm bool,
+    has_imp bool,
+    kept_sels &[]string,
+    kept_pseudos &[]int,
+    cur_layer int,
+    sctx &BrRuleScopeCtx
+) {
+    if !has_norm && !has_imp { << }
+    if !(kept_sels.len == 1 && has_norm && !has_imp) {
+        for ki in 0:kept_sels.len {
+            $sp := br_css_selector_spec(&kept_sels[ki])
+            pk_i := kept_pseudos[ki]
+            if pk_i != 0 && (sp & 1023) < 1023 { sp += 1 }
+            if has_norm {
+                $r := br_clone_rule(&tpl)
+                r.sel = kept_sels[ki] + ""
+                r.pseudo_kind = pk_i
+                r.spec = sp
+                r.is_imp = false
+                r.layer_id = cur_layer
+                br_assign_rule_scope_ctx($&r, sctx)
+                br_css_init_rule_key($&r)
+                rules.push(r)
+            }
+            if has_imp {
+                $ri := br_clone_rule(&tpl_imp)
+                ri.sel = kept_sels[ki] + ""
+                ri.pseudo_kind = pk_i
+                ri.spec = sp
+                ri.is_imp = true
+                ri.layer_id = cur_layer
+                br_assign_rule_scope_ctx($&ri, sctx)
+                br_css_init_rule_key($&ri)
+                rules.push(ri)
+            }
+        }
+        <<
+    }
+    $one := tpl
+    one.sel = kept_sels[0] + ""
+    one.pseudo_kind = kept_pseudos[0]
+    $sp0 := br_css_selector_spec(&kept_sels[0])
+    if one.pseudo_kind != 0 && (sp0 & 1023) < 1023 { sp0 += 1 }
+    one.spec = sp0
+    one.is_imp = false
+    one.layer_id = cur_layer
+    br_assign_rule_scope_ctx($&one, sctx)
+    br_css_init_rule_key($&one)
+    rules.push(one)
+}
+
+fn br_parse_emit_css_norm_block(
+    rules $&[]AqCssRule,
+    body_raw &string,
+    vars $&[]AqCssVar,
+    vidx $&BrCssVarIdx,
+    bg_rgb int,
+    vw int,
+    vh int,
+    kept_sels &[]string,
+    kept_pseudos &[]int,
+    cur_layer int,
+    sctx &BrRuleScopeCtx
+) {
+    $tpl := br_empty_rule("")
+    br_apply_css_decls_mode_idx($&tpl, body_raw, vars, vidx, bg_rgb, 0, vw, vh)
+    has_norm := br_rule_has_any(&tpl)
+    br_emit_css_rules_for_sels_norm(rules, tpl, has_norm, kept_sels, kept_pseudos, cur_layer, sctx)
+}
+
+fn br_parse_emit_css_imp_block(
+    rules $&[]AqCssRule,
+    body_raw &string,
+    vars $&[]AqCssVar,
+    vidx $&BrCssVarIdx,
+    bg_rgb int,
+    vw int,
+    vh int,
+    kept_sels &[]string,
+    kept_pseudos &[]int,
+    cur_layer int,
+    sctx &BrRuleScopeCtx
+) {
+    $tpl := br_empty_rule("")
+    br_apply_css_decls_mode_idx($&tpl, body_raw, vars, vidx, bg_rgb, 0, vw, vh)
+    has_norm := br_rule_has_any(&tpl)
+    $tpl_imp := br_empty_rule("")
+    br_apply_css_decls_mode_idx($&tpl_imp, body_raw, vars, vidx, bg_rgb, 1, vw, vh)
+    has_imp := br_rule_has_any(&tpl_imp)
+    br_emit_css_rules_for_sels(rules, tpl, tpl_imp, has_norm, has_imp, kept_sels, kept_pseudos, cur_layer, sctx)
+}
+
+fn br_emit_decl_chunk(
+    chunk &string,
+    rules $&[]AqCssRule,
+    vars $&[]AqCssVar,
+    vidx $&BrCssVarIdx,
+    bg_rgb int,
+    vw int,
+    vh int,
+    parents &[]string,
+    p_pseudos &[]int,
+    cur_layer int,
+    sctx &BrRuleScopeCtx
+) {
+    tr := strings.trim_space(chunk)
+    if tr.len == 0 { << }
+    if br_css_has_byte(&tr, 33) && hcore.br_index_of_ci(&tr, "!important", 0) >= 0 {
+        br_parse_emit_css_imp_block(rules, &tr, vars, vidx, bg_rgb, vw, vh, parents, p_pseudos, cur_layer, sctx)
+    } else {
+        br_parse_emit_css_norm_block(rules, &tr, vars, vidx, bg_rgb, vw, vh, parents, p_pseudos, cur_layer, sctx)
+    }
+}
+
+fn br_extract_scope_paren(s &string, start int, next_pos $&int) string {
+    $p := start
+    while p < s.len && ((s[p] & 255) <= 32) { p += 1 }
+    if p >= s.len || (s[p] & 255) != 40 {
+        *next_pos = p
+        << ""
+    }
+    $dp := 1
+    $q := p + 1
+    while q < s.len && dp > 0 {
+        c := s[q] & 255
+        if c == 40 { dp += 1 }
+        else if c == 41 { dp -= 1 }
+        if dp > 0 { q += 1 }
+    }
+    if dp != 0 {
+        *next_pos = s.len
+        << ""
+    }
+    *next_pos = q + 1
+    inn := strings.trim_space(&(*s)[p + 1 : q])
+    << br_css_normalize_sel_case(&inn)
+}
+
+fn br_parse_scope_header(arg_raw &string, cur_sctx &BrRuleScopeCtx) BrRuleScopeCtx {
+    arg := strings.trim_space(arg_raw)
+    $out := BrRuleScopeCtx{
+        scope_root: "", scope_limit: cur_sctx.scope_limit + "",
+        cq_name: cur_sctx.cq_name + "", cq_cond: cur_sctx.cq_cond + "",
+        is_starting_style: cur_sctx.is_starting_style
+    }
+    $np := 0
+    r0 := br_extract_scope_paren(&arg, 0, $&np)
+    if r0.len == 0 {
+        out.scope_root = ":root"
+        << out
+    }
+    out.scope_root = r0
+    $p := np
+    while p < arg.len && ((arg[p] & 255) <= 32) { p += 1 }
+    rest_l := hcore.br_to_lower_ascii(&arg[p:arg.len])
+    if hcore.aq_starts_with(&rest_l, "to") && (rest_l.len == 2 || (rest_l[2] & 255) <= 32 || (rest_l[2] & 255) == 40) {
+        $lp := 0
+        lim := br_extract_scope_paren(&arg, p + 2, $&lp)
+        if lim.len > 0 { out.scope_limit = lim }
+    }
+    << out
+}
+
+fn br_parse_container_header(arg_raw &string, cur_sctx &BrRuleScopeCtx) BrRuleScopeCtx {
+    arg := strings.trim_space(arg_raw)
+    low := hcore.br_to_lower_ascii(&arg)
+    $cname := cur_sctx.cq_name + ""
+    $ccond := ""
+    lp := hcore.br_index_of(&low, "(", 0)
+    $cond_start := lp
+    not_p := hcore.br_index_of(&low, "not", 0)
+    if not_p >= 0 && (not_p == 0 || (low[not_p - 1] & 255) <= 32) && (not_p + 3 < low.len && ((low[not_p + 3] & 255) <= 32 || (low[not_p + 3] & 255) == 40)) {
+        if cond_start < 0 || not_p < cond_start { cond_start = not_p }
+    }
+    if cond_start > 0 {
+        nm := strings.trim_space(&low[0:cond_start])
+        if nm.len > 0 { cname = nm }
+        ccond = strings.trim_space(&low[cond_start:low.len])
+    } else if cond_start == 0 {
+        ccond = strings.trim_space(&low)
+    } else if low.len > 0 {
+        cname = low + ""
+    }
+    $eff_cond := cur_sctx.cq_cond + ""
+    if ccond.len > 0 {
+        if eff_cond.len > 0 { eff_cond = "(" + eff_cond + ") and (" + ccond + ")" }
+        else { eff_cond = ccond }
+    }
+    << BrRuleScopeCtx{
+        scope_root: cur_sctx.scope_root + "", scope_limit: cur_sctx.scope_limit + "",
+        cq_name: cname, cq_cond: eff_cond, is_starting_style: cur_sctx.is_starting_style
+    }
+}
+
+fn br_parse_at_property_meta(body &string, out_syntax $&string, out_inherits $&bool, out_init $&string) bool {
+    *out_syntax = "*"
+    *out_inherits = true
+    *out_init = ""
+    $has_inh := false
+    $has_syn := false
+    $dpos := 0
+    while dpos < body.len {
+        start := dpos
+        semi := br_find_next_decl_semi(body, start)
+        d_end := hcore.aq_sel_i(semi >= 0, semi, body.len)
+        dpos = hcore.aq_sel_i(semi >= 0, semi + 1, body.len + 1)
+        if d_end <= start { -> }
+        p := (*body)[start:d_end]
+        col := hcore.br_index_of(&p, ":", 0)
+        if col <= 0 { -> }
+        k := hcore.br_to_lower_ascii(&strings.trim_space(&p[0:col]))
+        v := strings.trim_space(&p[col + 1 : p.len])
+        if k == "syntax" {
+            $sv := v + ""
+            if sv.len >= 2 && (((sv[0] & 255) == 34 && (sv[sv.len - 1] & 255) == 34) || ((sv[0] & 255) == 39 && (sv[sv.len - 1] & 255) == 39)) {
+                sv = strings.trim_space(&sv[1 : sv.len - 1])
+            }
+            *out_syntax = sv
+            has_syn = true
+        } else if k == "inherits" {
+            vl := hcore.br_to_lower_ascii(&v)
+            if vl == "true" {
+                *out_inherits = true
+                has_inh = true
+            } else if vl == "false" {
+                *out_inherits = false
+                has_inh = true
+            }
+        } else if k == "initial-value" {
+            *out_init = v
+        }
+    }
+    if !has_syn || !has_inh { << false }
+    if *out_syntax != "*" {
+        if out_init.len == 0 { << false }
+        if !br_css_validate_typed_val(out_syntax, out_init) { << false }
+    }
+    << true
+}
+
+fn br_css_find_brace_or_semi(s &string, start int, is_brace $&bool) int {
+    $qc := 0
+    $pdep := 0
+    $esc := false
+    $i := start
+    while i < s.len {
+        c := (*s)[i] & 255
+        if esc {
+            esc = false
+            i += 1
+            ->
+        }
+        if c == 92 {
+            esc = true
+            i += 1
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            i += 1
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 40 { pdep += 1 }
+        else if c == 41 && pdep > 0 { pdep -= 1 }
+        else if c == 123 {
+            *is_brace = true
+            << i
+        } else if c == 59 && pdep == 0 {
+            *is_brace = false
+            << i
+        }
+        i += 1
+    }
+    << -1
+}
+
+fn br_css_combine_nested_sel(parent_sel &string, child_sel &string) string {
+    if hcore.br_index_of(child_sel, "&", 0) >= 0 {
+        << strings.replace(child_sel, "&", *parent_sel, -1)
+    }
+    << *parent_sel + " " + *child_sel
+}
+
+fn br_emit_style_with_nesting(
+    parents &[]string,
+    p_pseudos &[]int,
+    body_raw &string,
+    dark bool,
+    vw int,
+    vh int,
+    vars $&[]AqCssVar,
+    vidx $&BrCssVarIdx,
+    rules $&[]AqCssRule,
+    kfs $&[]BrKeyframeRule,
+    layers $&[]string,
+    cur_layer int,
+    cur_layer_path &string,
+    sctx &BrRuleScopeCtx,
+    out_hover $&bool,
+    out_active $&bool,
+    out_focus $&bool,
+    depth int
+) {
+    bg_rgb := hcore.aq_sel_i(dark, 0x09090B, 0xFAFAFA)
+    if !br_css_has_byte(body_raw, 123) {
+        br_emit_decl_chunk(body_raw, rules, vars, vidx, bg_rgb, vw, vh, parents, p_pseudos, cur_layer, sctx)
+        <<
+    }
+    // Sequential chunk emitter preserves CSS Nesting Level 1 source order across interleaved declarations and nested blocks
+    $pos := 0
+    $pending := ""
+    for guard in 0:1024 {
+        if pos >= body_raw.len { <- }
+        $is_b := false
+        idx := br_css_find_brace_or_semi(body_raw, pos, $&is_b)
+        if idx < 0 {
+            pending = pending + (*body_raw)[pos:body_raw.len]
+            <-
+        }
+        if !is_b {
+            pending = pending + (*body_raw)[pos : idx + 1]
+            pos = idx + 1
+            ->
+        }
+        hdr := strings.trim_space(&(*body_raw)[pos:idx])
+        cb := br_css_find_match_brace(body_raw, idx)
+        if cb < 0 {
+            pending = pending + (*body_raw)[pos:body_raw.len]
+            <-
+        }
+        if pending.len > 0 {
+            br_emit_decl_chunk(&pending, rules, vars, vidx, bg_rgb, vw, vh, parents, p_pseudos, cur_layer, sctx)
+            pending = ""
+        }
+        if hdr.len > 0 && depth < 8 {
+            sh := hdr
+            sh_low := hcore.br_to_lower_ascii(&sh)
+            sb := (*body_raw)[idx + 1 : cb]
+            if hcore.aq_starts_with(&sh_low, "@media") {
+                mq := sh_low[6:sh_low.len]
+                if br_eval_media_query_vh(&mq, dark, vw, vh) {
+                    br_emit_style_with_nesting(parents, p_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, sctx, out_hover, out_active, out_focus, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sh_low, "@supports") {
+                sq := strings.trim_space(&sh_low[9:sh_low.len])
+                if br_eval_supports_cond(&sq, 0) {
+                    br_emit_style_with_nesting(parents, p_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, sctx, out_hover, out_active, out_focus, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sh_low, "@layer") {
+                lnm := strings.trim_space(&sh[6:sh.len])
+                l_idx := br_layer_register_under(layers, cur_layer_path, &lnm)
+                nxt_p := layers[l_idx - 1] + ""
+                br_emit_style_with_nesting(parents, p_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, l_idx, &nxt_p, sctx, out_hover, out_active, out_focus, depth + 1)
+            } else if hcore.aq_starts_with(&sh_low, "@container") {
+                next_sctx := br_parse_container_header(&sh[10:sh.len], sctx)
+                br_emit_style_with_nesting(parents, p_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, &next_sctx, out_hover, out_active, out_focus, depth + 1)
+            } else if hcore.aq_starts_with(&sh_low, "@scope") {
+                next_sctx := br_parse_scope_header(&sh[6:sh.len], sctx)
+                br_emit_style_with_nesting(parents, p_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, &next_sctx, out_hover, out_active, out_focus, depth + 1)
+            } else if hcore.aq_starts_with(&sh_low, "@starting-style") {
+                next_sctx := BrRuleScopeCtx{
+                    scope_root: sctx.scope_root + "", scope_limit: sctx.scope_limit + "",
+                    cq_name: sctx.cq_name + "", cq_cond: sctx.cq_cond + "", is_starting_style: true
+                }
+                br_emit_style_with_nesting(parents, p_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, &next_sctx, out_hover, out_active, out_focus, depth + 1)
+            } else {
+                csels := hcore.br_css_split_top_level_commas(&sh)
+                $nest_sels := []string{}
+                $nest_pseudos := []int{}
+                for pi in 0:parents.len {
+                    if p_pseudos[pi] != 0 { -> }
+                    for sr in csels {
+                        st := strings.trim_space(&sr)
+                        $sl := br_css_normalize_sel_case(&st)
+                        if sl.len == 0 { -> }
+                        $comb := br_css_combine_nested_sel(&parents[pi], &sl)
+                        if hcore.br_index_of(&comb, ":hover", 0) >= 0 { *out_hover = true }
+                        if hcore.br_index_of(&comb, ":active", 0) >= 0 { *out_active = true }
+                        if hcore.br_index_of(&comb, ":focus", 0) >= 0 { *out_focus = true }
+                        $pk := 0
+                        if hcore.aq_ends_with(&comb, "::before") {
+                            pk = 1
+                            comb = strings.trim_space(&comb[0 : comb.len - 8])
+                        } else if hcore.aq_ends_with(&comb, ":before") {
+                            pk = 1
+                            comb = strings.trim_space(&comb[0 : comb.len - 7])
+                        } else if hcore.aq_ends_with(&comb, "::after") {
+                            pk = 2
+                            comb = strings.trim_space(&comb[0 : comb.len - 7])
+                        } else if hcore.aq_ends_with(&comb, ":after") {
+                            pk = 2
+                            comb = strings.trim_space(&comb[0 : comb.len - 6])
+                        } else if hcore.br_index_of(&comb, "::", 0) >= 0 && hcore.br_index_of(&comb, "::slotted(", 0) < 0 {
+                            ->
+                        }
+                        if comb.len > 0 {
+                            nest_sels.push(comb)
+                            nest_pseudos.push(pk)
+                        }
+                    }
+                }
+                if nest_sels.len > 0 {
+                    br_emit_style_with_nesting(&nest_sels, &nest_pseudos, &sb, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, sctx, out_hover, out_active, out_focus, depth + 1)
+                }
+            }
+        }
+        pos = cb + 1
+    }
+    if pending.len > 0 {
+        br_emit_decl_chunk(&pending, rules, vars, vidx, bg_rgb, vw, vh, parents, p_pseudos, cur_layer, sctx)
+    }
+}
+
+fn br_parse_css_block_rec_layers(css &string, dark bool, vw int, vh int, max_rules int, out_truncated $&bool, vars $&[]AqCssVar, vidx $&BrCssVarIdx, rules $&[]AqCssRule, kfs $&[]BrKeyframeRule, layers $&[]string, cur_layer int, cur_layer_path &string, sctx &BrRuleScopeCtx, out_hover $&bool, out_active $&bool, out_focus $&bool, depth int) {
+    if depth > 6 { << }
+    if max_rules > 0 && rules.len >= max_rules {
+        *out_truncated = true
+        <<
+    }
+    bg_rgb := hcore.aq_sel_i(dark, 0x09090B, 0xFAFAFA)
+    $pos := 0
+    for guard in 0:24576 {
+        if pos >= css.len { <- }
+        if max_rules > 0 && rules.len >= max_rules {
+            *out_truncated = true
+            <-
+        }
+        while pos < css.len {
+            ch := (*css)[pos] & 255
+            if ch != 32 && ch != 9 && ch != 10 && ch != 13 { <- }
+            pos += 1
+        }
+        if pos >= css.len { <- }
+        $is_b := false
+        split_at := br_css_find_brace_or_semi(css, pos, $&is_b)
+        if split_at < 0 { <- }
+        if !is_b {
+            stmt := strings.trim_space(&(*css)[pos:split_at])
+            stmt_low := hcore.br_to_lower_ascii(&stmt)
+            if hcore.aq_starts_with(&stmt_low, "@layer ") {
+                lnames := hcore.br_css_split_top_level_commas(&stmt[7:stmt.len])
+                for lnm in lnames {
+                    _ := br_layer_register_under(layers, cur_layer_path, &lnm)
+                }
+            }
+            pos = split_at + 1
+            ->
+        }
+        ob := split_at
+        cb := br_css_find_match_brace(css, ob)
+        if cb < 0 { <- }
+        sel_raw := (*css)[pos:ob]
+        sel_t := strings.trim_space(&sel_raw)
+        if sel_t.len > 0 && (sel_t[0] & 255) == 64 {
+            sel_low := hcore.br_to_lower_ascii(&sel_t)
+            if hcore.aq_starts_with(&sel_low, "@media") {
+                mq := sel_low[6:sel_low.len]
+                if br_eval_media_query_vh(&mq, dark, vw, vh) {
+                    body_raw := (*css)[ob + 1 : cb]
+                    br_parse_css_block_rec_layers(&body_raw, dark, vw, vh, max_rules, out_truncated, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, sctx, out_hover, out_active, out_focus, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sel_low, "@keyframes") || hcore.aq_starts_with(&sel_low, "@-webkit-keyframes") {
+                kf_sp := hcore.br_index_of(&sel_t, " ", 0)
+                if kf_sp > 0 && kf_sp + 1 < sel_t.len {
+                    kf_nm := strings.trim_space(&sel_t[kf_sp + 1 : sel_t.len])
+                    if kf_nm.len > 0 {
+                        body_raw := (*css)[ob + 1 : cb]
+                        b_low := hcore.br_to_lower_ascii(&body_raw)
+                        $kf_k := "1"
+                        if hcore.br_index_of(&b_low, "translatey", 0) >= 0 || hcore.br_index_of(&b_low, "top:", 0) >= 0 { kf_k = "2" }
+                        else if hcore.br_index_of(&b_low, "translatex", 0) >= 0 || hcore.br_index_of(&b_low, "left:", 0) >= 0 { kf_k = "3" }
+                        else if hcore.br_index_of(&b_low, "box-shadow", 0) >= 0 || hcore.br_index_of(&b_low, "border-color", 0) >= 0 { kf_k = "4" }
+                        br_var_idx_set(vars, vidx, "__kf_" + hcore.br_to_lower_ascii(&kf_nm), kf_k)
+                        kf_rule := br_parse_keyframes_rule(&kf_nm, &body_raw, vars, vidx, bg_rgb, vw, vh)
+                        kfs.push(kf_rule)
+                    }
+                }
+            } else if hcore.aq_starts_with(&sel_low, "@supports") {
+                sq_s := sel_low[9:sel_low.len]
+                sq := strings.trim_space(&sq_s)
+                if br_eval_supports_cond(&sq, 0) {
+                    body_raw := (*css)[ob + 1 : cb]
+                    br_parse_css_block_rec_layers(&body_raw, dark, vw, vh, max_rules, out_truncated, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, sctx, out_hover, out_active, out_focus, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sel_low, "@layer") {
+                lnm := strings.trim_space(&sel_t[6:sel_t.len])
+                l_idx := br_layer_register_under(layers, cur_layer_path, &lnm)
+                nxt_p := layers[l_idx - 1] + ""
+                body_raw := (*css)[ob + 1 : cb]
+                br_parse_css_block_rec_layers(&body_raw, dark, vw, vh, max_rules, out_truncated, vars, vidx, rules, kfs, layers, l_idx, &nxt_p, sctx, out_hover, out_active, out_focus, depth + 1)
+            } else if hcore.aq_starts_with(&sel_low, "@container") {
+                next_sctx := br_parse_container_header(&sel_t[10:sel_t.len], sctx)
+                body_raw := (*css)[ob + 1 : cb]
+                br_parse_css_block_rec_layers(&body_raw, dark, vw, vh, max_rules, out_truncated, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, &next_sctx, out_hover, out_active, out_focus, depth + 1)
+            } else if hcore.aq_starts_with(&sel_low, "@scope") {
+                next_sctx := br_parse_scope_header(&sel_t[6:sel_t.len], sctx)
+                body_raw := (*css)[ob + 1 : cb]
+                br_parse_css_block_rec_layers(&body_raw, dark, vw, vh, max_rules, out_truncated, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, &next_sctx, out_hover, out_active, out_focus, depth + 1)
+            } else if hcore.aq_starts_with(&sel_low, "@starting-style") {
+                next_sctx := BrRuleScopeCtx{
+                    scope_root: sctx.scope_root + "", scope_limit: sctx.scope_limit + "",
+                    cq_name: sctx.cq_name + "", cq_cond: sctx.cq_cond + "", is_starting_style: true
+                }
+                body_raw := (*css)[ob + 1 : cb]
+                br_parse_css_block_rec_layers(&body_raw, dark, vw, vh, max_rules, out_truncated, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, &next_sctx, out_hover, out_active, out_focus, depth + 1)
+            }
+            pos = cb + 1
+            ->
+        }
+        if sel_t.len > 0 {
+            body_raw := (*css)[ob + 1 : cb]
+            sels := hcore.br_css_split_top_level_commas(&sel_raw)
+            $kept_sels := []string{}
+            $kept_pseudos := []int{}
+            for sr in sels {
+                st := strings.trim_space(&sr)
+                $sl := br_css_normalize_sel_case(&st)
+                if sl.len == 0 { -> }
+                $pk := 0
+                if br_css_has_byte(&sl, 58) {
+                    if hcore.br_index_of(&sl, ":hover", 0) >= 0 { *out_hover = true }
+                    if hcore.br_index_of(&sl, ":active", 0) >= 0 { *out_active = true }
+                    if hcore.br_index_of(&sl, ":focus", 0) >= 0 { *out_focus = true }
+                    if hcore.aq_ends_with(&sl, "::before") {
+                        pk = 1
+                        sl = strings.trim_space(&sl[0 : sl.len - 8])
+                    } else if hcore.aq_ends_with(&sl, ":before") {
+                        pk = 1
+                        sl = strings.trim_space(&sl[0 : sl.len - 7])
+                    } else if hcore.aq_ends_with(&sl, "::after") {
+                        pk = 2
+                        sl = strings.trim_space(&sl[0 : sl.len - 7])
+                    } else if hcore.aq_ends_with(&sl, ":after") {
+                        pk = 2
+                        sl = strings.trim_space(&sl[0 : sl.len - 6])
+                    } else if hcore.br_index_of(&sl, "::", 0) >= 0 && hcore.br_index_of(&sl, "::slotted(", 0) < 0 {
+                        ->
+                    }
+                    if hcore.br_index_of(&sl, "::", 0) >= 0 && hcore.br_index_of(&sl, "::slotted(", 0) < 0 { -> }
+                }
+                if sl.len == 0 { sl = "*" }
+                kept_sels.push(sl)
+                kept_pseudos.push(pk)
+            }
+            if kept_sels.len > 0 {
+                br_emit_style_with_nesting(&kept_sels, &kept_pseudos, &body_raw, dark, vw, vh, vars, vidx, rules, kfs, layers, cur_layer, cur_layer_path, sctx, out_hover, out_active, out_focus, 0)
+            }
+        }
+        pos = cb + 1
+    }
+}
+
+pub fn br_sel_dyn_mask(s &string) int {
+    $m := 0
+    if hcore.br_index_of(s, ":hover", 0) >= 0 { m = m | 1 }
+    if hcore.br_index_of(s, ":focus-visible", 0) >= 0 { m = m | 4 }
+    if hcore.br_index_of(s, ":focus-within", 0) >= 0 { m = m | 8 }
+    if hcore.br_index_of(s, ":focus", 0) >= 0 { m = m | 2 }
+    if hcore.br_index_of(s, ":active", 0) >= 0 { m = m | 16 }
+    if m != 0 && (hcore.br_index_of(s, ":not(", 0) >= 0 || hcore.br_index_of(s, ":is(", 0) >= 0 || hcore.br_index_of(s, ":where(", 0) >= 0 || hcore.br_index_of(s, ":has(", 0) >= 0) {
+        m = m | 32
+    }
+    << m
+}
+
+fn br_css_init_rule_key(r $&AqCssRule) {
+    s := r.sel + ""
+    if s.len == 0 { << }
+    r.dyn_mask = br_sel_dyn_mask(&s)
+    $in_br0 := 0
+    $has_comb_top := false
+    $qc0 := 0
+    $esc0 := false
+    for i in 0:s.len {
+        c0 := s[i] & 255
+        if esc0 {
+            esc0 = false
+            ->
+        }
+        if c0 == 92 {
+            esc0 = true
+            ->
+        }
+        if qc0 != 0 {
+            if c0 == qc0 { qc0 = 0 }
+            ->
+        }
+        if c0 == 34 || c0 == 39 { qc0 = c0 }
+        else if c0 == 91 || c0 == 40 { in_br0 += 1 }
+        else if (c0 == 93 || c0 == 41) && in_br0 > 0 { in_br0 -= 1 }
+        else if in_br0 == 0 && (c0 == 32 || c0 == 9 || c0 == 10 || c0 == 13 || c0 == 62 || c0 == 43 || c0 == 126) {
+            has_comb_top = true
+            <-
+        }
+    }
+    r.has_comb = has_comb_top
+    $rm_s := 0
+    if r.has_comb {
+        $in_br := 0
+        $qc := 0
+        $esc := false
+        for i in 0:s.len {
+            ch := s[i] & 255
+            if esc {
+                esc = false
+                ->
+            }
+            if ch == 92 {
+                esc = true
+                ->
+            }
+            if qc != 0 {
+                if ch == qc { qc = 0 }
+                ->
+            }
+            if ch == 34 || ch == 39 { qc = ch }
+            else if ch == 91 || ch == 40 { in_br += 1 }
+            else if (ch == 93 || ch == 41) && in_br > 0 { in_br -= 1 }
+            else if in_br == 0 && (ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 62 || ch == 43 || ch == 126) {
+                rm_s = i + 1
+            }
+        }
+    }
+    comp := s[rm_s:s.len]
+    if comp.len == 0 || comp == "*" { << }
+    $i := 0
+    $parts_cnt := 0
+    while i < comp.len {
+        c := comp[i] & 255
+        if c == 35 {
+            i += 1
+            s0 := i
+            while i < comp.len {
+                ch := comp[i] & 255
+                if ch == 92 && i + 1 < comp.len {
+                    i += 2
+                    ->
+                }
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            if i > s0 && r.key_kind < 3 {
+                r.key_kind = 3
+                r.key_str = hdom.js_dom_unescape_ident(&comp[s0:i])
+            }
+            parts_cnt += 1
+        } else if c == 46 {
+            i += 1
+            s0 := i
+            while i < comp.len {
+                ch := comp[i] & 255
+                if ch == 92 && i + 1 < comp.len {
+                    i += 2
+                    ->
+                }
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            if i > s0 && r.key_kind < 2 {
+                r.key_kind = 2
+                r.key_str = hdom.js_dom_unescape_ident(&comp[s0:i])
+            }
+            parts_cnt += 1
+        } else if c == 91 {
+            rb := hdom.js_dom_find_attr_end(&comp, i + 1)
+            if rb < 0 { i = comp.len } else { i = rb + 1 }
+            parts_cnt += 2
+        } else if c == 58 {
+            i += 1
+            while i < comp.len {
+                ch := comp[i] & 255
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                if ch == 40 {
+                    $dp := 1
+                    i += 1
+                    while i < comp.len && dp > 0 {
+                        c2 := comp[i] & 255
+                        if c2 == 40 { dp += 1 } else if c2 == 41 { dp -= 1 }
+                        i += 1
+                    }
+                    <-
+                }
+                i += 1
+            }
+            parts_cnt += 2
+        } else {
+            s0 := i
+            while i < comp.len {
+                ch := comp[i] & 255
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            tname := comp[s0:i]
+            if tname.len > 0 && tname != "*" && r.key_kind < 1 {
+                r.key_kind = 1
+                r.key_str = tname
+            }
+            parts_cnt += 1
+        }
+    }
+    r.key_simple = !r.has_comb && parts_cnt == 1 && r.key_kind > 0 && r.dyn_mask == 0 && r.scope_root.len == 0 && r.cq_cond.len == 0 && !r.is_starting_style
+}
+
+fn br_collect_css_vars_rec(
+    css &string,
+    dark bool,
+    vw int,
+    vh int,
+    v_layers $&[]string,
+    cur_layer int,
+    cur_layer_path &string,
+    rv_names $&[]string,
+    rv_vals $&[]string,
+    rv_lids $&[]int,
+    rv_imps $&[]bool,
+    fs_vals $&[]string,
+    fs_lids $&[]int,
+    fs_imps $&[]bool,
+    depth int
+) {
+    if depth > 6 { << }
+    $pos := 0
+    for guard in 0:24576 {
+        if pos >= css.len { <- }
+        while pos < css.len {
+            ch := (*css)[pos] & 255
+            if ch != 32 && ch != 9 && ch != 10 && ch != 13 { <- }
+            pos += 1
+        }
+        if pos >= css.len { <- }
+        $is_b := false
+        split_at := br_css_find_brace_or_semi(css, pos, $&is_b)
+        if split_at < 0 { <- }
+        if !is_b {
+            stmt := strings.trim_space(&(*css)[pos:split_at])
+            stmt_low := hcore.br_to_lower_ascii(&stmt)
+            if hcore.aq_starts_with(&stmt_low, "@layer ") {
+                lnames := hcore.br_css_split_top_level_commas(&stmt[7:stmt.len])
+                for lnm in lnames {
+                    _ := br_layer_register_under(v_layers, cur_layer_path, &lnm)
+                }
+            }
+            pos = split_at + 1
+            ->
+        }
+        ob := split_at
+        cb := br_css_find_match_brace(css, ob)
+        if cb < 0 { <- }
+        sel_raw := (*css)[pos:ob]
+        sel_t := strings.trim_space(&sel_raw)
+        if sel_t.len > 0 && (sel_t[0] & 255) == 64 {
+            sel_low := hcore.br_to_lower_ascii(&sel_t)
+            if hcore.aq_starts_with(&sel_low, "@media") {
+                mq := sel_low[6:sel_low.len]
+                if br_eval_media_query_vh(&mq, dark, vw, vh) {
+                    body_raw := (*css)[ob + 1 : cb]
+                    br_collect_css_vars_rec(&body_raw, dark, vw, vh, v_layers, cur_layer, cur_layer_path, rv_names, rv_vals, rv_lids, rv_imps, fs_vals, fs_lids, fs_imps, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sel_low, "@supports") {
+                sq_s := sel_low[9:sel_low.len]
+                sq := strings.trim_space(&sq_s)
+                if br_eval_supports_cond(&sq, 0) {
+                    body_raw := (*css)[ob + 1 : cb]
+                    br_collect_css_vars_rec(&body_raw, dark, vw, vh, v_layers, cur_layer, cur_layer_path, rv_names, rv_vals, rv_lids, rv_imps, fs_vals, fs_lids, fs_imps, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sel_low, "@layer") {
+                lnm := strings.trim_space(&sel_t[6:sel_t.len])
+                l_idx := br_layer_register_under(v_layers, cur_layer_path, &lnm)
+                nxt_p := v_layers[l_idx - 1] + ""
+                body_raw := (*css)[ob + 1 : cb]
+                br_collect_css_vars_rec(&body_raw, dark, vw, vh, v_layers, l_idx, &nxt_p, rv_names, rv_vals, rv_lids, rv_imps, fs_vals, fs_lids, fs_imps, depth + 1)
+            } else if hcore.aq_starts_with(&sel_low, "@property") {
+                pname := strings.trim_space(&sel_t[9:sel_t.len])
+                if hcore.aq_starts_with(&pname, "--") {
+                    body_raw := (*css)[ob + 1 : cb]
+                    $syn := "*"
+                    $inh_b := true
+                    $init_v := ""
+                    if br_parse_at_property_meta(&body_raw, $&syn, $&inh_b, $&init_v) {
+                        meta := hcore.aq_sel_s(inh_b, "1", "0") + "\t" + syn + "\t" + init_v
+                        rv_names.push("__prop_meta_" + pname)
+                        rv_vals.push(meta)
+                        rv_lids.push(cur_layer)
+                        rv_imps.push(false)
+                    }
+                }
+            } else if hcore.aq_starts_with(&sel_low, "@container") {
+                // Container queries preserve variables in per-element pass when matched, not viewport prepass
+            }
+            pos = cb + 1
+            ->
+        }
+        body_raw := (*css)[ob + 1 : cb]
+        if !br_css_has_byte(&body_raw, 45) {
+            pos = cb + 1
+            ->
+        }
+        sel_low := hcore.aq_sel_s(br_css_has_upper_ascii(&sel_t), hcore.br_to_lower_ascii(&sel_t), sel_t + "")
+        sels_v := hcore.br_css_split_top_level_commas(&sel_low)
+        $is_html_root := false
+        $any_root_var := false
+        for sv in sels_v {
+            sl := strings.trim_space(&sv)
+            if sl == "html" || sl == ":root" {
+                is_html_root = true
+            }
+            if sl.len > 0 && br_css_theme_selector_matches(&sl, dark) &&
+               hcore.br_index_of(&sl, " ", 0) < 0 && hcore.br_index_of(&sl, ".", 0) < 0 && hcore.br_index_of(&sl, "#", 0) < 0 &&
+               (hcore.br_index_of(&sl, ":root", 0) >= 0 || sl == "html" || sl == "body" || hcore.br_index_of(&sl, "data-theme", 0) >= 0 || hcore.br_index_of(&sl, "data-color-mode", 0) >= 0) {
+                any_root_var = true
+            }
+        }
+        if is_html_root && hcore.br_index_of_ci(&body_raw, "font-size", 0) >= 0 {
+            $dpos := 0
+            while dpos < body_raw.len {
+                start := dpos
+                semi := br_find_next_decl_semi(&body_raw, start)
+                d_end := hcore.aq_sel_i(semi >= 0, semi, body_raw.len)
+                dpos = hcore.aq_sel_i(semi >= 0, semi + 1, body_raw.len + 1)
+                if d_end > start {
+                    p := body_raw[start:d_end]
+                    col := hcore.br_index_of(&p, ":", 0)
+                    if col > 0 {
+                        k := hcore.br_to_lower_ascii(&strings.trim_space(&p[0:col]))
+                        if k == "font-size" {
+                            v_raw := p[col + 1 : p.len]
+                            v_low_c := hcore.br_to_lower_ascii(&v_raw)
+                            is_imp_fs := hcore.br_index_of(&v_low_c, "!important", 0) >= 0
+                            v_clean := br_css_strip_important(&v_raw)
+                            if v_clean.len > 0 {
+                                fs_vals.push(v_clean)
+                                fs_lids.push(cur_layer)
+                                fs_imps.push(is_imp_fs)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if any_root_var && hcore.br_index_of(&body_raw, "--", 0) >= 0 {
+            $dpos := 0
+            while dpos < body_raw.len {
+                start := dpos
+                semi := br_find_next_decl_semi(&body_raw, start)
+                d_end := hcore.aq_sel_i(semi >= 0, semi, body_raw.len)
+                dpos = hcore.aq_sel_i(semi >= 0, semi + 1, body_raw.len + 1)
+                if d_end > start {
+                    p := body_raw[start:d_end]
+                    col := hcore.br_index_of(&p, ":", 0)
+                    if col > 0 {
+                        k_raw := p[0:col]
+                        v_raw := p[col + 1 : p.len]
+                        k := strings.trim_space(&k_raw)
+                        if hcore.aq_starts_with(&k, "--") && v_raw.len > 0 {
+                            v_low_c := hcore.br_to_lower_ascii(&v_raw)
+                            is_imp_v := hcore.br_index_of(&v_low_c, "!important", 0) >= 0
+                            vc := br_css_strip_important(&v_raw)
+                            rv_names.push(k)
+                            rv_vals.push(vc)
+                            rv_lids.push(cur_layer)
+                            rv_imps.push(is_imp_v)
+                        }
+                    }
+                }
+            }
+        }
+        pos = cb + 1
+    }
+}
+
+fn br_swap_rule_at(rules $&[]AqCssRule, i int, j int) {
+    if i == j || i < 0 || j < 0 || i >= rules.len || j >= rules.len || rules.len < 2 { << }
+    unsafe {
+        p0 := ((&rules[0]) as *raw u8) as usize
+        p1 := ((&rules[1]) as *raw u8) as usize
+        stride := int(p1 - p0)
+        ai := p0 + usize(i * stride)
+        aj := p0 + usize(j * stride)
+        $off := 0
+        while off + 8 <= stride {
+            pa := (ai + usize(off)) as *raw u64
+            pb := (aj + usize(off)) as *raw u64
+            t := *pa
+            *pa = *pb
+            *pb = t
+            off += 8
+        }
+        while off < stride {
+            pa := (ai + usize(off)) as *raw u8
+            pb := (aj + usize(off)) as *raw u8
+            t := *pa
+            *pa = *pb
+            *pb = t
+            off += 1
+        }
+    }
+}
+
+pub fn br_parse_stylesheet_kf_vh(css &string, dark bool, vw int, vh int, out_vars $&[]AqCssVar, out_kfs $&[]BrKeyframeRule, out_hover $&bool, out_active $&bool, out_focus $&bool) []AqCssRule {
+    $trunc := false
+    << br_parse_stylesheet_quota(css, dark, vw, vh, 16384, 2097152, out_vars, out_kfs, out_hover, out_active, out_focus, $&trunc)
+}
+
+pub fn br_parse_stylesheet_quota(css &string, dark bool, vw int, vh int, max_rules int, max_bytes int, out_vars $&[]AqCssVar, out_kfs $&[]BrKeyframeRule, out_hover $&bool, out_active $&bool, out_focus $&bool, out_truncated $&bool) []AqCssRule {
+    *out_truncated = false
+    eff_max_bytes := hcore.aq_sel_i(max_bytes > 0, max_bytes, 2097152)
+    eff_max_rules := hcore.aq_sel_i(max_rules > 0, max_rules, 16384)
+    $css_in := css
+    $clipped := ""
+    if css.len > eff_max_bytes {
+        *out_truncated = true
+        clipped = (*css)[0:eff_max_bytes]
+        css_in = &clipped
+    }
+    clean := br_strip_css_comments(css_in)
+    $v_layers := []string{}
+    $rv_names := []string{}
+    $rv_vals := []string{}
+    $rv_lids := []int{}
+    $rv_imps := []bool{}
+    $fs_vals := []string{}
+    $fs_lids := []int{}
+    $fs_imps := []bool{}
+    $empty_lp := ""
+    br_collect_css_vars_rec(&clean, dark, vw, vh, $&v_layers, 0, &empty_lp, $&rv_names, $&rv_vals, $&rv_lids, $&rv_imps, $&fs_vals, $&fs_lids, $&fs_imps, 0)
+    if rv_names.len > 0 || fs_vals.len > 0 {
+        vranks := br_layer_compute_ranks(&v_layers)
+        if rv_names.len > 0 {
+            $rv_keys := []int{}
+            $rv_ord := []int{}
+            for vi in 0:rv_names.len {
+                lid := rv_lids[vi]
+                lrank := hcore.aq_sel_i(lid > 0 && lid < vranks.len, vranks[lid], 0)
+                rv_keys.push(br_layer_encode_spec(0, lrank, rv_imps[vi]))
+                rv_ord.push(vi)
+            }
+            for i in 1:rv_ord.len {
+                kv := rv_ord[i]
+                kk := rv_keys[kv]
+                $j := i - 1
+                while j >= 0 && rv_keys[rv_ord[j]] > kk {
+                    rv_ord[j + 1] = rv_ord[j]
+                    j -= 1
+                }
+                rv_ord[j + 1] = kv
+            }
+            for oi in 0:rv_ord.len {
+                idx_v := rv_ord[oi]
+                rnm := rv_names[idx_v] + ""
+                rvl := rv_vals[idx_v] + ""
+                br_css_var_set(out_vars, rnm + "", rvl + "")
+            }
+            for oi in 0:rv_ord.len {
+                idx_v := rv_ord[oi]
+                rnm := rv_names[idx_v] + ""
+                if hcore.aq_starts_with(&rnm, "__prop_meta_") && rnm.len > 12 {
+                    pname := rnm[12:rnm.len]
+                    mval := rv_vals[idx_v] + ""
+                    t1 := hcore.br_index_of(&mval, "\t", 0)
+                    $t2 := -1
+                    if t1 >= 0 { t2 = hcore.br_index_of(&mval, "\t", t1 + 1) }
+                    if t2 >= 0 && t2 + 1 < mval.len {
+                        init_v := mval[t2 + 1 : mval.len]
+                        br_css_var_set_if_missing(out_vars, pname, init_v)
+                    }
+                }
+            }
+        }
+        if fs_vals.len > 0 {
+            $best_fs_i := -1
+            $best_fs_k := -1
+            for fi in 0:fs_vals.len {
+                lid := fs_lids[fi]
+                lrank := hcore.aq_sel_i(lid > 0 && lid < vranks.len, vranks[lid], 0)
+                fk := br_layer_encode_spec(0, lrank, fs_imps[fi])
+                if fk >= best_fs_k {
+                    best_fs_k = fk
+                    best_fs_i = fi
+                }
+            }
+            if best_fs_i >= 0 {
+                fs_exp := br_expand_css_vars(&fs_vals[best_fs_i], out_vars)
+                fs_low := hcore.br_to_lower_ascii(&strings.trim_space(&fs_exp))
+                if fs_low.len > 0 && hcore.br_index_of_ci(&fs_low, "var(", 0) < 0 {
+                    $ok_fs := false
+                    rf_f := br_parse_css_len_rec_ok_rem_f64(&fs_low, 16.0, 16.0, vw, vh, 0, $&ok_fs)
+                    if ok_fs && rf_f >= 6.0 && rf_f <= 128.0 {
+                        int_p := int(rf_f)
+                        frac_p := int((rf_f - f64(int_p)) * 100.0 + 0.5)
+                        val_s := str(int_p) + "." + str(frac_p / 10) + str(frac_p % 10)
+                        br_css_var_set(out_vars, "__root_font_px", val_s)
+                    }
+                }
+            }
+        }
+    }
+    $vidx := br_var_idx_build(out_vars)
+    $layers := []string{}
+    $raw_rules := []AqCssRule{}
+    root_sctx := br_empty_scope_ctx()
+    br_parse_css_block_rec_layers(&clean, dark, vw, vh, eff_max_rules, out_truncated, out_vars, $&vidx, $&raw_rules, out_kfs, $&layers, 0, &empty_lp, &root_sctx, out_hover, out_active, out_focus, 0)
+    if raw_rules.len > eff_max_rules {
+        *out_truncated = true
+        $trimmed_r := []AqCssRule{}
+        trimmed_r.reserve(eff_max_rules)
+        for ri in 0:eff_max_rules { trimmed_r.push(br_clone_rule(&raw_rules[ri])) }
+        raw_rules = trimmed_r
+    }
+    ranks := br_layer_compute_ranks(&layers)
+    rn := raw_rules.len
+    for ri in 0:rn {
+        lid := raw_rules[ri].layer_id
+        lrank := hcore.aq_sel_i(lid > 0 && lid < ranks.len, ranks[lid], 0)
+        raw_rules[ri].spec = br_layer_encode_spec(raw_rules[ri].spec, lrank, raw_rules[ri].is_imp)
+    }
+    // Stable O(N log N) bottom-up merge sort by specificity (equal specificity preserves source order)
+    if rn <= 1 { << raw_rules }
+    $ord := []int{}
+    $m_tmp := []int{}
+    ord.reserve(rn)
+    m_tmp.reserve(rn)
+    for oi in 0:rn {
+        ord.push(oi)
+        m_tmp.push(oi)
+    }
+    $width := 1
+    while width < rn {
+        $lo := 0
+        while lo < rn {
+            mid := hcore.aq_min_i(lo + width, rn)
+            hi := hcore.aq_min_i(lo + width * 2, rn)
+            $lp := lo
+            $rp := mid
+            $kp := lo
+            while kp < hi {
+                if lp < mid && (rp >= hi || raw_rules[ord[lp]].spec <= raw_rules[ord[rp]].spec) {
+                    m_tmp[kp] = ord[lp]
+                    lp += 1
+                } else {
+                    m_tmp[kp] = ord[rp]
+                    rp += 1
+                }
+                kp += 1
+            }
+            lo += width * 2
+        }
+        $oi := rn - 1
+        while oi >= 0 {
+            ord[oi] = m_tmp[oi]
+            oi -= 1
+        }
+        width *= 2
+    }
+    $done := []bool{}
+    done.reserve(rn)
+    for di in 0:rn { done.push(false) }
+    for si in 0:rn {
+        if done[si] || ord[si] == si {
+            done[si] = true
+            ->
+        }
+        $cur := si
+        done[cur] = true
+        $nxt := ord[cur]
+        while !done[nxt] {
+            br_swap_rule_at($&raw_rules, cur, nxt)
+            done[nxt] = true
+            cur = nxt
+            nxt = ord[cur]
+        }
+    }
+    << raw_rules
+}
+
+pub fn br_parse_stylesheet_kf(css &string, dark bool, vw int, out_vars $&[]AqCssVar, out_kfs $&[]BrKeyframeRule, out_hover $&bool, out_active $&bool, out_focus $&bool) []AqCssRule {
+    eff_vh := hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720)
+    << br_parse_stylesheet_kf_vh(css, dark, vw, eff_vh, out_vars, out_kfs, out_hover, out_active, out_focus)
+}
+
+pub fn br_parse_stylesheet_ex(css &string, dark bool, vw int, out_vars $&[]AqCssVar) []AqCssRule {
+    $kfs := []BrKeyframeRule{}
+    $hov := false
+    $act := false
+    $foc := false
+    << br_parse_stylesheet_kf(css, dark, vw, out_vars, $&kfs, $&hov, $&act, $&foc)
+}
+
+fn br_clone_opt_str(s &string) string {
+    if s.len == 0 { << "" }
+    << *s + ""
+}

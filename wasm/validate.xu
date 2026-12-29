@@ -1,0 +1,662 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+fn wasm_validate_valtype(vt int) bool {
+    << vt == 0x7F || vt == 0x7E || vt == 0x7D || vt == 0x7C || vt == 0x7B || vt == 0x70 || vt == 0x6F
+}
+
+struct WasmVFrame {
+    op int
+    param_types []int
+    result_types []int
+    height int
+    unreach bool
+    outer_unreach bool
+    has_else bool
+}
+
+fn wasm_vpush(tstk $&[]int, tsp $&int, t int) {
+    if *tsp < tstk.len {
+        tstk[*tsp] = t
+    } else {
+        tstk.push(t)
+    }
+    *tsp += 1
+}
+
+fn wasm_vpop(tstk &[]int, tsp $&int, height int, unreach bool, expect int, ok $&bool) int {
+    if *tsp <= height {
+        if unreach { << expect }
+        *ok = false
+        << WASM_T_UNKNOWN
+    }
+    *tsp -= 1
+    actual := tstk[*tsp]
+    if expect != WASM_T_UNKNOWN && actual != WASM_T_UNKNOWN && actual != expect {
+        *ok = false
+        << WASM_T_UNKNOWN
+    }
+    if actual == WASM_T_UNKNOWN { << expect }
+    << actual
+}
+
+fn wasm_vpop_list(tstk &[]int, tsp $&int, height int, unreach bool, ts &[]int, ok $&bool) {
+    $i := ts.len - 1
+    while i >= 0 {
+        _ := wasm_vpop(tstk, tsp, height, unreach, ts[i], ok)
+        if !(*ok) { << }
+        i -= 1
+    }
+}
+
+fn wasm_vpush_list(tstk $&[]int, tsp $&int, ts &[]int) {
+    for i in 0:ts.len {
+        wasm_vpush(tstk, tsp, ts[i])
+    }
+}
+
+fn wasm_vunreach(tsp $&int, height int, unreach $&bool) {
+    *unreach = true
+    *tsp = height
+}
+
+fn wasm_vtypes_eq(a &[]int, b &[]int) bool {
+    if a.len != b.len { << false }
+    for i in 0:a.len {
+        if a[i] != b[i] { << false }
+    }
+    << true
+}
+
+fn wasm_vframe_label_types(cf &WasmVFrame) &[]int {
+    if cf.op == 0x03 { << &cf.param_types }
+    << &cf.result_types
+}
+
+fn wasm_validate_func(m $&WasmModule, def_idx int) string {
+    if def_idx < 0 || def_idx >= m.codes.len || def_idx >= m.func_types.len {
+        << "wasm validation: invalid function index"
+    }
+    tidx := m.func_types[def_idx]
+    if tidx < 0 || tidx >= m.types.len {
+        << "wasm validation: invalid function type index"
+    }
+    $fn_params := []int{}
+    for pi in 0:m.types[tidx].params.len { fn_params.push(m.types[tidx].params[pi]) }
+    $fn_results := []int{}
+    for ri in 0:m.types[tidx].results.len { fn_results.push(m.types[tidx].results[ri]) }
+    $all_locals := []int{}
+    for pi in 0:fn_params.len { all_locals.push(fn_params[pi]) }
+    for li in 0:m.codes[def_idx].local_types.len { all_locals.push(m.codes[def_idx].local_types[li]) }
+    total_funcs := m.num_imported_funcs + m.codes.len
+    code_start := m.codes[def_idx].code_start
+    end := m.codes[def_idx].code_end
+    if code_start < 0 || end < code_start || end > m.raw.len {
+        << "wasm validation: invalid code range"
+    }
+
+    $cframes := []WasmVFrame{}
+    cframes.push(WasmVFrame{
+        op: 0, param_types: []int{}, result_types: fn_results,
+        height: 0, unreach: false, outer_unreach: false, has_else: false
+    })
+    $cfsp := 1
+    $tstk := []int{}
+    $tsp := 0
+    $unreach := false
+    $pc := code_start
+    $ok := true
+
+    while pc < end {
+        op := wasm_u8(&m.raw, pc)
+        pc += 1
+        cur_h := cframes[cfsp - 1].height
+
+        if op == 0x00 {
+            wasm_vunreach($&tsp, cur_h, $&unreach)
+        } else if op == 0x01 {
+            // nop
+        } else if op == 0x02 || op == 0x03 || op == 0x04 {
+            if cfsp >= 512 { << "wasm validation: control stack overflow" }
+            if pc >= end { << "wasm validation: truncated block type" }
+            $bt_ps := []int{}
+            $bt_rs := []int{}
+            b0 := wasm_u8(&m.raw, pc)
+            if b0 == 0x40 {
+                pc += 1
+            } else if wasm_validate_valtype(b0) {
+                bt_rs.push(b0)
+                pc += 1
+            } else {
+                bt_idx := int(wasm_read_leb_i32(&m.raw, $&pc, end, $&ok))
+                if !ok || bt_idx < 0 || bt_idx >= m.types.len {
+                    << "wasm validation: invalid block type index"
+                }
+                for pi in 0:m.types[bt_idx].params.len { bt_ps.push(m.types[bt_idx].params[pi]) }
+                for ri in 0:m.types[bt_idx].results.len { bt_rs.push(m.types[bt_idx].results[ri]) }
+            }
+            if op == 0x04 {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on if condition" }
+            }
+            wasm_vpop_list(&tstk, $&tsp, cur_h, unreach, &bt_ps, $&ok)
+            if !ok { << "wasm validation: stack underflow or type mismatch on block params" }
+            new_h := tsp
+            wasm_vpush_list($&tstk, $&tsp, &bt_ps)
+            if cfsp >= cframes.len {
+                cframes.push(WasmVFrame{
+                    op: 0, param_types: []int{}, result_types: []int{},
+                    height: 0, unreach: false, outer_unreach: false, has_else: false
+                })
+            }
+            cframes[cfsp] = WasmVFrame{
+                op: op, param_types: bt_ps, result_types: bt_rs,
+                height: new_h, unreach: unreach, outer_unreach: unreach, has_else: false
+            }
+            cfsp += 1
+            unreach = false
+        } else if op == 0x05 {
+            if cfsp <= 1 { << "wasm validation: unexpected else" }
+            cfi := cfsp - 1
+            if cframes[cfi].op != 0x04 || cframes[cfi].has_else {
+                << "wasm validation: else without matching if"
+            }
+            wasm_vpop_list(&tstk, $&tsp, cframes[cfi].height, unreach, &cframes[cfi].result_types, $&ok)
+            if !ok || tsp != cframes[cfi].height {
+                << "wasm validation: type mismatch at else"
+            }
+            cframes[cfi].has_else = true
+            unreach = false
+            wasm_vpush_list($&tstk, $&tsp, &cframes[cfi].param_types)
+        } else if op == 0x0B {
+            if cfsp <= 0 { << "wasm validation: unexpected end" }
+            cfi := cfsp - 1
+            if cframes[cfi].op == 0x04 && !cframes[cfi].has_else && !wasm_vtypes_eq(&cframes[cfi].param_types, &cframes[cfi].result_types) {
+                << "wasm validation: if without else type mismatch"
+            }
+            wasm_vpop_list(&tstk, $&tsp, cframes[cfi].height, unreach, &cframes[cfi].result_types, $&ok)
+            if !ok || tsp != cframes[cfi].height {
+                << "wasm validation: stack mismatch at end"
+            }
+            unreach = cframes[cfi].outer_unreach
+            wasm_vpush_list($&tstk, $&tsp, &cframes[cfi].result_types)
+            cfsp -= 1
+            if cfsp == 0 {
+                if pc != end { << "wasm validation: trailing bytes after function end" }
+                <-
+            }
+        } else if op == 0x0C || op == 0x0D {
+            lbl := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || lbl < 0 || lbl >= cfsp { << "wasm validation: invalid branch label" }
+            if op == 0x0D {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on br_if" }
+            }
+            tfi := cfsp - 1 - lbl
+            lts := wasm_vframe_label_types(&cframes[tfi])
+            wasm_vpop_list(&tstk, $&tsp, cur_h, unreach, lts, $&ok)
+            if !ok { << "wasm validation: branch target type mismatch" }
+            if op == 0x0C {
+                wasm_vunreach($&tsp, cur_h, $&unreach)
+            } else {
+                wasm_vpush_list($&tstk, $&tsp, lts)
+            }
+        } else if op == 0x0E {
+            nt := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || nt < 0 || nt > 65536 { << "wasm validation: invalid br_table count" }
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            if !ok { << "wasm validation: type mismatch on br_table index" }
+            $lbls := []int{}
+            for ti in 0:(nt + 1) {
+                lbl := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || lbl < 0 || lbl >= cfsp { << "wasm validation: invalid br_table label" }
+                lbls.push(lbl)
+            }
+            tfi0 := cfsp - 1 - lbls[0]
+            ref_lts := wasm_vframe_label_types(&cframes[tfi0])
+            for li in 1:lbls.len {
+                tfik := cfsp - 1 - lbls[li]
+                lts_k := wasm_vframe_label_types(&cframes[tfik])
+                if !wasm_vtypes_eq(ref_lts, lts_k) {
+                    << "wasm validation: br_table branch type mismatch"
+                }
+            }
+            wasm_vpop_list(&tstk, $&tsp, cur_h, unreach, ref_lts, $&ok)
+            if !ok { << "wasm validation: br_table stack mismatch" }
+            wasm_vunreach($&tsp, cur_h, $&unreach)
+        } else if op == 0x0F {
+            wasm_vpop_list(&tstk, $&tsp, cur_h, unreach, &cframes[0].result_types, $&ok)
+            if !ok { << "wasm validation: return type mismatch" }
+            wasm_vunreach($&tsp, cur_h, $&unreach)
+        } else if op == 0x10 {
+            callee := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || callee < 0 || callee >= total_funcs { << "wasm validation: invalid call func index" }
+            ctidx := wasm_func_type_idx(m, callee)
+            if ctidx < 0 || ctidx >= m.types.len { << "wasm validation: invalid call type index" }
+            wasm_vpop_list(&tstk, $&tsp, cur_h, unreach, &m.types[ctidx].params, $&ok)
+            if !ok { << "wasm validation: type mismatch on call args" }
+            wasm_vpush_list($&tstk, $&tsp, &m.types[ctidx].results)
+        } else if op == 0x11 {
+            tidx_i := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            tbl_i := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || tbl_i < 0 || tbl_i >= m.tables.len || m.tables[tbl_i].elem_type != WASM_T_FUNCREF || tidx_i < 0 || tidx_i >= m.types.len {
+                << "wasm validation: invalid call_indirect"
+            }
+            if tbl_i != 0 { m.jit_disabled = true }
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            if !ok { << "wasm validation: type mismatch on call_indirect index" }
+            wasm_vpop_list(&tstk, $&tsp, cur_h, unreach, &m.types[tidx_i].params, $&ok)
+            if !ok { << "wasm validation: type mismatch on call_indirect args" }
+            wasm_vpush_list($&tstk, $&tsp, &m.types[tidx_i].results)
+        } else if op == 0x1A {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_UNKNOWN, $&ok)
+            if !ok { << "wasm validation: stack underflow on drop" }
+        } else if op == 0x1B {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            t1 := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_UNKNOWN, $&ok)
+            t2 := wasm_vpop(&tstk, $&tsp, cur_h, unreach, t1, $&ok)
+            if !ok { << "wasm validation: type mismatch on select" }
+            rt := hcore.aq_sel_i(t2 == WASM_T_UNKNOWN, t1, t2)
+            if rt == WASM_T_FUNCREF || rt == WASM_T_EXTERNREF {
+                << "wasm validation: untyped select does not allow reference type"
+            }
+            if rt == WASM_T_V128 { m.jit_disabled = true }
+            wasm_vpush($&tstk, $&tsp, rt)
+        } else if op == 0x1C {
+            cnt := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || cnt != 1 || pc >= end { << "wasm validation: invalid typed select arity" }
+            vt := wasm_u8(&m.raw, pc)
+            pc += 1
+            if !wasm_validate_valtype(vt) { << "wasm validation: invalid typed select valtype" }
+            if vt == WASM_T_V128 || vt == WASM_T_FUNCREF || vt == WASM_T_EXTERNREF { m.jit_disabled = true }
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, vt, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, vt, $&ok)
+            if !ok { << "wasm validation: type mismatch on typed select" }
+            wasm_vpush($&tstk, $&tsp, vt)
+        } else if op >= 0x20 && op <= 0x22 {
+            idx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || idx < 0 || idx >= all_locals.len { << "wasm validation: invalid local index" }
+            lt := all_locals[idx]
+            if op == 0x20 {
+                wasm_vpush($&tstk, $&tsp, lt)
+            } else if op == 0x21 {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, lt, $&ok)
+                if !ok { << "wasm validation: type mismatch on local.set" }
+            } else {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, lt, $&ok)
+                if !ok { << "wasm validation: type mismatch on local.tee" }
+                wasm_vpush($&tstk, $&tsp, lt)
+            }
+        } else if op == 0x23 || op == 0x24 {
+            idx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || idx < 0 || idx >= m.globals.len { << "wasm validation: invalid global index" }
+            if op == 0x24 && !m.globals[idx].is_mut { << "wasm validation: immutable global.set" }
+            gt := m.globals[idx].val_type
+            if op == 0x23 {
+                wasm_vpush($&tstk, $&tsp, gt)
+            } else {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, gt, $&ok)
+                if !ok { << "wasm validation: type mismatch on global.set" }
+            }
+        } else if op == 0x25 || op == 0x26 {
+            tidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || tidx < 0 || tidx >= m.tables.len { << "wasm validation: invalid table index" }
+            m.jit_disabled = true
+            et := m.tables[tidx].elem_type
+            if op == 0x25 {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on table.get" }
+                wasm_vpush($&tstk, $&tsp, et)
+            } else {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, et, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on table.set" }
+            }
+        } else if op >= 0x28 && op <= 0x3E {
+            align := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || !m.has_mem { << "wasm validation: memory access without memory" }
+            $max_align := 2
+            if op == 0x29 || op == 0x2B || op == 0x37 || op == 0x39 { max_align = 3 }
+            else if op == 0x2C || op == 0x2D || op == 0x30 || op == 0x31 || op == 0x3A || op == 0x3C { max_align = 0 }
+            else if op == 0x2E || op == 0x2F || op == 0x32 || op == 0x33 || op == 0x3B || op == 0x3D { max_align = 1 }
+            if align < 0 || align > max_align { << "wasm validation: alignment must not exceed natural" }
+            $vt := WASM_T_I32
+            if op == 0x29 || (op >= 0x30 && op <= 0x35) || op == 0x37 || op == 0x3C || op == 0x3D || op == 0x3E { vt = WASM_T_I64 }
+            else if op == 0x2A || op == 0x38 { vt = WASM_T_F32 }
+            else if op == 0x2B || op == 0x39 { vt = WASM_T_F64 }
+            if op >= 0x36 {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, vt, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on store" }
+            } else {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on load" }
+                wasm_vpush($&tstk, $&tsp, vt)
+            }
+        } else if op == 0x3F || op == 0x40 {
+            midx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || !m.has_mem || midx != 0 { << "wasm validation: invalid memory op" }
+            if op == 0x40 {
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on memory.grow" }
+            }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op == 0x41 {
+            _ := wasm_read_leb_i32(&m.raw, $&pc, end, $&ok)
+            if !ok { << "wasm validation: malformed i32.const" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op == 0x42 {
+            _ := wasm_read_leb_i64(&m.raw, $&pc, end, $&ok)
+            if !ok { << "wasm validation: malformed i64.const" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I64)
+        } else if op == 0x43 {
+            if pc + 4 > end { << "wasm validation: truncated f32.const" }
+            pc += 4
+            wasm_vpush($&tstk, $&tsp, WASM_T_F32)
+        } else if op == 0x44 {
+            if pc + 8 > end { << "wasm validation: truncated f64.const" }
+            pc += 8
+            wasm_vpush($&tstk, $&tsp, WASM_T_F64)
+        } else if op == 0x45 || (op >= 0x67 && op <= 0x69) || op == 0xC0 || op == 0xC1 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            if !ok { << "wasm validation: type mismatch on i32 unary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if (op >= 0x46 && op <= 0x4F) || (op >= 0x6A && op <= 0x78) {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+            if !ok { << "wasm validation: type mismatch on i32 binary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op == 0x50 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I64, $&ok)
+            if !ok { << "wasm validation: type mismatch on i64.eqz" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op >= 0x51 && op <= 0x5A {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I64, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I64, $&ok)
+            if !ok { << "wasm validation: type mismatch on i64 cmp" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op >= 0x5B && op <= 0x60 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F32, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F32, $&ok)
+            if !ok { << "wasm validation: type mismatch on f32 cmp" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op >= 0x61 && op <= 0x66 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F64, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F64, $&ok)
+            if !ok { << "wasm validation: type mismatch on f64 cmp" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if (op >= 0x79 && op <= 0x7B) || (op >= 0xC2 && op <= 0xC4) {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I64, $&ok)
+            if !ok { << "wasm validation: type mismatch on i64 unary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I64)
+        } else if op >= 0x7C && op <= 0x8A {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I64, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I64, $&ok)
+            if !ok { << "wasm validation: type mismatch on i64 binary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I64)
+        } else if op >= 0x8B && op <= 0x91 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F32, $&ok)
+            if !ok { << "wasm validation: type mismatch on f32 unary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_F32)
+        } else if op >= 0x92 && op <= 0x98 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F32, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F32, $&ok)
+            if !ok { << "wasm validation: type mismatch on f32 binary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_F32)
+        } else if op >= 0x99 && op <= 0x9F {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F64, $&ok)
+            if !ok { << "wasm validation: type mismatch on f64 unary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_F64)
+        } else if op >= 0xA0 && op <= 0xA6 {
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F64, $&ok)
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_F64, $&ok)
+            if !ok { << "wasm validation: type mismatch on f64 binary" }
+            wasm_vpush($&tstk, $&tsp, WASM_T_F64)
+        } else if op >= 0xA7 && op <= 0xBF {
+            $in_t := WASM_T_I32
+            $out_t := WASM_T_I32
+            if op == 0xA7 { in_t = WASM_T_I64
+                out_t = WASM_T_I32 }
+            else if op == 0xA8 || op == 0xA9 || op == 0xBC { in_t = WASM_T_F32
+                out_t = WASM_T_I32 }
+            else if op == 0xAA || op == 0xAB { in_t = WASM_T_F64
+                out_t = WASM_T_I32 }
+            else if op == 0xAC || op == 0xAD { in_t = WASM_T_I32
+                out_t = WASM_T_I64 }
+            else if op == 0xAE || op == 0xAF { in_t = WASM_T_F32
+                out_t = WASM_T_I64 }
+            else if op == 0xB0 || op == 0xB1 || op == 0xBD { in_t = WASM_T_F64
+                out_t = WASM_T_I64 }
+            else if op == 0xB2 || op == 0xB3 || op == 0xBE { in_t = WASM_T_I32
+                out_t = WASM_T_F32 }
+            else if op == 0xB4 || op == 0xB5 { in_t = WASM_T_I64
+                out_t = WASM_T_F32 }
+            else if op == 0xB6 { in_t = WASM_T_F64
+                out_t = WASM_T_F32 }
+            else if op == 0xB7 || op == 0xB8 { in_t = WASM_T_I32
+                out_t = WASM_T_F64 }
+            else if op == 0xB9 || op == 0xBA || op == 0xBF { in_t = WASM_T_I64
+                out_t = WASM_T_F64 }
+            else { in_t = WASM_T_F32
+                out_t = WASM_T_F64 }
+            _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, in_t, $&ok)
+            if !ok { << "wasm validation: type mismatch on conversion op 0x" + str(op) }
+            wasm_vpush($&tstk, $&tsp, out_t)
+        } else if op == 0xD0 {
+            if pc >= end { << "wasm validation: truncated ref.null" }
+            ht := wasm_u8(&m.raw, pc)
+            pc += 1
+            if ht != WASM_T_FUNCREF && ht != WASM_T_EXTERNREF { << "wasm validation: invalid ref.null heap type" }
+            m.jit_disabled = true
+            wasm_vpush($&tstk, $&tsp, ht)
+        } else if op == 0xD1 {
+            m.jit_disabled = true
+            rt := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_UNKNOWN, $&ok)
+            if !ok || (rt != WASM_T_UNKNOWN && rt != WASM_T_FUNCREF && rt != WASM_T_EXTERNREF) {
+                << "wasm validation: type mismatch on ref.is_null"
+            }
+            wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+        } else if op == 0xD2 {
+            fidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok || fidx < 0 || fidx >= total_funcs || fidx >= m.declared_funcs.len || !m.declared_funcs[fidx] {
+                << "wasm validation: undeclared or invalid ref.func index"
+            }
+            m.jit_disabled = true
+            wasm_vpush($&tstk, $&tsp, WASM_T_FUNCREF)
+        } else if op == 0xFC {
+            sub := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok { << "wasm validation: malformed 0xFC sub-opcode" }
+            if sub <= 7 {
+                in_t := hcore.aq_sel_i(sub == 0 || sub == 1 || sub == 4 || sub == 5, WASM_T_F32, WASM_T_F64)
+                out_t := hcore.aq_sel_i(sub <= 3, WASM_T_I32, WASM_T_I64)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, in_t, $&ok)
+                if !ok { << "wasm validation: type mismatch on trunc_sat" }
+                wasm_vpush($&tstk, $&tsp, out_t)
+            } else if sub == 8 {
+                if m.data_count < 0 { << "wasm validation: data count section required" }
+                didx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                midx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || !m.has_mem || midx != 0 || didx < 0 || didx >= m.datas.len {
+                    << "wasm validation: invalid memory.init"
+                }
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on memory.init" }
+            } else if sub == 9 {
+                if m.data_count < 0 { << "wasm validation: data count section required" }
+                didx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || didx < 0 || didx >= m.datas.len { << "wasm validation: invalid data.drop" }
+            } else if sub == 10 {
+                m0 := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                m1 := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || !m.has_mem || m0 != 0 || m1 != 0 { << "wasm validation: invalid memory.copy" }
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on memory.copy" }
+            } else if sub == 11 {
+                m0 := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || !m.has_mem || m0 != 0 { << "wasm validation: invalid memory.fill" }
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on memory.fill" }
+            } else if sub == 12 {
+                eidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                tidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || eidx < 0 || eidx >= m.elems.len || tidx < 0 || tidx >= m.tables.len || m.elems[eidx].elem_type != m.tables[tidx].elem_type {
+                    << "wasm validation: invalid table.init"
+                }
+                m.jit_disabled = true
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on table.init" }
+            } else if sub == 13 {
+                eidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || eidx < 0 || eidx >= m.elems.len { << "wasm validation: invalid elem.drop" }
+                m.jit_disabled = true
+            } else if sub == 14 {
+                dst_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                src_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || dst_t < 0 || dst_t >= m.tables.len || src_t < 0 || src_t >= m.tables.len || m.tables[dst_t].elem_type != m.tables[src_t].elem_type {
+                    << "wasm validation: invalid table.copy"
+                }
+                m.jit_disabled = true
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on table.copy" }
+            } else if sub == 15 {
+                tidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || tidx < 0 || tidx >= m.tables.len { << "wasm validation: invalid table.grow" }
+                m.jit_disabled = true
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, m.tables[tidx].elem_type, $&ok)
+                if !ok { << "wasm validation: type mismatch on table.grow" }
+                wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+            } else if sub == 16 {
+                tidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || tidx < 0 || tidx >= m.tables.len { << "wasm validation: invalid table.size" }
+                m.jit_disabled = true
+                wasm_vpush($&tstk, $&tsp, WASM_T_I32)
+            } else if sub == 17 {
+                tidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !ok || tidx < 0 || tidx >= m.tables.len { << "wasm validation: invalid table.fill" }
+                m.jit_disabled = true
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, m.tables[tidx].elem_type, $&ok)
+                _ := wasm_vpop(&tstk, $&tsp, cur_h, unreach, WASM_T_I32, $&ok)
+                if !ok { << "wasm validation: type mismatch on table.fill" }
+            } else {
+                << "wasm validation: unsupported 0xFC sub-opcode " + str(sub)
+            }
+        } else if op == 0xFD {
+            sub := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !ok { << "wasm validation: malformed 0xFD SIMD sub-opcode" }
+            m.jit_disabled = true
+            s_err := wasm_validate_simd_op(m, sub, &m.raw, $&pc, end, $&tstk, $&tsp, cur_h, unreach, $&ok)
+            if s_err.len > 0 { << s_err }
+        } else {
+            << "wasm validation: unsupported opcode 0x" + str(op)
+        }
+        if tsp > 65536 { << "wasm validation: operand stack exceeds limit" }
+    }
+    if !ok || cfsp != 0 || pc != end {
+        << "wasm validation: unexpected end of function body"
+    }
+    << ""
+}
+
+fn wasm_validate_module(m $&WasmModule) string {
+    total_funcs := m.num_imported_funcs + m.codes.len
+    for ti in 0:m.types.len {
+        for pi in 0:m.types[ti].params.len {
+            if !wasm_validate_valtype(m.types[ti].params[pi]) { << "wasm validation: invalid param type" }
+        }
+        for ri in 0:m.types[ti].results.len {
+            if !wasm_validate_valtype(m.types[ti].results[ri]) { << "wasm validation: invalid result type" }
+        }
+    }
+    for ii in 0:m.imports.len {
+        im := &m.imports[ii]
+        if im.kind == 0 && (im.type_idx < 0 || im.type_idx >= m.types.len) {
+            << "wasm validation: invalid import function type index"
+        }
+    }
+    for fi in 0:m.func_types.len {
+        ft := m.func_types[fi]
+        if ft < 0 || ft >= m.types.len { << "wasm validation: invalid func type index" }
+    }
+    for gi in m.num_imported_globals:m.globals.len {
+        g := &m.globals[gi]
+        if g.init_global_idx >= 0 {
+            if g.init_global_idx >= m.num_imported_globals || m.globals[g.init_global_idx].is_mut || m.globals[g.init_global_idx].val_type != g.val_type {
+                << "wasm validation: invalid global initializer global.get"
+            }
+        } else if g.val_type == WASM_T_FUNCREF && g.init_iv > i64(0) {
+            rf := int(g.init_iv - i64(1))
+            if rf < 0 || rf >= total_funcs { << "wasm validation: invalid global ref.func index" }
+        }
+    }
+    if m.start_func >= 0 {
+        if m.start_func >= total_funcs { << "wasm validation: invalid start function index" }
+        st_tidx := wasm_func_type_idx(m, m.start_func)
+        if st_tidx < 0 || st_tidx >= m.types.len || m.types[st_tidx].params.len != 0 || m.types[st_tidx].results.len != 0 {
+            << "wasm validation: invalid start function signature"
+        }
+    }
+    for ei in 0:m.exports.len {
+        ex := &m.exports[ei]
+        if ex.kind == 0 && (ex.idx < 0 || ex.idx >= total_funcs) { << "wasm validation: invalid export func index" }
+        else if ex.kind == 1 && (ex.idx < 0 || ex.idx >= m.tables.len) { << "wasm validation: invalid export table index" }
+        else if ex.kind == 2 && (!m.has_mem || ex.idx != 0) { << "wasm validation: invalid export memory index" }
+        else if ex.kind == 3 && (ex.idx < 0 || ex.idx >= m.globals.len) { << "wasm validation: invalid export global index" }
+    }
+    for eli in 0:m.elems.len {
+        el := &m.elems[eli]
+        is_act := el.mode == 0 || el.mode == 2 || el.mode == 4 || el.mode == 6
+        if is_act {
+            if el.table_idx < 0 || el.table_idx >= m.tables.len { << "wasm validation: invalid elem table index" }
+            if m.tables[el.table_idx].elem_type != el.elem_type { << "wasm validation: elem table type mismatch" }
+            if el.offset_global_idx >= 0 {
+                og := el.offset_global_idx
+                if og >= m.num_imported_globals || m.globals[og].is_mut || m.globals[og].val_type != WASM_T_I32 {
+                    << "wasm validation: invalid elem offset global.get"
+                }
+            }
+        }
+        for fki in 0:el.func_idxs.len {
+            fidx := el.func_idxs[fki]
+            if fidx >= total_funcs { << "wasm validation: invalid elem func index" }
+        }
+        for gki in 0:el.item_gidxs.len {
+            ig := el.item_gidxs[gki]
+            if ig >= 0 {
+                if ig >= m.num_imported_globals || m.globals[ig].is_mut || m.globals[ig].val_type != el.elem_type {
+                    << "wasm validation: invalid elem item global.get"
+                }
+            }
+        }
+    }
+    for di in 0:m.datas.len {
+        ds := &m.datas[di]
+        if ds.mem_idx > 0 || (ds.mem_idx == 0 && !m.has_mem) { << "wasm validation: invalid data memory index" }
+        if ds.mem_idx >= 0 && ds.offset_global_idx >= 0 {
+            dg := ds.offset_global_idx
+            if dg >= m.num_imported_globals || m.globals[dg].is_mut || m.globals[dg].val_type != WASM_T_I32 {
+                << "wasm validation: invalid data offset global.get"
+            }
+        }
+    }
+    for ci in 0:m.codes.len {
+        ferr := wasm_validate_func(m, ci)
+        if ferr.len > 0 { << ferr }
+    }
+    << ""
+}
+

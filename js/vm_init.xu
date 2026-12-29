@@ -1,0 +1,2438 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+hmedia #"github.com/xulang-org/horizon/media"
+hwasm #"github.com/xulang-org/horizon/wasm"
+hnet #"github.com/xulang-org/horizon/net"
+himg #"github.com/xulang-org/horizon/img"
+#math
+#regexp
+#strings
+#time
+#ui/font
+
+pub fn js_vm_bare() JsVm {
+    << JsVm{
+        asts: []JsAst{}, objs: []JsObj{}, arrs: []JsArr{}, funcs: []JsFunc{}, envs: []JsEnv{},
+        env_free: []int{}, env_free_len: 0,
+        global_env: 0, window_obj: -1, doc_obj: -1,
+        dom: hdom.js_dom_bare(),
+        url: "", page_dark: false,
+        console_logs: []string{}, ls_keys: []string{}, ls_vals: []string{},
+        ss_keys: []string{}, ss_vals: []string{}, hist_len: 0, hist_obj: -1,
+        hist_urls: []string{}, hist_states: []JsVal{}, hist_idx: 0,
+        dom_ready_fns: []int{}, load_fns: []int{}, gc_pin_objs: []int{}, func_alloc_seq: 0, frame_alloc_seq: 0, scripts_ran: 0,
+        sig: JS_SIG_NONE, sig_val: jv_undef(), steps: 0, depth: 0, eval_depth: 0, last_err: "",
+        step_budget_grace: 0,
+        pending_nav: "", pending_clip: "", pending_alert: "", pending_open_url: "", pending_print: false, clip_text: "", dialog_logs: []string{}, ev_prevented: false, ev_stopped: false, loc_obj: -1,
+        dom_exp_nids: []int{}, dom_exp_oids: []int{},
+        timer_fns: []JsVal{}, timer_delays: []f64{}, timer_canceled: []bool{}, timer_now_ms: 0.0,
+        doc_cookie: "", pending_cookies: []string{},
+        ls_obj: -1, ls_dirty: false, pending_net_logs: []hcore.AqNetLogEntry{},
+        canvases: []JsCanvasBuf{},
+        media_players: []hmedia.JsMediaPlayer{},
+        wasm_mods: []hwasm.WasmModule{}, wasm_insts: []hwasm.WasmInstance{}, wasm_inst_mods: []int{},
+        rng_state: u64(0x4E3779B97F4A7C15),
+        timer_intervals: []f64{}, timer_args: []JsTimerArgs{},
+        custom_valid_nids: []int{}, custom_valid_msgs: []string{},
+        blobs: []string{}, blob_types: []string{},
+        mut_obs_oids: []int{}, mut_obs_nids: []int{}, mut_obs_fns: []JsVal{},
+        vm_id: 0,
+        arr_ctor_obj: -1, arr_proto_obj: -1, obj_ctor_obj: -1, obj_proto_obj: -1,
+        err_proto_obj: -1, str_proto_obj: -1, fn_proto_obj: -1, date_proto_obj: -1, iter_proto_obj: -1,
+        type_err_proto: -1, ref_err_proto: -1, rng_err_proto: -1, syn_err_proto: -1,
+        uri_err_proto: -1, eval_err_proto: -1, agg_err_proto: -1, sup_err_proto: -1,
+        sig_label: "", new_target: jv_undef(), next_class_id: 1, cur_class_id: 0,
+        sym_descs: []string{}, sym_reg_keys: []string{}, sym_reg_ids: []int{},
+        frames: []JsFrame{}, proxies: []JsProxy{},
+        regexes: []JsRegexObj{}, std_res: []regexp.Regexp{}, std_re_exprs: []string{}, re_inputs: []string{},
+        bufs: []JsBuf{}, typed_arrs: []JsTypedArr{},
+        cur_script_nid: -1, wasm_mod_keys: []string{},
+        wasm_url_keys: []string{}, wasm_url_mids: []int{},
+        pg_sessions: []hwasm.WasmPlaygroundSession{}, pg_session_mids: []int{},
+        raf_fns: []JsVal{}, raf_canceled: []bool{}, active_nid: -1,
+        dom_rect_nids: []int{}, dom_rect_x: []int{}, dom_rect_y: []int{},
+        dom_rect_w: []int{}, dom_rect_h: []int{}, dom_rect_map: []int{},
+        has_canvas_font: false, canvas_font_tried: false,
+        canvas_fstack: font.new_font_stack(),
+        canvas_atl: []font.GlyphAtlas{},
+        in_initial_load: false,
+        ready_state: 0,
+        has_deferred_js: false,
+        defer_nids: []int{},
+        defer_srcs: []string{},
+        defer_bodies: []string{},
+        defer_typs: []string{},
+        defer_asyncs: []bool{},
+        ext_ast_idxs: []int{},
+        ext_ast_urls: []string{},
+        dom_ev_cbs: []JsVal{},
+        ev_imm_stopped: false,
+        ev_cur_passive: false,
+        microtasks: []JsMicrotask{},
+        microtask_head: 0,
+        opt_short: false,
+        rtc_peers: []JsRtcPeer{},
+        websockets: []JsWebSocket{},
+        media_streams: []JsMediaStream{},
+        media_tracks: []JsMediaTrack{},
+        cur_script_url: "",
+        mod_urls: []string{},
+        mod_exports: []int{},
+        cur_mod_export_oid: -1,
+        mod_fetch_cnt: 0,
+        mod_start_us: 0,
+        node_iterators: []int{},
+        live_ranges: []int{},
+        ext_css_texts: []string{},
+        pending_img_urls: []string{},
+        pending_img_bodies: []string{},
+        cs_sheets: []JsCsParsedSheet{},
+        ext_css_sh_ids: []int{},
+        cs_style_ver: -1,
+        cs_style_roots: []int{},
+        cs_style_sh_ids: []int{},
+        is_private: false,
+        doc_charset: "UTF-8",
+        req_cookie_hdr: "",
+        pending_http_cookies: []string{},
+        csp_policies: []hnet.BrCspPolicy{},
+        scroll_x: 0,
+        scroll_y: 0,
+        has_pending_scroll: false,
+        pending_scroll_x: 0,
+        pending_scroll_y: 0,
+        dpr: 1.0,
+        pending_form_sub: "",
+        perf_origin_ns: i64(0),
+        perf_origin_epoch_ms: 1700000000000.0,
+        perf_last_ms: 0.0,
+        raf_last_ts: 0.0,
+        timer_ids: []int{},
+        next_timer_id: 1,
+        raf_ids: []int{},
+        next_raf_id: 1,
+        unhandled_rejs: []int{},
+        checking_unhandled: false,
+        mod_envs: []int{},
+        mod_promises: []int{},
+        mod_meta_oids: []int{},
+        mod_bind_envs: []int{},
+        mod_bind_keys: []string{},
+        mod_route_urls: []string{},
+        mod_route_bodies: []string{},
+        mut_obs: []JsMutObs{},
+        inter_obs: []JsInterObs{},
+        resize_obs: []JsResizeObs{},
+        async_fetches: []JsAsyncFetch{},
+        next_fetch_id: 1,
+        event_sources: []JsEventSource{},
+        vp_w: 1280,
+        vp_h: 800,
+        obj_free: []int{},
+        arr_free: []int{},
+        func_free: []int{},
+        frame_free: []int{},
+        buf_free: []int{},
+        ta_free: []int{},
+        proxy_free: []int{},
+        regex_free: []int{},
+        blob_free: []int{},
+        gc_allocs: 0,
+        gc_threshold: 4096,
+        gc_collections: 0,
+        gc_reclaimed: 0,
+        gc_in_progress: false,
+        canvas_patterns: []JsCanvasPattern{},
+        img_pix_urls: []string{},
+        img_pix_w: []int{},
+        img_pix_h: []int{},
+        img_pix_data: [][]u32{},
+        wasm_compile_err_proto: -1,
+        wasm_link_err_proto: -1,
+        wasm_runtime_err_proto: -1,
+        wasm_mems: []JsWasmMem{},
+        wasm_tables: []JsWasmTable{},
+        wasm_globals: []JsWasmGlobal{},
+        wasm_host_fns: []JsVal{},
+        wasm_externrefs: []JsVal{},
+        wasm_inst_mem_ids: []int{},
+        wasm_inst_tbl_ids: []int{},
+        perf_entries: []JsPerfEntry{},
+        perf_obs: []JsPerfObs{},
+        cache_buckets: []JsCacheBucket{},
+        idb_dbs: []JsIdbDb{},
+        idb_loaded: false,
+        js_workers: []JsWorkerRec{},
+        bc_channels: []JsBroadcastRec{},
+        sel_obj: -1,
+        sel_range_oid: -1,
+        ce_reg_obj: -1,
+        open_popovers: []int{},
+        sw_obj: -1,
+        sw_ready_prom: -1,
+        sw_regs: []JsSwRegRec{},
+        sw_bypass_fetch: false,
+        webgl_ctxs: []JsWebGlCtx{},
+        gpu_devs: []JsGpuDevice{},
+        gpu_canvas_ctxs: []JsGpuCanvasCtx{},
+        audio_ctxs: []JsAudioCtx{},
+        url_patterns: []JsUrlPattern{},
+        img_bitmaps: []JsImgBitmap{},
+        shapes: []JsShape{},
+        shape_root_protos: []int{},
+        shape_root_ids: []int{},
+        proto_epoch: 0,
+        env_epoch: 0,
+        bc_chunks: []JsBcChunk{},
+        bc_ics: []JsBcIc{},
+        bc_stk: []JsVal{},
+        bc_sp: 0,
+        bc_exec_cnt: 0,
+        bc_ic_hits: 0,
+        bc_ic_misses: 0,
+        bc_enabled: true,
+        block_private_net: false,
+        allow_file_urls: true,
+        host_msg_channels: []string{},
+        host_msg_payloads: []string{},
+        bridge_batch_commits: 0,
+        bridge_batched_ops: 0,
+        cur_iframe_nid: -1,
+        path2ds: []JsPath2D{},
+        ime_composing: false,
+        ime_text: "",
+        ime_target_nid: -1,
+        ime_base_val: "",
+        ime_base_pos: 0,
+        imap_keys: []string{},
+        imap_vals: []string{},
+        imap_scope_pfxs: []string{},
+        imap_scope_keys: []string{},
+        imap_scope_vals: []string{},
+        shared_workers: []JsSharedWorkerRec{},
+        clip_mimes: []string{},
+        clip_payloads: []string{},
+        waapi_oids: []int{},
+        opfs_entries: []JsOpfsEntry{},
+        opfs_persisted: false,
+        lock_reqs: []JsLockReq{},
+        next_lock_id: 1,
+        nav_api_oid: -1,
+        nav_keys: []string{},
+        nav_ids: []string{},
+        next_nav_seq: 1,
+        css_highlights_oid: -1,
+        paint_worklet_oid: -1,
+        paint_names: []string{},
+        paint_ctors: []JsVal{},
+        paint_ver: 0,
+        paint_synced_ver: 0,
+        video_frames: []JsVideoFrame{},
+        audio_datas: []JsAudioDataBuf{},
+        trusted_types_oid: -1,
+        tt_policy_names: []string{},
+        tt_default_oid: -1,
+        report_entries: []JsReportEntry{},
+        report_obs_oids: []int{},
+        webauthn_creds: []JsWebAuthnCred{},
+        webauthn_enabled: true,
+        close_watchers: []int{},
+        pip_elem_nid: -1,
+        pip_win_oid: -1,
+        speech_queue: []int{},
+        speech_speaking: false,
+        speech_paused: false,
+        gamepads: []JsGamepadState{},
+        geo_has_override: false,
+        geo_lat: 0.0,
+        geo_lon: 0.0,
+        geo_acc: 10.0,
+        geo_err_code: 0,
+        next_geo_watch_id: 1,
+        visual_vp_oid: -1,
+        sched_tasks: []JsSchedTask{},
+        next_sched_id: 1,
+        idle_cbs: []JsIdleCb{},
+        next_idle_id: 1,
+        revoked_blob_ids: []int{},
+        push_sub_oid: -1,
+        sync_tags: []string{},
+        app_badge_count: 0,
+        app_badge_set: false,
+        fullscreen_nid: -1,
+        doc_hidden: false,
+        fonts_set_oid: -1,
+        mql_oids: []int{},
+        media_session_oid: -1,
+        eyedropper_hex: "#1e293b",
+        speech_rec_oids: []int{},
+        net_conn_oid: -1,
+        virtual_kb_oid: -1,
+        wco_oid: -1,
+        doc_pip_oid: -1,
+        is_webdriver: false,
+        pressure_obs_oids: []int{},
+        idle_det_oids: []int{},
+        idle_user_state: "active",
+        idle_screen_state: "unlocked",
+        pointer_lock_nid: -1,
+        picker_file_names: []string{},
+        picker_file_data: []string{},
+        sw_periodic_tags: []string{},
+        sw_bg_fetch_ids: []string{},
+        sw_content_ids: []string{},
+        sw_content_titles: []string{},
+        sw_nav_preload_on: false,
+        sw_nav_preload_hdr: "true",
+        doc_prerendering: false,
+        activation_start_ms: 0.0,
+        aw_proc_names: []string{},
+        aw_proc_ctors: []JsVal{},
+        contact_names: []string{},
+        contact_emails: []string{}
+    }
+}
+
+pub fn js_vm_set_user_agent(vm $&JsVm, ua &string) {
+    nav_v := js_obj_get(vm, vm.window_obj, &"navigator")
+    if nav_v.kind != JS_OBJ { << }
+    nav_id := nav_v.id
+    js_obj_set(vm, nav_id, "userAgent", jv_str(*ua + ""))
+    $is_mob := false
+    if ua.len >= 6 {
+        for i in 0:(ua.len - 5) {
+            if (*ua)[i : i + 6] == "iPhone" {
+                is_mob = true
+                <-
+            }
+        }
+    }
+    if is_mob {
+        js_obj_set(vm, nav_id, "platform", jv_str("iPhone"))
+        js_obj_set(vm, nav_id, "maxTouchPoints", jv_num(5.0))
+    } else {
+        js_obj_set(vm, nav_id, "platform", jv_str("MacIntel"))
+        js_obj_set(vm, nav_id, "maxTouchPoints", jv_num(0.0))
+    }
+}
+
+pub fn js_vm_new(url string, html &string, page_dark bool) JsVm {
+    << js_vm_new_ex(url, html, page_dark, false)
+}
+
+pub fn js_vm_new_ex(url string, html &string, page_dark bool, is_private bool) JsVm {
+    << js_vm_new_ex_quota(url, html, page_dark, is_private, hcore.aq_sel_i(xu_target_os() == 6, 32768, 393216), 256)
+}
+
+pub fn js_vm_new_ex_quota(url string, html &string, page_dark bool, is_private bool, max_dom_nodes int, max_tree_depth int) JsVm {
+    $vm := JsVm{
+        asts: []JsAst{}, objs: []JsObj{}, arrs: []JsArr{}, funcs: []JsFunc{}, envs: []JsEnv{},
+        env_free: []int{}, env_free_len: 0,
+        global_env: 0, window_obj: -1, doc_obj: -1,
+        dom: hdom.js_dom_parse_html_quota(html, max_dom_nodes, max_tree_depth, 256, hcore.aq_sel_i(xu_target_os() == 6, 16777216, 33554432)),
+        url: url + "", page_dark: page_dark,
+        console_logs: []string{}, ls_keys: []string{}, ls_vals: []string{},
+        ss_keys: []string{}, ss_vals: []string{}, hist_len: 1, hist_obj: -1,
+        hist_urls: [url + ""], hist_states: [jv_null()], hist_idx: 0,
+        dom_ready_fns: []int{}, load_fns: []int{}, gc_pin_objs: []int{}, func_alloc_seq: 0, frame_alloc_seq: 0, scripts_ran: 0,
+        sig: JS_SIG_NONE, sig_val: jv_undef(), steps: 0, depth: 0, eval_depth: 0, last_err: "",
+        step_budget_grace: 0,
+        pending_nav: "", pending_clip: "", pending_alert: "", pending_open_url: "", pending_print: false, clip_text: "", dialog_logs: []string{}, ev_prevented: false, ev_stopped: false, loc_obj: -1,
+        dom_exp_nids: []int{}, dom_exp_oids: []int{},
+        timer_fns: []JsVal{}, timer_delays: []f64{}, timer_canceled: []bool{}, timer_now_ms: 0.0,
+        doc_cookie: "", pending_cookies: []string{},
+        ls_obj: -1, ls_dirty: false, pending_net_logs: []hcore.AqNetLogEntry{},
+        canvases: []JsCanvasBuf{},
+        media_players: []hmedia.JsMediaPlayer{},
+        wasm_mods: []hwasm.WasmModule{}, wasm_insts: []hwasm.WasmInstance{}, wasm_inst_mods: []int{},
+        rng_state: u64(0x4E3779B97F4A7C15),
+        timer_intervals: []f64{}, timer_args: []JsTimerArgs{},
+        custom_valid_nids: []int{}, custom_valid_msgs: []string{},
+        blobs: []string{}, blob_types: []string{},
+        mut_obs_oids: []int{}, mut_obs_nids: []int{}, mut_obs_fns: []JsVal{},
+        vm_id: 0,
+        arr_ctor_obj: -1, arr_proto_obj: -1, obj_ctor_obj: -1, obj_proto_obj: -1,
+        err_proto_obj: -1, str_proto_obj: -1, fn_proto_obj: -1, date_proto_obj: -1, iter_proto_obj: -1,
+        type_err_proto: -1, ref_err_proto: -1, rng_err_proto: -1, syn_err_proto: -1,
+        uri_err_proto: -1, eval_err_proto: -1, agg_err_proto: -1, sup_err_proto: -1,
+        sig_label: "", new_target: jv_undef(), next_class_id: 1, cur_class_id: 0,
+        sym_descs: [
+            "Symbol.iterator", "Symbol.asyncIterator", "Symbol.toStringTag", "Symbol.toPrimitive",
+            "Symbol.hasInstance", "Symbol.species", "Symbol.isConcatSpreadable", "Symbol.match",
+            "Symbol.replace", "Symbol.split", "Symbol.search", "Symbol.unscopables",
+            "Symbol.dispose", "Symbol.asyncDispose"
+        ],
+        sym_reg_keys: []string{}, sym_reg_ids: []int{}, frames: []JsFrame{}, proxies: []JsProxy{},
+        regexes: []JsRegexObj{}, std_res: []regexp.Regexp{}, std_re_exprs: []string{}, re_inputs: []string{}, bufs: []JsBuf{}, typed_arrs: []JsTypedArr{},
+        cur_script_nid: -1, wasm_mod_keys: []string{},
+        wasm_url_keys: []string{}, wasm_url_mids: []int{},
+        pg_sessions: []hwasm.WasmPlaygroundSession{}, pg_session_mids: []int{},
+        raf_fns: []JsVal{}, raf_canceled: []bool{}, active_nid: -1,
+        dom_rect_nids: []int{}, dom_rect_x: []int{}, dom_rect_y: []int{},
+        dom_rect_w: []int{}, dom_rect_h: []int{}, dom_rect_map: []int{},
+        has_canvas_font: false, canvas_font_tried: false,
+        canvas_fstack: font.new_font_stack(),
+        canvas_atl: []font.GlyphAtlas{},
+        in_initial_load: false,
+        ready_state: 2,
+        has_deferred_js: false,
+        defer_nids: []int{},
+        defer_srcs: []string{},
+        defer_bodies: []string{},
+        defer_typs: []string{},
+        defer_asyncs: []bool{},
+        ext_ast_idxs: []int{},
+        ext_ast_urls: []string{},
+        dom_ev_cbs: []JsVal{},
+        ev_imm_stopped: false,
+        ev_cur_passive: false,
+        microtasks: []JsMicrotask{},
+        microtask_head: 0,
+        opt_short: false,
+        rtc_peers: []JsRtcPeer{},
+        websockets: []JsWebSocket{},
+        media_streams: []JsMediaStream{},
+        media_tracks: []JsMediaTrack{},
+        cur_script_url: "",
+        mod_urls: []string{},
+        mod_exports: []int{},
+        cur_mod_export_oid: -1,
+        mod_fetch_cnt: 0,
+        mod_start_us: 0,
+        node_iterators: []int{},
+        live_ranges: []int{},
+        ext_css_texts: []string{},
+        pending_img_urls: []string{},
+        pending_img_bodies: []string{},
+        cs_sheets: []JsCsParsedSheet{},
+        ext_css_sh_ids: []int{},
+        cs_style_ver: -1,
+        cs_style_roots: []int{},
+        cs_style_sh_ids: []int{},
+        is_private: is_private,
+        doc_charset: "UTF-8",
+        req_cookie_hdr: "",
+        pending_http_cookies: []string{},
+        csp_policies: []hnet.BrCspPolicy{},
+        scroll_x: 0,
+        scroll_y: 0,
+        has_pending_scroll: false,
+        pending_scroll_x: 0,
+        pending_scroll_y: 0,
+        dpr: 1.0,
+        pending_form_sub: "",
+        perf_origin_ns: i64(now_ns()),
+        perf_origin_epoch_ms: f64(time.now() / 1000000),
+        perf_last_ms: 0.0,
+        raf_last_ts: 0.0,
+        timer_ids: []int{},
+        next_timer_id: 1,
+        raf_ids: []int{},
+        next_raf_id: 1,
+        unhandled_rejs: []int{},
+        checking_unhandled: false,
+        mod_envs: []int{},
+        mod_promises: []int{},
+        mod_meta_oids: []int{},
+        mod_bind_envs: []int{},
+        mod_bind_keys: []string{},
+        mod_route_urls: []string{},
+        mod_route_bodies: []string{},
+        mut_obs: []JsMutObs{},
+        inter_obs: []JsInterObs{},
+        resize_obs: []JsResizeObs{},
+        async_fetches: []JsAsyncFetch{},
+        next_fetch_id: 1,
+        event_sources: []JsEventSource{},
+        vp_w: 1280,
+        vp_h: 800,
+        obj_free: []int{},
+        arr_free: []int{},
+        func_free: []int{},
+        frame_free: []int{},
+        buf_free: []int{},
+        ta_free: []int{},
+        proxy_free: []int{},
+        regex_free: []int{},
+        blob_free: []int{},
+        gc_allocs: 0,
+        gc_threshold: 4096,
+        gc_collections: 0,
+        gc_reclaimed: 0,
+        gc_in_progress: false,
+        canvas_patterns: []JsCanvasPattern{},
+        img_pix_urls: []string{},
+        img_pix_w: []int{},
+        img_pix_h: []int{},
+        img_pix_data: [][]u32{},
+        wasm_compile_err_proto: -1,
+        wasm_link_err_proto: -1,
+        wasm_runtime_err_proto: -1,
+        wasm_mems: []JsWasmMem{},
+        wasm_tables: []JsWasmTable{},
+        wasm_globals: []JsWasmGlobal{},
+        wasm_host_fns: []JsVal{},
+        wasm_externrefs: []JsVal{},
+        wasm_inst_mem_ids: []int{},
+        wasm_inst_tbl_ids: []int{},
+        perf_entries: []JsPerfEntry{},
+        perf_obs: []JsPerfObs{},
+        cache_buckets: []JsCacheBucket{},
+        idb_dbs: []JsIdbDb{},
+        idb_loaded: false,
+        js_workers: []JsWorkerRec{},
+        bc_channels: []JsBroadcastRec{},
+        sel_obj: -1,
+        sel_range_oid: -1,
+        ce_reg_obj: -1,
+        open_popovers: []int{},
+        sw_obj: -1,
+        sw_ready_prom: -1,
+        sw_regs: []JsSwRegRec{},
+        sw_bypass_fetch: false,
+        webgl_ctxs: []JsWebGlCtx{},
+        gpu_devs: []JsGpuDevice{},
+        gpu_canvas_ctxs: []JsGpuCanvasCtx{},
+        audio_ctxs: []JsAudioCtx{},
+        url_patterns: []JsUrlPattern{},
+        img_bitmaps: []JsImgBitmap{},
+        shapes: []JsShape{},
+        shape_root_protos: []int{},
+        shape_root_ids: []int{},
+        proto_epoch: 0,
+        env_epoch: 0,
+        bc_chunks: []JsBcChunk{},
+        bc_ics: []JsBcIc{},
+        bc_stk: []JsVal{},
+        bc_sp: 0,
+        bc_exec_cnt: 0,
+        bc_ic_hits: 0,
+        bc_ic_misses: 0,
+        bc_enabled: true,
+        block_private_net: false,
+        allow_file_urls: true,
+        host_msg_channels: []string{},
+        host_msg_payloads: []string{},
+        bridge_batch_commits: 0,
+        bridge_batched_ops: 0,
+        cur_iframe_nid: -1,
+        path2ds: []JsPath2D{},
+        ime_composing: false,
+        ime_text: "",
+        ime_target_nid: -1,
+        ime_base_val: "",
+        ime_base_pos: 0,
+        imap_keys: []string{},
+        imap_vals: []string{},
+        imap_scope_pfxs: []string{},
+        imap_scope_keys: []string{},
+        imap_scope_vals: []string{},
+        shared_workers: []JsSharedWorkerRec{},
+        clip_mimes: []string{},
+        clip_payloads: []string{},
+        waapi_oids: []int{},
+        opfs_entries: []JsOpfsEntry{},
+        opfs_persisted: false,
+        lock_reqs: []JsLockReq{},
+        next_lock_id: 1,
+        nav_api_oid: -1,
+        nav_keys: ["nav-k-0"],
+        nav_ids: ["nav-id-0"],
+        next_nav_seq: 1,
+        css_highlights_oid: -1,
+        paint_worklet_oid: -1,
+        paint_names: []string{},
+        paint_ctors: []JsVal{},
+        paint_ver: 0,
+        paint_synced_ver: 0,
+        video_frames: []JsVideoFrame{},
+        audio_datas: []JsAudioDataBuf{},
+        trusted_types_oid: -1,
+        tt_policy_names: []string{},
+        tt_default_oid: -1,
+        report_entries: []JsReportEntry{},
+        report_obs_oids: []int{},
+        webauthn_creds: []JsWebAuthnCred{},
+        webauthn_enabled: true,
+        close_watchers: []int{},
+        pip_elem_nid: -1,
+        pip_win_oid: -1,
+        speech_queue: []int{},
+        speech_speaking: false,
+        speech_paused: false,
+        gamepads: []JsGamepadState{},
+        geo_has_override: false,
+        geo_lat: 0.0,
+        geo_lon: 0.0,
+        geo_acc: 10.0,
+        geo_err_code: 0,
+        next_geo_watch_id: 1,
+        visual_vp_oid: -1,
+        sched_tasks: []JsSchedTask{},
+        next_sched_id: 1,
+        idle_cbs: []JsIdleCb{},
+        next_idle_id: 1,
+        revoked_blob_ids: []int{},
+        push_sub_oid: -1,
+        sync_tags: []string{},
+        app_badge_count: 0,
+        app_badge_set: false,
+        fullscreen_nid: -1,
+        doc_hidden: false,
+        fonts_set_oid: -1,
+        mql_oids: []int{},
+        media_session_oid: -1,
+        eyedropper_hex: "#1e293b",
+        speech_rec_oids: []int{},
+        net_conn_oid: -1,
+        virtual_kb_oid: -1,
+        wco_oid: -1,
+        doc_pip_oid: -1,
+        is_webdriver: false,
+        pressure_obs_oids: []int{},
+        idle_det_oids: []int{},
+        idle_user_state: "active",
+        idle_screen_state: "unlocked",
+        pointer_lock_nid: -1,
+        picker_file_names: []string{},
+        picker_file_data: []string{},
+        sw_periodic_tags: []string{},
+        sw_bg_fetch_ids: []string{},
+        sw_content_ids: []string{},
+        sw_content_titles: []string{},
+        sw_nav_preload_on: false,
+        sw_nav_preload_hdr: "true",
+        doc_prerendering: false,
+        activation_start_ms: 0.0,
+        aw_proc_names: []string{},
+        aw_proc_ctors: []JsVal{},
+        contact_names: []string{},
+        contact_emails: []string{}
+    }
+    vm.perf_entries.push(JsPerfEntry{
+        name: url + "", entry_type: "navigation", start_time: 0.0, duration: 0.0, detail: jv_null()
+    })
+    $uh_i := 0
+    while uh_i < url.len {
+        if url[uh_i] == 35 {
+            if uh_i + 1 < url.len { vm.dom.url_hash = url[uh_i + 1 : url.len] }
+            <-
+        }
+        uh_i += 1
+    }
+    genv := js_new_fn_env($&vm, -1)
+    vm.global_env = genv
+    win := js_new_obj($&vm, -1)
+    vm.window_obj = win
+
+    // Console
+    con := js_new_obj($&vm, -1)
+    js_obj_set($&vm, con, "log", jv_native_none("console.log", 0))
+    js_obj_set($&vm, con, "warn", jv_native("console.log", 1))
+    js_obj_set($&vm, con, "error", jv_native("console.log", 2))
+    js_obj_set($&vm, con, "info", jv_native_none("console.log", 0))
+
+    // Math
+    mth := js_new_obj($&vm, -1)
+    js_obj_set($&vm, mth, "PI", jv_num(3.141592653589793))
+    js_obj_set($&vm, mth, "E", jv_num(2.718281828459045))
+    js_obj_set($&vm, mth, "LN2", jv_num(math.ln2()))
+    js_obj_set($&vm, mth, "LN10", jv_num(math.ln10()))
+    js_obj_set($&vm, mth, "SQRT2", jv_num(math.sqrt2()))
+    js_obj_set($&vm, mth, "floor", jv_native_none("Math.floor", 0))
+    js_obj_set($&vm, mth, "ceil", jv_native_none("Math.ceil", 0))
+    js_obj_set($&vm, mth, "round", jv_native_none("Math.round", 0))
+    js_obj_set($&vm, mth, "abs", jv_native_none("Math.abs", 0))
+    js_obj_set($&vm, mth, "min", jv_native_none("Math.min", 0))
+    js_obj_set($&vm, mth, "max", jv_native_none("Math.max", 0))
+    js_obj_set($&vm, mth, "sqrt", jv_native_none("Math.sqrt", 0))
+    js_obj_set($&vm, mth, "pow", jv_native_none("Math.pow", 0))
+    js_obj_set($&vm, mth, "sin", jv_native_none("Math.sin", 0))
+    js_obj_set($&vm, mth, "cos", jv_native_none("Math.cos", 0))
+    js_obj_set($&vm, mth, "tan", jv_native_none("Math.tan", 0))
+    js_obj_set($&vm, mth, "atan", jv_native_none("Math.atan", 0))
+    js_obj_set($&vm, mth, "atan2", jv_native_none("Math.atan2", 0))
+    js_obj_set($&vm, mth, "asin", jv_native_none("Math.asin", 0))
+    js_obj_set($&vm, mth, "acos", jv_native_none("Math.acos", 0))
+    js_obj_set($&vm, mth, "exp", jv_native_none("Math.exp", 0))
+    js_obj_set($&vm, mth, "log", jv_native_none("Math.log", 0))
+    js_obj_set($&vm, mth, "trunc", jv_native_none("Math.trunc", 0))
+    js_obj_set($&vm, mth, "random", jv_native_none("Math.random", 0))
+    js_obj_set($&vm, mth, "acosh", jv_native_none("Math.acosh", 0))
+    js_obj_set($&vm, mth, "asinh", jv_native_none("Math.asinh", 0))
+    js_obj_set($&vm, mth, "atanh", jv_native_none("Math.atanh", 0))
+    js_obj_set($&vm, mth, "cbrt", jv_native_none("Math.cbrt", 0))
+    js_obj_set($&vm, mth, "clz32", jv_native_none("Math.clz32", 0))
+    js_obj_set($&vm, mth, "cosh", jv_native_none("Math.cosh", 0))
+    js_obj_set($&vm, mth, "expm1", jv_native_none("Math.expm1", 0))
+    js_obj_set($&vm, mth, "fround", jv_native_none("Math.fround", 0))
+    js_obj_set($&vm, mth, "f16round", jv_native_none("Math.f16round", 0))
+    js_obj_set($&vm, mth, "hypot", jv_native_none("Math.hypot", 0))
+    js_obj_set($&vm, mth, "imul", jv_native_none("Math.imul", 0))
+    js_obj_set($&vm, mth, "log1p", jv_native_none("Math.log1p", 0))
+    js_obj_set($&vm, mth, "log10", jv_native_none("Math.log10", 0))
+    js_obj_set($&vm, mth, "log2", jv_native_none("Math.log2", 0))
+    js_obj_set($&vm, mth, "sign", jv_native_none("Math.sign", 0))
+    js_obj_set($&vm, mth, "sinh", jv_native_none("Math.sinh", 0))
+    js_obj_set($&vm, mth, "tanh", jv_native_none("Math.tanh", 0))
+    js_obj_set($&vm, mth, "sumPrecise", jv_native_none("Math.sumPrecise", 0))
+
+    // JSON
+    jso := js_new_obj($&vm, -1)
+    js_obj_set($&vm, jso, "parse", jv_native_none("JSON.parse", 0))
+    js_obj_set($&vm, jso, "stringify", jv_native_none("JSON.stringify", 0))
+    js_obj_set($&vm, jso, "rawJSON", jv_native_none("JSON.rawJSON", 0))
+    js_obj_set($&vm, jso, "isRawJSON", jv_native_none("JSON.isRawJSON", 0))
+
+    // Object + Object.prototype (must exist before ctor prototypes)
+    obj_proto := js_new_obj($&vm, -2)
+    vm.objs[obj_proto].is_proto = true
+    vm.obj_proto_obj = obj_proto
+    js_obj_set($&vm, obj_proto, "toString", jv_native_none("Object.proto.toString", 0))
+    js_obj_set($&vm, obj_proto, "toLocaleString", jv_native_none("Object.proto.toLocaleString", 0))
+    js_obj_set($&vm, obj_proto, "valueOf", jv_native_none("Object.proto.valueOf", 0))
+    js_obj_set($&vm, obj_proto, "hasOwnProperty", jv_native_none("Object.proto.hasOwn", 0))
+    js_obj_set($&vm, obj_proto, "isPrototypeOf", jv_native_none("Object.proto.isPrototypeOf", 0))
+    js_obj_set($&vm, obj_proto, "propertyIsEnumerable", jv_native_none("Object.proto.propertyIsEnumerable", 0))
+    obj_ctor := js_new_obj($&vm, -1)
+    vm.obj_ctor_obj = obj_ctor
+    js_obj_set($&vm, obj_ctor, "keys", jv_native_none("Object.keys", 0))
+    js_obj_set($&vm, obj_ctor, "values", jv_native_none("Object.values", 0))
+    js_obj_set($&vm, obj_ctor, "entries", jv_native_none("Object.entries", 0))
+    js_obj_set($&vm, obj_ctor, "fromEntries", jv_native_none("Object.fromEntries", 0))
+    js_obj_set($&vm, obj_ctor, "create", jv_native_none("Object.create", 0))
+    js_obj_set($&vm, obj_ctor, "assign", jv_native_none("Object.assign", 0))
+    js_obj_set($&vm, obj_ctor, "hasOwn", jv_native_none("Object.hasOwn", 0))
+    js_obj_set($&vm, obj_ctor, "defineProperty", jv_native_none("Object.defineProperty", 0))
+    js_obj_set($&vm, obj_ctor, "defineProperties", jv_native_none("Object.defineProperties", 0))
+    js_obj_set($&vm, obj_ctor, "getPrototypeOf", jv_native_none("Object.getPrototypeOf", 0))
+    js_obj_set($&vm, obj_ctor, "getOwnPropertyNames", jv_native_none("Object.getOwnPropertyNames", 0))
+    js_obj_set($&vm, obj_ctor, "getOwnPropertySymbols", jv_native_none("Object.getOwnPropertySymbols", 0))
+    js_obj_set($&vm, obj_ctor, "getOwnPropertyDescriptor", jv_native_none("Object.getOwnPropertyDescriptor", 0))
+    js_obj_set($&vm, obj_ctor, "getOwnPropertyDescriptors", jv_native_none("Object.getOwnPropertyDescriptors", 0))
+    js_obj_set($&vm, obj_ctor, "isSealed", jv_native_none("Object.isSealed", 0))
+    js_obj_set($&vm, obj_ctor, "isFrozen", jv_native_none("Object.isFrozen", 0))
+    js_obj_set($&vm, obj_ctor, "isExtensible", jv_native_none("Object.isExtensible", 0))
+    js_obj_set($&vm, obj_ctor, "seal", jv_native_none("Object.seal", 0))
+    js_obj_set($&vm, obj_ctor, "freeze", jv_native_none("Object.freeze", 0))
+    js_obj_set($&vm, obj_ctor, "preventExtensions", jv_native_none("Object.preventExtensions", 0))
+    js_obj_set($&vm, obj_ctor, "is", jv_native_none("Object.is", 0))
+    js_obj_set($&vm, obj_ctor, "setPrototypeOf", jv_native_none("Object.setPrototypeOf", 0))
+    js_obj_set($&vm, obj_ctor, "groupBy", jv_native_none("Object.groupBy", 0))
+    js_obj_set($&vm, obj_ctor, "prototype", jv_obj(obj_proto))
+
+    // Persistent built-in prototypes
+    arr_proto := js_new_obj($&vm, -1)
+    vm.arr_proto_obj = arr_proto
+    js_obj_set($&vm, arr_proto, "push", jv_native("arrp.push", 0))
+    js_obj_set($&vm, arr_proto, "pop", jv_native("arrp.pop", 0))
+    js_obj_set($&vm, arr_proto, "shift", jv_native("arrp.shift", 0))
+    js_obj_set($&vm, arr_proto, "unshift", jv_native("arrp.unshift", 0))
+    js_obj_set($&vm, arr_proto, "splice", jv_native("arrp.splice", 0))
+    js_obj_set($&vm, arr_proto, "slice", jv_native("arrp.slice", 0))
+    js_obj_set($&vm, arr_proto, "concat", jv_native("arrp.concat", 0))
+    js_obj_set($&vm, arr_proto, "join", jv_native("arrp.join", 0))
+    js_obj_set($&vm, arr_proto, "reverse", jv_native("arrp.reverse", 0))
+    js_obj_set($&vm, arr_proto, "sort", jv_native("arrp.sort", 0))
+    js_obj_set($&vm, arr_proto, "every", jv_native("arrp.every", 0))
+    js_obj_set($&vm, arr_proto, "filter", jv_native("arrp.filter", 0))
+    js_obj_set($&vm, arr_proto, "forEach", jv_native("arrp.forEach", 0))
+    js_obj_set($&vm, arr_proto, "indexOf", jv_native("arrp.indexOf", 0))
+    js_obj_set($&vm, arr_proto, "lastIndexOf", jv_native("arrp.lastIndexOf", 0))
+    js_obj_set($&vm, arr_proto, "includes", jv_native("arrp.includes", 0))
+    js_obj_set($&vm, arr_proto, "map", jv_native("arrp.map", 0))
+    js_obj_set($&vm, arr_proto, "some", jv_native("arrp.some", 0))
+    js_obj_set($&vm, arr_proto, "reduce", jv_native("arrp.reduce", 0))
+    js_obj_set($&vm, arr_proto, "reduceRight", jv_native("arrp.reduceRight", 0))
+    js_obj_set($&vm, arr_proto, "find", jv_native("arrp.find", 0))
+    js_obj_set($&vm, arr_proto, "findIndex", jv_native("arrp.findIndex", 0))
+    js_obj_set($&vm, arr_proto, "findLast", jv_native("arrp.findLast", 0))
+    js_obj_set($&vm, arr_proto, "findLastIndex", jv_native("arrp.findLastIndex", 0))
+    js_obj_set($&vm, arr_proto, "toSorted", jv_native("arrp.toSorted", 0))
+    js_obj_set($&vm, arr_proto, "toReversed", jv_native("arrp.toReversed", 0))
+    js_obj_set($&vm, arr_proto, "toSpliced", jv_native("arrp.toSpliced", 0))
+    js_obj_set($&vm, arr_proto, "with", jv_native("arrp.with", 0))
+    js_obj_set($&vm, arr_proto, "flat", jv_native("arrp.flat", 0))
+    js_obj_set($&vm, arr_proto, "flatMap", jv_native("arrp.flatMap", 0))
+    js_obj_set($&vm, arr_proto, "entries", jv_native("arrp.entries", 0))
+    js_obj_set($&vm, arr_proto, "keys", jv_native("arrp.keys", 0))
+    js_obj_set($&vm, arr_proto, "values", jv_native("arrp.values", 0))
+    js_obj_set($&vm, arr_proto, "copyWithin", jv_native("arrp.copyWithin", 0))
+    js_obj_set($&vm, arr_proto, "fill", jv_native("arrp.fill", 0))
+    js_obj_set($&vm, arr_proto, "at", jv_native("arrp.at", 0))
+    js_obj_set($&vm, arr_proto, "toString", jv_native("arrp.toString", 0))
+    js_obj_set($&vm, arr_proto, js_sym_key(JS_SYM_ITERATOR), jv_native("arrp.values", 0))
+    arr_ctor := js_new_obj($&vm, -1)
+    vm.arr_ctor_obj = arr_ctor
+    js_obj_set($&vm, arr_ctor, "isArray", jv_native_none("Array.isArray", 0))
+    js_obj_set($&vm, arr_ctor, "from", jv_native_none("Array.from", 0))
+    js_obj_set($&vm, arr_ctor, "fromAsync", jv_native_none("Array.fromAsync", 0))
+    js_obj_set($&vm, arr_ctor, "of", jv_native_none("Array.of", 0))
+    js_obj_set($&vm, arr_ctor, "prototype", jv_obj(arr_proto))
+
+    iter_proto := js_new_obj($&vm, -1)
+    vm.iter_proto_obj = iter_proto
+    js_obj_set($&vm, iter_proto, js_sym_key(JS_SYM_ITERATOR), jv_native("iterp.self", 0))
+    js_obj_set($&vm, iter_proto, "map", jv_native("iterp.map", 0))
+    js_obj_set($&vm, iter_proto, "filter", jv_native("iterp.filter", 0))
+    js_obj_set($&vm, iter_proto, "take", jv_native("iterp.take", 0))
+    js_obj_set($&vm, iter_proto, "drop", jv_native("iterp.drop", 0))
+    js_obj_set($&vm, iter_proto, "flatMap", jv_native("iterp.flatMap", 0))
+    js_obj_set($&vm, iter_proto, "toArray", jv_native("iterp.toArray", 0))
+    js_obj_set($&vm, iter_proto, "forEach", jv_native("iterp.forEach", 0))
+    js_obj_set($&vm, iter_proto, "reduce", jv_native("iterp.reduce", 0))
+    js_obj_set($&vm, iter_proto, "some", jv_native("iterp.some", 0))
+    js_obj_set($&vm, iter_proto, "every", jv_native("iterp.every", 0))
+    js_obj_set($&vm, iter_proto, "find", jv_native("iterp.find", 0))
+
+    sp_o := js_new_obj($&vm, -1)
+    vm.str_proto_obj = sp_o
+    js_obj_set($&vm, sp_o, "trim", jv_native("strp.trim", 0))
+    js_obj_set($&vm, sp_o, "trimStart", jv_native("strp.trimStart", 0))
+    js_obj_set($&vm, sp_o, "trimEnd", jv_native("strp.trimEnd", 0))
+    js_obj_set($&vm, sp_o, "toLowerCase", jv_native("strp.toLowerCase", 0))
+    js_obj_set($&vm, sp_o, "toUpperCase", jv_native("strp.toUpperCase", 0))
+    js_obj_set($&vm, sp_o, "at", jv_native("strp.at", 0))
+    js_obj_set($&vm, sp_o, "charAt", jv_native("strp.charAt", 0))
+    js_obj_set($&vm, sp_o, "charCodeAt", jv_native("strp.charCodeAt", 0))
+    js_obj_set($&vm, sp_o, "codePointAt", jv_native("strp.codePointAt", 0))
+    js_obj_set($&vm, sp_o, "concat", jv_native("strp.concat", 0))
+    js_obj_set($&vm, sp_o, "localeCompare", jv_native("strp.localeCompare", 0))
+    js_obj_set($&vm, sp_o, "repeat", jv_native("strp.repeat", 0))
+    js_obj_set($&vm, sp_o, "startsWith", jv_native("strp.startsWith", 0))
+    js_obj_set($&vm, sp_o, "endsWith", jv_native("strp.endsWith", 0))
+    js_obj_set($&vm, sp_o, "includes", jv_native("strp.includes", 0))
+    js_obj_set($&vm, sp_o, "indexOf", jv_native("strp.indexOf", 0))
+    js_obj_set($&vm, sp_o, "lastIndexOf", jv_native("strp.lastIndexOf", 0))
+    js_obj_set($&vm, sp_o, "slice", jv_native("strp.slice", 0))
+    js_obj_set($&vm, sp_o, "replace", jv_native("strp.replace", 0))
+    js_obj_set($&vm, sp_o, "replaceAll", jv_native("strp.replaceAll", 0))
+    js_obj_set($&vm, sp_o, "match", jv_native("strp.match", 0))
+    js_obj_set($&vm, sp_o, "matchAll", jv_native("strp.matchAll", 0))
+    js_obj_set($&vm, sp_o, "search", jv_native("strp.search", 0))
+    js_obj_set($&vm, sp_o, "substring", jv_native("strp.substring", 0))
+    js_obj_set($&vm, sp_o, "substr", jv_native("strp.substr", 0))
+    js_obj_set($&vm, sp_o, "split", jv_native("strp.split", 0))
+    js_obj_set($&vm, sp_o, "padStart", jv_native("strp.padStart", 0))
+    js_obj_set($&vm, sp_o, "padEnd", jv_native("strp.padEnd", 0))
+    js_obj_set($&vm, sp_o, "isWellFormed", jv_native("strp.isWellFormed", 0))
+    js_obj_set($&vm, sp_o, "toWellFormed", jv_native("strp.toWellFormed", 0))
+    js_obj_set($&vm, sp_o, "normalize", jv_native("strp.normalize", 0))
+    js_obj_set($&vm, sp_o, "toString", jv_native("strp.toString", 0))
+    js_obj_set($&vm, sp_o, "valueOf", jv_native("strp.toString", 0))
+
+    fp_o := js_new_obj($&vm, -1)
+    vm.fn_proto_obj = fp_o
+    js_obj_set($&vm, fp_o, "bind", jv_native("fn.bind", 0))
+    js_obj_set($&vm, fp_o, "call", jv_native("fn.call", 0))
+    js_obj_set($&vm, fp_o, "apply", jv_native("fn.apply", 0))
+
+    dp_o := js_new_obj($&vm, -1)
+    vm.date_proto_obj = dp_o
+    js_obj_set($&vm, dp_o, "toISOString", jv_native("date.iso", 0))
+    js_obj_set($&vm, dp_o, "toJSON", jv_native("date.iso", 0))
+    js_obj_set($&vm, dp_o, "getTime", jv_native("date.getTime", 0))
+    js_obj_set($&vm, dp_o, "toTemporalInstant", jv_native("date.toTemporalInstant", 0))
+
+    ep_o := js_new_obj($&vm, -1)
+    vm.err_proto_obj = ep_o
+    js_obj_set($&vm, ep_o, "name", jv_str("Error"))
+    js_obj_set($&vm, ep_o, "message", jv_str(""))
+    js_obj_set($&vm, ep_o, "toString", jv_native("err.toString", 0))
+    tep := js_new_obj($&vm, ep_o)
+    vm.type_err_proto = tep
+    js_obj_set($&vm, tep, "name", jv_str("TypeError"))
+    rep := js_new_obj($&vm, ep_o)
+    vm.ref_err_proto = rep
+    js_obj_set($&vm, rep, "name", jv_str("ReferenceError"))
+    rnp := js_new_obj($&vm, ep_o)
+    vm.rng_err_proto = rnp
+    js_obj_set($&vm, rnp, "name", jv_str("RangeError"))
+    syp := js_new_obj($&vm, ep_o)
+    vm.syn_err_proto = syp
+    js_obj_set($&vm, syp, "name", jv_str("SyntaxError"))
+    urp := js_new_obj($&vm, ep_o)
+    vm.uri_err_proto = urp
+    js_obj_set($&vm, urp, "name", jv_str("URIError"))
+    evp := js_new_obj($&vm, ep_o)
+    vm.eval_err_proto = evp
+    js_obj_set($&vm, evp, "name", jv_str("EvalError"))
+    agp := js_new_obj($&vm, ep_o)
+    vm.agg_err_proto = agp
+    js_obj_set($&vm, agp, "name", jv_str("AggregateError"))
+    sep := js_new_obj($&vm, ep_o)
+    vm.sup_err_proto = sep
+    js_obj_set($&vm, sep, "name", jv_str("SuppressedError"))
+    wcp := js_new_obj($&vm, ep_o)
+    vm.wasm_compile_err_proto = wcp
+    js_obj_set($&vm, wcp, "name", jv_str("CompileError"))
+    wlp := js_new_obj($&vm, ep_o)
+    vm.wasm_link_err_proto = wlp
+    js_obj_set($&vm, wlp, "name", jv_str("LinkError"))
+    wrp := js_new_obj($&vm, ep_o)
+    vm.wasm_runtime_err_proto = wrp
+    js_obj_set($&vm, wrp, "name", jv_str("RuntimeError"))
+
+    // localStorage (per-origin persisted via /tmp/horizon_ls.txt) & sessionStorage
+    ls_orig := hcore.br_storage_origin_key(&vm.url)
+    if !vm.is_private && ls_orig.len > 0 {
+        $init_lsk := []string{}
+        $init_lsv := []string{}
+        hnet.br_ls_load_origin(&ls_orig, $&init_lsk, $&init_lsv)
+        vm.ls_keys = init_lsk
+        vm.ls_vals = init_lsv
+    }
+    ls := js_new_obj($&vm, -1)
+    vm.ls_obj = ls
+    js_obj_set($&vm, ls, "getItem", jv_native_none("ls.getItem", 0))
+    js_obj_set($&vm, ls, "setItem", jv_native_none("ls.setItem", 0))
+    js_obj_set($&vm, ls, "removeItem", jv_native_none("ls.removeItem", 0))
+    js_obj_set($&vm, ls, "clear", jv_native_none("ls.clear", 0))
+    js_obj_set($&vm, ls, "key", jv_native_none("ls.key", 0))
+    ls_len := vm.ls_keys.len
+    for lsi in 0:ls_len {
+        lsk_i := vm.ls_keys[lsi] + ""
+        lsv_i := vm.ls_vals[lsi] + ""
+        if lsk_i != "getItem" && lsk_i != "setItem" && lsk_i != "removeItem" && lsk_i != "clear" && lsk_i != "key" && lsk_i != "length" {
+            js_obj_set($&vm, ls, lsk_i, jv_str(lsv_i))
+        }
+    }
+    js_obj_set($&vm, ls, "length", jv_num(f64(ls_len)))
+
+    ss := js_new_obj($&vm, -1)
+    js_obj_set($&vm, ss, "getItem", jv_native_none("ss.getItem", 0))
+    js_obj_set($&vm, ss, "setItem", jv_native_none("ss.setItem", 0))
+    js_obj_set($&vm, ss, "removeItem", jv_native_none("ss.removeItem", 0))
+    js_obj_set($&vm, ss, "clear", jv_native_none("ss.clear", 0))
+
+    // CSSOM & Houdini (Typed OM, Custom Highlights, Paint Worklet)
+    css_obj := js_new_obj($&vm, -1)
+    reg_props_arr := js_new_arr($&vm, []JsVal{})
+    js_obj_set($&vm, css_obj, "supports", jv_native("CSS.supports", 0))
+    js_obj_set($&vm, css_obj, "escape", jv_native("CSS.escape", 0))
+    js_obj_set($&vm, css_obj, "__reg_props", jv_arr(reg_props_arr))
+    js_obj_set($&vm, css_obj, "registerProperty", jv_native("CSS.registerProperty", css_obj))
+    js_v050_init_css($&vm, css_obj)
+
+    // History API
+    hist := js_new_obj($&vm, -1)
+    vm.hist_obj = hist
+    js_obj_set($&vm, hist, "length", jv_num(1.0))
+    js_obj_set($&vm, hist, "state", jv_null())
+    js_obj_set($&vm, hist, "pushState", jv_native("history.pushState", 0))
+    js_obj_set($&vm, hist, "replaceState", jv_native("history.replaceState", 0))
+    js_obj_set($&vm, hist, "back", jv_native("history.go", -1))
+    js_obj_set($&vm, hist, "forward", jv_native("history.go", 1))
+    js_obj_set($&vm, hist, "go", jv_native("history.go", 0))
+
+    // Performance & Crypto & Screen
+    perf := js_new_obj($&vm, -1)
+    js_obj_set($&vm, perf, "now", jv_native_none("performance.now", 0))
+    t0_ms := vm.perf_origin_epoch_ms
+    js_obj_set($&vm, perf, "timeOrigin", jv_num(t0_ms))
+    js_obj_set($&vm, perf, "mark", jv_native("perf.mark", 0))
+    js_obj_set($&vm, perf, "measure", jv_native("perf.measure", 0))
+    js_obj_set($&vm, perf, "getEntries", jv_native("perf.getEntries", 0))
+    js_obj_set($&vm, perf, "getEntriesByName", jv_native("perf.getEntriesByName", 0))
+    js_obj_set($&vm, perf, "getEntriesByType", jv_native("perf.getEntriesByType", 0))
+    js_obj_set($&vm, perf, "clearMarks", jv_native("perf.clearMarks", 0))
+    js_obj_set($&vm, perf, "clearMeasures", jv_native("perf.clearMeasures", 0))
+    js_obj_set($&vm, perf, "toJSON", jv_native("perf.toJSON", 0))
+
+    subtle := js_new_obj($&vm, -1)
+    js_obj_set($&vm, subtle, "digest", jv_native_none("crypto.subtle.digest", 0))
+    js_obj_set($&vm, subtle, "importKey", jv_native_none("crypto.subtle.importKey", 0))
+    js_obj_set($&vm, subtle, "exportKey", jv_native_none("crypto.subtle.exportKey", 0))
+    js_obj_set($&vm, subtle, "generateKey", jv_native_none("crypto.subtle.generateKey", 0))
+    js_obj_set($&vm, subtle, "sign", jv_native_none("crypto.subtle.sign", 0))
+    js_obj_set($&vm, subtle, "verify", jv_native_none("crypto.subtle.verify", 0))
+    js_obj_set($&vm, subtle, "encrypt", jv_native_none("crypto.subtle.encrypt", 0))
+    js_obj_set($&vm, subtle, "decrypt", jv_native_none("crypto.subtle.decrypt", 0))
+    cry := js_new_obj($&vm, -1)
+    js_obj_set($&vm, cry, "getRandomValues", jv_native_none("crypto.getRandomValues", 0))
+    js_obj_set($&vm, cry, "randomUUID", jv_native_none("crypto.randomUUID", 0))
+    js_obj_set($&vm, cry, "subtle", jv_obj(subtle))
+
+    scr := js_new_obj($&vm, -1)
+    js_obj_set($&vm, scr, "width", jv_num(1280.0))
+    js_obj_set($&vm, scr, "height", jv_num(800.0))
+    js_obj_set($&vm, scr, "availWidth", jv_num(1280.0))
+    js_obj_set($&vm, scr, "availHeight", jv_num(760.0))
+    js_obj_set($&vm, scr, "colorDepth", jv_num(24.0))
+    js_obj_set($&vm, scr, "pixelDepth", jv_num(24.0))
+    scr_ori := js_v050_make_screen_orientation($&vm)
+    js_obj_set($&vm, scr, "orientation", jv_obj(scr_ori))
+
+    // navigator + HTML5Test device/platform APIs
+    clip := js_new_obj($&vm, -1)
+    js_obj_set($&vm, clip, "writeText", jv_native("clip.writeText", 0))
+    js_obj_set($&vm, clip, "readText", jv_native("clip.readText", 0))
+    js_obj_set($&vm, clip, "write", jv_native("clip.write", 0))
+    js_obj_set($&vm, clip, "read", jv_native("clip.read", 0))
+    geo := js_new_obj($&vm, -1)
+    js_obj_set($&vm, geo, "getCurrentPosition", jv_native("noop", 0))
+    js_obj_set($&vm, geo, "watchPosition", jv_native("noop", 0))
+    sw_obj := js_sw_init_container($&vm)
+    mdev := js_new_obj($&vm, -1)
+    js_obj_set($&vm, mdev, "getUserMedia", jv_native("mdevices.getUserMedia", 0))
+    js_obj_set($&vm, mdev, "getDisplayMedia", jv_native("mdevices.getDisplayMedia", 0))
+    js_obj_set($&vm, mdev, "enumerateDevices", jv_native("mdevices.enumerate", 0))
+    perms := js_new_obj($&vm, -1)
+    js_obj_set($&vm, perms, "query", jv_native("v5n.perms.query", 0))
+    n_stor := js_new_obj($&vm, -1)
+    js_obj_set($&vm, n_stor, "estimate", jv_native("v5n.stor.estimate", 0))
+    js_obj_set($&vm, n_stor, "getDirectory", jv_native("v5n.stor.getDirectory", 0))
+    js_obj_set($&vm, n_stor, "persist", jv_native("v5n.stor.persist", 0))
+    js_obj_set($&vm, n_stor, "persisted", jv_native("v5n.stor.persisted", 0))
+    n_locks := js_new_obj($&vm, -1)
+    js_obj_set($&vm, n_locks, "__ctor", jv_str("LockManager"))
+    js_obj_set($&vm, n_locks, "request", jv_native("v5n.locks.request", 0))
+    js_obj_set($&vm, n_locks, "query", jv_native("v5n.locks.query", 0))
+    n_wake := js_new_obj($&vm, -1)
+    js_obj_set($&vm, n_wake, "request", jv_native("v5n.wake.request", 0))
+    nav := js_new_obj($&vm, -1)
+    js_obj_set($&vm, nav, "userAgent", jv_str("XUBrowser/2.0 (XUOS; x86_64; Pure-Xu JS/WASM/CSS3)"))
+    js_obj_set($&vm, nav, "platform", jv_str("MacIntel"))
+    js_obj_set($&vm, nav, "language", jv_str("zh-CN"))
+    langs_id := js_new_arr($&vm, [jv_str("zh-CN"), jv_str("en-US")])
+    js_obj_set($&vm, nav, "languages", jv_arr(langs_id))
+    js_obj_set($&vm, nav, "onLine", jv_bool(true))
+    js_obj_set($&vm, nav, "cookieEnabled", jv_bool(true))
+    js_obj_set($&vm, nav, "hardwareConcurrency", jv_num(4.0))
+    js_obj_set($&vm, nav, "maxTouchPoints", jv_num(0.0))
+    js_obj_set($&vm, nav, "getFileSystem", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, nav, "clipboard", jv_obj(clip))
+    js_obj_set($&vm, nav, "geolocation", jv_obj(geo))
+    js_obj_set($&vm, nav, "serviceWorker", jv_obj(sw_obj))
+    js_obj_set($&vm, nav, "mediaDevices", jv_obj(mdev))
+    js_obj_set($&vm, nav, "permissions", jv_obj(perms))
+    js_obj_set($&vm, nav, "storage", jv_obj(n_stor))
+    js_obj_set($&vm, nav, "locks", jv_obj(n_locks))
+    js_obj_set($&vm, nav, "wakeLock", jv_obj(n_wake))
+    js_obj_set($&vm, nav, "sendBeacon", jv_native("nav.sendBeacon", 0))
+    js_obj_set($&vm, nav, "vibrate", jv_native("nav.sendBeacon", 0))
+    js_obj_set($&vm, nav, "getBattery", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, nav, "getGamepads", jv_native("obs.take", 0))
+    js_obj_set($&vm, nav, "getVRDisplays", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, nav, "getVRDevices", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, nav, "registerProtocolHandler", jv_native("noop", 0))
+    js_obj_set($&vm, nav, "registerContentHandler", jv_native("noop", 0))
+    creds_o := js_new_obj($&vm, -1)
+    js_obj_set($&vm, creds_o, "get", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, creds_o, "create", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, creds_o, "store", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, nav, "credentials", jv_obj(creds_o))
+    auth_o := js_new_obj($&vm, -1)
+    js_obj_set($&vm, auth_o, "makeCredential", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, auth_o, "getAssertion", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, nav, "authentication", jv_obj(auth_o))
+
+    // location
+    loc := js_make_url_obj($&vm, &url, &url)
+    vm.loc_obj = loc.id
+    js_obj_set($&vm, loc.id, "replace", jv_native_none("loc.replace", 0))
+    js_obj_set($&vm, loc.id, "assign", jv_native_none("loc.replace", 0))
+
+    // WebAssembly JS bridge
+    wa := js_new_obj($&vm, -1)
+    js_obj_set($&vm, wa, "validate", jv_native("WebAssembly.validate", 0))
+    js_obj_set($&vm, wa, "compile", jv_native("WebAssembly.compile", 0))
+    js_obj_set($&vm, wa, "compileStreaming", jv_native("WebAssembly.compileStreaming", 0))
+    js_obj_set($&vm, wa, "instantiate", jv_native("WebAssembly.instantiate", 0))
+    js_obj_set($&vm, wa, "instantiateStreaming", jv_native("WebAssembly.instantiateStreaming", 0))
+    js_obj_set($&vm, wa, "Module", jv_native("WebAssembly.Module", 0))
+    js_obj_set($&vm, wa, "Instance", jv_native("WebAssembly.Instance", 0))
+    js_obj_set($&vm, wa, "Memory", jv_native("WebAssembly.Memory", 0))
+    js_obj_set($&vm, wa, "Table", jv_native("WebAssembly.Table", 0))
+    js_obj_set($&vm, wa, "Global", jv_native("WebAssembly.Global", 0))
+    js_obj_set($&vm, wa, "CompileError", jv_native("WebAssembly.CompileError", 0))
+    js_obj_set($&vm, wa, "LinkError", jv_native("WebAssembly.LinkError", 0))
+    js_obj_set($&vm, wa, "RuntimeError", jv_native("WebAssembly.RuntimeError", 0))
+
+    // Bind all core & HTML5Test globals to both window and global_env
+    js_bind_global($&vm, win, genv, "window", jv_obj(win))
+    js_bind_global($&vm, win, genv, "self", jv_obj(win))
+    js_bind_global($&vm, win, genv, "globalThis", jv_obj(win))
+    js_bind_global($&vm, win, genv, "parent", jv_obj(win))
+    js_bind_global($&vm, win, genv, "top", jv_obj(win))
+    js_bind_global($&vm, win, genv, "document", jv_dom(0))
+    js_bind_global($&vm, win, genv, "console", jv_obj(con))
+    js_bind_global($&vm, win, genv, "Math", jv_obj(mth))
+    js_bind_global($&vm, win, genv, "JSON", jv_obj(jso))
+    js_bind_global($&vm, win, genv, "Array", jv_native("Array", 0))
+    js_bind_global($&vm, win, genv, "Object", jv_native("Object", 0))
+    js_bind_global($&vm, win, genv, "localStorage", jv_obj(ls))
+    js_bind_global($&vm, win, genv, "sessionStorage", jv_obj(ss))
+    js_bind_global($&vm, win, genv, "CSS", jv_obj(css_obj))
+    js_bind_global($&vm, win, genv, "history", jv_obj(hist))
+    js_bind_global($&vm, win, genv, "performance", jv_obj(perf))
+    js_bind_global($&vm, win, genv, "crypto", jv_obj(cry))
+    js_bind_global($&vm, win, genv, "screen", jv_obj(scr))
+    js_bind_global($&vm, win, genv, "navigator", jv_obj(nav))
+    js_bind_global($&vm, win, genv, "location", loc)
+    js_bind_global($&vm, win, genv, "WebAssembly", jv_obj(wa))
+    js_bind_global($&vm, win, genv, "innerWidth", jv_num(1200.0))
+    js_bind_global($&vm, win, genv, "innerHeight", jv_num(720.0))
+    js_bind_global($&vm, win, genv, "scrollX", jv_num(0.0))
+    js_bind_global($&vm, win, genv, "scrollY", jv_num(0.0))
+    js_bind_global($&vm, win, genv, "pageXOffset", jv_num(0.0))
+    js_bind_global($&vm, win, genv, "pageYOffset", jv_num(0.0))
+    js_bind_global($&vm, win, genv, "scrollTo", jv_native_none("win.scrollTo", 0))
+    js_bind_global($&vm, win, genv, "scroll", jv_native_none("win.scrollTo", 0))
+    js_bind_global($&vm, win, genv, "scrollBy", jv_native_none("win.scrollBy", 0))
+    js_bind_global($&vm, win, genv, "devicePixelRatio", jv_num(1.0))
+    js_bind_global($&vm, win, genv, "String", jv_native("String", 0))
+    js_bind_global($&vm, win, genv, "Number", jv_native("Number", 0))
+    js_bind_global($&vm, win, genv, "Boolean", jv_native("Boolean", 0))
+    js_bind_global($&vm, win, genv, "URL", jv_native("URL", 0))
+    js_bind_global($&vm, win, genv, "URLSearchParams", jv_native("URLSearchParams", 0))
+    js_bind_global($&vm, win, genv, "parseInt", jv_native("parseInt", 0))
+    js_bind_global($&vm, win, genv, "parseFloat", jv_native("parseFloat", 0))
+    js_bind_global($&vm, win, genv, "isNaN", jv_native("isNaN", 0))
+    js_bind_global($&vm, win, genv, "encodeURIComponent", jv_native("encodeURIComponent", 0))
+    js_bind_global($&vm, win, genv, "decodeURIComponent", jv_native("decodeURIComponent", 0))
+    js_bind_global($&vm, win, genv, "btoa", jv_native("btoa", 0))
+    js_bind_global($&vm, win, genv, "atob", jv_native("atob", 0))
+    js_bind_global($&vm, win, genv, "setTimeout", jv_native("setTimeout", 0))
+    js_bind_global($&vm, win, genv, "clearTimeout", jv_native("clearTimeout", 0))
+    js_bind_global($&vm, win, genv, "setInterval", jv_native("setInterval", 0))
+    js_bind_global($&vm, win, genv, "clearInterval", jv_native("clearTimeout", 0))
+    js_bind_global($&vm, win, genv, "requestAnimationFrame", jv_native("requestAnimationFrame", 0))
+    js_bind_global($&vm, win, genv, "cancelAnimationFrame", jv_native("cancelAnimationFrame", 0))
+    js_bind_global($&vm, win, genv, "queueMicrotask", jv_native("queueMicrotask", 0))
+    js_bind_global($&vm, win, genv, "matchMedia", jv_native("matchMedia", 0))
+    js_bind_global($&vm, win, genv, "getComputedStyle", jv_native("getComputedStyle", 0))
+    js_bind_global($&vm, win, genv, "getSelection", jv_native("getSelection", 0))
+    js_bind_global($&vm, win, genv, "__horizon_host_post", jv_native("__horizon_host_post", 0))
+    js_bind_global($&vm, win, genv, "__horizon_apply_batch", jv_native("__horizon_apply_batch", 0))
+    js_et_init($&vm, win)
+    js_bind_global($&vm, win, genv, "addEventListener", jv_native_none("win.addEventListener", 0))
+    js_bind_global($&vm, win, genv, "removeEventListener", jv_native_none("win.removeEventListener", 0))
+    js_bind_global($&vm, win, genv, "dispatchEvent", jv_native_none("win.dispatchEvent", 0))
+    js_bind_global($&vm, win, genv, "Date", jv_native("Date", 0))
+    js_bind_global($&vm, win, genv, "RegExp", jv_native("RegExp", 0))
+    js_bind_global($&vm, win, genv, "Error", jv_native("Error", 0))
+    js_bind_global($&vm, win, genv, "TypeError", jv_native("TypeError", 0))
+    js_bind_global($&vm, win, genv, "ReferenceError", jv_native("ReferenceError", 0))
+    js_bind_global($&vm, win, genv, "RangeError", jv_native("RangeError", 0))
+    js_bind_global($&vm, win, genv, "SyntaxError", jv_native("SyntaxError", 0))
+    js_bind_global($&vm, win, genv, "URIError", jv_native("URIError", 0))
+    js_bind_global($&vm, win, genv, "EvalError", jv_native("EvalError", 0))
+    js_bind_global($&vm, win, genv, "AggregateError", jv_native("AggregateError", 0))
+    js_bind_global($&vm, win, genv, "SuppressedError", jv_native("SuppressedError", 0))
+    js_bind_global($&vm, win, genv, "DisposableStack", jv_native("DisposableStack", 0))
+    js_bind_global($&vm, win, genv, "AsyncDisposableStack", jv_native("AsyncDisposableStack", 0))
+    temp_obj := js_temporal_init_obj($&vm)
+    js_bind_global($&vm, win, genv, "Temporal", temp_obj)
+    js_bind_global($&vm, win, genv, "__xjs_disp_stack", jv_native("__xjs_disp_stack", 0))
+    js_bind_global($&vm, win, genv, "__xjs_use", jv_native("__xjs_use", 0))
+    js_bind_global($&vm, win, genv, "Promise", jv_native("Promise", 0))
+    js_bind_global($&vm, win, genv, "fetch", jv_native("fetch", 0))
+    js_bind_global($&vm, win, genv, "TextEncoder", jv_native("TextEncoder", 0))
+    js_bind_global($&vm, win, genv, "TextDecoder", jv_native("TextDecoder", 0))
+    js_bind_global($&vm, win, genv, "MutationObserver", jv_native("Observer", 0))
+    js_bind_global($&vm, win, genv, "IntersectionObserver", jv_native("Observer", 1))
+    js_bind_global($&vm, win, genv, "ResizeObserver", jv_native("Observer", 2))
+    js_bind_global($&vm, win, genv, "WebSocket", jv_native("WebSocket", 0))
+    js_bind_global($&vm, win, genv, "Worker", jv_native("Worker", 0))
+    js_bind_global($&vm, win, genv, "ArrayBuffer", jv_native("ArrayBuffer", 0))
+    js_bind_global($&vm, win, genv, "SharedArrayBuffer", jv_native("SharedArrayBuffer", 0))
+    js_bind_global($&vm, win, genv, "DataView", jv_native("DataView", 0))
+    js_bind_global($&vm, win, genv, "Int8Array", jv_native("Int8Array", TA_I8))
+    js_bind_global($&vm, win, genv, "Uint8Array", jv_native("Uint8Array", TA_U8))
+    js_bind_global($&vm, win, genv, "Uint8ClampedArray", jv_native("Uint8ClampedArray", TA_U8C))
+    js_bind_global($&vm, win, genv, "ImageData", jv_native("ImageData", 0))
+    js_bind_global($&vm, win, genv, "Int16Array", jv_native("Int16Array", TA_I16))
+    js_bind_global($&vm, win, genv, "Uint16Array", jv_native("Uint16Array", TA_U16))
+    js_bind_global($&vm, win, genv, "Int32Array", jv_native("Int32Array", TA_I32))
+    js_bind_global($&vm, win, genv, "Uint32Array", jv_native("Uint32Array", TA_U32))
+    js_bind_global($&vm, win, genv, "Float16Array", jv_native("Float16Array", TA_F16))
+    js_bind_global($&vm, win, genv, "Float32Array", jv_native("Float32Array", TA_F32))
+    js_bind_global($&vm, win, genv, "Float64Array", jv_native("Float64Array", TA_F64))
+    js_bind_global($&vm, win, genv, "BigInt64Array", jv_native("BigInt64Array", TA_BIGI64))
+    js_bind_global($&vm, win, genv, "BigUint64Array", jv_native("BigUint64Array", TA_BIGU64))
+    js_bind_global($&vm, win, genv, "Map", jv_native("Map", 0))
+    js_bind_global($&vm, win, genv, "Set", jv_native("Set", 0))
+    js_bind_global($&vm, win, genv, "WeakMap", jv_native("WeakMap", 0))
+    js_bind_global($&vm, win, genv, "WeakSet", jv_native("WeakSet", 0))
+    js_bind_global($&vm, win, genv, "WeakRef", jv_native("WeakRef", 0))
+    js_bind_global($&vm, win, genv, "FinalizationRegistry", jv_native("FinalizationRegistry", 0))
+    js_bind_global($&vm, win, genv, "Iterator", jv_native("Iterator", 0))
+    js_bind_global($&vm, win, genv, "EventTarget", jv_native("EventTarget", 0))
+    js_bind_global($&vm, win, genv, "AbortSignal", jv_native("AbortSignal", 0))
+    atom_o := js_new_obj($&vm, -1)
+    js_obj_set($&vm, atom_o, "add", jv_native("atomics.add", 0))
+    js_obj_set($&vm, atom_o, "sub", jv_native("atomics.sub", 0))
+    js_obj_set($&vm, atom_o, "and", jv_native("atomics.and", 0))
+    js_obj_set($&vm, atom_o, "or", jv_native("atomics.or", 0))
+    js_obj_set($&vm, atom_o, "xor", jv_native("atomics.xor", 0))
+    js_obj_set($&vm, atom_o, "load", jv_native("atomics.load", 0))
+    js_obj_set($&vm, atom_o, "store", jv_native("atomics.store", 0))
+    js_obj_set($&vm, atom_o, "exchange", jv_native("atomics.exchange", 0))
+    js_obj_set($&vm, atom_o, "compareExchange", jv_native("atomics.compareExchange", 0))
+    js_obj_set($&vm, atom_o, "isLockFree", jv_native("atomics.isLockFree", 0))
+    js_obj_set($&vm, atom_o, "pause", jv_native("atomics.pause", 0))
+    js_bind_global($&vm, win, genv, "Atomics", jv_obj(atom_o))
+    js_bind_global($&vm, win, genv, "Symbol", jv_native("Symbol", 0))
+    js_bind_global($&vm, win, genv, "Event", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "CustomEvent", jv_native("Event", 1))
+    js_bind_global($&vm, win, genv, "MouseEvent", jv_native("Event", 2))
+    js_bind_global($&vm, win, genv, "KeyboardEvent", jv_native("Event", 3))
+    js_bind_global($&vm, win, genv, "Node", jv_native("Node", 0))
+    nf_o := js_new_obj($&vm, -1)
+    js_obj_set($&vm, nf_o, "FILTER_ACCEPT", jv_num(1.0))
+    js_obj_set($&vm, nf_o, "FILTER_REJECT", jv_num(2.0))
+    js_obj_set($&vm, nf_o, "FILTER_SKIP", jv_num(3.0))
+    js_obj_set($&vm, nf_o, "SHOW_ALL", jv_num(4294967295.0))
+    js_obj_set($&vm, nf_o, "SHOW_ELEMENT", jv_num(1.0))
+    js_obj_set($&vm, nf_o, "SHOW_ATTRIBUTE", jv_num(2.0))
+    js_obj_set($&vm, nf_o, "SHOW_TEXT", jv_num(4.0))
+    js_obj_set($&vm, nf_o, "SHOW_CDATA_SECTION", jv_num(8.0))
+    js_obj_set($&vm, nf_o, "SHOW_ENTITY_REFERENCE", jv_num(16.0))
+    js_obj_set($&vm, nf_o, "SHOW_ENTITY", jv_num(32.0))
+    js_obj_set($&vm, nf_o, "SHOW_PROCESSING_INSTRUCTION", jv_num(64.0))
+    js_obj_set($&vm, nf_o, "SHOW_COMMENT", jv_num(128.0))
+    js_obj_set($&vm, nf_o, "SHOW_DOCUMENT", jv_num(256.0))
+    js_obj_set($&vm, nf_o, "SHOW_DOCUMENT_TYPE", jv_num(512.0))
+    js_obj_set($&vm, nf_o, "SHOW_DOCUMENT_FRAGMENT", jv_num(1024.0))
+    js_obj_set($&vm, nf_o, "SHOW_NOTATION", jv_num(2048.0))
+    js_bind_global($&vm, win, genv, "NodeFilter", jv_obj(nf_o))
+    js_bind_global($&vm, win, genv, "DOMException", jv_native("DOMException", 0))
+    js_bind_global($&vm, win, genv, "Range", jv_native("Range", 0))
+    js_bind_global($&vm, win, genv, "Element", jv_native("Element", 0))
+    js_bind_global($&vm, win, genv, "SVGElement", jv_native("SVGElement", 0))
+    js_bind_global($&vm, win, genv, "SVGSVGElement", jv_native("SVGSVGElement", 0))
+    js_bind_global($&vm, win, genv, "SVGForeignObjectElement", jv_native("SVGForeignObjectElement", 0))
+    js_bind_global($&vm, win, genv, "SVGFEColorMatrixElement", jv_native("SVGFEColorMatrixElement", 0))
+    js_bind_global($&vm, win, genv, "SVGFilterElement", jv_native("SVGFilterElement", 0))
+    js_bind_global($&vm, win, genv, "Document", jv_native("Document", 0))
+    js_bind_global($&vm, win, genv, "Window", jv_native("Window", 0))
+    js_bind_global($&vm, win, genv, "Text", jv_native("Text", 0))
+    js_bind_global($&vm, win, genv, "Comment", jv_native("Comment", 0))
+    js_bind_global($&vm, win, genv, "DocumentFragment", jv_native("DocumentFragment", 0))
+    js_bind_global($&vm, win, genv, "DOMParser", jv_native("DOMParser", 0))
+    js_bind_global($&vm, win, genv, "XMLHttpRequest", jv_native("XMLHttpRequest", 0))
+    js_bind_global($&vm, win, genv, "FormData", jv_native("FormData", 0))
+    js_bind_global($&vm, win, genv, "Blob", jv_native("Blob", 0))
+    js_bind_global($&vm, win, genv, "FileReader", jv_native("FileReader", 0))
+    js_bind_global($&vm, win, genv, "AbortController", jv_native("AbortController", 0))
+    js_bind_global($&vm, win, genv, "Headers", jv_native("Headers", 0))
+    js_bind_global($&vm, win, genv, "Image", jv_native("Image", 0))
+    js_bind_global($&vm, win, genv, "Audio", jv_native("Audio", 0))
+    js_bind_global($&vm, win, genv, "CanvasRenderingContext2D", jv_native("CanvasRenderingContext2D", 0))
+    js_bind_global($&vm, win, genv, "CSSRule", jv_native("CSSRule", 0))
+    js_bind_global($&vm, win, genv, "CSSStyleRule", jv_native("CSSStyleRule", 0))
+    js_bind_global($&vm, win, genv, "CSSMediaRule", jv_native("CSSMediaRule", 0))
+    js_bind_global($&vm, win, genv, "CSSKeyframesRule", jv_native("CSSKeyframesRule", 0))
+    js_bind_global($&vm, win, genv, "CSSKeyframeRule", jv_native("CSSKeyframeRule", 0))
+    js_bind_global($&vm, win, genv, "CSSSupportsRule", jv_native("CSSSupportsRule", 0))
+    js_bind_global($&vm, win, genv, "CSSFontFaceRule", jv_native("CSSFontFaceRule", 0))
+    js_bind_global($&vm, win, genv, "CSSGroupingRule", jv_native("CSSGroupingRule", 0))
+    js_bind_global($&vm, win, genv, "CSSConditionRule", jv_native("CSSConditionRule", 0))
+    js_bind_global($&vm, win, genv, "CSSLayerBlockRule", jv_native("CSSLayerBlockRule", 0))
+    js_bind_global($&vm, win, genv, "CSSLayerStatementRule", jv_native("CSSLayerStatementRule", 0))
+    js_bind_global($&vm, win, genv, "CSSContainerRule", jv_native("CSSContainerRule", 0))
+    js_bind_global($&vm, win, genv, "CSSNamespaceRule", jv_native("CSSNamespaceRule", 0))
+    js_bind_global($&vm, win, genv, "CSSImportRule", jv_native("CSSImportRule", 0))
+    js_bind_global($&vm, win, genv, "CSSPageRule", jv_native("CSSPageRule", 0))
+    js_bind_global($&vm, win, genv, "CSSPropertyRule", jv_native("CSSPropertyRule", 0))
+    js_bind_global($&vm, win, genv, "CSSScopeRule", jv_native("CSSScopeRule", 0))
+    js_bind_global($&vm, win, genv, "CSSStartingStyleRule", jv_native("CSSStartingStyleRule", 0))
+    js_bind_global($&vm, win, genv, "CSSStyleDeclaration", jv_native("CSSStyleDeclaration", 0))
+    js_bind_global($&vm, win, genv, "CSSStyleSheet", jv_native("CSSStyleSheet", 0))
+    js_bind_global($&vm, win, genv, "StyleSheet", jv_native("StyleSheet", 0))
+    js_bind_global($&vm, win, genv, "MediaList", jv_native("MediaList", 0))
+    js_bind_global($&vm, win, genv, "Path2D", jv_native("Path2D", 0))
+    js_bind_global($&vm, win, genv, "CompositionEvent", jv_native("CompositionEvent", 0))
+    js_bind_global($&vm, win, genv, "eval", jv_native("eval", 0))
+    js_bind_global($&vm, win, genv, "Function", jv_native("Function", 0))
+    js_bind_global($&vm, win, genv, "isFinite", jv_native("isFinite", 0))
+    js_bind_global($&vm, win, genv, "encodeURI", jv_native("encodeURI", 0))
+    js_bind_global($&vm, win, genv, "decodeURI", jv_native("decodeURI", 0))
+    js_bind_global($&vm, win, genv, "escape", jv_native("encodeURIComponent", 0))
+    js_bind_global($&vm, win, genv, "unescape", jv_native("decodeURIComponent", 0))
+    js_bind_global($&vm, win, genv, "File", jv_native("File", 0))
+    js_bind_global($&vm, win, genv, "FileList", jv_native("FileList", 0))
+    js_bind_global($&vm, win, genv, "DataTransfer", jv_native("DataTransfer", 0))
+    js_bind_global($&vm, win, genv, "DragEvent", jv_native("DragEvent", 0))
+    js_bind_global($&vm, win, genv, "ClipboardEvent", jv_native("ClipboardEvent", 0))
+    js_bind_global($&vm, win, genv, "ClipboardItem", jv_native("ClipboardItem", 0))
+    js_bind_global($&vm, win, genv, "KeyframeEffect", jv_native("KeyframeEffect", 0))
+    js_bind_global($&vm, win, genv, "Animation", jv_native("Animation", 0))
+    js_bind_global($&vm, win, genv, "CookieChangeEvent", jv_native("CookieChangeEvent", 0))
+    ck_store_oid := js_init_cookie_store($&vm)
+    js_bind_global($&vm, win, genv, "cookieStore", jv_obj(ck_store_oid))
+    js_bind_global($&vm, win, genv, "SharedWorker", jv_native("SharedWorker", 0))
+    js_bind_global($&vm, win, genv, "EventSource", jv_native("EventSource", 0))
+    js_bind_global($&vm, win, genv, "Request", jv_native("Request", 0))
+    js_bind_global($&vm, win, genv, "Response", jv_native("Response", 0))
+    js_bind_global($&vm, win, genv, "AudioContext", jv_native("AudioContext", 0))
+    js_bind_global($&vm, win, genv, "webkitAudioContext", jv_native("AudioContext", 0))
+    js_bind_global($&vm, win, genv, "OfflineAudioContext", jv_native("OfflineAudioContext", 0))
+    js_bind_global($&vm, win, genv, "AudioBuffer", jv_native("AudioBuffer", 0))
+    js_bind_global($&vm, win, genv, "CommandEvent", jv_native("CommandEvent", 0))
+    js_bind_global($&vm, win, genv, "ElementInternals", jv_native("ElementInternals", 0))
+    js_bind_global($&vm, win, genv, "CustomStateSet", jv_native("CustomStateSet", 0))
+    js_bind_global($&vm, win, genv, "URLPattern", jv_native("URLPattern", 0))
+    js_bind_global($&vm, win, genv, "OffscreenCanvas", jv_native("OffscreenCanvas", 0))
+    js_bind_global($&vm, win, genv, "ImageBitmap", jv_native("ImageBitmap", 0))
+    js_bind_global($&vm, win, genv, "createImageBitmap", jv_native("createImageBitmap", 0))
+    js_bind_global($&vm, win, genv, "ViewTransition", jv_native("ViewTransition", 0))
+    js_bind_global($&vm, win, genv, "MediaSource", jv_native("MediaSource", 0))
+    js_bind_global($&vm, win, genv, "MediaRecorder", jv_native("MediaRecorder", 0))
+    js_bind_global($&vm, win, genv, "BlobEvent", jv_native("BlobEvent", 0))
+    js_v050_bind_globals($&vm, win, genv)
+    js_bind_global($&vm, win, genv, "RTCPeerConnection", jv_native("RTCPeerConnection", 0))
+    js_bind_global($&vm, win, genv, "webkitRTCPeerConnection", jv_native("RTCPeerConnection", 0))
+    js_bind_global($&vm, win, genv, "RTCSessionDescription", jv_native("RTCSessionDescription", 0))
+    js_bind_global($&vm, win, genv, "RTCIceCandidate", jv_native("RTCIceCandidate", 0))
+    js_bind_global($&vm, win, genv, "RTCDataChannel", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCIceTransport", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCIceGatherer", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCDtlsTransport", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCSctpTransport", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCRtpSender", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCRtpReceiver", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCRtpTransceiver", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCTrackEvent", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCPeerConnectionIceEvent", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "RTCDataChannelEvent", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "MediaStream", jv_native("MediaStream", 0))
+    js_bind_global($&vm, win, genv, "MediaStreamTrack", jv_native("MediaStreamTrack", 0))
+    js_bind_global($&vm, win, genv, "ReadableStream", jv_native("ReadableStream", 0))
+    js_bind_global($&vm, win, genv, "WritableStream", jv_native("WritableStream", 0))
+    js_bind_global($&vm, win, genv, "WriteableStream", jv_native("WritableStream", 0))
+    js_bind_global($&vm, win, genv, "TransformStream", jv_native("TransformStream", 0))
+    js_bind_global($&vm, win, genv, "CompressionStream", jv_native("CompressionStream", 0))
+    js_bind_global($&vm, win, genv, "DecompressionStream", jv_native("DecompressionStream", 0))
+    js_bind_global($&vm, win, genv, "TextEncoderStream", jv_native("TextEncoderStream", 0))
+    js_bind_global($&vm, win, genv, "TextDecoderStream", jv_native("TextDecoderStream", 0))
+    js_bind_global($&vm, win, genv, "WebGLRenderingContext", jv_native("WebGLRenderingContext", 0))
+    js_bind_global($&vm, win, genv, "WebGL2RenderingContext", jv_native("WebGL2RenderingContext", 0))
+    js_bind_global($&vm, win, genv, "WebGLBuffer", jv_native("WebGLBuffer", 0))
+    js_bind_global($&vm, win, genv, "WebGLShader", jv_native("WebGLShader", 0))
+    js_bind_global($&vm, win, genv, "WebGLProgram", jv_native("WebGLProgram", 0))
+    js_bind_global($&vm, win, genv, "WebGLTexture", jv_native("WebGLTexture", 0))
+    js_bind_global($&vm, win, genv, "WebGLFramebuffer", jv_native("WebGLFramebuffer", 0))
+    js_bind_global($&vm, win, genv, "WebGLRenderbuffer", jv_native("WebGLRenderbuffer", 0))
+    js_bind_global($&vm, win, genv, "WebGLUniformLocation", jv_native("WebGLUniformLocation", 0))
+    js_bind_global($&vm, win, genv, "WebGLVertexArrayObject", jv_native("WebGLVertexArrayObject", 0))
+    js_bind_global($&vm, win, genv, "WebGLSampler", jv_native("WebGLSampler", 0))
+    js_bind_global($&vm, win, genv, "WebGLSync", jv_native("WebGLSync", 0))
+    js_bind_global($&vm, win, genv, "WebGLQuery", jv_native("WebGLQuery", 0))
+    js_webgpu_init_globals($&vm, win, genv, nav)
+    js_bind_global($&vm, win, genv, "PointerEvent", jv_native("Event", 4))
+    js_bind_global($&vm, win, genv, "HTMLPictureElement", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "PaymentRequest", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "DeviceOrientationEvent", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "DeviceMotionEvent", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "SpeechRecognition", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "PushManager", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "PushSubscription", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "PublicKeyCredential", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "Directory", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "HTMLElement", jv_native("HTMLElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLUnknownElement", jv_native("HTMLUnknownElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLDataListElement", jv_native("HTMLDataListElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLOutputElement", jv_native("HTMLOutputElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLProgressElement", jv_native("HTMLProgressElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLMeterElement", jv_native("HTMLMeterElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLTimeElement", jv_native("HTMLTimeElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLDataElement", jv_native("HTMLDataElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLDetailsElement", jv_native("HTMLDetailsElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLDialogElement", jv_native("HTMLDialogElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLMenuElement", jv_native("HTMLMenuElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLMenuItemElement", jv_native("HTMLMenuItemElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLKeygenElement", jv_native("HTMLKeygenElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLTextAreaElement", jv_native("HTMLTextAreaElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLSelectElement", jv_native("HTMLSelectElement", 0))
+    js_bind_global($&vm, win, genv, "HTMLFieldSetElement", jv_native("HTMLFieldSetElement", 0))
+    js_bind_global($&vm, win, genv, "requestFileSystem", jv_native("noop", 0))
+    wa_auth := js_new_obj($&vm, -1)
+    js_obj_set($&vm, wa_auth, "makeCredential", jv_native_none("Promise.resolve", 0))
+    js_obj_set($&vm, wa_auth, "getAssertion", jv_native_none("Promise.resolve", 0))
+    js_bind_global($&vm, win, genv, "webauthn", jv_obj(wa_auth))
+    js_bind_global($&vm, win, genv, "openDatabase", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "requestIdleCallback", jv_native("requestAnimationFrame", 0))
+    sp_syn := js_new_obj($&vm, -1)
+    js_obj_set($&vm, sp_syn, "getVoices", jv_native("speech.getVoices", 0))
+    js_obj_set($&vm, sp_syn, "speak", jv_native("noop", 0))
+    js_obj_set($&vm, sp_syn, "cancel", jv_native("noop", 0))
+    js_bind_global($&vm, win, genv, "speechSynthesis", jv_obj(sp_syn))
+    app_c := js_new_obj($&vm, -1)
+    js_obj_set($&vm, app_c, "status", jv_num(0.0))
+    js_obj_set($&vm, app_c, "update", jv_native("noop", 0))
+    js_bind_global($&vm, win, genv, "applicationCache", jv_obj(app_c))
+    js_obj_set($&vm, win, "onerror", jv_null())
+    js_bind_global($&vm, win, genv, "Notification", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "BroadcastChannel", jv_native("BroadcastChannel", 0))
+    js_bind_global($&vm, win, genv, "MessageChannel", jv_native("MessageChannel", 0))
+    js_bind_global($&vm, win, genv, "postMessage", jv_native_none("win.postMessage", 0))
+    js_bind_global($&vm, win, genv, "PerformanceObserver", jv_native("Observer", 3))
+    js_bind_global($&vm, win, genv, "SubtleCrypto", jv_native("Event", 0))
+    js_bind_global($&vm, win, genv, "XMLSerializer", jv_native("XMLSerializer", 0))
+    js_bind_global($&vm, win, genv, "Range", jv_native("Range", 0))
+    js_bind_global($&vm, win, genv, "FontFace", jv_native("FontFace", 0))
+    js_bind_global($&vm, win, genv, "Proxy", jv_native("Proxy", 0))
+    js_bind_global($&vm, win, genv, "BigInt", jv_native("BigInt", 0))
+    idb := js_new_obj($&vm, -1)
+    js_obj_set($&vm, idb, "open", jv_native("idb.open", 0))
+    js_obj_set($&vm, idb, "deleteDatabase", jv_native("idb.deleteDatabase", 0))
+    js_obj_set($&vm, idb, "databases", jv_native("idb.databases", 0))
+    js_bind_global($&vm, win, genv, "indexedDB", jv_obj(idb))
+    csh := js_new_obj($&vm, -1)
+    js_obj_set($&vm, csh, "open", jv_native("caches.open", 0))
+    js_obj_set($&vm, csh, "match", jv_native("caches.match", 0))
+    js_obj_set($&vm, csh, "has", jv_native("caches.has", 0))
+    js_obj_set($&vm, csh, "delete", jv_native("caches.delete", 0))
+    js_obj_set($&vm, csh, "keys", jv_native("caches.keys", 0))
+    js_bind_global($&vm, win, genv, "caches", jv_obj(csh))
+    cel := js_new_obj($&vm, -1)
+    ce_reg := js_new_obj($&vm, -2)
+    ce_wait := js_new_obj($&vm, -2)
+    vm.ce_reg_obj = ce_reg
+    js_obj_set($&vm, cel, "__reg", jv_obj(ce_reg))
+    js_obj_set($&vm, cel, "__wait", jv_obj(ce_wait))
+    js_obj_set($&vm, cel, "define", jv_native("ce.define", cel))
+    js_obj_set($&vm, cel, "get", jv_native("ce.get", cel))
+    js_obj_set($&vm, cel, "whenDefined", jv_native("ce.whenDefined", cel))
+    js_obj_set($&vm, cel, "upgrade", jv_native("ce.upgrade", cel))
+    js_bind_global($&vm, win, genv, "customElements", jv_obj(cel))
+    intl_o := js_new_obj($&vm, -1)
+    js_obj_set($&vm, intl_o, "DateTimeFormat", jv_native_none("Intl.DateTimeFormat", 0))
+    js_obj_set($&vm, intl_o, "NumberFormat", jv_native_none("Intl.NumberFormat", 0))
+    js_obj_set($&vm, intl_o, "Collator", jv_native_none("Intl.Collator", 0))
+    js_obj_set($&vm, intl_o, "RelativeTimeFormat", jv_native_none("Intl.RelativeTimeFormat", 0))
+    js_obj_set($&vm, intl_o, "Segmenter", jv_native_none("Intl.Segmenter", 0))
+    js_obj_set($&vm, intl_o, "PluralRules", jv_native_none("Intl.PluralRules", 0))
+    js_obj_set($&vm, intl_o, "ListFormat", jv_native_none("Intl.ListFormat", 0))
+    js_obj_set($&vm, intl_o, "DisplayNames", jv_native_none("Intl.DisplayNames", 0))
+    js_bind_global($&vm, win, genv, "Intl", jv_obj(intl_o))
+    refl_o := js_new_obj($&vm, -1)
+    js_obj_set($&vm, refl_o, "get", jv_native_none("Reflect.get", 0))
+    js_obj_set($&vm, refl_o, "set", jv_native_none("Reflect.set", 0))
+    js_obj_set($&vm, refl_o, "has", jv_native_none("Reflect.has", 0))
+    js_obj_set($&vm, refl_o, "deleteProperty", jv_native_none("Reflect.deleteProperty", 0))
+    js_obj_set($&vm, refl_o, "apply", jv_native_none("Reflect.apply", 0))
+    js_obj_set($&vm, refl_o, "construct", jv_native_none("Reflect.construct", 0))
+    js_obj_set($&vm, refl_o, "ownKeys", jv_native_none("Reflect.ownKeys", 0))
+    js_obj_set($&vm, refl_o, "getPrototypeOf", jv_native_none("Reflect.getPrototypeOf", 0))
+    js_obj_set($&vm, refl_o, "setPrototypeOf", jv_native_none("Reflect.setPrototypeOf", 0))
+    js_obj_set($&vm, refl_o, "defineProperty", jv_native_none("Reflect.defineProperty", 0))
+    js_obj_set($&vm, refl_o, "getOwnPropertyDescriptor", jv_native_none("Reflect.getOwnPropertyDescriptor", 0))
+    js_obj_set($&vm, refl_o, "isExtensible", jv_native_none("Reflect.isExtensible", 0))
+    js_obj_set($&vm, refl_o, "preventExtensions", jv_native_none("Reflect.preventExtensions", 0))
+    js_bind_global($&vm, win, genv, "Reflect", jv_obj(refl_o))
+    js_obj_set($&vm, win, "onhashchange", jv_null())
+    js_obj_set($&vm, win, "onpopstate", jv_null())
+    js_obj_set($&vm, win, "ononline", jv_null())
+    js_obj_set($&vm, win, "onoffline", jv_null())
+    js_obj_set($&vm, win, "onstorage", jv_null())
+    js_bind_global($&vm, win, genv, "alert", jv_native_none("win.alert", 0))
+    js_bind_global($&vm, win, genv, "confirm", jv_native_none("win.confirm", 0))
+    js_bind_global($&vm, win, genv, "prompt", jv_native_none("win.prompt", 0))
+    js_bind_global($&vm, win, genv, "open", jv_native_none("win.open", 0))
+    js_bind_global($&vm, win, genv, "print", jv_native_none("win.print", 0))
+    js_bind_global($&vm, win, genv, "structuredClone", jv_native("structuredClone", 0))
+    js_v060_init_globals($&vm, win, genv, nav, geo, subtle)
+    js_v070_init_globals($&vm, win, genv, nav, subtle)
+    js_v080_init_globals($&vm, win, genv, nav, subtle)
+    js_v090_init_globals($&vm, win, genv, nav, intl_o)
+    js_v100_init_globals($&vm, win, genv, nav)
+    js_v110_init_globals($&vm, win, genv, nav)
+    js_v012_init_globals($&vm, win, genv, nav, subtle)
+    js_env_define($&vm, genv, "NaN", jv_num(math.nan()))
+    js_env_define($&vm, genv, "Infinity", jv_num(math.inf(1)))
+    js_env_define($&vm, genv, "undefined", jv_undef())
+
+    metas := hdom.js_dom_query_all(&vm.dom, 0, &"meta")
+    for mi in 0:metas.len {
+        heq := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, metas[mi], "http-equiv")))
+        if heq == "content-security-policy" {
+            mc := hdom.js_dom_get_attr(&vm.dom, metas[mi], "content")
+            if mc.len > 0 { js_vm_add_csp($&vm, &mc) }
+        }
+    }
+
+    << vm
+}
+
+pub fn js_vm_clone(src &JsVm) JsVm {
+    $asts_c := []JsAst{}
+    for i in 0:src.asts.len { asts_c.push(jsp_clone_ast(&src.asts[i])) }
+    $objs_c := []JsObj{}
+    for i in 0:src.objs.len {
+        o := &src.objs[i]
+        $ks := []string{}
+        for ki in 0:o.keys.len { ks.push(o.keys[ki] + "") }
+        $vs := []JsVal{}
+        for vi in 0:o.vals.len { vs.push(jv_clone(&o.vals[vi])) }
+        $pfs := []int{}
+        for pi in 0:o.pflags.len { pfs.push(o.pflags[pi]) }
+        $oht := []int{}
+        for hti in 0:o.ht.len { oht.push(o.ht[hti]) }
+        objs_c.push(JsObj{keys: ks, vals: vs, pflags: pfs, ht: oht, has_accessors: o.has_accessors, proto: o.proto, seal_level: o.seal_level, proxy_id: o.proxy_id, cs_nid: o.cs_nid, shape_id: -1, is_proto: o.is_proto, has_special_prop: o.has_special_prop})
+    }
+    $arrs_c := []JsArr{}
+    for i in 0:src.arrs.len {
+        a := &src.arrs[i]
+        $its := []JsVal{}
+        for ii in 0:a.items.len { its.push(jv_clone(&a.items[ii])) }
+        arrs_c.push(JsArr{items: its, props_obj: a.props_obj, virt_len: a.virt_len, re_input_id: a.re_input_id, val_ht: []int{}})
+    }
+    $funcs_c := []JsFunc{}
+    for i in 0:src.funcs.len {
+        f := &src.funcs[i]
+        $ps := []string{}
+        for pi in 0:f.params.len { ps.push(f.params[pi] + "") }
+        $pds := []int{}
+        for pdi in 0:f.param_defaults.len { pds.push(f.param_defaults[pdi]) }
+        $fsp := []string{}
+        for fsi in 0:f.field_specs.len { fsp.push(f.field_specs[fsi] + "") }
+        $fin := []int{}
+        for fii in 0:f.field_inits.len { fin.push(f.field_inits[fii]) }
+        $fvh := []string{}
+        for vhi in 0:f.var_hoists.len { fvh.push(f.var_hoists[vhi] + "") }
+        funcs_c.push(JsFunc{
+            name: f.name + "", ast_idx: f.ast_idx, body_node: f.body_node, env_id: f.env_id,
+            params: ps, param_defaults: pds, proto_obj: f.proto_obj,
+            is_async: f.is_async, is_arrow: f.is_arrow, is_gen: f.is_gen,
+            super_proto: f.super_proto, super_ctor: f.super_ctor, static_obj: f.static_obj,
+            field_specs: fsp, field_inits: fin, class_id: f.class_id,
+            meta_ready: f.meta_ready, is_strict: f.is_strict, uses_args: f.uses_args,
+            uses_new_target: f.uses_new_target, uses_this: f.uses_this,
+            is_class_ctor: f.is_class_ctor, var_hoists: fvh,
+            bc_id: -1, bc_state: 0
+        })
+    }
+    $envs_c := []JsEnv{}
+    for i in 0:src.envs.len {
+        e := &src.envs[i]
+        $ks := []string{}
+        for ki in 0:e.keys.len { ks.push(e.keys[ki] + "") }
+        $vs := []JsVal{}
+        for vi in 0:e.vals.len { vs.push(jv_clone(&e.vals[vi])) }
+        $cs := []bool{}
+        for ci in 0:e.consts.len { cs.push(e.consts[ci]) }
+        $srs := []bool{}
+        for sri in 0:e.silent_ro.len { srs.push(e.silent_ro[sri]) }
+        $uis := []bool{}
+        for uii in 0:e.uninit.len { uis.push(e.uninit[uii]) }
+        $ils := []bool{}
+        for ili in 0:e.is_lex.len { ils.push(e.is_lex[ili]) }
+        $eht := []int{}
+        for hti in 0:e.ht.len { eht.push(e.ht[hti]) }
+        $les := []int{}
+        for lei in 0:e.live_env.len { les.push(e.live_env[lei]) }
+        $lks := []string{}
+        for lki in 0:e.live_key.len { lks.push(e.live_key[lki] + "") }
+        envs_c.push(JsEnv{
+            parent: e.parent, keys: ks, vals: vs, consts: cs, silent_ro: srs,
+            uninit: uis, is_lex: ils, ht: eht, is_fn_scope: e.is_fn_scope,
+            is_strict: e.is_strict, with_obj: e.with_obj, is_isolated: e.is_isolated, live_env: les, live_key: lks,
+            shape_ver: e.shape_ver, has_child: e.has_child
+        })
+    }
+    $clogs := []string{}
+    for i in 0:src.console_logs.len { clogs.push(src.console_logs[i] + "") }
+    $lsk := []string{}
+    for i in 0:src.ls_keys.len { lsk.push(src.ls_keys[i] + "") }
+    $lsv := []string{}
+    for i in 0:src.ls_vals.len { lsv.push(src.ls_vals[i] + "") }
+    $ssk := []string{}
+    for i in 0:src.ss_keys.len { ssk.push(src.ss_keys[i] + "") }
+    $ssv := []string{}
+    for i in 0:src.ss_vals.len { ssv.push(src.ss_vals[i] + "") }
+    $drf := []int{}
+    for i in 0:src.dom_ready_fns.len { drf.push(src.dom_ready_fns[i]) }
+    $lf := []int{}
+    for i in 0:src.load_fns.len { lf.push(src.load_fns[i]) }
+    $den := []int{}
+    for i in 0:src.dom_exp_nids.len { den.push(src.dom_exp_nids[i]) }
+    $deo := []int{}
+    for i in 0:src.dom_exp_oids.len { deo.push(src.dom_exp_oids[i]) }
+    $tf := []JsVal{}
+    for i in 0:src.timer_fns.len { tf.push(jv_clone(&src.timer_fns[i])) }
+    $td := []f64{}
+    for i in 0:src.timer_delays.len { td.push(src.timer_delays[i]) }
+    $tc := []bool{}
+    for i in 0:src.timer_canceled.len { tc.push(src.timer_canceled[i]) }
+    $pck := []string{}
+    for i in 0:src.pending_cookies.len { pck.push(src.pending_cookies[i] + "") }
+    $phck := []string{}
+    for i in 0:src.pending_http_cookies.len { phck.push(src.pending_http_cookies[i] + "") }
+    $csp_c := []hnet.BrCspPolicy{}
+    for i in 0:src.csp_policies.len { csp_c.push(hnet.br_csp_clone(&src.csp_policies[i])) }
+    $pnl := []hcore.AqNetLogEntry{}
+    for i in 0:src.pending_net_logs.len {
+        nl := &src.pending_net_logs[i]
+        pnl.push(hcore.AqNetLogEntry{
+            method: nl.method + "", url: nl.url + "", status: nl.status,
+            remote_ip: nl.remote_ip + "", bytes: nl.bytes, hops: nl.hops,
+            set_ck_cnt: nl.set_ck_cnt, has_auth: nl.has_auth, tls_verified: nl.tls_verified
+        })
+    }
+    $cvs := []JsCanvasBuf{}
+    for i in 0:src.canvases.len {
+        c := &src.canvases[i]
+        $px := []u32{}
+        px.reserve(c.pixels.len)
+        for pi in 0:c.pixels.len { px.push(c.pixels[pi]) }
+        $px_x := []f64{}
+        for pi in 0:c.path_x.len { px_x.push(c.path_x[pi]) }
+        $px_y := []f64{}
+        for pi in 0:c.path_y.len { px_y.push(c.path_y[pi]) }
+        $px_brk := []bool{}
+        for pi in 0:c.path_break.len { px_brk.push(c.path_break[pi]) }
+        $sa := []f64{}
+        for pi in 0:c.stk_a.len { sa.push(c.stk_a[pi]) }
+        $sb := []f64{}
+        for pi in 0:c.stk_b.len { sb.push(c.stk_b[pi]) }
+        $sc := []f64{}
+        for pi in 0:c.stk_c.len { sc.push(c.stk_c[pi]) }
+        $sd := []f64{}
+        for pi in 0:c.stk_d.len { sd.push(c.stk_d[pi]) }
+        $se := []f64{}
+        for pi in 0:c.stk_e.len { se.push(c.stk_e[pi]) }
+        $sf := []f64{}
+        for pi in 0:c.stk_f.len { sf.push(c.stk_f[pi]) }
+        $s_fill := []JsVal{}
+        for pi in 0:c.stk_fill.len { s_fill.push(jv_clone(&c.stk_fill[pi])) }
+        $s_stroke := []JsVal{}
+        for pi in 0:c.stk_stroke.len { s_stroke.push(jv_clone(&c.stk_stroke[pi])) }
+        $s_lw := []f64{}
+        for pi in 0:c.stk_lw.len { s_lw.push(c.stk_lw[pi]) }
+        $s_alpha := []f64{}
+        for pi in 0:c.stk_alpha.len { s_alpha.push(c.stk_alpha[pi]) }
+        $s_font := []string{}
+        for pi in 0:c.stk_font.len { s_font.push(c.stk_font[pi] + "") }
+        $sco := []bool{}
+        for pi in 0:c.stk_clip_on.len { sco.push(c.stk_clip_on[pi]) }
+        $scx0 := []int{}
+        for pi in 0:c.stk_cx0.len { scx0.push(c.stk_cx0[pi]) }
+        $scy0 := []int{}
+        for pi in 0:c.stk_cy0.len { scy0.push(c.stk_cy0[pi]) }
+        $scx1 := []int{}
+        for pi in 0:c.stk_cx1.len { scx1.push(c.stk_cx1[pi]) }
+        $scy1 := []int{}
+        for pi in 0:c.stk_cy1.len { scy1.push(c.stk_cy1[pi]) }
+        cvs.push(JsCanvasBuf{
+            dom_nid: c.dom_nid, w: c.w, h: c.h, pixels: px, dirty: c.dirty,
+            path_x: px_x, path_y: px_y, path_break: px_brk, cur_x: c.cur_x, cur_y: c.cur_y,
+            m_a: c.m_a, m_b: c.m_b, m_c: c.m_c, m_d: c.m_d, m_e: c.m_e, m_f: c.m_f,
+            stk_a: sa, stk_b: sb, stk_c: sc, stk_d: sd, stk_e: se, stk_f: sf,
+            stk_fill: s_fill, stk_stroke: s_stroke, stk_lw: s_lw, stk_alpha: s_alpha, stk_font: s_font,
+            stk_depth: c.stk_depth,
+            clip_active: c.clip_active, clip_x0: c.clip_x0, clip_y0: c.clip_y0, clip_x1: c.clip_x1, clip_y1: c.clip_y1,
+            stk_clip_on: sco, stk_cx0: scx0, stk_cy0: scy0, stk_cx1: scx1, stk_cy1: scy1,
+            clip_mask: []u8{}, clip_mask_active: false,
+            stk_clip_mask: [][]u8{}, stk_clip_mask_active: []bool{},
+            stk_sh_blur: []f64{}, stk_sh_color: []string{}, stk_sh_ox: []f64{}, stk_sh_oy: []f64{},
+            stk_gco: []string{}
+        })
+    }
+    $wmods := []hwasm.WasmModule{}
+    for i in 0:src.wasm_mods.len { wmods.push(hwasm.wasm_clone_module(&src.wasm_mods[i])) }
+    $winsts := []hwasm.WasmInstance{}
+    for i in 0:src.wasm_insts.len { winsts.push(hwasm.wasm_clone_instance(&src.wasm_insts[i])) }
+    $wimods := []int{}
+    for i in 0:src.wasm_inst_mods.len { wimods.push(src.wasm_inst_mods[i]) }
+    $wmems_c := []JsWasmMem{}
+    for i in 0:src.wasm_mems.len {
+        mm := &src.wasm_mems[i]
+        $iids := []int{}
+        for k in 0:mm.inst_ids.len { iids.push(mm.inst_ids[k]) }
+        wmems_c.push(JsWasmMem{pages: mm.pages, max_pages: mm.max_pages, ab_oid: mm.ab_oid, buf_id: mm.buf_id, mem_oid: mm.mem_oid, inst_ids: iids})
+    }
+    $wtbls_c := []JsWasmTable{}
+    for i in 0:src.wasm_tables.len {
+        tb := &src.wasm_tables[i]
+        $ents := []JsVal{}
+        for k in 0:tb.entries.len { ents.push(jv_clone(&tb.entries[k])) }
+        $iids := []int{}
+        for k in 0:tb.inst_ids.len { iids.push(tb.inst_ids[k]) }
+        $itidxs := []int{}
+        for k in 0:tb.inst_tidxs.len { itidxs.push(tb.inst_tidxs[k]) }
+        wtbls_c.push(JsWasmTable{elem: tb.elem + "", max_len: tb.max_len, entries: ents, tbl_oid: tb.tbl_oid, inst_ids: iids, inst_tidxs: itidxs})
+    }
+    $wgbs_c := []JsWasmGlobal{}
+    for i in 0:src.wasm_globals.len {
+        gb := &src.wasm_globals[i]
+        $iids := []int{}
+        for k in 0:gb.inst_ids.len { iids.push(gb.inst_ids[k]) }
+        $gidxs := []int{}
+        for k in 0:gb.inst_gidxs.len { gidxs.push(gb.inst_gidxs[k]) }
+        wgbs_c.push(JsWasmGlobal{val_type: gb.val_type, is_mut: gb.is_mut, val: jv_clone(&gb.val), glob_oid: gb.glob_oid, inst_ids: iids, inst_gidxs: gidxs})
+    }
+    $whfns_c := []JsVal{}
+    for i in 0:src.wasm_host_fns.len { whfns_c.push(jv_clone(&src.wasm_host_fns[i])) }
+    $wex_c := []JsVal{}
+    for i in 0:src.wasm_externrefs.len { wex_c.push(jv_clone(&src.wasm_externrefs[i])) }
+    $wimem_c := []int{}
+    for i in 0:src.wasm_inst_mem_ids.len { wimem_c.push(src.wasm_inst_mem_ids[i]) }
+    $witbl_c := []int{}
+    for i in 0:src.wasm_inst_tbl_ids.len { witbl_c.push(src.wasm_inst_tbl_ids[i]) }
+    $ti_c := []f64{}
+    for i in 0:src.timer_intervals.len { ti_c.push(src.timer_intervals[i]) }
+    $targs_c := []JsTimerArgs{}
+    for i in 0:src.timer_args.len {
+        $items := []JsVal{}
+        for j in 0:src.timer_args[i].items.len { items.push(jv_clone(&src.timer_args[i].items[j])) }
+        targs_c.push(JsTimerArgs{items: items})
+    }
+    $mps_c := []hmedia.JsMediaPlayer{}
+    for i in 0:src.media_players.len {
+        mps_c.push(hmedia.js_media_player_clone(&src.media_players[i]))
+    }
+    $rp_c := []JsRtcPeer{}
+    for i in 0:src.rtc_peers.len {
+        rp_c.push(rtc_peer_clone_disconnected(&src.rtc_peers[i]))
+    }
+    $ms_c := []JsMediaStream{}
+    for i in 0:src.media_streams.len {
+        ms_c.push(rtc_media_stream_clone(&src.media_streams[i]))
+    }
+    $mt_c := []JsMediaTrack{}
+    for i in 0:src.media_tracks.len {
+        mt_c.push(rtc_media_track_clone(&src.media_tracks[i]))
+    }
+    $dec_c := []JsVal{}
+    for i in 0:src.dom_ev_cbs.len { dec_c.push(jv_clone(&src.dom_ev_cbs[i])) }
+    $cvn := []int{}
+    for i in 0:src.custom_valid_nids.len { cvn.push(src.custom_valid_nids[i]) }
+    $cvm := []string{}
+    for i in 0:src.custom_valid_msgs.len { cvm.push(src.custom_valid_msgs[i] + "") }
+    $bl_c := []string{}
+    for i in 0:src.blobs.len { bl_c.push(src.blobs[i] + "") }
+    $bt_c := []string{}
+    for i in 0:src.blob_types.len { bt_c.push(src.blob_types[i] + "") }
+    $moo := []int{}
+    for i in 0:src.mut_obs_oids.len { moo.push(src.mut_obs_oids[i]) }
+    $mon := []int{}
+    for i in 0:src.mut_obs_nids.len { mon.push(src.mut_obs_nids[i]) }
+    $mof := []JsVal{}
+    for i in 0:src.mut_obs_fns.len { mof.push(jv_clone(&src.mut_obs_fns[i])) }
+    $sd_c := []string{}
+    for i in 0:src.sym_descs.len { sd_c.push(src.sym_descs[i] + "") }
+    $srk_c := []string{}
+    for i in 0:src.sym_reg_keys.len { srk_c.push(src.sym_reg_keys[i] + "") }
+    $sri_c := []int{}
+    for i in 0:src.sym_reg_ids.len { sri_c.push(src.sym_reg_ids[i]) }
+    $frs_c := []JsFrame{}
+    for i in 0:src.frames.len {
+        fr := &src.frames[i]
+        $ops_c := []JsGenOp{}
+        for oi in 0:fr.ops.len {
+            op0 := &fr.ops[oi]
+            ops_c.push(JsGenOp{op: op0.op, a: op0.a, b: op0.b, c: op0.c, s: op0.s + ""})
+        }
+        $es_c := []int{}
+        for ei in 0:fr.env_stk.len { es_c.push(fr.env_stk[ei]) }
+        $vs_c := []JsVal{}
+        for vi in 0:fr.val_stk.len { vs_c.push(jv_clone(&fr.val_stk[vi])) }
+        $ts_c := []JsTryRec{}
+        for ti in 0:fr.try_stk.len {
+            tr := &fr.try_stk[ti]
+            ts_c.push(JsTryRec{
+                catch_pc: tr.catch_pc, finally_pc: tr.finally_pc,
+                catch_param: tr.catch_param + "", catch_pat: tr.catch_pat,
+                env_depth: tr.env_depth, stk_depth: tr.stk_depth, iter_depth: tr.iter_depth
+            })
+        }
+        $is_c := []JsVal{}
+        for ii in 0:fr.iter_stk.len { is_c.push(jv_clone(&fr.iter_stk[ii])) }
+        $ps_c := []JsPendRec{}
+        for pi in 0:fr.pend_stk.len {
+            pr := &fr.pend_stk[pi]
+            ps_c.push(JsPendRec{act: pr.act, val: jv_clone(&pr.val), pc: pr.pc, ed: pr.ed, td: pr.td, id: pr.id})
+        }
+        frs_c.push(JsFrame{
+            ast_idx: fr.ast_idx, fn_id: fr.fn_id, is_async: fr.is_async, is_gen: fr.is_gen,
+            ops: ops_c, pc: fr.pc, env_stk: es_c, val_stk: vs_c, try_stk: ts_c,
+            iter_stk: is_c, pend_stk: ps_c,
+            state: fr.state, promise_id: fr.promise_id, has_delegate: fr.has_delegate,
+            delegate_iter: jv_clone(&fr.delegate_iter), await_ret_mode: fr.await_ret_mode,
+            delegate_mode: fr.delegate_mode,
+            req_modes: []int{}, req_vals: []JsVal{}, req_pids: []int{}, req_busy: false
+        })
+    }
+    $px_c := []JsProxy{}
+    for i in 0:src.proxies.len {
+        pr := &src.proxies[i]
+        px_c.push(JsProxy{target: jv_clone(&pr.target), handler: jv_clone(&pr.handler), revoked: pr.revoked})
+    }
+    $rx_c := []JsRegexObj{}
+    $std_c := []regexp.Regexp{}
+    $std_exprs_c := []string{}
+    for i in 0:src.regexes.len {
+        rx := &src.regexes[i]
+        $sidx := -1
+        if rx.std_idx >= 0 {
+            expr := js_re_compile_std_expr(&rx.pattern, &rx.flags)
+            for si in 0:std_exprs_c.len {
+                if std_exprs_c[si] == expr {
+                    sidx = si
+                    <-
+                }
+            }
+            if sidx < 0 && js_push_std_re($&std_c, expr + "") {
+                std_exprs_c.push(expr)
+                sidx = std_c.len - 1
+            }
+        }
+        rx_c.push(JsRegexObj{pattern: rx.pattern + "", flags: rx.flags + "", last_index: rx.last_index, std_idx: sidx})
+    }
+    $re_in_c := []string{}
+    for i in 0:src.re_inputs.len { re_in_c.push(src.re_inputs[i] + "") }
+    $bf_c := []JsBuf{}
+    for i in 0:src.bufs.len {
+        b0 := &src.bufs[i]
+        $dc := []u8{}
+        dc.reserve(b0.data.len)
+        for bi in 0:b0.data.len { dc.push(b0.data[bi]) }
+        bf_c.push(JsBuf{data: dc})
+    }
+    $ta_c := []JsTypedArr{}
+    for i in 0:src.typed_arrs.len {
+        t0 := &src.typed_arrs[i]
+        ta_c.push(JsTypedArr{kind: t0.kind, buf_id: t0.buf_id, ab_oid: t0.ab_oid, byte_offset: t0.byte_offset, length: t0.length, elem_size: t0.elem_size})
+    }
+    $wmk_c := []string{}
+    for i in 0:src.wasm_mod_keys.len { wmk_c.push(src.wasm_mod_keys[i] + "") }
+    $rfn_c := []JsVal{}
+    for i in 0:src.raf_fns.len { rfn_c.push(jv_clone(&src.raf_fns[i])) }
+    $rcn_c := []bool{}
+    for i in 0:src.raf_canceled.len { rcn_c.push(src.raf_canceled[i]) }
+    $drn_c := []int{}
+    $drx_c := []int{}
+    $dry_c := []int{}
+    $drw_c := []int{}
+    $drh_c := []int{}
+    for i in 0:src.dom_rect_nids.len {
+        drn_c.push(src.dom_rect_nids[i])
+        drx_c.push(src.dom_rect_x[i])
+        dry_c.push(src.dom_rect_y[i])
+        drw_c.push(src.dom_rect_w[i])
+        drh_c.push(src.dom_rect_h[i])
+    }
+    $drm_c := []int{}
+    for i in 0:src.dom_rect_map.len { drm_c.push(src.dom_rect_map[i]) }
+    $hu_c := []string{}
+    for i in 0:src.hist_urls.len { hu_c.push(src.hist_urls[i] + "") }
+    $hs_c := []JsVal{}
+    for i in 0:src.hist_states.len { hs_c.push(jv_clone(&src.hist_states[i])) }
+    $ef_c := []int{}
+    for i in 0:src.env_free_len {
+        if i < src.env_free.len { ef_c.push(src.env_free[i]) }
+    }
+    $ect_c := []string{}
+    for i in 0:src.ext_css_texts.len { ect_c.push(src.ext_css_texts[i] + "") }
+    ef_len := ef_c.len
+    $pops_c := []int{}
+    for pi in 0:src.open_popovers.len { pops_c.push(src.open_popovers[pi]) }
+    << JsVm{
+        asts: asts_c, objs: objs_c, arrs: arrs_c, funcs: funcs_c, envs: envs_c,
+        env_free: ef_c, env_free_len: ef_len,
+        global_env: src.global_env, window_obj: src.window_obj, doc_obj: src.doc_obj,
+        dom: hdom.js_dom_clone(&src.dom), url: src.url + "", page_dark: src.page_dark,
+        console_logs: clogs, ls_keys: lsk, ls_vals: lsv,
+        ss_keys: ssk, ss_vals: ssv, hist_len: src.hist_len, hist_obj: src.hist_obj,
+        hist_urls: hu_c, hist_states: hs_c, hist_idx: src.hist_idx,
+        dom_ready_fns: drf, load_fns: lf, gc_pin_objs: []int{}, func_alloc_seq: src.func_alloc_seq, frame_alloc_seq: src.frame_alloc_seq, scripts_ran: src.scripts_ran,
+        sig: src.sig, sig_val: jv_clone(&src.sig_val), steps: src.steps, depth: src.depth, eval_depth: src.eval_depth,
+        step_budget_grace: src.step_budget_grace,
+        last_err: src.last_err + "", pending_nav: src.pending_nav + "", pending_clip: src.pending_clip + "",
+        pending_alert: src.pending_alert + "", pending_open_url: src.pending_open_url + "",
+        pending_print: src.pending_print, clip_text: src.clip_text + "", dialog_logs: []string{},
+        ev_prevented: src.ev_prevented, ev_stopped: src.ev_stopped, loc_obj: src.loc_obj,
+        dom_exp_nids: den, dom_exp_oids: deo,
+        timer_fns: tf, timer_delays: td, timer_canceled: tc, timer_now_ms: src.timer_now_ms,
+        doc_cookie: src.doc_cookie + "", pending_cookies: pck,
+        ls_obj: src.ls_obj, ls_dirty: src.ls_dirty, pending_net_logs: pnl,
+        canvases: cvs, media_players: mps_c, wasm_mods: wmods, wasm_insts: winsts, wasm_inst_mods: wimods,
+        rng_state: src.rng_state, timer_intervals: ti_c, timer_args: targs_c,
+        custom_valid_nids: cvn, custom_valid_msgs: cvm,
+        blobs: bl_c, blob_types: bt_c,
+        mut_obs_oids: moo, mut_obs_nids: mon, mut_obs_fns: mof,
+        vm_id: src.vm_id,
+        arr_ctor_obj: src.arr_ctor_obj, arr_proto_obj: src.arr_proto_obj,
+        obj_ctor_obj: src.obj_ctor_obj, obj_proto_obj: src.obj_proto_obj,
+        err_proto_obj: src.err_proto_obj, str_proto_obj: src.str_proto_obj,
+        fn_proto_obj: src.fn_proto_obj, date_proto_obj: src.date_proto_obj, iter_proto_obj: src.iter_proto_obj,
+        type_err_proto: src.type_err_proto, ref_err_proto: src.ref_err_proto,
+        rng_err_proto: src.rng_err_proto, syn_err_proto: src.syn_err_proto,
+        uri_err_proto: src.uri_err_proto, eval_err_proto: src.eval_err_proto,
+        agg_err_proto: src.agg_err_proto, sup_err_proto: src.sup_err_proto,
+        sig_label: src.sig_label + "", new_target: jv_clone(&src.new_target),
+        next_class_id: src.next_class_id, cur_class_id: src.cur_class_id,
+        sym_descs: sd_c, sym_reg_keys: srk_c, sym_reg_ids: sri_c, frames: frs_c, proxies: px_c,
+        regexes: rx_c, std_res: std_c, std_re_exprs: std_exprs_c, re_inputs: re_in_c, bufs: bf_c, typed_arrs: ta_c,
+        cur_script_nid: src.cur_script_nid, wasm_mod_keys: wmk_c,
+        wasm_url_keys: []string{}, wasm_url_mids: []int{},
+        pg_sessions: []hwasm.WasmPlaygroundSession{}, pg_session_mids: []int{},
+        raf_fns: rfn_c, raf_canceled: rcn_c, active_nid: src.active_nid,
+        dom_rect_nids: drn_c, dom_rect_x: drx_c, dom_rect_y: dry_c,
+        dom_rect_w: drw_c, dom_rect_h: drh_c, dom_rect_map: drm_c,
+        has_canvas_font: false, canvas_font_tried: false,
+        canvas_fstack: font.new_font_stack(),
+        canvas_atl: []font.GlyphAtlas{},
+        in_initial_load: false,
+        ready_state: src.ready_state,
+        has_deferred_js: false,
+        defer_nids: []int{},
+        defer_srcs: []string{},
+        defer_bodies: []string{},
+        defer_typs: []string{},
+        defer_asyncs: []bool{},
+        ext_ast_idxs: []int{},
+        ext_ast_urls: []string{},
+        dom_ev_cbs: dec_c,
+        ev_imm_stopped: false,
+        ev_cur_passive: false,
+        microtasks: []JsMicrotask{},
+        microtask_head: 0,
+        opt_short: false,
+        rtc_peers: rp_c,
+        websockets: []JsWebSocket{},
+        media_streams: ms_c,
+        media_tracks: mt_c,
+        cur_script_url: src.cur_script_url + "",
+        mod_urls: []string{},
+        mod_exports: []int{},
+        cur_mod_export_oid: -1,
+        mod_fetch_cnt: src.mod_fetch_cnt,
+        mod_start_us: src.mod_start_us,
+        node_iterators: []int{},
+        live_ranges: []int{},
+        ext_css_texts: ect_c,
+        pending_img_urls: []string{},
+        pending_img_bodies: []string{},
+        cs_sheets: []JsCsParsedSheet{},
+        ext_css_sh_ids: []int{},
+        cs_style_ver: -1,
+        cs_style_roots: []int{},
+        cs_style_sh_ids: []int{},
+        is_private: src.is_private,
+        doc_charset: src.doc_charset + "",
+        req_cookie_hdr: src.req_cookie_hdr + "",
+        pending_http_cookies: phck,
+        csp_policies: csp_c,
+        scroll_x: src.scroll_x,
+        scroll_y: src.scroll_y,
+        has_pending_scroll: false,
+        pending_scroll_x: 0,
+        pending_scroll_y: 0,
+        dpr: src.dpr,
+        pending_form_sub: "",
+        perf_origin_ns: i64(now_ns()),
+        perf_origin_epoch_ms: src.perf_origin_epoch_ms,
+        perf_last_ms: src.perf_last_ms,
+        raf_last_ts: src.raf_last_ts,
+        timer_ids: []int{},
+        next_timer_id: src.next_timer_id,
+        raf_ids: []int{},
+        next_raf_id: src.next_raf_id,
+        unhandled_rejs: []int{},
+        checking_unhandled: false,
+        mod_envs: []int{},
+        mod_promises: []int{},
+        mod_meta_oids: []int{},
+        mod_bind_envs: []int{},
+        mod_bind_keys: []string{},
+        mod_route_urls: []string{},
+        mod_route_bodies: []string{},
+        mut_obs: []JsMutObs{},
+        inter_obs: []JsInterObs{},
+        resize_obs: []JsResizeObs{},
+        async_fetches: []JsAsyncFetch{},
+        next_fetch_id: 1,
+        event_sources: []JsEventSource{},
+        vp_w: src.vp_w,
+        vp_h: src.vp_h,
+        obj_free: []int{},
+        arr_free: []int{},
+        func_free: []int{},
+        frame_free: []int{},
+        buf_free: []int{},
+        ta_free: []int{},
+        proxy_free: []int{},
+        regex_free: []int{},
+        blob_free: []int{},
+        gc_allocs: 0,
+        gc_threshold: src.gc_threshold,
+        gc_collections: 0,
+        gc_reclaimed: 0,
+        gc_in_progress: false,
+        canvas_patterns: []JsCanvasPattern{},
+        img_pix_urls: []string{},
+        img_pix_w: []int{},
+        img_pix_h: []int{},
+        img_pix_data: [][]u32{},
+        wasm_compile_err_proto: src.wasm_compile_err_proto,
+        wasm_link_err_proto: src.wasm_link_err_proto,
+        wasm_runtime_err_proto: src.wasm_runtime_err_proto,
+        wasm_mems: wmems_c,
+        wasm_tables: wtbls_c,
+        wasm_globals: wgbs_c,
+        wasm_host_fns: whfns_c,
+        wasm_externrefs: wex_c,
+        wasm_inst_mem_ids: wimem_c,
+        wasm_inst_tbl_ids: witbl_c,
+        perf_entries: []JsPerfEntry{},
+        perf_obs: []JsPerfObs{},
+        cache_buckets: []JsCacheBucket{},
+        idb_dbs: []JsIdbDb{},
+        idb_loaded: false,
+        js_workers: []JsWorkerRec{},
+        bc_channels: []JsBroadcastRec{},
+        sel_obj: src.sel_obj,
+        sel_range_oid: src.sel_range_oid,
+        ce_reg_obj: src.ce_reg_obj,
+        open_popovers: pops_c,
+        sw_obj: src.sw_obj,
+        sw_ready_prom: src.sw_ready_prom,
+        sw_regs: []JsSwRegRec{},
+        sw_bypass_fetch: false,
+        webgl_ctxs: []JsWebGlCtx{},
+        gpu_devs: []JsGpuDevice{},
+        gpu_canvas_ctxs: []JsGpuCanvasCtx{},
+        audio_ctxs: []JsAudioCtx{},
+        url_patterns: []JsUrlPattern{},
+        img_bitmaps: []JsImgBitmap{},
+        shapes: []JsShape{},
+        shape_root_protos: []int{},
+        shape_root_ids: []int{},
+        proto_epoch: 0,
+        env_epoch: 0,
+        bc_chunks: []JsBcChunk{},
+        bc_ics: []JsBcIc{},
+        bc_stk: []JsVal{},
+        bc_sp: 0,
+        bc_exec_cnt: 0,
+        bc_ic_hits: 0,
+        bc_ic_misses: 0,
+        bc_enabled: src.bc_enabled,
+        block_private_net: src.block_private_net,
+        allow_file_urls: src.allow_file_urls,
+        host_msg_channels: []string{},
+        host_msg_payloads: []string{},
+        bridge_batch_commits: src.bridge_batch_commits,
+        bridge_batched_ops: src.bridge_batched_ops,
+        cur_iframe_nid: src.cur_iframe_nid,
+        path2ds: []JsPath2D{},
+        ime_composing: false,
+        ime_text: "",
+        ime_target_nid: -1,
+        ime_base_val: "",
+        ime_base_pos: 0,
+        imap_keys: []string{},
+        imap_vals: []string{},
+        imap_scope_pfxs: []string{},
+        imap_scope_keys: []string{},
+        imap_scope_vals: []string{},
+        shared_workers: []JsSharedWorkerRec{},
+        clip_mimes: []string{},
+        clip_payloads: []string{},
+        waapi_oids: []int{},
+        opfs_entries: []JsOpfsEntry{},
+        opfs_persisted: false,
+        lock_reqs: []JsLockReq{},
+        next_lock_id: 1,
+        nav_api_oid: -1,
+        nav_keys: ["nav-k-0"],
+        nav_ids: ["nav-id-0"],
+        next_nav_seq: 1,
+        css_highlights_oid: -1,
+        paint_worklet_oid: -1,
+        paint_names: []string{},
+        paint_ctors: []JsVal{},
+        paint_ver: 0,
+        paint_synced_ver: 0,
+        video_frames: []JsVideoFrame{},
+        audio_datas: []JsAudioDataBuf{},
+        trusted_types_oid: -1,
+        tt_policy_names: []string{},
+        tt_default_oid: -1,
+        report_entries: []JsReportEntry{},
+        report_obs_oids: []int{},
+        webauthn_creds: []JsWebAuthnCred{},
+        webauthn_enabled: true,
+        close_watchers: []int{},
+        pip_elem_nid: -1,
+        pip_win_oid: -1,
+        speech_queue: []int{},
+        speech_speaking: false,
+        speech_paused: false,
+        gamepads: []JsGamepadState{},
+        geo_has_override: false,
+        geo_lat: 0.0,
+        geo_lon: 0.0,
+        geo_acc: 10.0,
+        geo_err_code: 0,
+        next_geo_watch_id: 1,
+        visual_vp_oid: -1,
+        sched_tasks: []JsSchedTask{},
+        next_sched_id: 1,
+        idle_cbs: []JsIdleCb{},
+        next_idle_id: 1,
+        revoked_blob_ids: []int{},
+        push_sub_oid: -1,
+        sync_tags: []string{},
+        app_badge_count: 0,
+        app_badge_set: false,
+        fullscreen_nid: -1,
+        doc_hidden: false,
+        fonts_set_oid: -1,
+        mql_oids: []int{},
+        media_session_oid: -1,
+        eyedropper_hex: "#1e293b",
+        speech_rec_oids: []int{},
+        net_conn_oid: -1,
+        virtual_kb_oid: -1,
+        wco_oid: -1,
+        doc_pip_oid: -1,
+        is_webdriver: false,
+        pressure_obs_oids: []int{},
+        idle_det_oids: []int{},
+        idle_user_state: "active",
+        idle_screen_state: "unlocked",
+        pointer_lock_nid: -1,
+        picker_file_names: []string{},
+        picker_file_data: []string{},
+        sw_periodic_tags: []string{},
+        sw_bg_fetch_ids: []string{},
+        sw_content_ids: []string{},
+        sw_content_titles: []string{},
+        sw_nav_preload_on: false,
+        sw_nav_preload_hdr: "true",
+        doc_prerendering: false,
+        activation_start_ms: 0.0,
+        aw_proc_names: []string{},
+        aw_proc_ctors: []JsVal{},
+        contact_names: []string{},
+        contact_emails: []string{}
+    }
+}
+pub fn br_sync_vm_cookies_out(vm $&JsVm, url &string, cookies $&[]hcore.AqHttpCookie) {
+    if vm.pending_cookies.len == 0 && vm.pending_http_cookies.len == 0 { << }
+    $is_tls := false
+    $host := ""
+    $port := 80
+    $path_q := "/"
+    if !hcore.br_parse_net_url(url, $&is_tls, $&host, $&port, $&path_q) {
+        host = hcore.br_host_from_url(url)
+    }
+    if host.len > 0 {
+        for i in 0:vm.pending_http_cookies.len {
+            hnet.br_cookie_store_header_tls(cookies, &host, &vm.pending_http_cookies[i], true, is_tls)
+        }
+        for i in 0:vm.pending_cookies.len {
+            hnet.br_cookie_store_header_tls(cookies, &host, &vm.pending_cookies[i], false, is_tls)
+        }
+        vm.doc_cookie = hnet.br_cookie_header_for_req(cookies, &host, &path_q, is_tls, true)
+        vm.req_cookie_hdr = hnet.br_cookie_header_for_req(cookies, &host, &path_q, is_tls, false)
+    }
+    vm.pending_cookies = []string{}
+    vm.pending_http_cookies = []string{}
+}
+
+pub fn br_sync_vm_net_logs_out(vm $&JsVm, net_log $&[]hcore.AqNetLogEntry) {
+    if vm.pending_net_logs.len == 0 { << }
+    for i in 0:vm.pending_net_logs.len {
+        e := &vm.pending_net_logs[i]
+        hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{method: e.method + "", url: e.url + "", status: e.status, remote_ip: e.remote_ip + "", bytes: e.bytes, hops: e.hops, set_ck_cnt: e.set_ck_cnt, has_auth: e.has_auth, tls_verified: e.tls_verified})
+    }
+    vm.pending_net_logs = []hcore.AqNetLogEntry{}
+}
+
+pub fn br_sync_vm_imgs_out(vm $&JsVm, img_cache $&[]himg.AqImgCacheEntry) {
+    for i in 0:vm.pending_img_urls.len {
+        if i >= vm.pending_img_bodies.len { <- }
+        u := &vm.pending_img_urls[i]
+        if u.len == 0 || vm.pending_img_bodies[i].len == 0 { -> }
+        rkey := "raw:" + *u
+        if hcore.aq_starts_with(u, "paint://") {
+            himg.br_cache_store_raw(img_cache, rkey, vm.pending_img_bodies[i] + "")
+            for ci in 0:img_cache.len {
+                if hcore.aq_starts_with(&img_cache[ci].key, *u + "|") {
+                    img_cache[ci].key = ""
+                    img_cache[ci].ok = false
+                    img_cache[ci].w = 0
+                    img_cache[ci].h = 0
+                    img_cache[ci].pixels = []u32{}
+                }
+            }
+        } else if himg.br_cache_find(img_cache, &rkey) < 0 {
+            himg.br_cache_store_raw(img_cache, rkey, vm.pending_img_bodies[i] + "")
+        }
+    }
+    vm.pending_img_urls = []string{}
+    vm.pending_img_bodies = []string{}
+}
+
+pub fn js_vm_release(vm $&JsVm) {
+    js_async_net_close_all(vm)
+    js_es_close_all(vm)
+    js_rtc_close_all(vm)
+    js_ws_close_all(vm)
+    for i in 0:vm.wasm_mods.len {
+        hwasm.wasm_module_release_jit($&vm.wasm_mods[i])
+    }
+    for i in 0:vm.wasm_insts.len {
+        vm.wasm_insts[i].mem = []u8{}
+    }
+    for i in 0:vm.pg_sessions.len {
+        vm.pg_sessions[i].inst.mem = []u8{}
+    }
+    vm.asts = []JsAst{}
+    vm.objs = []JsObj{}
+    vm.arrs = []JsArr{}
+    vm.funcs = []JsFunc{}
+    vm.envs = []JsEnv{}
+    vm.shapes = []JsShape{}
+    vm.shape_root_protos = []int{}
+    vm.shape_root_ids = []int{}
+    vm.bc_chunks = []JsBcChunk{}
+    vm.bc_ics = []JsBcIc{}
+    vm.bc_stk = []JsVal{}
+    vm.bc_sp = 0
+    vm.env_free = []int{}
+    vm.env_free_len = 0
+    vm.dom = hdom.js_dom_bare()
+    vm.host_msg_channels = []string{}
+    vm.host_msg_payloads = []string{}
+    vm.url = ""
+    vm.last_err = ""
+    vm.pending_nav = ""
+    vm.pending_clip = ""
+    vm.pending_alert = ""
+    vm.pending_open_url = ""
+    vm.pending_print = false
+    vm.clip_text = ""
+    vm.dialog_logs = []string{}
+    vm.doc_cookie = ""
+    vm.sig_label = ""
+    vm.cur_script_url = ""
+    vm.sig_val = jv_undef()
+    vm.new_target = jv_undef()
+    vm.ls_keys = []string{}
+    vm.ls_vals = []string{}
+    vm.ss_keys = []string{}
+    vm.ss_vals = []string{}
+    vm.custom_valid_nids = []int{}
+    vm.custom_valid_msgs = []string{}
+    vm.sym_descs = []string{}
+    vm.sym_reg_keys = []string{}
+    vm.sym_reg_ids = []int{}
+    vm.console_logs = []string{}
+    vm.hist_urls = []string{}
+    vm.hist_states = []JsVal{}
+    vm.dom_ready_fns = []int{}
+    vm.load_fns = []int{}
+    vm.dom_exp_nids = []int{}
+    vm.dom_exp_oids = []int{}
+    vm.timer_fns = []JsVal{}
+    vm.timer_delays = []f64{}
+    vm.timer_canceled = []bool{}
+    vm.timer_intervals = []f64{}
+    vm.timer_args = []JsTimerArgs{}
+    vm.pending_cookies = []string{}
+    vm.pending_net_logs = []hcore.AqNetLogEntry{}
+    vm.canvases = []JsCanvasBuf{}
+    vm.webgl_ctxs = []JsWebGlCtx{}
+    vm.gpu_devs = []JsGpuDevice{}
+    vm.gpu_canvas_ctxs = []JsGpuCanvasCtx{}
+    vm.media_players = []hmedia.JsMediaPlayer{}
+    vm.wasm_mods = []hwasm.WasmModule{}
+    vm.wasm_insts = []hwasm.WasmInstance{}
+    vm.wasm_inst_mods = []int{}
+    vm.wasm_mems = []JsWasmMem{}
+    vm.wasm_tables = []JsWasmTable{}
+    vm.wasm_globals = []JsWasmGlobal{}
+    vm.wasm_host_fns = []JsVal{}
+    vm.wasm_externrefs = []JsVal{}
+    vm.wasm_inst_mem_ids = []int{}
+    vm.wasm_inst_tbl_ids = []int{}
+    vm.perf_entries = []JsPerfEntry{}
+    vm.perf_obs = []JsPerfObs{}
+    vm.cache_buckets = []JsCacheBucket{}
+    vm.idb_dbs = []JsIdbDb{}
+    vm.idb_loaded = false
+    vm.js_workers = []JsWorkerRec{}
+    vm.shared_workers = []JsSharedWorkerRec{}
+    vm.clip_mimes = []string{}
+    vm.clip_payloads = []string{}
+    vm.waapi_oids = []int{}
+    vm.path2ds = []JsPath2D{}
+    vm.imap_keys = []string{}
+    vm.imap_vals = []string{}
+    vm.imap_scope_pfxs = []string{}
+    vm.imap_scope_keys = []string{}
+    vm.imap_scope_vals = []string{}
+    vm.ime_composing = false
+    vm.ime_text = ""
+    vm.ime_target_nid = -1
+    vm.ime_base_val = ""
+    vm.ime_base_pos = 0
+    vm.cur_iframe_nid = -1
+    vm.bc_channels = []JsBroadcastRec{}
+    vm.wasm_mod_keys = []string{}
+    vm.wasm_url_keys = []string{}
+    vm.wasm_url_mids = []int{}
+    vm.pg_sessions = []hwasm.WasmPlaygroundSession{}
+    vm.pg_session_mids = []int{}
+    vm.blobs = []string{}
+    vm.blob_types = []string{}
+    vm.mut_obs_oids = []int{}
+    vm.mut_obs_nids = []int{}
+    vm.mut_obs_fns = []JsVal{}
+    vm.frames = []JsFrame{}
+    vm.proxies = []JsProxy{}
+    vm.regexes = []JsRegexObj{}
+    vm.std_res = []regexp.Regexp{}
+    vm.std_re_exprs = []string{}
+    vm.re_inputs = []string{}
+    vm.bufs = []JsBuf{}
+    vm.typed_arrs = []JsTypedArr{}
+    vm.raf_fns = []JsVal{}
+    vm.raf_canceled = []bool{}
+    vm.dom_rect_nids = []int{}
+    vm.dom_rect_x = []int{}
+    vm.dom_rect_y = []int{}
+    vm.dom_rect_w = []int{}
+    vm.dom_rect_h = []int{}
+    vm.dom_rect_map = []int{}
+    vm.has_canvas_font = false
+    vm.canvas_font_tried = false
+    vm.canvas_fstack = font.new_font_stack()
+    vm.canvas_atl = []font.GlyphAtlas{}
+    vm.has_deferred_js = false
+    vm.defer_nids = []int{}
+    vm.defer_srcs = []string{}
+    vm.defer_bodies = []string{}
+    vm.defer_typs = []string{}
+    vm.defer_asyncs = []bool{}
+    vm.ext_ast_idxs = []int{}
+    vm.ext_ast_urls = []string{}
+    vm.dom_ev_cbs = []JsVal{}
+    vm.microtasks = []JsMicrotask{}
+    vm.microtask_head = 0
+    vm.mod_urls = []string{}
+    vm.mod_exports = []int{}
+    vm.node_iterators = []int{}
+    vm.live_ranges = []int{}
+    vm.ext_css_texts = []string{}
+    vm.pending_img_urls = []string{}
+    vm.pending_img_bodies = []string{}
+    vm.cs_sheets = []JsCsParsedSheet{}
+    vm.ext_css_sh_ids = []int{}
+    vm.cs_style_ver = -1
+    vm.cs_style_roots = []int{}
+    vm.cs_style_sh_ids = []int{}
+    vm.doc_charset = "UTF-8"
+    vm.req_cookie_hdr = ""
+    vm.pending_http_cookies = []string{}
+    vm.csp_policies = []hnet.BrCspPolicy{}
+    vm.scroll_x = 0
+    vm.scroll_y = 0
+    vm.has_pending_scroll = false
+    vm.pending_scroll_x = 0
+    vm.pending_scroll_y = 0
+    vm.dpr = 1.0
+    vm.pending_form_sub = ""
+    vm.timer_ids = []int{}
+    vm.raf_ids = []int{}
+    vm.unhandled_rejs = []int{}
+    vm.mod_envs = []int{}
+    vm.mod_promises = []int{}
+    vm.mod_meta_oids = []int{}
+    vm.mod_bind_envs = []int{}
+    vm.mod_bind_keys = []string{}
+    vm.mod_route_urls = []string{}
+    vm.mod_route_bodies = []string{}
+    vm.mut_obs = []JsMutObs{}
+    vm.inter_obs = []JsInterObs{}
+    vm.resize_obs = []JsResizeObs{}
+    vm.async_fetches = []JsAsyncFetch{}
+    vm.event_sources = []JsEventSource{}
+    vm.obj_free = []int{}
+    vm.arr_free = []int{}
+    vm.func_free = []int{}
+    vm.frame_free = []int{}
+    vm.buf_free = []int{}
+    vm.ta_free = []int{}
+    vm.proxy_free = []int{}
+    vm.regex_free = []int{}
+    vm.blob_free = []int{}
+    vm.gc_in_progress = false
+}
+
+fn js_ls_set_kv(vm $&JsVm, k &string, v &string) bool {
+    $found_ls := false
+    $cur_bytes := 0
+    $old_v_len := 0
+    for i in 0:vm.ls_keys.len {
+        cur_bytes += vm.ls_keys[i].len + vm.ls_vals[i].len
+        if vm.ls_keys[i] == *k {
+            found_ls = true
+            old_v_len = vm.ls_vals[i].len
+        }
+    }
+    new_bytes := cur_bytes - old_v_len + v.len + hcore.aq_sel_i(found_ls, 0, k.len)
+    if (!found_ls && vm.ls_keys.len >= 512) || new_bytes > 2097152 {
+        _ := js_throw_dom_exc(vm, "QuotaExceededError", 22, "Failed to execute 'setItem' on 'Storage': Setting the value exceeded the quota.")
+        << false
+    }
+    if found_ls {
+        for i in 0:vm.ls_keys.len {
+            if vm.ls_keys[i] == *k {
+                vm.ls_vals[i] = *v + ""
+                <-
+            }
+        }
+    } else {
+        vm.ls_keys.push(*k + "")
+        vm.ls_vals.push(*v + "")
+    }
+    vm.ls_dirty = true
+    if vm.ls_obj >= 0 {
+        if *k != "getItem" && *k != "setItem" && *k != "removeItem" && *k != "clear" && *k != "key" && *k != "length" && !js_is_internal_key(k) {
+            js_obj_set(vm, vm.ls_obj, *k + "", jv_str(*v + ""))
+        }
+        js_obj_set(vm, vm.ls_obj, "length", jv_num(f64(vm.ls_keys.len)))
+    }
+    ls_orig := hcore.br_storage_origin_key(&vm.url)
+    if !vm.is_private && ls_orig.len > 0 {
+        hnet.br_ls_save_origin(&ls_orig, &vm.ls_keys, &vm.ls_vals)
+    }
+    << true
+}
+
+pub fn js_vm_add_csp(vm $&JsVm, raw_hdr &string) {
+    if raw_hdr.len == 0 { << }
+    parts := strings.split(raw_hdr, ",")
+    for i in 0:parts.len {
+        p := hnet.br_csp_parse(&parts[i])
+        if p.active { vm.csp_policies.push(hnet.br_csp_clone(&p)) }
+    }
+}
+
+pub fn js_vm_csp_allows_url(vm &JsVm, directive string, target_url &string) bool {
+    for i in 0:vm.csp_policies.len {
+        if !hnet.br_csp_allows_url(&vm.csp_policies[i], directive, &vm.url, target_url) {
+            << false
+        }
+    }
+    << true
+}
+
+pub fn js_vm_csp_allows_inline(vm &JsVm, directive string) bool {
+    for i in 0:vm.csp_policies.len {
+        if !hnet.br_csp_allows_inline(&vm.csp_policies[i], directive) {
+            << false
+        }
+    }
+    << true
+}

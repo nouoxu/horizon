@@ -1,0 +1,307 @@
+@"github.com/xulang-org/horizon/dom"
+
+hcore #"github.com/xulang-org/horizon/core"
+#strings
+
+pub fn js_dom_token_contains(doc &JsDomDoc, nid int, attr_name string, tok string) bool {
+    if tok.len == 0 || nid < 0 || nid >= doc.nodes.len { << false }
+    v := js_dom_get_attr(doc, nid, attr_name)
+    << js_dom_str_has_token(&v, &tok)
+}
+
+fn js_dom_split_ascii_ws(s &string) []string {
+    $out := []string{}
+    $i := 0
+    n := s.len
+    while i < n {
+        while i < n {
+            c := (*s)[i] & 255
+            if c != 32 && c != 9 && c != 10 && c != 13 && c != 12 { <- }
+            i += 1
+        }
+        s0 := i
+        while i < n {
+            c := (*s)[i] & 255
+            if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 { <- }
+            i += 1
+        }
+        if i > s0 { out.push((*s)[s0:i]) }
+    }
+    << out
+}
+
+pub fn js_dom_token_add(doc $&JsDomDoc, nid int, attr_name string, tok string) {
+    if tok.len == 0 { << }
+    if js_dom_token_contains(doc, nid, attr_name + "", tok + "") { << }
+    cur := strings.trim_space(&js_dom_get_attr(doc, nid, attr_name + ""))
+    if cur.len == 0 { js_dom_set_attr(doc, nid, attr_name, tok) }
+    else { js_dom_set_attr(doc, nid, attr_name, cur + " " + tok) }
+}
+
+pub fn js_dom_token_remove(doc $&JsDomDoc, nid int, attr_name string, tok string) {
+    if tok.len == 0 { << }
+    cur := js_dom_get_attr(doc, nid, attr_name + "")
+    if cur.len == 0 { << }
+    parts := js_dom_split_ascii_ws(&cur)
+    $out := ""
+    for i in 0:parts.len {
+        if parts[i] != tok {
+            if out.len > 0 { out = out + " " }
+            out = out + parts[i]
+        }
+    }
+    js_dom_set_attr(doc, nid, attr_name, out)
+}
+
+pub fn js_dom_token_toggle(doc $&JsDomDoc, nid int, attr_name string, tok string, has_force bool, force bool) bool {
+    if has_force {
+        if force {
+            js_dom_token_add(doc, nid, attr_name, tok)
+            << true
+        }
+        js_dom_token_remove(doc, nid, attr_name, tok)
+        << false
+    }
+    if js_dom_token_contains(doc, nid, attr_name + "", tok + "") {
+        js_dom_token_remove(doc, nid, attr_name, tok)
+        << false
+    }
+    js_dom_token_add(doc, nid, attr_name, tok)
+    << true
+}
+
+// === Single-source-of-truth Form State, Ownership & Label Helpers ===
+
+pub fn js_dom_is_control_disabled(doc &JsDomDoc, nid int) bool {
+    << js_dom_has_attr(doc, nid, "disabled") || js_dom_is_fieldset_disabled(doc, nid)
+}
+
+pub fn js_dom_is_inert(doc &JsDomDoc, nid int) bool {
+    $cur := nid
+    for _ in 0:512 {
+        if cur <= 0 || cur >= doc.nodes.len { <- }
+        n := &doc.nodes[cur]
+        if !n.is_text && js_dom_has_attr(doc, cur, "inert") { << true }
+        if n.tag == "#shadow-root" {
+            hs := js_dom_get_attr(doc, cur, "__xjs_shadow_host")
+            if hs.len > 0 {
+                cur = hcore.aq_parse_int(&hs)
+                ->
+            }
+            <-
+        }
+        cur = n.parent
+    }
+    << false
+}
+
+pub fn js_dom_has_custom_state(doc &JsDomDoc, nid int, st &string) bool {
+    if nid < 0 || nid >= doc.nodes.len || st.len == 0 { << false }
+    raw := js_dom_get_attr(doc, nid, "__xjs_custom_states")
+    if raw.len == 0 { << false }
+    $i := 0
+    while i < raw.len {
+        while i < raw.len && (raw[i] & 255) <= 32 { i += 1 }
+        p0 := i
+        while i < raw.len && (raw[i] & 255) > 32 { i += 1 }
+        if i > p0 && raw[p0:i] == *st { << true }
+    }
+    << false
+}
+
+pub fn js_dom_effective_dir(doc &JsDomDoc, nid int) int {
+    $cur := nid
+    for _ in 0:64 {
+        if cur < 0 || cur >= doc.nodes.len { <- }
+        n := &doc.nodes[cur]
+        if n.tag == "#shadow-root" {
+            hs := js_dom_get_attr(doc, cur, "__xjs_shadow_host")
+            cur = hcore.aq_parse_int(&hs)
+            ->
+        }
+        if !n.is_text && js_dom_has_attr(doc, cur, "dir") {
+            dv := hcore.br_to_lower_ascii(&strings.trim_space(&js_dom_get_attr(doc, cur, "dir")))
+            if dv == "rtl" { << 2 }
+            if dv == "ltr" { << 1 }
+            if dv == "auto" {
+                txt := js_dom_get_text(doc, cur)
+                << hcore.br_detect_auto_dir(&txt)
+            }
+        }
+        cur = n.parent
+    }
+    << 1
+}
+
+pub fn js_dom_is_checked(doc &JsDomDoc, nid int) bool {
+    if nid < 0 || nid >= doc.nodes.len { << false }
+    if doc.nodes[nid].checked_dirty { << doc.nodes[nid].checked_state }
+    << js_dom_has_attr(doc, nid, "checked")
+}
+
+pub fn js_dom_set_checked(doc $&JsDomDoc, nid int, val bool) {
+    if nid < 0 || nid >= doc.nodes.len { << }
+    if !doc.nodes[nid].def_checked_saved {
+        doc.nodes[nid].def_checked = js_dom_has_attr(doc, nid, "checked")
+        doc.nodes[nid].def_checked_saved = true
+    }
+    doc.nodes[nid].checked_dirty = true
+    doc.nodes[nid].checked_state = val
+    doc.dirty = true
+}
+
+pub fn js_dom_get_ctrl_value(doc &JsDomDoc, nid int) string {
+    if nid < 0 || nid >= doc.nodes.len { << "" }
+    if doc.nodes[nid].value_dirty { << doc.nodes[nid].cur_value + "" }
+    tg := &doc.nodes[nid].tag
+    if *tg == "textarea" {
+        if js_dom_has_attr(doc, nid, "value") { << js_dom_get_attr(doc, nid, "value") }
+        << js_dom_get_text(doc, nid)
+    }
+    if *tg == "input" {
+        if js_dom_has_attr(doc, nid, "value") { << js_dom_get_attr(doc, nid, "value") }
+        it := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+        if it == "checkbox" || it == "radio" { << "on" }
+        << ""
+    }
+    << js_dom_get_attr(doc, nid, "value")
+}
+
+pub fn js_dom_set_ctrl_value(doc $&JsDomDoc, nid int, val string) {
+    if nid < 0 || nid >= doc.nodes.len { << }
+    if !doc.nodes[nid].def_value_saved {
+        $dv := js_dom_get_attr(doc, nid, "value")
+        if doc.nodes[nid].tag == "textarea" && !js_dom_has_attr(doc, nid, "value") {
+            dv = js_dom_get_text(doc, nid)
+        }
+        doc.nodes[nid].def_value = dv + ""
+        doc.nodes[nid].def_value_saved = true
+    }
+    doc.nodes[nid].value_dirty = true
+    doc.nodes[nid].cur_value = val + ""
+    doc.dirty = true
+}
+
+pub fn js_dom_find_form_owner(doc &JsDomDoc, nid int) int {
+    if nid < 0 || nid >= doc.nodes.len { << -1 }
+    if doc.nodes[nid].tag == "form" { << nid }
+    fattr := js_dom_get_attr(doc, nid, "form")
+    if fattr.len > 0 {
+        fid := js_dom_get_by_id(doc, &fattr)
+        if fid >= 0 && fid < doc.nodes.len && doc.nodes[fid].tag == "form" { << fid }
+        << -1
+    }
+    $p := doc.nodes[nid].parent
+    for _ in 0:512 {
+        if p <= 0 || p >= doc.nodes.len { <- }
+        if doc.nodes[p].tag == "form" { << p }
+        p = doc.nodes[p].parent
+    }
+    << -1
+}
+
+pub fn js_dom_form_controls(doc &JsDomDoc, form_nid int, include_meta_tags bool) []int {
+    $out := []int{}
+    if form_nid < 0 || form_nid >= doc.nodes.len || doc.nodes[form_nid].tag != "form" { << out }
+    $stk := [0]
+    while stk.len > 0 {
+        cur := stk[stk.len - 1]
+        stk = stk[0 : stk.len - 1]
+        if cur >= 0 && cur < doc.nodes.len {
+            nd := &doc.nodes[cur]
+            if !nd.is_text {
+                if cur > 0 && nd.tag == "template" { -> }
+                tg := &nd.tag
+                is_ctrl := *tg == "input" || *tg == "select" || *tg == "textarea" || *tg == "button" ||
+                           (hcore.br_index_of(tg, "-", 0) > 0 && js_dom_has_attr(doc, cur, "__xjs_face_has_val")) ||
+                           (include_meta_tags && (*tg == "fieldset" || *tg == "object" || *tg == "output"))
+                if is_ctrl && js_dom_find_form_owner(doc, cur) == form_nid {
+                    out.push(cur)
+                }
+                $ci := nd.children.len - 1
+                while ci >= 0 {
+                    stk.push(nd.children[ci])
+                    ci -= 1
+                }
+            }
+        }
+    }
+    << out
+}
+
+pub fn js_dom_radio_uncheck_others(doc $&JsDomDoc, nid int) {
+    if nid < 0 || nid >= doc.nodes.len { << }
+    rname := js_dom_get_attr(doc, nid, "name")
+    if rname.len == 0 { << }
+    owner := js_dom_find_form_owner(doc, nid)
+    n_cnt := doc.nodes.len
+    for rn in 1:n_cnt {
+        if rn == nid || doc.nodes[rn].is_text || doc.nodes[rn].tag != "input" { -> }
+        if hcore.br_to_lower_ascii(&js_dom_get_attr(doc, rn, "type")) != "radio" { -> }
+        if js_dom_get_attr(doc, rn, "name") != rname { -> }
+        if js_dom_find_form_owner(doc, rn) == owner && js_dom_is_connected(doc, rn) {
+            js_dom_set_checked(doc, rn, false)
+        }
+    }
+}
+
+pub fn js_dom_find_label_control(doc &JsDomDoc, label_nid int) int {
+    if label_nid < 0 || label_nid >= doc.nodes.len || doc.nodes[label_nid].tag != "label" { << -1 }
+    for_id := js_dom_get_attr(doc, label_nid, "for")
+    if for_id.len > 0 {
+        tid := js_dom_get_by_id(doc, &for_id)
+        if tid >= 0 { << tid }
+        << -1
+    }
+    $stk := []int{}
+    $ci0 := doc.nodes[label_nid].children.len - 1
+    while ci0 >= 0 {
+        stk.push(doc.nodes[label_nid].children[ci0])
+        ci0 -= 1
+    }
+    while stk.len > 0 {
+        cid := stk[stk.len - 1]
+        stk = stk[0 : stk.len - 1]
+        if cid >= 0 && cid < doc.nodes.len && !doc.nodes[cid].is_text {
+            tg := &doc.nodes[cid].tag
+            if *tg == "template" { -> }
+            if *tg == "input" {
+                if hcore.br_to_lower_ascii(&js_dom_get_attr(doc, cid, "type")) != "hidden" { << cid }
+            } else if *tg == "select" || *tg == "textarea" || *tg == "button" || *tg == "meter" || *tg == "output" || *tg == "progress" {
+                << cid
+            }
+            $ci := doc.nodes[cid].children.len - 1
+            while ci >= 0 {
+                stk.push(doc.nodes[cid].children[ci])
+                ci -= 1
+            }
+        }
+    }
+    << -1
+}
+
+pub fn js_dom_extract_base_href(doc &JsDomDoc, page_url &string) string {
+    $eff := *page_url + ""
+    $stk := [0]
+    while stk.len > 0 {
+        cur := stk[stk.len - 1]
+        stk = stk[0 : stk.len - 1]
+        if cur >= 0 && cur < doc.nodes.len && !doc.nodes[cur].is_text {
+            tg := &doc.nodes[cur].tag
+            if cur > 0 && (*tg == "template" || *tg == "noscript" || *tg == "scr" + "ipt" || *tg == "style" || *tg == "#comment") { -> }
+            if *tg == "base" {
+                bh := strings.trim_space(&js_dom_get_attr(doc, cur, "href"))
+                if bh.len > 0 {
+                    << hcore.br_resolve_url(page_url, &bh)
+                }
+            }
+            $ci := doc.nodes[cur].children.len - 1
+            while ci >= 0 {
+                stk.push(doc.nodes[cur].children[ci])
+                ci -= 1
+            }
+        }
+    }
+    << eff
+}
+

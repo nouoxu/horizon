@@ -1,0 +1,2250 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+hdom #"github.com/xulang-org/horizon/dom"
+himg #"github.com/xulang-org/horizon/img"
+hnet #"github.com/xulang-org/horizon/net"
+#math
+#strings
+#time
+
+fn br_lay_new_box(ctx $&BrLayCtx, dom_nid int, parent_bid int, kind int, r AqCssRule) int {
+    id := ctx.boxes.len
+    $eff_a := 255
+    if dom_nid >= 0 && dom_nid < ctx.style_map.len {
+        s_i := ctx.style_map[dom_nid]
+        if s_i >= 0 && s_i < ctx.styles.len { eff_a = ctx.styles[s_i].eff_alpha }
+        else if parent_bid >= 0 && parent_bid < ctx.boxes.len { eff_a = ctx.boxes[parent_bid].eff_alpha }
+    } else if parent_bid >= 0 && parent_bid < ctx.boxes.len {
+        eff_a = ctx.boxes[parent_bid].eff_alpha
+    }
+    $is_in := kind == BR_BOX_TEXT || kind == BR_BOX_INLINE || kind == BR_BOX_INLINE_BLOCK ||
+              kind == BR_BOX_INLINE_FLEX || kind == BR_BOX_INLINE_GRID || kind == BR_BOX_BR
+    fsz := br_quant_font_sz(br_sel_f(r.font_sz > 0.0, r.font_sz, 14.0) * ctx.z_f)
+    r_bold := r.bold
+    r_mono := r.is_mono
+    r_align := r.align
+    r_bbox := r.box_border_box
+    r_oof := r.pos_kind == 2 || r.pos_kind == 3
+    ctx.boxes.push(BrBox{
+        id: id, dom_nid: dom_nid, parent: parent_bid, children: []int{},
+        kind: kind, is_inline: is_in, rep_kind: BR_REP_NONE, rule: r,
+        tag: "", id_attr: "", text: "", href: "", img_cache_idx: -1,
+        eff_alpha: eff_a, font_sz: fsz, bold: r_bold, is_mono: r_mono,
+        align: r_align, is_pre: false, is_link_root: false,
+        has_border_box: r_bbox, nat_w: 0, nat_h: 0,
+        bar_pct: 0.0, bar_parity: 0.0, bar_fill: 0, bar_track: 0, bar_dom_nid: -1,
+        tbl_rows: []BrTblRowData{}, iframe_html: "",
+        x: 0, y: 0, w: 0, h: 0, meas_w: 0, has_meas_w: false, meas_min_w: 0, has_meas_min_w: false,
+        out_of_flow: r_oof,
+        local_lines: []AqDomLine{}, local_boxes: []AqDomBox{},
+        local_imgs: []AqDomImg{}, local_bars: []AqDomBar{},
+        subgrid_col_w: []int{}, subgrid_row_h: []int{},
+        subgrid_cgap: 0, subgrid_rgap: 0, cq_restyle_done: false
+    })
+    << id
+}
+
+fn br_lay_add_child_box(ctx $&BrLayCtx, parent_bid int, child_bid int) {
+    if parent_bid < 0 || child_bid < 0 { << }
+    ctx.boxes[child_bid].parent = parent_bid
+    ctx.boxes[parent_bid].children.push(child_bid)
+}
+
+fn br_lay_is_vis_hidden_node(r &AqCssRule, eff_alpha int) bool {
+    _ := eff_alpha
+    if r.display_none || r.sr_clipped { << true }
+    if r.pos_kind >= 2 && r.width_px == 1 && r.height_px == 1 && r.overflow_hidden { << true }
+    if r.pos_kind >= 2 && (r.pos_top < -5000 || r.pos_left < -5000) { << true }
+    if r.has_max_h && r.max_h == 0 && (r.overflow_hidden || r.overflow_y_hidden) { << true }
+    << false
+}
+
+fn br_lay_node_xjs_id(doc &hdom.JsDomDoc, nid int) string {
+    if nid < 0 || nid >= doc.nodes.len { << "" }
+    xid := hdom.js_dom_get_attr(doc, nid, "data-xjs-id")
+    if xid.len > 0 { << xid }
+    if doc.vm_id <= 0 { << "" }
+    n := &doc.nodes[nid]
+    if n.is_text { << "" }
+    tg := &n.tag
+    if *tg == "button" || *tg == "summary" || *tg == "input" || *tg == "textarea" || *tg == "select" || *tg == "label" || *tg == "canvas" || *tg == "video" || *tg == "audio" || *tg == "dialog" {
+        << str(nid)
+    }
+    for ei in 0:n.ev_names.len {
+        en := &n.ev_names[ei]
+        if *en == "click" || *en == "mousedown" || *en == "mouseup" || *en == "pointerdown" || *en == "pointerup" || *en == "dblclick" || *en == "contextmenu" || *en == "change" || *en == "input" || *en == "wheel" {
+            << str(nid)
+        }
+    }
+    if hdom.js_dom_has_attr(doc, nid, "onclick") || hdom.js_dom_has_attr(doc, nid, "onchange") || hdom.js_dom_has_attr(doc, nid, "oninput") || hdom.js_dom_get_attr(doc, nid, "role") == "button" {
+        << str(nid)
+    }
+    << ""
+}
+
+fn br_lay_node_xjs_cid(doc &hdom.JsDomDoc, nid int) string {
+    if nid < 0 || nid >= doc.nodes.len { << "" }
+    cid := hdom.js_dom_get_attr(doc, nid, "data-xjs-cid")
+    if cid.len > 0 { << cid }
+    if doc.vm_id > 0 && !doc.nodes[nid].is_text && doc.nodes[nid].tag == "canvas" {
+        << str(doc.vm_id) + ":" + str(nid)
+    }
+    << ""
+}
+
+fn br_lay_elem_href(doc &hdom.JsDomDoc, nid int, parent_href &string, is_btn bool, out_is_root $&bool) string {
+    *out_is_root = false
+    n := &doc.nodes[nid]
+    xjs_id := br_lay_node_xjs_id(doc, nid)
+    $href := ""
+    if n.tag == "a" {
+        href = hdom.js_dom_get_attr(doc, nid, "href")
+        if href == "#" && hdom.js_dom_get_attr(doc, nid, "id") == "theme-toggle" {
+            href = hcore.aq_sel_s(xjs_id.len > 0, "xjs-click:" + xjs_id, "#theme-toggle")
+        } else if xjs_id.len > 0 {
+            if href.len == 0 || href == "#" { href = "xjs-click:" + xjs_id }
+            else { href = "xjs-link:" + xjs_id + "|" + href }
+        }
+        if href.len > 0 {
+            *out_is_root = true
+            << href
+        }
+    } else if is_btn || n.tag == "summary" || n.tag == "label" {
+        if xjs_id.len > 0 {
+            *out_is_root = true
+            << "xjs-click:" + xjs_id
+        } else if hdom.js_dom_get_attr(doc, nid, "id") == "theme-toggle" {
+            *out_is_root = true
+            << "#theme-toggle"
+        }
+    } else if xjs_id.len > 0 {
+        *out_is_root = true
+        << "xjs-click:" + xjs_id
+    }
+    << *parent_href + ""
+}
+
+fn br_lay_pct_px(base int, pct f64) int {
+    if pct == 0.0 || base == 0 { << 0 }
+    v := f64(base) * pct / 100.0
+    if v >= 0.0 { << int(v + 0.5) }
+    << int(v - 0.5)
+}
+
+fn br_lay_collect_table_cell_text(
+    doc &hdom.JsDomDoc, styles &[]BrComputedStyle, style_map &[]int,
+    nid int, out_txt $&string, out_href $&string, out_link_nid $&int, depth int
+) {
+    if nid < 0 || nid >= doc.nodes.len || depth > 32 { << }
+    n := &doc.nodes[nid]
+    if n.is_text {
+        out_txt.push_str(br_collapse_ws(&n.text))
+        <<
+    }
+    if n.tag == "scr" + "ipt" || n.tag == "style" || n.tag == "template" || n.tag == "svg" || n.tag == "math" { << }
+    if hdom.js_dom_has_attr(doc, nid, "hidden") { << }
+    if nid < style_map.len {
+        s_idx := style_map[nid]
+        if s_idx >= 0 && s_idx < styles.len {
+            cr := &styles[s_idx].rule
+            if cr.display_none || cr.sr_clipped || cr.vis_hidden { << }
+        }
+    }
+    if n.tag == "i" {
+        cls_a := hdom.js_dom_get_attr(doc, nid, "class")
+        if hcore.br_cls_has(&cls_a, "xi") {
+            $xi_fg := 0
+            $xi_has := false
+            glyph := himg.br_xi_icon_utf8(&cls_a, $&xi_fg, $&xi_has)
+            if glyph.len > 0 {
+                if out_txt.len > 0 && ((*out_txt)[out_txt.len - 1] & 255) != 32 {
+                    out_txt.push_str(" ")
+                }
+                out_txt.push_str(glyph)
+            }
+            <<
+        }
+    }
+    if n.tag == "a" && out_href.len == 0 {
+        ah := hdom.js_dom_get_attr(doc, nid, "href")
+        if ah.len > 0 {
+            *out_href = ah
+            *out_link_nid = nid
+        }
+    } else if n.tag == "button" && out_href.len == 0 {
+        xid := br_lay_node_xjs_id(doc, nid)
+        if xid.len > 0 { *out_href = "xjs-click:" + xid }
+    }
+    if n.tag == "br" {
+        if out_txt.len > 0 && ((*out_txt)[out_txt.len - 1] & 255) != 32 {
+            out_txt.push_str(" ")
+        }
+        <<
+    }
+    need_sep := n.tag == "div" || n.tag == "p" || n.tag == "code" || n.tag == "button" || n.tag == "strong" || n.tag == "small" || n.tag == "b"
+    if need_sep && out_txt.len > 0 && ((*out_txt)[out_txt.len - 1] & 255) != 32 {
+        out_txt.push_str(" ")
+    }
+    for i in 0:n.children.len {
+        br_lay_collect_table_cell_text(doc, styles, style_map, n.children[i], out_txt, out_href, out_link_nid, depth + 1)
+    }
+    if n.tag == "b" && out_txt.len > 0 && ((*out_txt)[out_txt.len - 1] & 255) != 32 {
+        out_txt.push_str(" ")
+    }
+}
+
+fn br_lay_collect_table_cell_img(
+    doc &hdom.JsDomDoc, styles &[]BrComputedStyle, style_map &[]int,
+    nid int, cur_href &string, out_url $&string, out_w $&int, out_h $&int, out_href $&string, out_svg_nid $&int, depth int
+) {
+    if nid < 0 || nid >= doc.nodes.len || depth > 8 || out_url.len > 0 || *out_svg_nid >= 0 { << }
+    n := &doc.nodes[nid]
+    if n.is_text { << }
+    if n.tag == "script" || n.tag == "style" { << }
+    if hdom.js_dom_has_attr(doc, nid, "hidden") { << }
+    if nid < style_map.len {
+        s_chk := style_map[nid]
+        if s_chk >= 0 && s_chk < styles.len && styles[s_chk].rule.display_none { << }
+    }
+    $eff_h := *cur_href + ""
+    if n.tag == "a" {
+        ah := hdom.js_dom_get_attr(doc, nid, "href")
+        if ah.len > 0 { eff_h = ah }
+    }
+    if n.tag == "img" {
+        src := hdom.js_dom_get_attr(doc, nid, "src")
+        if src.len > 0 {
+            src_low := hcore.br_to_lower_ascii(&src)
+            ws := hdom.js_dom_get_attr(doc, nid, "width")
+            hs := hdom.js_dom_get_attr(doc, nid, "height")
+            iw := hcore.br_parse_px_int(&ws, 0)
+            ih := hcore.br_parse_px_int(&hs, 0)
+            is_spacer := (iw > 0 && iw <= 2) || (ih > 0 && ih <= 2) || hcore.aq_ends_with(&src_low, "/s.gif") || src_low == "s.gif"
+            if !is_spacer {
+                *out_url = src + ""
+                *out_w = hcore.aq_clamp_i(hcore.aq_sel_i(iw > 0, iw, 18), 6, 96)
+                *out_h = hcore.aq_clamp_i(hcore.aq_sel_i(ih > 0, ih, 18), 6, 96)
+                *out_href = eff_h + ""
+                <<
+            }
+        }
+    } else if n.tag == "svg" {
+        if nid < style_map.len {
+            s_idx := style_map[nid]
+            if s_idx >= 0 && s_idx < styles.len && styles[s_idx].rule.sr_clipped { << }
+        }
+        ws := hdom.js_dom_get_attr(doc, nid, "width")
+        hs := hdom.js_dom_get_attr(doc, nid, "height")
+        $iw := hcore.br_parse_px_int(&ws, 0)
+        $ih := hcore.br_parse_px_int(&hs, 0)
+        if (iw <= 0 || ih <= 0) && nid < style_map.len {
+            s_idx := style_map[nid]
+            if s_idx >= 0 && s_idx < styles.len {
+                cr := &styles[s_idx].rule
+                if iw <= 0 && cr.width_px > 0 { iw = cr.width_px }
+                if ih <= 0 && cr.height_px > 0 { ih = cr.height_px }
+            }
+        }
+        *out_svg_nid = nid
+        *out_w = hcore.aq_clamp_i(hcore.aq_sel_i(iw > 0, iw, 16), 8, 48)
+        *out_h = hcore.aq_clamp_i(hcore.aq_sel_i(ih > 0, ih, 16), 8, 48)
+        *out_href = eff_h + ""
+        <<
+    } else if nid < style_map.len {
+        s_idx := style_map[nid]
+        if s_idx >= 0 && s_idx < styles.len {
+            cr := &styles[s_idx].rule
+            if cr.bg_img_url.len > 0 && !cr.display_none {
+                *out_url = cr.bg_img_url + ""
+                *out_w = hcore.aq_clamp_i(hcore.aq_sel_i(cr.width_px > 0, cr.width_px, 12), 6, 96)
+                *out_h = hcore.aq_clamp_i(hcore.aq_sel_i(cr.height_px > 0, cr.height_px, 12), 6, 96)
+                *out_href = eff_h + ""
+                <<
+            }
+        }
+    }
+    for i in 0:n.children.len {
+        if out_url.len > 0 || *out_svg_nid >= 0 { <- }
+        br_lay_collect_table_cell_img(doc, styles, style_map, n.children[i], &eff_h, out_url, out_w, out_h, out_href, out_svg_nid, depth + 1)
+    }
+}
+
+fn br_lay_empty_tbl_cell() BrTblCellData {
+    << BrTblCellData{
+        td_nid: -1, cell_bid: -1, text: "", colspan: 1, rowspan: 1, href: "",
+        align: 0, fg: 0, has_fg: false, bg: 0, has_bg: false, bg_alpha: 255,
+        border: 0, has_border: false, border_w: 0, border_b: 0, has_border_b: false,
+        bold: false, is_mono: false, font_sz: 0.0,
+        width_pct: 0.0, width_px: 0, has_width: false,
+        pad_l: 0, pad_r: 0, pad_t: 0, pad_b: 0, text_deco: 0, is_spanned: true,
+        img_url: "", img_w: 0, img_h: 0, img_href: "", img_svg_nid: -1
+    }
+}
+
+fn br_tbl_cell_needs_rich_box_ctx(ctx &BrLayCtx, td_nid int, depth int) bool {
+    << br_tbl_cell_needs_rich_box(ctx.doc, &ctx.styles, &ctx.style_map, td_nid, depth)
+}
+
+fn br_tbl_cell_needs_rich_box(doc &hdom.JsDomDoc, styles &[]BrComputedStyle, style_map &[]int, td_nid int, depth int) bool {
+    if td_nid < 0 || td_nid >= doc.nodes.len || depth > 5 { << false }
+    n := &doc.nodes[td_nid]
+    $styled_inlines := 0
+    $has_elem_kid := false
+    $has_text_kid := false
+    for ci in 0:n.children.len {
+        cid := n.children[ci]
+        if cid < 0 || cid >= doc.nodes.len { -> }
+        cn := &doc.nodes[cid]
+        if cn.is_text {
+            if strings.trim_space(&cn.text).len > 0 { has_text_kid = true }
+            ->
+        }
+        if cn.tag == "script" || cn.tag == "style" { -> }
+        has_elem_kid = true
+        if depth == 0 && n.children.len == 1 && cn.children.len == 0 && cid < style_map.len {
+            csi_i := style_map[cid]
+            if csi_i >= 0 && csi_i < styles.len {
+                cr_i := &styles[csi_i].rule
+                if cr_i.bg_img_url.len > 0 && !cr_i.has_bg && !cr_i.has_border && !cr_i.has_border_b && !cr_i.has_radius {
+                    ->
+                }
+            }
+        }
+        if cn.tag == "div" || cn.tag == "p" || cn.tag == "ul" || cn.tag == "ol" || cn.tag == "li" ||
+           cn.tag == "form" || cn.tag == "button" || cn.tag == "input" || cn.tag == "select" ||
+           cn.tag == "textarea" || cn.tag == "h1" || cn.tag == "h2" || cn.tag == "h3" || cn.tag == "h4" ||
+           cn.tag == "blockquote" || cn.tag == "pre" || cn.tag == "section" || cn.tag == "article" ||
+           cn.tag == "canvas" || cn.tag == "table" || cn.tag == "br" || cn.tag == "code" ||
+           cn.tag == "kbd" || cn.tag == "mark" || cn.tag == "sub" || cn.tag == "sup" ||
+           cn.tag == "q" || cn.tag == "abbr" {
+            << true
+        }
+        if cid < style_map.len {
+            csi := style_map[cid]
+            if csi >= 0 && csi < styles.len {
+                cr := &styles[csi].rule
+                if cr.display_mode != 0 && cr.display_mode != 10 { << true }
+                if cr.has_bg || cr.has_border || cr.pad > 0 || cr.has_radius {
+                    styled_inlines += 1
+                    if styled_inlines >= 1 { << true }
+                }
+            }
+        }
+        if br_tbl_cell_needs_rich_box(doc, styles, style_map, cid, depth + 1) { << true }
+    }
+    if depth == 0 && has_elem_kid && has_text_kid { << true }
+    << false
+}
+
+fn br_lay_collect_tr(doc &hdom.JsDomDoc, styles &[]BrComputedStyle, style_map &[]int, tr_nid int, n &hdom.JsDomNode, in_thead bool, rows $&[]BrTblRowData) {
+    if hdom.js_dom_has_attr(doc, tr_nid, "hidden") { << }
+    $cells := []BrTblCellData{}
+    $row_hdr := in_thead
+    $row_bg := 0
+    $row_has_bg := false
+    $row_bg_alpha := 255
+    $row_bb := 0
+    $row_has_bb := false
+    $tr_si := -1
+    if tr_nid >= 0 && tr_nid < style_map.len {
+        tr_si = style_map[tr_nid]
+    }
+    if tr_si >= 0 && tr_si < styles.len {
+        trr := &styles[tr_si].rule
+        if trr.display_none || trr.sr_clipped { << }
+        if trr.has_bg {
+            row_bg = trr.bg
+            row_has_bg = true
+            row_bg_alpha = hcore.aq_clamp_i(trr.bg_alpha, 0, 255)
+        }
+        if trr.has_border_b {
+            row_bb = trr.border_b
+            row_has_bb = true
+        } else if trr.has_border {
+            row_bb = trr.border
+            row_has_bb = true
+        }
+    }
+    for ci in 0:n.children.len {
+        cid := n.children[ci]
+        cn := &doc.nodes[cid]
+        if !cn.is_text && (cn.tag == "th" || cn.tag == "td") {
+            if hdom.js_dom_has_attr(doc, cid, "hidden") { -> }
+            $c_si := -1
+            if cid >= 0 && cid < style_map.len {
+                c_si = style_map[cid]
+            }
+            if c_si >= 0 && c_si < styles.len {
+                cr_chk := &styles[c_si].rule
+                if cr_chk.display_none || cr_chk.sr_clipped { -> }
+            }
+            if cn.tag == "th" { row_hdr = true }
+            $ctext := ""
+            $chref := ""
+            $clink_nid := -1
+            br_lay_collect_table_cell_text(doc, styles, style_map, cid, $&ctext, $&chref, $&clink_nid, 0)
+            $cimg_u := ""
+            $cimg_w := 0
+            $cimg_h := 0
+            $cimg_href := ""
+            $cimg_svg_nid := -1
+            br_lay_collect_table_cell_img(doc, styles, style_map, cid, &"", $&cimg_u, $&cimg_w, $&cimg_h, $&cimg_href, $&cimg_svg_nid, 0)
+            cs_s := hdom.js_dom_get_attr(doc, cid, "colspan")
+            cs := hcore.aq_clamp_i(hcore.aq_sel_i(cs_s.len > 0, hcore.aq_parse_int(&cs_s), 1), 1, 16)
+            rs_s := hdom.js_dom_get_attr(doc, cid, "rowspan")
+            rs := hcore.aq_clamp_i(hcore.aq_sel_i(rs_s.len > 0, hcore.aq_parse_int(&rs_s), 1), 1, 64)
+            $calign := 0
+            $cfg := 0
+            $chas_fg := false
+            $cbg := row_bg
+            $chas_bg := row_has_bg
+            $cbg_alpha := row_bg_alpha
+            $cbdr := 0
+            $chas_bdr := false
+            $cbdr_w := 0
+            $cbdr_b := 0
+            $chas_bdr_b := false
+            $cbold := cn.tag == "th"
+            $cmono := false
+            $cfs := 0.0
+            $cwp := 0.0
+            $cwpx := 0
+            $chas_w := false
+            $cpl := 8
+            $cpr := 8
+            $cpt := 6
+            $cpb := 6
+            $ctd := 0
+            $c_si := -1
+            if cid >= 0 && cid < style_map.len {
+                c_si = style_map[cid]
+            }
+            if c_si >= 0 && c_si < styles.len {
+                cr := &styles[c_si].rule
+                if cr.has_align { calign = cr.align }
+                if cr.has_fg {
+                    cfg = cr.fg
+                    chas_fg = true
+                }
+                if cr.has_bg {
+                    cbg = cr.bg
+                    chas_bg = true
+                    cbg_alpha = hcore.aq_clamp_i(cr.bg_alpha, 0, 255)
+                }
+                if cr.has_border {
+                    cbdr = cr.border
+                    chas_bdr = true
+                    cbdr_w = hcore.aq_max_i(1, cr.border_w)
+                }
+                if cr.has_border_b {
+                    cbdr_b = cr.border_b
+                    chas_bdr_b = true
+                }
+                if cr.bold { cbold = true }
+                if cr.is_mono { cmono = true }
+                if cr.font_sz > 0.0 { cfs = cr.font_sz }
+                if cr.text_deco != 0 { ctd = cr.text_deco }
+                if cr.has_width {
+                    chas_w = true
+                    cwp = cr.width_pct
+                    cwpx = cr.width_px
+                }
+                if cr.has_pad || cr.pad > 0 {
+                    if cr.pad_l > 0 { cpl = cr.pad_l }
+                    if cr.pad_r > 0 { cpr = cr.pad_r }
+                    if cr.pad_t > 0 { cpt = cr.pad_t }
+                    if cr.pad_b > 0 { cpb = cr.pad_b }
+                }
+            }
+            if clink_nid >= 0 && clink_nid < style_map.len {
+                l_si := style_map[clink_nid]
+                if l_si >= 0 && l_si < styles.len {
+                    lr := &styles[l_si].rule
+                    if styles[l_si].own_has_fg {
+                        cfg = lr.fg
+                        chas_fg = true
+                    }
+                    if lr.text_deco != 0 { ctd = lr.text_deco }
+                }
+            }
+            cells.push(BrTblCellData{
+                td_nid: cid, cell_bid: -1, text: strings.trim_space(&ctext), colspan: cs, rowspan: rs, href: chref,
+                align: calign, fg: cfg, has_fg: chas_fg, bg: cbg, has_bg: chas_bg, bg_alpha: cbg_alpha,
+                border: cbdr, has_border: chas_bdr, border_w: cbdr_w, border_b: cbdr_b, has_border_b: chas_bdr_b,
+                bold: cbold, is_mono: cmono, font_sz: cfs,
+                width_pct: cwp, width_px: cwpx, has_width: chas_w,
+                pad_l: cpl, pad_r: cpr, pad_t: cpt, pad_b: cpb, text_deco: ctd, is_spanned: false,
+                img_url: cimg_u, img_w: cimg_w, img_h: cimg_h, img_href: cimg_href, img_svg_nid: cimg_svg_nid
+            })
+            for sc in 1:cs {
+                cells.push(br_lay_empty_tbl_cell())
+            }
+        }
+    }
+    if cells.len == 0 { << }
+    rows.push(BrTblRowData{is_header: row_hdr, bg: row_bg, has_bg: row_has_bg, bg_alpha: row_bg_alpha, border_b: row_bb, has_border_b: row_has_bb, cells: cells})
+}
+
+fn br_clone_tbl_cell(c &BrTblCellData) BrTblCellData {
+    << BrTblCellData{
+        td_nid: c.td_nid, cell_bid: c.cell_bid, text: c.text + "",
+        colspan: c.colspan, rowspan: c.rowspan, href: c.href + "",
+        align: c.align, fg: c.fg, has_fg: c.has_fg, bg: c.bg, has_bg: c.has_bg, bg_alpha: c.bg_alpha,
+        border: c.border, has_border: c.has_border, border_w: c.border_w, border_b: c.border_b, has_border_b: c.has_border_b,
+        bold: c.bold, is_mono: c.is_mono, font_sz: c.font_sz,
+        width_pct: c.width_pct, width_px: c.width_px, has_width: c.has_width,
+        pad_l: c.pad_l, pad_r: c.pad_r, pad_t: c.pad_t, pad_b: c.pad_b,
+        text_deco: c.text_deco, is_spanned: c.is_spanned,
+        img_url: c.img_url + "", img_w: c.img_w, img_h: c.img_h, img_href: c.img_href + "", img_svg_nid: c.img_svg_nid
+    }
+}
+
+fn br_lay_normalize_table_rowspans(rows $&[]BrTblRowData) {
+    if rows.len <= 1 { << }
+    $has_rs := false
+    for ri in 0:rows.len {
+        for ci in 0:rows[ri].cells.len {
+            if rows[ri].cells[ci].rowspan > 1 {
+                has_rs = true
+                <-
+            }
+        }
+        if has_rs { <- }
+    }
+    if !has_rs { << }
+    $occ := []int{}
+    for ri in 0:rows.len {
+        orig_len := rows[ri].cells.len
+        $norm := []BrTblCellData{}
+        $col := 0
+        $src_i := 0
+        for g in 0:256 {
+            while col < occ.len && occ[col] > 0 {
+                $sp_c := br_lay_empty_tbl_cell()
+                sp_c.is_spanned = true
+                norm.push(sp_c)
+                occ[col] -= 1
+                col += 1
+            }
+            if src_i >= orig_len { <- }
+            c := br_clone_tbl_cell(&rows[ri].cells[src_i])
+            src_i += 1
+            if c.is_spanned {
+                ->
+            }
+            cs := hcore.aq_clamp_i(c.colspan, 1, 16)
+            rs := hcore.aq_clamp_i(c.rowspan, 1, 64)
+            while occ.len < col + cs { occ.push(0) }
+            norm.push(c)
+            if rs > 1 {
+                for k in 0:cs { occ[col + k] = rs - 1 }
+            }
+            for k in 1:cs {
+                $sp_cs := br_lay_empty_tbl_cell()
+                norm.push(sp_cs)
+            }
+            col += cs
+        }
+        rows[ri].cells = norm
+    }
+}
+
+fn br_lay_collect_table_rows_ctx(ctx &BrLayCtx, nid int, in_thead bool, rows $&[]BrTblRowData, depth int) {
+    br_lay_collect_table_rows(ctx.doc, &ctx.styles, &ctx.style_map, nid, in_thead, rows, depth)
+}
+
+fn br_lay_collect_table_rows(doc &hdom.JsDomDoc, styles &[]BrComputedStyle, style_map &[]int, nid int, in_thead bool, rows $&[]BrTblRowData, depth int) {
+    if nid < 0 || nid >= doc.nodes.len || depth > 24 { << }
+    n := &doc.nodes[nid]
+    if n.is_text { << }
+    if hdom.js_dom_has_attr(doc, nid, "hidden") { << }
+    if nid < style_map.len {
+        s_idx := style_map[nid]
+        if s_idx >= 0 && s_idx < styles.len {
+            cr := &styles[s_idx].rule
+            if cr.display_none || cr.sr_clipped { << }
+        }
+    }
+    if n.tag == "tr" {
+        br_lay_collect_tr(doc, styles, style_map, nid, n, in_thead, rows)
+        <<
+    }
+    nxt_thead := in_thead || n.tag == "thead"
+    for i in 0:n.children.len {
+        br_lay_collect_table_rows(doc, styles, style_map, n.children[i], nxt_thead, rows, depth + 1)
+    }
+    if depth == 0 {
+        br_lay_normalize_table_rowspans(rows)
+    }
+}
+
+fn br_lay_anon_inline_rule(src &AqCssRule) AqCssRule {
+    $r := br_empty_rule("")
+    r.fg = src.fg
+    r.has_fg = src.has_fg
+    r.font_sz = src.font_sz
+    r.bold = src.bold
+    r.has_bold = src.has_bold
+    r.is_italic = src.is_italic
+    r.has_italic = src.has_italic
+    r.is_mono = src.is_mono
+    r.font_fam = src.font_fam + ""
+    r.align = src.align
+    r.has_align = src.has_align
+    r.line_h_pct = src.line_h_pct
+    r.line_h_px = src.line_h_px
+    r.text_transform = src.text_transform
+    r.text_deco = src.text_deco
+    r.text_shadow_rgb = src.text_shadow_rgb
+    r.has_text_shadow = src.has_text_shadow
+    r.letter_sp = src.letter_sp
+    r.text_indent = src.text_indent
+    r.text_indent_hide = src.text_indent_hide
+    r.word_break = src.word_break
+    r.nowrap = src.nowrap
+    r.pre_ws = src.pre_ws
+    r.text_ellipsis = src.text_ellipsis
+    r.overflow_hidden = src.overflow_hidden || src.overflow_x_hidden
+    r.vis_hidden = src.vis_hidden
+    r.has_vis = src.has_vis
+    r.sr_clipped = src.sr_clipped
+    r.has_cursor = src.has_cursor
+    r.cursor_kind = src.cursor_kind
+    r.writing_mode = src.writing_mode
+    r.has_writing_mode = src.has_writing_mode
+    r.dir_mode = src.dir_mode
+    r.has_dir = src.has_dir
+    << r
+}
+
+fn br_lay_append_inline_pseudo(ctx $&BrLayCtx, parent_bid int, pr &AqCssRule, href &string, is_pre bool, in_flex_or_grid bool) {
+    if pr.display_none { << }
+    if pr.has_content && pr.content_text.len > 0 {
+        tb := br_lay_new_box(ctx, -1, parent_bid, BR_BOX_TEXT, br_clone_rule(pr))
+        ctx.boxes[tb].text = pr.content_text + ""
+        ctx.boxes[tb].href = *href + ""
+        ctx.boxes[tb].is_pre = is_pre
+        is_oof_ps := pr.pos_kind == 2 || pr.pos_kind == 3
+        if in_flex_or_grid || is_oof_ps {
+            wrap := br_lay_new_box(ctx, -1, parent_bid, BR_BOX_BLOCK, br_clone_rule(pr))
+            ctx.boxes[wrap].has_border_box = true
+            if is_oof_ps { ctx.boxes[wrap].out_of_flow = true }
+            br_lay_add_child_box(ctx, wrap, tb)
+            br_lay_wrap_block_children(ctx, wrap)
+            br_lay_add_child_box(ctx, parent_bid, wrap)
+        } else {
+            br_lay_add_child_box(ctx, parent_bid, tb)
+        }
+    } else if (pr.has_content || pr.pos_kind == 2 || pr.pos_kind == 3) && (pr.bg_img_url.len > 0 || pr.has_bg || pr.has_border || pr.width_px > 0 || pr.height_px > 0 || pr.pad_t > 0 || pr.pad_b > 0 || pr.pad_t_pct > 0 || pr.pad_b_pct > 0) {
+        // Decorative pseudo-element (in-flow or out-of-flow, e.g. content: ""; .proof-bar::after)
+        pb := br_lay_new_box(ctx, -1, parent_bid, BR_BOX_BLOCK, br_clone_rule(pr))
+        ctx.boxes[pb].out_of_flow = pr.pos_kind == 2 || pr.pos_kind == 3
+        br_lay_add_child_box(ctx, parent_bid, pb)
+    }
+}
+
+fn br_lay_wrap_block_children(ctx $&BrLayCtx, bid int) {
+    orig := br_lay_copy_ints(&ctx.boxes[bid].children)
+    if orig.len == 0 { << }
+    $has_blk := false
+    $has_inl := false
+    for ci in 0:orig.len {
+        ci_b := orig[ci]
+        cb := &ctx.boxes[ci_b]
+        if cb.out_of_flow { -> }
+        if cb.is_inline { has_inl = true } else { has_blk = true }
+    }
+    if !has_blk {
+        // Pure inline container: wrap all inline children inside a single anonymous inline box
+        if has_inl {
+            anon := br_lay_new_box(ctx, -1, bid, BR_BOX_ANON_INLINE, br_lay_anon_inline_rule(&ctx.boxes[bid].rule))
+            ctx.boxes[anon].is_pre = ctx.boxes[bid].is_pre
+            $nc := []int{}
+            $kept_run := []int{}
+            for ci in 0:orig.len {
+                cid := orig[ci]
+                if ctx.boxes[cid].out_of_flow {
+                    nc.push(cid)
+                } else {
+                    ctx.boxes[cid].parent = anon
+                    ctx.boxes[anon].children.push(cid)
+                    kept_run.push(cid)
+                }
+            }
+            if kept_run.len > 0 {
+                // Insert anon before any trailing out-of-flow boxes
+                $final_c := [anon]
+                for fi in 0:nc.len { final_c.push(nc[fi]) }
+                ctx.boxes[bid].children = final_c
+            }
+        }
+        <<
+    }
+    if !has_inl { << }
+    // Mixed block + inline children: group contiguous inline runs into anonymous inline blocks (CSS 2.2 §9.2.1.1)
+    $new_c := []int{}
+    $run := []int{}
+    for ci in 0:orig.len {
+        cid := orig[ci]
+        if !ctx.boxes[cid].out_of_flow && ctx.boxes[cid].is_inline {
+            run.push(cid)
+        } else {
+            if run.len > 0 {
+                // Drop whitespace-only anonymous inline run between block boxes
+                $any_non_ws := false
+                for ri in 0:run.len {
+                    rbid := run[ri]
+                    rb := &ctx.boxes[rbid]
+                    if rb.kind != BR_BOX_TEXT || strings.trim_space(&rb.text).len > 0 {
+                        any_non_ws = true
+                        <-
+                    }
+                }
+                if any_non_ws {
+                    anon := br_lay_new_box(ctx, -1, bid, BR_BOX_ANON_INLINE, br_lay_anon_inline_rule(&ctx.boxes[bid].rule))
+                    ctx.boxes[anon].is_pre = ctx.boxes[bid].is_pre
+                    for ri in 0:run.len {
+                        rbid := run[ri]
+                        ctx.boxes[rbid].parent = anon
+                        ctx.boxes[anon].children.push(rbid)
+                    }
+                    new_c.push(anon)
+                }
+                run = []int{}
+            }
+            new_c.push(cid)
+        }
+    }
+    if run.len > 0 {
+        $any_non_ws := false
+        for ri in 0:run.len {
+            rbid := run[ri]
+            rb := &ctx.boxes[rbid]
+            if rb.kind != BR_BOX_TEXT || strings.trim_space(&rb.text).len > 0 {
+                any_non_ws = true
+                <-
+            }
+        }
+        if any_non_ws {
+            anon := br_lay_new_box(ctx, -1, bid, BR_BOX_ANON_INLINE, br_lay_anon_inline_rule(&ctx.boxes[bid].rule))
+            ctx.boxes[anon].is_pre = ctx.boxes[bid].is_pre
+            for ri in 0:run.len {
+                rbid := run[ri]
+                ctx.boxes[rbid].parent = anon
+                ctx.boxes[anon].children.push(rbid)
+            }
+            new_c.push(anon)
+        }
+    }
+    ctx.boxes[bid].children = new_c
+}
+
+fn br_lay_wrap_flex_text_runs(ctx $&BrLayCtx, bid int) {
+    orig := br_lay_copy_ints(&ctx.boxes[bid].children)
+    if orig.len == 0 { << }
+    $new_c := []int{}
+    $run := []int{}
+    for ci in 0:orig.len {
+        cid := orig[ci]
+        if !ctx.boxes[cid].out_of_flow && ctx.boxes[cid].kind == BR_BOX_TEXT {
+            run.push(cid)
+        } else {
+            if run.len > 0 {
+                $any_non_ws := false
+                for ri in 0:run.len {
+                    rbid := run[ri]
+                    rb := &ctx.boxes[rbid]
+                    if strings.trim_space(&rb.text).len > 0 {
+                        any_non_ws = true
+                        <-
+                    }
+                }
+                if any_non_ws {
+                    if run.len == 1 {
+                        new_c.push(run[0])
+                    } else {
+                        anon := br_lay_new_box(ctx, -1, bid, BR_BOX_ANON_INLINE, br_lay_anon_inline_rule(&ctx.boxes[bid].rule))
+                        ctx.boxes[anon].is_pre = ctx.boxes[bid].is_pre
+                        for ri in 0:run.len {
+                            rbid := run[ri]
+                            ctx.boxes[rbid].parent = anon
+                            ctx.boxes[anon].children.push(rbid)
+                        }
+                        new_c.push(anon)
+                    }
+                }
+                run = []int{}
+            }
+            new_c.push(cid)
+        }
+    }
+    if run.len > 0 {
+        $any_non_ws := false
+        for ri in 0:run.len {
+            rbid := run[ri]
+            rb := &ctx.boxes[rbid]
+            if strings.trim_space(&rb.text).len > 0 {
+                any_non_ws = true
+                <-
+            }
+        }
+        if any_non_ws {
+            if run.len == 1 {
+                new_c.push(run[0])
+            } else {
+                anon := br_lay_new_box(ctx, -1, bid, BR_BOX_ANON_INLINE, br_lay_anon_inline_rule(&ctx.boxes[bid].rule))
+                ctx.boxes[anon].is_pre = ctx.boxes[bid].is_pre
+                for ri in 0:run.len {
+                    rbid := run[ri]
+                    ctx.boxes[rbid].parent = anon
+                    ctx.boxes[anon].children.push(rbid)
+                }
+                new_c.push(anon)
+            }
+        }
+    }
+    ctx.boxes[bid].children = new_c
+}
+
+// Resolve displayed label for <select>, scanning direct <option>s and nested <optgroup>s.
+fn br_lay_find_select_label(doc &hdom.JsDomDoc, select_nid int) string {
+    has_val := hdom.js_dom_has_attr(doc, select_nid, "value")
+    sel_val := hdom.js_dom_get_attr(doc, select_nid, "value")
+    $first_txt := ""
+    $sel_attr_txt := ""
+    $val_match_txt := ""
+    n_c := doc.nodes[select_nid].children.len
+    for ci in 0:n_c {
+        ocid := doc.nodes[select_nid].children[ci]
+        if ocid < 0 || ocid >= doc.nodes.len { -> }
+        cn := &doc.nodes[ocid]
+        if cn.is_text { -> }
+        if cn.tag == "option" {
+            ot := strings.trim_space(&hdom.js_dom_get_text(doc, ocid))
+            if first_txt.len == 0 && ot.len > 0 { first_txt = ot + "" }
+            if sel_attr_txt.len == 0 && hdom.js_dom_has_attr(doc, ocid, "selected") && ot.len > 0 {
+                sel_attr_txt = ot + ""
+            }
+            if has_val && val_match_txt.len == 0 {
+                ov := hdom.js_dom_get_attr(doc, ocid, "value")
+                eff_ov := hcore.aq_sel_s(ov.len > 0 || hdom.js_dom_has_attr(doc, ocid, "value"), ov, ot)
+                if eff_ov == sel_val && ot.len > 0 { val_match_txt = ot + "" }
+            }
+        } else if cn.tag == "optgroup" {
+            g_c := cn.children.len
+            for gi in 0:g_c {
+                gcid := cn.children[gi]
+                if gcid < 0 || gcid >= doc.nodes.len { -> }
+                gcn := &doc.nodes[gcid]
+                if !gcn.is_text && gcn.tag == "option" {
+                    ot := strings.trim_space(&hdom.js_dom_get_text(doc, gcid))
+                    if first_txt.len == 0 && ot.len > 0 { first_txt = ot + "" }
+                    if sel_attr_txt.len == 0 && hdom.js_dom_has_attr(doc, gcid, "selected") && ot.len > 0 {
+                        sel_attr_txt = ot + ""
+                    }
+                    if has_val && val_match_txt.len == 0 {
+                        ov := hdom.js_dom_get_attr(doc, gcid, "value")
+                        eff_ov := hcore.aq_sel_s(ov.len > 0 || hdom.js_dom_has_attr(doc, gcid, "value"), ov, ot)
+                        if eff_ov == sel_val && ot.len > 0 { val_match_txt = ot + "" }
+                    }
+                }
+            }
+        }
+    }
+    if val_match_txt.len > 0 { << val_match_txt }
+    if sel_attr_txt.len > 0 { << sel_attr_txt }
+    if first_txt.len > 0 { << first_txt }
+    << "Select"
+}
+
+fn br_lay_table_has_nested_table(doc &hdom.JsDomDoc, nid int, depth int) bool {
+    if nid < 0 || nid >= doc.nodes.len || depth > 16 { << false }
+    n := &doc.nodes[nid]
+    if n.is_text { << false }
+    if depth > 0 && n.tag == "table" { << true }
+    for i in 0:n.children.len {
+        if br_lay_table_has_nested_table(doc, n.children[i], depth + 1) { << true }
+    }
+    << false
+}
+
+fn br_lay_count_direct_cells(doc &hdom.JsDomDoc, nid int) int {
+    if nid < 0 || nid >= doc.nodes.len { << 0 }
+    $cnt := 0
+    n := &doc.nodes[nid]
+    for i in 0:n.children.len {
+        cid := n.children[i]
+        cn := &doc.nodes[cid]
+        if !cn.is_text && (cn.tag == "td" || cn.tag == "th") {
+            cnt += 1
+        }
+    }
+    << cnt
+}
+
+fn br_lay_rgb_hex(rgb int) string {
+    digits := "0123456789abcdef"
+    $s := "#"
+    $sh := 20
+    while sh >= 0 {
+        nib := (rgb >> sh) & 15
+        s.push_byte(digits[nib] & 255)
+        sh -= 4
+    }
+    << s
+}
+
+fn br_svg_extract_def_by_id(svg_xml &string, target_id &string, out_vb $&string) string {
+    *out_vb = ""
+    if svg_xml.len == 0 || target_id.len == 0 { << "" }
+    lt_ch := hcore.aq_ascii_char(60)
+    gt_ch := hcore.aq_ascii_char(62)
+    $pos := 0
+    while pos < svg_xml.len {
+        lt := hcore.br_index_of(svg_xml, lt_ch + "", pos)
+        if lt < 0 { <- }
+        gt := hcore.br_index_of(svg_xml, gt_ch + "", lt + 1)
+        if gt < 0 { <- }
+        tt := strings.trim_space(&((*svg_xml)[lt + 1 : gt]))
+        pos = gt + 1
+        if tt.len == 0 || (tt[0] & 255) == 47 || (tt[0] & 255) == 33 || (tt[0] & 255) == 63 { -> }
+        $ne := 0
+        while ne < tt.len {
+            c := tt[ne] & 255
+            if c == 32 || c == 9 || c == 10 || c == 13 || c == 47 { <- }
+            ne += 1
+        }
+        tag := hcore.br_to_lower_ascii(&tt[0:ne])
+        if tag != "symbol" && tag != "g" { -> }
+        id_v := hcore.br_extract_attr(&tt, "id")
+        if id_v != *target_id { -> }
+        *out_vb = hcore.br_extract_attr(&tt, "viewbox")
+        if hcore.aq_ends_with(&tt, "/") {
+            << (*svg_xml)[lt : gt + 1]
+        }
+        $depth_s := 1
+        $sp := gt + 1
+        $after_cl := -1
+        while sp < svg_xml.len && depth_s > 0 {
+            nl := hcore.br_index_of(svg_xml, lt_ch + "", sp)
+            if nl < 0 { <- }
+            ng := hcore.br_index_of(svg_xml, gt_ch + "", nl + 1)
+            if ng < 0 { <- }
+            nt := strings.trim_space(&((*svg_xml)[nl + 1 : ng]))
+            sp = ng + 1
+            if nt.len == 0 || (nt[0] & 255) == 33 || (nt[0] & 255) == 63 { -> }
+            if (nt[0] & 255) == 47 {
+                cln := hcore.br_to_lower_ascii(&strings.trim_space(&nt[1:nt.len]))
+                if cln == tag {
+                    depth_s -= 1
+                    if depth_s == 0 { after_cl = ng + 1 }
+                }
+            } else if !hcore.aq_ends_with(&nt, "/") {
+                $nne := 0
+                while nne < nt.len {
+                    nc := nt[nne] & 255
+                    if nc == 32 || nc == 9 || nc == 10 || nc == 13 || nc == 47 { <- }
+                    nne += 1
+                }
+                if hcore.br_to_lower_ascii(&nt[0:nne]) == tag { depth_s += 1 }
+            }
+        }
+        if after_cl > lt && after_cl <= svg_xml.len {
+            << (*svg_xml)[lt:after_cl]
+        }
+        << ""
+    }
+    << ""
+}
+
+fn br_svg_replace_current_color(xml &string, hex_col &string) string {
+    if xml.len < 12 { << *xml + "" }
+    $out := ""
+    $pos := 0
+    while pos < xml.len {
+        idx := hcore.br_index_of_ci(xml, "currentcolor", pos)
+        if idx < 0 {
+            out.push_str((*xml)[pos : xml.len])
+            <-
+        }
+        out.push_str((*xml)[pos:idx])
+        out.push_str(*hex_col)
+        pos = idx + 12
+    }
+    << out
+}
+
+fn br_lay_collect_external_svg_uses(
+    ctx $&BrLayCtx,
+    nid int,
+    cur_color int,
+    depth int,
+    seen_ids $&[]string,
+    defs_out $&string,
+    first_vb $&string
+) {
+    if nid < 0 || nid >= ctx.doc.nodes.len || depth > 8 { << }
+    if ctx.doc.nodes[nid].is_text { << }
+    $eff_col := cur_color
+    if nid < ctx.style_map.len {
+        si := ctx.style_map[nid]
+        if si >= 0 && si < ctx.styles.len && ctx.styles[si].rule.has_fg {
+            eff_col = ctx.styles[si].rule.fg
+        }
+    }
+    tag_s := ctx.doc.nodes[nid].tag + ""
+    if tag_s == "use" {
+        $href := hdom.js_dom_get_attr(ctx.doc, nid, "href")
+        if href.len == 0 {
+            href = hdom.js_dom_get_attr(ctx.doc, nid, "xlink:href")
+        }
+        hash_idx := hcore.br_index_of(&href, "#", 0)
+        if hash_idx > 0 && hash_idx + 1 < href.len {
+            url_part := href[0:hash_idx]
+            frag := href[hash_idx + 1 : href.len]
+            $already := false
+            for si in 0:seen_ids.len {
+                if seen_ids[si] == frag {
+                    already = true
+                    <-
+                }
+            }
+            if !already {
+                burl := ctx.base_url + ""
+                sprite_xml := hnet.br_load_raw_asset_cached(ctx.img_cache, &burl, &url_part)
+                if sprite_xml.len > 0 {
+                    $sym_vb := ""
+                    $sym_xml := br_svg_extract_def_by_id(&sprite_xml, &frag, $&sym_vb)
+                    if sym_xml.len > 0 {
+                        seen_ids.push(frag + "")
+                        if first_vb.len == 0 && sym_vb.len > 0 {
+                            *first_vb = sym_vb
+                        }
+                        if eff_col != cur_color {
+                            hex_c := br_lay_rgb_hex(eff_col)
+                            sym_xml = br_svg_replace_current_color(&sym_xml, &hex_c)
+                        }
+                        defs_out.push_str(sym_xml)
+                    }
+                }
+            }
+        }
+    }
+    kids_c := br_lay_copy_ints(&ctx.doc.nodes[nid].children)
+    for ci in 0:kids_c.len {
+        br_lay_collect_external_svg_uses(ctx, kids_c[ci], eff_col, depth + 1, seen_ids, defs_out, first_vb)
+    }
+}
+
+fn br_lay_serialize_styled_svg(ctx $&BrLayCtx, nid int, cur_color int, depth int) string {
+    if nid < 0 || nid >= ctx.doc.nodes.len || depth > 16 { << "" }
+    if ctx.doc.nodes[nid].is_text { << ctx.doc.nodes[nid].text + "" }
+    $si := -1
+    if nid < ctx.style_map.len { si = ctx.style_map[nid] }
+    has_sr := si >= 0 && si < ctx.styles.len
+    $defs_out := ""
+    $first_vb := ""
+    $has_vb_attr := false
+    tag_s := ctx.doc.nodes[nid].tag + ""
+    if depth == 0 && tag_s == "svg" {
+        $seen_ids := []string{}
+        br_lay_collect_external_svg_uses(ctx, nid, cur_color, 0, $&seen_ids, $&defs_out, $&first_vb)
+    }
+    n := &ctx.doc.nodes[nid]
+    $out := "<" + tag_s
+    for ai in 0:n.attr_keys.len {
+        ak := hcore.br_to_lower_ascii(&n.attr_keys[ai])
+        if ak == "viewbox" { has_vb_attr = true }
+        if has_sr {
+            sr := &ctx.styles[si].rule
+            if sr.has_svg_fill && ak == "fill" { -> }
+            if sr.has_svg_stroke && ak == "stroke" { -> }
+        }
+        $av := ""
+        if ai < n.attr_vals.len { av = n.attr_vals[ai] + "" }
+        if tag_s == "use" && (ak == "href" || ak == "xlink:href") {
+            hash_i := hcore.br_index_of(&av, "#", 0)
+            if hash_i > 0 && hash_i + 1 < av.len {
+                av = av[hash_i : av.len]
+            }
+        }
+        if has_sr && (ak == "fill" || ak == "stroke") && hcore.br_to_lower_ascii(&av) == "currentcolor" {
+            sr := &ctx.styles[si].rule
+            if sr.has_fg { av = br_lay_rgb_hex(sr.fg) }
+        }
+        $esc := ""
+        for vi in 0:av.len {
+            ch := av[vi] & 255
+            if ch == 34 { esc.push_str("&quot;") }
+            else { esc.push_byte(ch) }
+        }
+        out.push_str(" " + n.attr_keys[ai] + "=\"" + esc + "\"")
+    }
+    if depth == 0 && tag_s == "svg" && !has_vb_attr && first_vb.len > 0 {
+        out.push_str(" viewBox=\"" + first_vb + "\"")
+    }
+    if has_sr {
+        sr := &ctx.styles[si].rule
+        if sr.has_svg_fill {
+            if sr.svg_fill == -1 { out.push_str(" fill=\"none\"") }
+            else if sr.svg_fill == -2 {
+                eff_c := hcore.aq_sel_i(sr.has_fg, sr.fg, cur_color)
+                out.push_str(" fill=\"" + br_lay_rgb_hex(eff_c) + "\"")
+            } else {
+                out.push_str(" fill=\"" + br_lay_rgb_hex(sr.svg_fill) + "\"")
+            }
+        }
+        if sr.has_svg_stroke {
+            if sr.svg_stroke == -1 { out.push_str(" stroke=\"none\"") }
+            else if sr.svg_stroke == -2 {
+                eff_c := hcore.aq_sel_i(sr.has_fg, sr.fg, cur_color)
+                out.push_str(" stroke=\"" + br_lay_rgb_hex(eff_c) + "\"")
+            } else {
+                out.push_str(" stroke=\"" + br_lay_rgb_hex(sr.svg_stroke) + "\"")
+            }
+        }
+    }
+    out.push_str(">")
+    if depth == 0 && defs_out.len > 0 {
+        out.push_str("<defs>" + defs_out + "</defs>")
+    }
+    $next_col := cur_color
+    if has_sr && ctx.styles[si].rule.has_fg { next_col = ctx.styles[si].rule.fg }
+    kids_c := br_lay_copy_ints(&ctx.doc.nodes[nid].children)
+    for ci in 0:kids_c.len {
+        out.push_str(br_lay_serialize_styled_svg(ctx, kids_c[ci], next_col, depth + 1))
+    }
+    out.push_str("</" + tag_s + ">")
+    << out
+}
+
+fn br_lay_build_boxes_rec(
+    ctx $&BrLayCtx,
+    nid int,
+    parent_bid int,
+    in_flex_or_grid bool,
+    in_pre bool,
+    parent_href &string,
+    depth int
+) {
+    if nid < 0 || nid >= ctx.doc.nodes.len || depth > 72 { << }
+    is_txt := ctx.doc.nodes[nid].is_text
+    if is_txt {
+        $txt := ctx.doc.nodes[nid].text + ""
+        if !in_pre { txt = br_collapse_ws(&txt) }
+        if in_flex_or_grid {
+            tr := strings.trim_space(&txt)
+            if tr.len == 0 { << }
+            // Trim single leading/trailing whitespace on anonymous flex/grid text item (flex gap supplies spacing)
+            $clean_flx := txt + ""
+            if clean_flx.len > 0 && (clean_flx[0] & 255) == 32 {
+                clean_flx = clean_flx[1:clean_flx.len]
+            }
+            if clean_flx.len > 0 && (clean_flx[clean_flx.len - 1] & 255) == 32 {
+                clean_flx = clean_flx[0 : clean_flx.len - 1]
+            }
+            if clean_flx.len == 0 { << }
+            p_nid := ctx.doc.nodes[nid].parent
+            $p_si := -1
+            if p_nid >= 0 && p_nid < ctx.style_map.len && hdom.js_dom_get_shadow_root(ctx.doc, p_nid) < 0 {
+                p_si = ctx.style_map[p_nid]
+            }
+            $trule := br_empty_rule("#text")
+            if p_si >= 0 && p_si < ctx.styles.len {
+                trule = br_lay_make_text_rule(&ctx.styles[p_si].rule)
+            } else if parent_bid >= 0 && parent_bid < ctx.boxes.len {
+                trule = br_lay_make_text_rule(&ctx.boxes[parent_bid].rule)
+            }
+            anon := br_lay_new_box(ctx, -1, parent_bid, BR_BOX_BLOCK, br_clone_rule(&trule))
+            ctx.boxes[anon].has_border_box = true
+            tb := br_lay_new_box(ctx, nid, anon, BR_BOX_TEXT, trule)
+            ctx.boxes[tb].text = clean_flx
+            ctx.boxes[tb].href = *parent_href + ""
+            ctx.boxes[tb].is_pre = false
+            br_lay_add_child_box(ctx, anon, tb)
+            br_lay_wrap_block_children(ctx, anon)
+            br_lay_add_child_box(ctx, parent_bid, anon)
+            <<
+        }
+        if txt.len == 0 { << }
+        p_nid := ctx.doc.nodes[nid].parent
+        $p_si := -1
+        if p_nid >= 0 && p_nid < ctx.style_map.len {
+            p_si = ctx.style_map[p_nid]
+        }
+        $trule := br_empty_rule("#text")
+        if p_si >= 0 && p_si < ctx.styles.len {
+            trule = br_lay_make_text_rule(&ctx.styles[p_si].rule)
+        } else if parent_bid >= 0 && parent_bid < ctx.boxes.len {
+            trule = br_lay_make_text_rule(&ctx.boxes[parent_bid].rule)
+        }
+        tb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_TEXT, trule)
+        ctx.boxes[tb].text = txt
+        ctx.boxes[tb].href = *parent_href + ""
+        ctx.boxes[tb].is_pre = in_pre
+        br_lay_add_child_box(ctx, parent_bid, tb)
+        <<
+    }
+
+    tag := ctx.doc.nodes[nid].tag + ""
+    if tag == "head" || tag == "scr" + "ipt" || tag == "style" || tag == "template" || tag == "meta" || tag == "link" || tag == "title" || tag == "noscript" || tag == "source" || tag == "option" || tag == "datalist" || tag == "#comment" {
+        <<
+    }
+    $si := -1
+    if nid >= 0 && nid < ctx.style_map.len {
+        si = ctx.style_map[nid]
+    }
+    if si < 0 || si >= ctx.styles.len { << }
+    $r := br_clone_rule(&ctx.styles[si].rule)
+    eff_a := ctx.styles[si].eff_alpha
+    bf_idx := ctx.styles[si].before_idx
+    af_idx := ctx.styles[si].after_idx
+    own_has_fg := ctx.styles[si].own_has_fg
+    has_bf := bf_idx >= 0
+    has_af := af_idx >= 0
+    if (tag == "dialog" && !hdom.js_dom_has_attr(ctx.doc, nid, "open")) ||
+       (hdom.js_dom_has_attr(ctx.doc, nid, "popover") && !hdom.js_dom_is_popover_open(ctx.doc, nid)) ||
+       hdom.js_dom_has_attr(ctx.doc, nid, "hidden") || br_lay_is_vis_hidden_node(&r, eff_a) {
+        <<
+    }
+    if tag == "slot" && hdom.js_dom_containing_shadow_root(ctx.doc, nid) >= 0 {
+        sl_nodes := hdom.js_dom_slot_assigned_nodes(ctx.doc, nid, true)
+        for si_n in 0:sl_nodes.len {
+            scid := sl_nodes[si_n]
+            br_lay_build_boxes_rec(ctx, scid, parent_bid, in_flex_or_grid, in_pre, parent_href, depth + 1)
+        }
+        <<
+    }
+
+    n_par := ctx.doc.nodes[nid].parent
+    child_len := ctx.doc.nodes[nid].children.len
+    id_attr := hdom.js_dom_get_attr(ctx.doc, nid, "id")
+    $is_lk_root := false
+    eff_href := br_lay_elem_href(ctx.doc, nid, parent_href, tag == "button", $&is_lk_root)
+
+    if r.display_mode == 11 {
+        child_pre_c := in_pre || tag == "pre"
+        det_closed_c := tag == "details" && !hdom.js_dom_has_attr(ctx.doc, nid, "open")
+        if has_bf {
+            bf_r := br_clone_rule(&ctx.pseudo_rules[bf_idx])
+            br_lay_append_inline_pseudo(ctx, parent_bid, &bf_r, &eff_href, child_pre_c, in_flex_or_grid)
+        }
+        for ci in 0:child_len {
+            cid := ctx.doc.nodes[nid].children[ci]
+            if det_closed_c {
+                cn := &ctx.doc.nodes[cid]
+                if cn.is_text || cn.tag != "summary" { -> }
+            }
+            br_lay_build_boxes_rec(ctx, cid, parent_bid, in_flex_or_grid, child_pre_c, &eff_href, depth + 1)
+        }
+        if has_af {
+            af_r := br_clone_rule(&ctx.pseudo_rules[af_idx])
+            br_lay_append_inline_pseudo(ctx, parent_bid, &af_r, &eff_href, child_pre_c, in_flex_or_grid)
+        }
+        <<
+    }
+
+    if tag == "br" {
+        if !in_flex_or_grid {
+            bb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_BR, br_clone_rule(&r))
+            ctx.boxes[bb].id_attr = id_attr
+            br_lay_add_child_box(ctx, parent_bid, bb)
+        }
+        <<
+    }
+
+    // Replaced & Form Control Elements
+    if tag == "hr" {
+        hb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+        ctx.boxes[hb].is_inline = false
+        ctx.boxes[hb].rep_kind = BR_REP_HR
+        ctx.boxes[hb].nat_h = 12
+        ctx.boxes[hb].id_attr = id_attr
+        br_lay_add_child_box(ctx, parent_bid, hb)
+        <<
+    }
+
+    if tag == "img" || tag == "svg" || tag == "math" || tag == "canvas" || tag == "video" || tag == "audio" || tag == "object" || tag == "mspace" {
+        if tag == "audio" && !hdom.js_dom_has_attr(ctx.doc, nid, "controls") && !r.has_width && !r.has_height {
+            <<
+        }
+        $cidx := -1
+        $iw := 48
+        $ih := 48
+        if tag == "mspace" {
+            iw = 0
+            ih = 0
+        } else if tag == "video" {
+            iw = 300
+            ih = 150
+        } else if tag == "audio" {
+            iw = 300
+            ih = 52
+        }
+        $attr_w := -1
+        $attr_h := -1
+        if r.has_width && r.width_px > 0 && r.width_pct == 0.0 { iw = r.width_px }
+        else {
+            wa := strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "width"))
+            if wa.len > 0 {
+                if hcore.aq_ends_with(&wa, "%") {
+                    wp := hcore.br_css_parse_f64(&wa)
+                    if wp > 0.0 && wp <= 100.0 && !r.has_width {
+                        r.width_pct = wp
+                        r.width_px = 0
+                        r.has_width = true
+                    }
+                } else {
+                    attr_w = hcore.aq_clamp_i(hcore.br_parse_px_int(&wa, iw), 1, ctx.vw - 32)
+                    iw = attr_w
+                }
+            }
+        }
+        if r.has_height && r.height_px > 0 && r.height_pct == 0.0 { ih = r.height_px }
+        else {
+            ha := strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "height"))
+            if ha.len > 0 {
+                if hcore.aq_ends_with(&ha, "%") {
+                    hp := hcore.br_css_parse_f64(&ha)
+                    if hp > 0.0 && hp <= 100.0 && !r.has_height && !r.height_cleared {
+                        r.height_pct = hp
+                        r.height_px = 0
+                        r.has_height = true
+                    }
+                } else {
+                    attr_h = hcore.aq_clamp_i(hcore.br_parse_px_int(&ha, ih), 1, 640)
+                    if !r.height_cleared { ih = attr_h }
+                }
+            }
+        }
+        if tag == "svg" {
+            has_exp_w := (r.has_width && r.width_px > 0 && r.width_pct == 0.0) || attr_w > 0
+            has_exp_h := (r.has_height && r.height_px > 0 && r.height_pct == 0.0) || (attr_h > 0 && !r.height_cleared)
+            col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+            svg_xml := br_lay_serialize_styled_svg(ctx, nid, col, 0)
+            svg_req_w := hcore.aq_sel_i(has_exp_w, iw, 0)
+            svg_req_h := hcore.aq_sel_i(has_exp_h, ih, 0)
+            burl := ctx.base_url + ""
+            cidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &"", &svg_xml, svg_req_w, svg_req_h, col)
+        } else if tag == "math" {
+            is_bm := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "display"))) == "block" || (r.display_mode == 1)
+            col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+            fsz_m := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+            $mw := 0
+            $mh := 0
+            math_svg := br_lay_mathml_render_svg(ctx, nid, fsz_m, col, is_bm, $&mw, $&mh)
+            burl := ctx.base_url + ""
+            cidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &"", &math_svg, mw, mh, col)
+            iw = mw
+            ih = mh
+        } else if tag == "canvas" {
+            cid := br_lay_node_xjs_cid(ctx.doc, nid)
+            if cid.len > 0 {
+                ckey := "canvas:" + cid
+                cidx = br_lay_cache_find(ctx.img_cache, &ckey)
+            }
+        } else if tag == "video" || tag == "audio" {
+            mkey := "media:" + str(ctx.doc.vm_id) + ":" + str(nid)
+            cidx = br_lay_cache_find(ctx.img_cache, &mkey)
+        } else if tag == "object" {
+            obj_data := strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "data"))
+            obj_typ := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "type")))
+            obj_dl := hcore.br_to_lower_ascii(&obj_data)
+            try_obj_img := obj_data.len > 0 && (hcore.aq_starts_with(&obj_typ, "image/") || (obj_typ.len == 0 && !hcore.aq_ends_with(&obj_dl, ".html") && !hcore.aq_ends_with(&obj_dl, ".htm") && !hcore.aq_ends_with(&obj_dl, ".pdf") && !hcore.aq_starts_with(&obj_dl, "javascript:")))
+            if try_obj_img && ctx.ext_img_cnt < 96 {
+                res_iu := hcore.aq_sel_s(hcore.aq_starts_with(&obj_dl, "data:"), obj_data + "", hcore.br_resolve_url(&ctx.base_url, &obj_data))
+                raw_ik := "raw:" + res_iu
+                has_raw := br_lay_cache_find(ctx.img_cache, &raw_ik) >= 0
+                is_rem_i := hcore.aq_starts_with(&res_iu, "http://") || hcore.aq_starts_with(&res_iu, "https://")
+                max_rem_imgs := hcore.aq_sel_i(xu_target_os() == 6, 16, 48)
+                max_rem_us := hcore.aq_sel_i(xu_target_os() == 6, 4000000, 12000000)
+                if has_raw || !is_rem_i || (ctx.remote_img_fetches < max_rem_imgs && (int(time.now() / 1000) - ctx.layout_start_us) < max_rem_us) {
+                    col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+                    load_w := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, hcore.aq_sel_i(attr_w > 0, attr_w, 0)))
+                    load_h := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, hcore.aq_sel_i(attr_h > 0 && !r.height_cleared, attr_h, 0)))
+                    burl := ctx.base_url + ""
+                    cidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &obj_data, &"", load_w, load_h, col)
+                    ctx.ext_img_cnt += 1
+                    if !has_raw && is_rem_i { ctx.remote_img_fetches += 1 }
+                }
+            }
+        } else {
+            $src := hdom.js_dom_get_attr(ctx.doc, nid, "src")
+            // Check enclosing <picture><source ...> before <img> srcset
+            $picked_from_picture := false
+            lay_dpr := f64(hplat.aq_fb_dpr())
+            if n_par >= 0 && n_par < ctx.doc.nodes.len && ctx.doc.nodes[n_par].tag == "picture" {
+                $pic_src := ""
+                for pci in 0:ctx.doc.nodes[n_par].children.len {
+                    scid := ctx.doc.nodes[n_par].children[pci]
+                    if scid == nid { <- }
+                    if scid >= 0 && scid < ctx.doc.nodes.len && ctx.doc.nodes[scid].tag == "source" {
+                        typ_s := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, scid, "type")))
+                        typ_ok := typ_s.len == 0 || typ_s == "image/png" || typ_s == "image/jpeg" || typ_s == "image/jpg" || typ_s == "image/gif" || typ_s == "image/webp" || typ_s == "image/svg+xml" || typ_s == "image/bmp" || typ_s == "image/x-icon" || typ_s == "image/vnd.microsoft.icon"
+                        mq_s := hdom.js_dom_get_attr(ctx.doc, scid, "media")
+                        mq_ok := typ_ok && (mq_s.len == 0 || br_eval_media_query_vh(&hcore.br_to_lower_ascii(&mq_s), ctx.dark, ctx.vw, ctx.vh))
+                        if mq_ok {
+                            ss := hdom.js_dom_get_attr(ctx.doc, scid, "srcset")
+                            sz_s := hdom.js_dom_get_attr(ctx.doc, scid, "sizes")
+                            cand_u := hcore.aq_sel_s(ss.len > 0, br_pick_srcset_url_ex(&ss, &sz_s, ctx.vw, lay_dpr), hdom.js_dom_get_attr(ctx.doc, scid, "src"))
+                            if cand_u.len > 0 {
+                                pic_src = cand_u
+                                <-
+                            }
+                        }
+                    }
+                }
+                if pic_src.len > 0 {
+                    src = pic_src
+                    picked_from_picture = true
+                }
+            }
+            if !picked_from_picture {
+                img_ss := hdom.js_dom_get_attr(ctx.doc, nid, "srcset")
+                if img_ss.len > 0 {
+                    img_sz := hdom.js_dom_get_attr(ctx.doc, nid, "sizes")
+                    picked := br_pick_srcset_url_ex(&img_ss, &img_sz, ctx.vw, lay_dpr)
+                    if picked.len > 0 { src = picked }
+                }
+            }
+            if src.len > 0 && ctx.ext_img_cnt < 96 {
+                src_l := hcore.br_to_lower_ascii(&src)
+                res_iu := hcore.aq_sel_s(hcore.aq_starts_with(&src_l, "data:"), src + "", hcore.br_resolve_url(&ctx.base_url, &src))
+                raw_ik := "raw:" + res_iu
+                has_raw := br_lay_cache_find(ctx.img_cache, &raw_ik) >= 0
+                is_rem_i := hcore.aq_starts_with(&res_iu, "http://") || hcore.aq_starts_with(&res_iu, "https://")
+                max_rem_imgs := hcore.aq_sel_i(xu_target_os() == 6, 16, 48)
+                max_rem_us := hcore.aq_sel_i(xu_target_os() == 6, 4000000, 12000000)
+                if has_raw || !is_rem_i || (ctx.remote_img_fetches < max_rem_imgs && (int(time.now() / 1000) - ctx.layout_start_us) < max_rem_us) {
+                    col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+                    load_w := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, hcore.aq_sel_i(attr_w > 0, attr_w, 0)))
+                    load_h := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, hcore.aq_sel_i(attr_h > 0 && !r.height_cleared, attr_h, 0)))
+                    burl := ctx.base_url + ""
+                    cidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &src, &"", load_w, load_h, col)
+                    ctx.ext_img_cnt += 1
+                    if !has_raw && is_rem_i { ctx.remote_img_fetches += 1 }
+                }
+            }
+        }
+        xjs_rep_id := br_lay_node_xjs_id(ctx.doc, nid)
+        rep_nid_s := hcore.aq_sel_s(xjs_rep_id.len > 0, xjs_rep_id, str(nid))
+        if cidx >= 0 && cidx < ctx.img_cache.len && ctx.img_cache[cidx].ok {
+            cw_nat := ctx.img_cache[cidx].w
+            ch_nat := ctx.img_cache[cidx].h
+            if (!r.has_width || r.width_pct > 0.0) && attr_w <= 0 {
+                if !r.has_width && r.has_height && r.height_px > 0 && r.height_pct == 0.0 && ch_nat > 0 {
+                    iw = hcore.aq_max_i(1, (cw_nat * ih + ch_nat / 2) / ch_nat)
+                } else {
+                    iw = cw_nat
+                }
+            }
+            if r.height_cleared && iw > 0 && cw_nat > 0 {
+                ih = hcore.aq_max_i(1, (ch_nat * iw) / cw_nat)
+            } else if (!r.has_height || r.height_pct > 0.0) && attr_h <= 0 {
+                if iw > 0 && attr_w > 0 && cw_nat > 0 {
+                    ih = hcore.aq_max_i(1, (ch_nat * iw) / cw_nat)
+                } else {
+                    ih = ch_nat
+                }
+            }
+            ib := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+            $is_math_blk := false
+            if tag == "math" {
+                is_math_blk = hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "display"))) == "block"
+            }
+            ctx.boxes[ib].is_inline = !in_flex_or_grid && !is_math_blk && r.display_mode != 1 && r.display_mode != 3 && r.display_mode != 4
+            ctx.boxes[ib].rep_kind = BR_REP_IMG
+            ctx.boxes[ib].img_cache_idx = cidx
+            ctx.boxes[ib].nat_w = iw
+            ctx.boxes[ib].nat_h = ih
+            $rep_href := eff_href + ""
+            if tag == "canvas" && (rep_href.len == 0 || hcore.aq_starts_with(&rep_href, "xjs-click:")) { rep_href = "xjs-canvas:" + rep_nid_s }
+            if (tag == "video" || tag == "audio") && (rep_href.len == 0 || hcore.aq_starts_with(&rep_href, "xjs-click:")) { rep_href = "xjs-media:" + rep_nid_s }
+            ctx.boxes[ib].href = rep_href
+            ctx.boxes[ib].id_attr = id_attr
+            br_lay_add_child_box(ctx, parent_bid, ib)
+            if tag == "object" { << }
+        } else if tag == "math" {
+            is_bm := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "display"))) == "block" || (r.display_mode == 1)
+            col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+            fsz_m := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+            $mw := 0
+            $mh := 0
+            math_svg := br_lay_mathml_render_svg(ctx, nid, fsz_m, col, is_bm, $&mw, $&mh)
+            burl := ctx.base_url + ""
+            cidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &"", &math_svg, mw, mh, col)
+            iw = mw
+            ih = mh
+        } else if tag == "canvas" {
+            ib := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+            $is_math_blk := false
+            if tag == "math" {
+                is_math_blk = hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "display"))) == "block"
+            }
+            ctx.boxes[ib].is_inline = !in_flex_or_grid && !is_math_blk && r.display_mode != 1 && r.display_mode != 3 && r.display_mode != 4
+            ctx.boxes[ib].rep_kind = BR_REP_IMG
+            ctx.boxes[ib].img_cache_idx = -1
+            ctx.boxes[ib].nat_w = iw
+            ctx.boxes[ib].nat_h = ih
+            ctx.boxes[ib].href = "xjs-canvas:" + rep_nid_s
+            ctx.boxes[ib].id_attr = id_attr
+            br_lay_add_child_box(ctx, parent_bid, ib)
+        } else if tag == "img" {
+            alt := hdom.js_dom_get_attr(ctx.doc, nid, "alt")
+            if alt.len > 0 {
+                tb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_TEXT, br_clone_rule(&r))
+                ctx.boxes[tb].text = "[" + alt + "]"
+                ctx.boxes[tb].href = eff_href
+                br_lay_add_child_box(ctx, parent_bid, tb)
+            }
+        }
+        if tag != "object" { << }
+    }
+
+    if tag == "input" {
+        ityp := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(ctx.doc, nid, "type"))
+        if ityp == "hidden" { << }
+        ival := hdom.js_dom_get_ctrl_value(ctx.doc, nid)
+        xjs_id := br_lay_node_xjs_id(ctx.doc, nid)
+        $rk := BR_REP_INPUT
+        $nw := hcore.aq_sel_i(r.has_width && r.width_px > 0, r.width_px, 180)
+        $nh := hcore.aq_sel_i(r.has_height && r.height_px > 0, r.height_px, 28)
+        $dtxt := ""
+        $ihref := ""
+        if ityp == "checkbox" {
+            rk = BR_REP_CHECKBOX
+            r.pad_t = 0
+            r.pad_r = 0
+            r.pad_b = 0
+            r.pad_l = 0
+            r.pad_t_pct = 0
+            r.pad_b_pct = 0
+            nw = hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, 18)
+            nh = hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, 18)
+            r.has_radius = true
+            r.radius = 4
+            if !r.has_mr {
+                r.margin_r = int(4.0 * ctx.z_f + 0.5)
+                r.has_mr = true
+            }
+            if !r.has_ml {
+                r.margin_l = int(2.0 * ctx.z_f + 0.5)
+                r.has_ml = true
+            }
+            chk := hdom.js_dom_is_checked(ctx.doc, nid)
+            dtxt = hcore.aq_sel_s(chk, hcore.br_encode_utf8(0xEA20), " ")
+            if xjs_id.len > 0 { ihref = "xjs-click:" + xjs_id }
+        } else if ityp == "radio" {
+            rk = BR_REP_RADIO
+            r.pad_t = 0
+            r.pad_r = 0
+            r.pad_b = 0
+            r.pad_l = 0
+            r.pad_t_pct = 0
+            r.pad_b_pct = 0
+            nw = hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, 18)
+            nh = hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, 18)
+            r.has_radius = true
+            r.radius = hcore.aq_max_i(9, hcore.aq_min_i(nw, nh) / 2)
+            if !r.has_mr {
+                r.margin_r = int(4.0 * ctx.z_f + 0.5)
+                r.has_mr = true
+            }
+            if !r.has_ml {
+                r.margin_l = int(2.0 * ctx.z_f + 0.5)
+                r.has_ml = true
+            }
+            chk := hdom.js_dom_is_checked(ctx.doc, nid)
+            dtxt = hcore.aq_sel_s(chk, "•", " ")
+            if xjs_id.len > 0 { ihref = "xjs-click:" + xjs_id }
+        } else if ityp == "range" {
+            rk = BR_REP_RANGE
+            r.pad_t = 0
+            r.pad_r = 0
+            r.pad_b = 0
+            r.pad_l = 0
+            r.pad_t_pct = 0
+            r.pad_b_pct = 0
+            nw = hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, 160)
+            nh = 20
+        } else if ityp == "submit" || ityp == "button" || ityp == "reset" {
+            rk = BR_REP_BTN
+            has_val_a := hdom.js_dom_has_attr(ctx.doc, nid, "value") || ctx.doc.nodes[nid].value_dirty
+            if has_val_a {
+                dtxt = ival
+            } else if ityp == "submit" {
+                dtxt = "Submit"
+            } else if ityp == "reset" {
+                dtxt = "Reset"
+            } else {
+                dtxt = ""
+            }
+            if r.has_width && r.width_px > 0 && r.width_pct == 0.0 {
+                nw = r.width_px
+            } else if dtxt.len == 0 {
+                nw = hcore.aq_max_i(28, r.pad_l + r.pad_r + br_lay_effective_bw_l(&r) + br_lay_effective_bw_r(&r))
+            } else {
+                nw = int(br_lay_text_width(&dtxt, 12.5 * ctx.z_f, true, false, 0)) + 24
+            }
+            nh = hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, 28)
+            if xjs_id.len > 0 { ihref = "xjs-click:" + xjs_id }
+        } else {
+            iph := hdom.js_dom_get_attr(ctx.doc, nid, "placeholder")
+            if ival.len > 0 {
+                if ityp == "password" {
+                    $pi := 0
+                    while pi < ival.len {
+                        dtxt.push_str("•")
+                        pi = br_lay_utf8_next_char(&ival, pi)
+                    }
+                } else {
+                    dtxt = ival
+                }
+            } else if iph.len > 0 {
+                dtxt = iph
+            } else {
+                dtxt = " "
+            }
+            if xjs_id.len > 0 { ihref = "xjs-input:" + xjs_id }
+        }
+        rb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+        ctx.boxes[rb].is_inline = !in_flex_or_grid && r.display_mode != 1
+        ctx.boxes[rb].rep_kind = rk
+        ctx.boxes[rb].nat_w = nw
+        ctx.boxes[rb].nat_h = nh
+        ctx.boxes[rb].text = dtxt
+        ctx.boxes[rb].href = ihref
+        ctx.boxes[rb].id_attr = id_attr
+        if rk == BR_REP_RANGE {
+            rmin := hcore.br_css_parse_f64(&hdom.js_dom_get_attr(ctx.doc, nid, "min"))
+            $rmax := hcore.br_css_parse_f64(&hdom.js_dom_get_attr(ctx.doc, nid, "max"))
+            if rmax <= rmin { rmax = rmin + 100.0 }
+            $rval := (rmin + rmax) * 0.5
+            if ival.len > 0 { rval = hcore.br_css_parse_f64(&ival) }
+            pct_rg := hcore.aq_clamp_i(int(((rval - rmin) / (rmax - rmin)) * 100.0 + 0.5), 0, 100)
+            b_ed_rg := r.color_scheme == 2 || (r.color_scheme != 1 && ctx.dark)
+            ctx.boxes[rb].bar_pct = f64(pct_rg)
+            ctx.boxes[rb].bar_fill = hcore.aq_sel_i(b_ed_rg == ctx.dark, ctx.pal_brand, hcore.aq_sel_i(b_ed_rg, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500))
+            ctx.boxes[rb].bar_track = hcore.aq_sel_i(b_ed_rg, 0x27272A, 0xE2E8F0)
+            ctx.boxes[rb].bar_dom_nid = hcore.aq_sel_i(xjs_id.len > 0, hcore.aq_parse_int(&xjs_id), -1)
+        }
+        br_lay_add_child_box(ctx, parent_bid, rb)
+        <<
+    }
+
+    if tag == "progress" || tag == "meter" {
+        pval := hcore.br_css_parse_f64(&hdom.js_dom_get_attr(ctx.doc, nid, "value"))
+        $pmax := hcore.br_css_parse_f64(&hdom.js_dom_get_attr(ctx.doc, nid, "max"))
+        if pmax <= 0.0 { pmax = f64(hcore.aq_sel_i(tag == "meter", 1, 100)) }
+        pct := f64(hcore.aq_clamp_i(int((pval / pmax) * 100.0 + 0.5), 0, 100))
+        pb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+        ctx.boxes[pb].is_inline = !in_flex_or_grid && r.display_mode != 1
+        ctx.boxes[pb].rep_kind = BR_REP_PROGRESS
+        ctx.boxes[pb].nat_w = hcore.aq_sel_i(r.has_width && r.width_px > 0, r.width_px, 180)
+        ctx.boxes[pb].nat_h = hcore.aq_sel_i(r.has_height && r.height_px > 0, r.height_px, 12)
+        b_ed_pr := r.color_scheme == 2 || (r.color_scheme != 1 && ctx.dark)
+        ctx.boxes[pb].bar_pct = pct
+        ctx.boxes[pb].bar_fill = hcore.aq_sel_i(tag == "meter", 0x10B981, hcore.aq_sel_i(b_ed_pr == ctx.dark, ctx.pal_brand, hcore.aq_sel_i(b_ed_pr, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500)))
+        ctx.boxes[pb].bar_track = hcore.aq_sel_i(b_ed_pr, 0x27272A, 0xE2E8F0)
+        ctx.boxes[pb].id_attr = id_attr
+        br_lay_add_child_box(ctx, parent_bid, pb)
+        <<
+    }
+
+    if tag == "select" {
+        sel_txt := br_lay_find_select_label(ctx.doc, nid)
+        xjs_id := br_lay_node_xjs_id(ctx.doc, nid)
+        sb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+        ctx.boxes[sb].is_inline = !in_flex_or_grid && r.display_mode != 1
+        ctx.boxes[sb].rep_kind = BR_REP_SELECT
+        $sel_fs := 12.2 * ctx.z_f
+        if r.font_sz > 0.0 { sel_fs = r.font_sz * ctx.z_f }
+        chev_res_w := hcore.aq_sel_i(r.appearance_none, 0, 18)
+        sel_h_pad := hcore.aq_max_i(22, r.pad_l + r.pad_r + br_lay_effective_bw_l(&r) + br_lay_effective_bw_r(&r) + 12) + chev_res_w
+        sel_v_pad := r.pad_t + r.pad_b + br_lay_effective_bw_t(&r) + br_lay_effective_bw_b(&r)
+        ctx.boxes[sb].nat_w = hcore.aq_max_i(80, int(br_lay_text_width(&sel_txt, sel_fs, r.bold, r.is_mono, 0)) + sel_h_pad)
+        ctx.boxes[sb].text = sel_txt
+        ctx.boxes[sb].nat_h = hcore.aq_max_i(28, int(sel_fs * 1.4 + 0.5) + sel_v_pad)
+        if xjs_id.len > 0 { ctx.boxes[sb].href = "xjs-click:" + xjs_id }
+        ctx.boxes[sb].id_attr = id_attr
+        br_lay_add_child_box(ctx, parent_bid, sb)
+        <<
+    }
+
+    if tag == "textarea" {
+        $ttxt := hdom.js_dom_get_ctrl_value(ctx.doc, nid)
+        if ttxt.len == 0 { ttxt = hdom.js_dom_get_attr(ctx.doc, nid, "placeholder") }
+        if ttxt.len == 0 { ttxt = " " }
+        xjs_id := br_lay_node_xjs_id(ctx.doc, nid)
+        tb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+        ctx.boxes[tb].is_inline = false
+        ctx.boxes[tb].rep_kind = BR_REP_TEXTAREA
+        ctx.boxes[tb].text = ttxt + ""
+        $ta_def_w := 280
+        cols_s := hdom.js_dom_get_attr(ctx.doc, nid, "cols")
+        cols_n := hcore.aq_parse_int(&cols_s)
+        if cols_n > 0 {
+            ta_def_w = hcore.aq_clamp_i(cols_n * 8 + 16, 120, hcore.aq_max_i(160, ctx.vw - 80))
+        }
+        tb_w := hcore.aq_sel_i(r.has_width && r.width_px > 0, r.width_px, ta_def_w)
+        $nl_cnt := 1
+        for ti in 0:ttxt.len {
+            if (ttxt[ti] & 255) == 10 { nl_cnt += 1 }
+        }
+        rows_s := hdom.js_dom_get_attr(ctx.doc, nid, "rows")
+        rows_n := hcore.aq_parse_int(&rows_s)
+        $ta_fs := 12.5 * ctx.z_f
+        if r.font_sz > 0.0 { ta_fs = r.font_sz * ctx.z_f }
+        $ta_rh := hcore.aq_max_i(18, int(ta_fs * 1.48 + 0.5))
+        if r.line_h_pct > 0 { ta_rh = hcore.aq_max_i(18, int(ta_fs * f64(r.line_h_pct) / 100.0 + 0.5)) }
+        ta_vins := br_lay_effective_bw_t(&r) + r.pad_t + r.pad_b + br_lay_effective_bw_b(&r)
+        min_def_h := hcore.aq_sel_i(r.has_min_h || r.has_max_h, 24, 44)
+        $def_tb_h := hcore.aq_clamp_i(nl_cnt * ta_rh + ta_vins + 6, min_def_h, 320)
+        if rows_n > 0 {
+            def_tb_h = hcore.aq_clamp_i(rows_n * ta_rh + ta_vins + 4, 24, 600)
+        }
+        if r.has_height && r.height_pct >= 90.0 {
+            def_tb_h = hcore.aq_clamp_i(nl_cnt * 24 + 48, 280, 560)
+        }
+        if r.min_h > 0 {
+            min_tb_h := hcore.aq_sel_i(ctx.boxes[tb].has_border_box, r.min_h, r.min_h + ta_vins)
+            if def_tb_h < min_tb_h { def_tb_h = min_tb_h }
+        }
+        if r.has_max_h && r.max_h > 0 {
+            max_tb_h := hcore.aq_sel_i(ctx.boxes[tb].has_border_box, r.max_h, r.max_h + ta_vins)
+            if def_tb_h > max_tb_h { def_tb_h = max_tb_h }
+        }
+        tb_h := hcore.aq_sel_i(r.has_height && r.height_px > 0, r.height_px, def_tb_h)
+        ctx.boxes[tb].nat_w = tb_w
+        ctx.boxes[tb].nat_h = tb_h
+        if xjs_id.len > 0 { ctx.boxes[tb].href = "xjs-input:" + xjs_id }
+        else { ctx.boxes[tb].href = "xjs-input:" + str(nid) }
+        ctx.boxes[tb].id_attr = id_attr
+        br_lay_add_child_box(ctx, parent_bid, tb)
+        <<
+    }
+
+    if tag == "iframe" {
+        if !ctx.is_iframe {
+            $if_html := hdom.js_dom_get_attr(ctx.doc, nid, "__xjs_iframe_html")
+            $if_base := hdom.js_dom_get_attr(ctx.doc, nid, "__xjs_iframe_url")
+            if if_base.len == 0 { if_base = ctx.base_url + "" }
+            if if_html.len == 0 {
+                srcdoc := hdom.js_dom_get_attr(ctx.doc, nid, "srcdoc")
+                if srcdoc.len > 0 {
+                    if_html = srcdoc
+                    if_base = ctx.base_url + ""
+                } else {
+                    src_raw := strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "src"))
+                    src_low := hcore.br_to_lower_ascii(&src_raw)
+                    if src_raw.len == 0 || src_low == "about:blank" {
+                        if_html = "<html><body></body></html>"
+                    } else if hcore.aq_starts_with(&src_low, "data:") {
+                        if_html = hnet.br_decode_data_uri_asset(&src_raw)
+                        if_base = src_raw + ""
+                    } else {
+                        ctx_base := ctx.base_url + ""
+                        $res_u := hcore.br_resolve_url(&ctx_base, &src_raw)
+                        if res_u.len == 0 && hcore.aq_starts_with(&src_low, "app://") { res_u = src_raw + "" }
+                        if res_u.len > 0 {
+                            ck_if := "raw:" + res_u
+                            hit_if := br_lay_cache_find(ctx.img_cache, &ck_if)
+                            if hit_if >= 0 {
+                                if_html = ctx.img_cache[hit_if].raw_body + ""
+                            }
+                            if_base = res_u + ""
+                        }
+                    }
+                }
+            }
+            fb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_REPLACED, br_clone_rule(&r))
+            ctx.boxes[fb].is_inline = false
+            ctx.boxes[fb].rep_kind = BR_REP_IFRAME
+            ctx.boxes[fb].iframe_html = if_html
+            ctx.boxes[fb].href = if_base
+            $def_iw := hcore.aq_max_i(160, ctx.vw - 48)
+            $def_ih := 140
+            wa_if := hdom.js_dom_get_attr(ctx.doc, nid, "width")
+            if wa_if.len > 0 {
+                pw_if := hcore.br_parse_px_int(&wa_if, 0)
+                if pw_if > 0 { def_iw = pw_if }
+            }
+            ha_if := hdom.js_dom_get_attr(ctx.doc, nid, "height")
+            if ha_if.len > 0 {
+                ph_if := hcore.br_parse_px_int(&ha_if, 0)
+                if ph_if > 0 { def_ih = ph_if }
+            }
+            iw := hcore.aq_sel_i(r.has_width && r.width_px > 0, r.width_px, def_iw)
+            ih := hcore.aq_sel_i(r.has_height && r.height_px > 0, r.height_px, def_ih)
+            ctx.boxes[fb].nat_w = iw
+            ctx.boxes[fb].nat_h = ih
+            ctx.boxes[fb].id_attr = id_attr
+            br_lay_add_child_box(ctx, parent_bid, fb)
+        }
+        <<
+    }
+
+    // <i class="xi ..."> XuIcons PUA glyph
+    if tag == "i" {
+        cls_a := hdom.js_dom_get_attr(ctx.doc, nid, "class")
+        if hcore.br_cls_has(&cls_a, "xi") {
+            $xi_fg := 0
+            $xi_has := false
+            glyph := himg.br_xi_icon_utf8(&cls_a, $&xi_fg, $&xi_has)
+            if glyph.len > 0 {
+                $ir := br_clone_rule(&r)
+                ir.bold = false
+                ir.is_italic = false
+                if !own_has_fg && xi_has {
+                    ir.fg = xi_fg
+                    ir.has_fg = true
+                }
+                need_wrap := in_flex_or_grid || r.has_bg || r.has_border || r.has_width || r.has_height || r.display_mode >= 1
+                if need_wrap {
+                    $wr := br_clone_rule(&ir)
+                    // Text glyph inside wrapper should not re-paint container box background/borders/dimensions
+                    ir.has_bg = false
+                    ir.has_grad2 = false
+                    ir.has_grad3 = false
+                    ir.grad_alphas = 0
+                    ir.has_border = false
+                    ir.has_border_t = false
+                    ir.has_border_l = false
+                    ir.has_border_b = false
+                    ir.has_border_r = false
+                    ir.has_pad = false
+                    ir.has_pad_t = false
+                    ir.has_pad_r = false
+                    ir.has_pad_b = false
+                    ir.has_pad_l = false
+                    ir.pad = 0
+                    ir.pad_t = 0
+                    ir.pad_r = 0
+                    ir.pad_b = 0
+                    ir.pad_l = 0
+                    ir.has_width = false
+                    ir.width_px = 0
+                    ir.width_pct = 0.0
+                    ir.has_height = false
+                    ir.height_px = 0
+                    ir.height_pct = 0.0
+                    ir.min_w = 0
+                    ir.min_h = 0
+                    ir.has_shadow = false
+                    ir.margin_l = 0
+                    ir.margin_r = 0
+                    ir.margin_top = 0
+                    ir.margin_bottom = 0
+                    ir.align = 1
+                    ir.has_align = true
+                    $wkind := BR_BOX_BLOCK
+                    if wr.display_mode == 3 { wkind = BR_BOX_FLEX }
+                    else if wr.display_mode == 5 { wkind = hcore.aq_sel_i(in_flex_or_grid, BR_BOX_FLEX, BR_BOX_INLINE_FLEX) }
+                    else if wr.display_mode == 4 { wkind = BR_BOX_GRID }
+                    else if wr.display_mode == 6 { wkind = hcore.aq_sel_i(in_flex_or_grid, BR_BOX_GRID, BR_BOX_INLINE_GRID) }
+                    else if wr.display_mode == 2 { wkind = hcore.aq_sel_i(in_flex_or_grid, BR_BOX_BLOCK, BR_BOX_INLINE_BLOCK) }
+                    if (wkind == BR_BOX_FLEX || wkind == BR_BOX_INLINE_FLEX) && wr.flex_dir == 0 {
+                        wr.flex_dir = 1
+                    }
+                    wrap := br_lay_new_box(ctx, nid, parent_bid, wkind, wr)
+                    ctx.boxes[wrap].href = eff_href
+                    ctx.boxes[wrap].id_attr = id_attr
+                    ib := br_lay_new_box(ctx, -1, wrap, BR_BOX_TEXT, br_clone_rule(&ir))
+                    ctx.boxes[ib].text = glyph
+                    ctx.boxes[ib].href = eff_href
+                    br_lay_add_child_box(ctx, wrap, ib)
+                    br_lay_wrap_block_children(ctx, wrap)
+                    br_lay_add_child_box(ctx, parent_bid, wrap)
+                } else {
+                    ib := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_TEXT, br_clone_rule(&ir))
+                    ctx.boxes[ib].text = glyph
+                    ctx.boxes[ib].href = eff_href
+                    ctx.boxes[ib].id_attr = id_attr
+                    br_lay_add_child_box(ctx, parent_bid, ib)
+                }
+            }
+            <<
+        }
+    }
+
+    // Determine Box Kind (Blockification inside Flex/Grid containers, for CSS floats, and for out-of-flow pos)
+    is_oof_pos := r.pos_kind == 2 || r.pos_kind == 3
+    is_floated := r.float_mode != 0 && !in_flex_or_grid && !is_oof_pos
+    dm := r.display_mode
+    $kind := BR_BOX_INLINE
+    $tr_flex := false
+    if dm == 3 { kind = BR_BOX_FLEX }
+    else if dm == 5 { kind = hcore.aq_sel_i(in_flex_or_grid || is_floated || is_oof_pos, BR_BOX_FLEX, BR_BOX_INLINE_FLEX) }
+    else if dm == 4 { kind = BR_BOX_GRID }
+    else if dm == 6 { kind = hcore.aq_sel_i(in_flex_or_grid || is_floated || is_oof_pos, BR_BOX_GRID, BR_BOX_INLINE_GRID) }
+    else if dm == 7 || tag == "table" {
+        if tag == "table" && br_lay_table_has_nested_table(ctx.doc, nid, 0) {
+            kind = BR_BOX_BLOCK
+        } else {
+            kind = BR_BOX_TABLE
+        }
+    } else if dm == 9 {
+        kind = BR_BOX_FLEX
+        tr_flex = true
+    } else if dm == 10 {
+        kind = BR_BOX_BLOCK
+    } else if dm == 2 { kind = hcore.aq_sel_i(in_flex_or_grid || is_floated || is_oof_pos, BR_BOX_BLOCK, BR_BOX_INLINE_BLOCK) }
+    else if dm == 1 || dm == 8 { kind = BR_BOX_BLOCK }
+    else if tag == "tbody" || tag == "thead" || tag == "tfoot" || tag == "td" || tag == "th" {
+        kind = BR_BOX_BLOCK
+    } else if tag == "tr" {
+        if br_lay_count_direct_cells(ctx.doc, nid) >= 2 {
+            kind = BR_BOX_FLEX
+            tr_flex = true
+        } else {
+            kind = BR_BOX_BLOCK
+        }
+    } else if in_flex_or_grid || is_floated || is_oof_pos { kind = BR_BOX_BLOCK }
+
+    // <table> fast box with collected structured rows (fallback to flex/block if empty rows e.g. display:table figures or table-cell strips)
+    if kind == BR_BOX_TABLE {
+        $rows := []BrTblRowData{}
+        br_lay_collect_table_rows_ctx(ctx, nid, false, $&rows, 0)
+        if rows.len > 0 {
+            tb := br_lay_new_box(ctx, nid, parent_bid, BR_BOX_TABLE, br_clone_rule(&r))
+            ctx.boxes[tb].id_attr = id_attr
+            ctx.boxes[tb].tbl_rows = rows
+            br_lay_add_child_box(ctx, parent_bid, tb)
+            for ri in 0:ctx.boxes[tb].tbl_rows.len {
+                n_c_tb := ctx.boxes[tb].tbl_rows[ri].cells.len
+                for ci in 0:n_c_tb {
+                    if ctx.boxes[tb].tbl_rows[ri].cells[ci].is_spanned { -> }
+                    td_nid := ctx.boxes[tb].tbl_rows[ri].cells[ci].td_nid
+                    if td_nid >= 0 && br_tbl_cell_needs_rich_box_ctx(ctx, td_nid, 0) {
+                        cbid_before := ctx.boxes.len
+                        br_lay_build_boxes_rec(ctx, td_nid, tb, true, in_pre, &eff_href, depth + 1)
+                        if ctx.boxes.len > cbid_before {
+                            ctx.boxes[cbid_before].kind = BR_BOX_BLOCK
+                            ctx.boxes[cbid_before].is_inline = false
+                            ctx.boxes[cbid_before].out_of_flow = false
+                            ctx.boxes[cbid_before].rule.pos_kind = 0
+                            ctx.boxes[cbid_before].rule.has_bg = false
+                            ctx.boxes[cbid_before].rule.has_border = false
+                            ctx.boxes[cbid_before].rule.has_border_t = false
+                            ctx.boxes[cbid_before].rule.has_border_b = false
+                            ctx.boxes[cbid_before].rule.has_border_l = false
+                            ctx.boxes[cbid_before].rule.has_border_r = false
+                            ctx.boxes[cbid_before].rule.margin_top = 0
+                            ctx.boxes[cbid_before].rule.margin_bottom = 0
+                            ctx.boxes[cbid_before].rule.margin_l = 0
+                            ctx.boxes[cbid_before].rule.margin_r = 0
+                            ctx.boxes[tb].tbl_rows[ri].cells[ci].cell_bid = cbid_before
+                        }
+                    }
+                }
+            }
+            <<
+        }
+        $tc_cnt := 0
+        for ci in 0:child_len {
+            cn := ctx.doc.nodes[nid].children[ci]
+            if cn >= 0 && cn < ctx.style_map.len {
+                cs := ctx.style_map[cn]
+                if cs >= 0 && cs < ctx.styles.len && !ctx.styles[cs].rule.display_none && ctx.styles[cs].rule.display_mode == 10 {
+                    tc_cnt += 1
+                }
+            }
+        }
+        if tc_cnt >= 2 {
+            kind = BR_BOX_FLEX
+            tr_flex = true
+        } else {
+            kind = BR_BOX_BLOCK
+        }
+    }
+
+    bid := br_lay_new_box(ctx, nid, parent_bid, kind, br_clone_rule(&r))
+    if tr_flex {
+        ctx.boxes[bid].rule.flex_dir = 0
+        if ctx.boxes[bid].rule.align_items == 0 { ctx.boxes[bid].rule.align_items = 2 }
+    }
+    ctx.boxes[bid].tag = tag + ""
+    ctx.boxes[bid].id_attr = id_attr + ""
+    ctx.boxes[bid].href = eff_href + ""
+    ctx.boxes[bid].is_link_root = is_lk_root
+    child_pre := in_pre || tag == "pre" || r.pre_ws
+    ctx.boxes[bid].is_pre = child_pre
+    if tag == "dialog" {
+        ctx.boxes[bid].out_of_flow = true
+        ctx.boxes[bid].rule.pos_kind = 3
+        if !ctx.boxes[bid].rule.has_z || ctx.boxes[bid].rule.z_index < 100000 {
+            ctx.boxes[bid].rule.z_index = 100000
+            ctx.boxes[bid].rule.has_z = true
+        }
+        if !ctx.boxes[bid].rule.has_width && !ctx.boxes[bid].rule.has_max_w {
+            ctx.boxes[bid].rule.max_w = 720
+            ctx.boxes[bid].rule.has_max_w = true
+        }
+        if !ctx.boxes[bid].rule.has_bg {
+            ctx.boxes[bid].rule.bg = hcore.aq_sel_i(ctx.dark, 0x16151E, 0xFFFFFF)
+            ctx.boxes[bid].rule.has_bg = true
+        }
+        if !ctx.boxes[bid].rule.has_border {
+            ctx.boxes[bid].rule.border = ctx.pal_bdr
+            ctx.boxes[bid].rule.has_border = true
+            ctx.boxes[bid].rule.border_w = 1
+        }
+        if !ctx.boxes[bid].rule.has_radius {
+            ctx.boxes[bid].rule.radius = 12
+            ctx.boxes[bid].rule.has_radius = true
+        }
+    } else if hdom.js_dom_is_popover_open(ctx.doc, nid) {
+        ctx.boxes[bid].out_of_flow = true
+        if ctx.boxes[bid].rule.pos_kind == 0 {
+            ctx.boxes[bid].rule.pos_kind = 3
+        }
+        if !ctx.boxes[bid].rule.has_z || ctx.boxes[bid].rule.z_index < 100001 {
+            ctx.boxes[bid].rule.z_index = 100001
+            ctx.boxes[bid].rule.has_z = true
+        }
+        if !ctx.boxes[bid].rule.has_bg {
+            ctx.boxes[bid].rule.bg = hcore.aq_sel_i(ctx.dark, 0x16151E, 0xFFFFFF)
+            ctx.boxes[bid].rule.has_bg = true
+        }
+        if !ctx.boxes[bid].rule.has_border {
+            ctx.boxes[bid].rule.border = ctx.pal_bdr
+            ctx.boxes[bid].rule.has_border = true
+            ctx.boxes[bid].rule.border_w = 1
+        }
+        if !ctx.boxes[bid].rule.has_radius {
+            ctx.boxes[bid].rule.radius = 8
+            ctx.boxes[bid].rule.has_radius = true
+        }
+    }
+
+    // Skip non-<summary> children inside closed <details>
+    det_closed := tag == "details" && !hdom.js_dom_has_attr(ctx.doc, nid, "open")
+    if tag == "summary" && !has_bf {
+        $par_open := true
+        pid_s := n_par
+        if pid_s >= 0 && pid_s < ctx.doc.nodes.len && ctx.doc.nodes[pid_s].tag == "details" {
+            par_open = hdom.js_dom_has_attr(ctx.doc, pid_s, "open")
+        }
+        st_b := br_lay_new_box(ctx, -1, bid, BR_BOX_TEXT, br_clone_rule(&r))
+        ctx.boxes[st_b].text = hcore.aq_sel_s(par_open, hcore.br_encode_utf8(0xEA0D) + " ", hcore.br_encode_utf8(0xEA0F) + " ")
+        ctx.boxes[st_b].href = eff_href + ""
+        br_lay_add_child_box(ctx, bid, st_b)
+    }
+    if (dm == 8 || (tag == "li" && !r.has_display)) && !r.list_none && !has_bf {
+        // Check if parent is <ol> vs <ul>
+        $marker := "• "
+        pid_l := n_par
+        if pid_l >= 0 && pid_l < ctx.doc.nodes.len && ctx.doc.nodes[pid_l].tag == "ol" {
+            $li_idx := 1
+            for si in 0:ctx.doc.nodes[pid_l].children.len {
+                scid := ctx.doc.nodes[pid_l].children[si]
+                if scid == nid { <- }
+                if !ctx.doc.nodes[scid].is_text && ctx.doc.nodes[scid].tag == "li" { li_idx += 1 }
+            }
+            marker = str(li_idx) + ". "
+        }
+        mb := br_lay_new_box(ctx, -1, bid, BR_BOX_TEXT, br_clone_rule(&r))
+        ctx.boxes[mb].text = marker
+        ctx.boxes[mb].href = eff_href + ""
+        br_lay_add_child_box(ctx, bid, mb)
+    }
+
+    child_in_flx_grd := kind == BR_BOX_FLEX || kind == BR_BOX_INLINE_FLEX || kind == BR_BOX_GRID || kind == BR_BOX_INLINE_GRID
+    child_href := hcore.aq_sel_s(tag == "dialog", "", eff_href + "")
+
+    if has_bf && r.content_vis != 2 {
+        bf_r := br_clone_rule(&ctx.pseudo_rules[bf_idx])
+        br_lay_append_inline_pseudo(ctx, bid, &bf_r, &child_href, child_pre, child_in_flx_grd)
+    }
+    if r.content_vis == 2 {
+        if r.intrinsic_h > 0 {
+            ctx.boxes[bid].rule.height_px = r.intrinsic_h
+            ctx.boxes[bid].rule.has_height = true
+            ctx.boxes[bid].rule.min_h = r.intrinsic_h
+            ctx.boxes[bid].rule.has_min_h = true
+        }
+        if r.intrinsic_w > 0 {
+            ctx.boxes[bid].rule.min_w = r.intrinsic_w
+            ctx.boxes[bid].rule.has_min_w = true
+        }
+    } else {
+        if r.content_vis == 1 && child_len == 0 && r.intrinsic_h > 0 && !ctx.boxes[bid].rule.has_min_h {
+            ctx.boxes[bid].rule.min_h = r.intrinsic_h
+            ctx.boxes[bid].rule.has_min_h = true
+        }
+        host_sr_box := hdom.js_dom_get_shadow_root(ctx.doc, nid)
+        if host_sr_box >= 0 {
+            sr_clen := ctx.doc.nodes[host_sr_box].children.len
+            for ci in 0:sr_clen {
+                scid := ctx.doc.nodes[host_sr_box].children[ci]
+                br_lay_build_boxes_rec(ctx, scid, bid, child_in_flx_grd, child_pre, &child_href, depth + 1)
+            }
+        } else {
+            for ci in 0:child_len {
+                cid := ctx.doc.nodes[nid].children[ci]
+                if (r.overflow_hidden || r.overflow_x_hidden) && r.text_indent_hide && ctx.doc.nodes[cid].is_text { -> }
+                if det_closed {
+                    cn := &ctx.doc.nodes[cid]
+                    if cn.is_text || cn.tag != "summary" { -> }
+                }
+                br_lay_build_boxes_rec(ctx, cid, bid, child_in_flx_grd, child_pre, &child_href, depth + 1)
+            }
+        }
+    }
+    if has_af && r.content_vis != 2 {
+        af_r := br_clone_rule(&ctx.pseudo_rules[af_idx])
+        br_lay_append_inline_pseudo(ctx, bid, &af_r, &child_href, child_pre, child_in_flx_grd)
+    }
+
+    if kind == BR_BOX_BLOCK || kind == BR_BOX_INLINE_BLOCK {
+        br_lay_wrap_block_children(ctx, bid)
+    } else if kind == BR_BOX_FLEX || kind == BR_BOX_INLINE_FLEX || kind == BR_BOX_GRID || kind == BR_BOX_INLINE_GRID {
+        br_lay_wrap_flex_text_runs(ctx, bid)
+    }
+    $attach_bid := parent_bid
+    if attach_bid >= 0 {
+        if r.pos_kind == 2 && tag != "dialog" {
+            $ab := parent_bid
+            while ab > 0 && ctx.boxes[ab].rule.pos_kind == 0 && !ctx.boxes[ab].rule.has_transform {
+                ab = ctx.boxes[ab].parent
+            }
+            if ab >= 0 && ab < ctx.boxes.len { attach_bid = ab } else { attach_bid = 0 }
+        } else if r.pos_kind == 3 || tag == "dialog" {
+            attach_bid = 0
+        } else if is_floated {
+            $ab := parent_bid
+            while ab > 0 && ctx.boxes[ab].kind == BR_BOX_INLINE {
+                ab = ctx.boxes[ab].parent
+            }
+            if ab >= 0 && ab < ctx.boxes.len { attach_bid = ab }
+        }
+        ctx.boxes[bid].parent = attach_bid
+    }
+    br_lay_add_child_box(ctx, attach_bid, bid)
+}
+
+// === Stage 4a: Bottom-Up Intrinsic Sizing (Max-Content Width) ===
+
+fn br_lay_is_single_pua_glyph(s &string) bool {
+    if s.len != 3 { << false }
+    b0 := (*s)[0] & 255
+    b1 := (*s)[1] & 255
+    b2 := (*s)[2] & 255
+    if (b0 & 0xF0) != 0xE0 || (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 { << false }
+    cp := ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+    << cp >= 0xE000 && cp <= 0xF8FF
+}
+
+fn br_lay_atom_max_w(ctx $&BrLayCtx, atom &BrInlineAtom) int {
+    if atom.is_br { << 0 }
+    if atom.is_box {
+        abid := atom.box_id
+        if ctx.boxes[abid].out_of_flow { << 0 }
+        << br_lay_measure_max_content(ctx, abid) + ctx.boxes[abid].rule.margin_l + ctx.boxes[abid].rule.margin_r
+    }
+    t := br_lay_apply_text_transform(&atom.text, 0)
+    if t.len == 0 { << atom.pad_x * 2 }
+    sl := hcore.aq_sel_i(br_lay_is_single_pua_glyph(&t), 0, 2)
+    _ := sl
+    << int(math.ceil(br_lay_text_width(&t, atom.font_sz, atom.bold, atom.is_mono, atom.letter_sp))) + atom.pad_x * 2 + 2
+}
+
+fn br_lay_flatten_inline_atoms_ex(
+    ctx &BrLayCtx, bid int, par_rule &AqCssRule,
+    par_bg int, par_has_bg bool, par_bg_a int, par_bdr int, par_has_bdr bool, par_px int, par_rad int,
+    par_owner_bid int,
+    out $&[]BrInlineAtom, depth int
+) {
+    if bid < 0 || bid >= ctx.boxes.len || depth > 48 { << }
+    b := &ctx.boxes[bid]
+    if b.out_of_flow { << }
+    if b.kind == BR_BOX_BR {
+        out.push(BrInlineAtom{
+            is_box: false, box_id: -1, is_br: true, is_pre: false, text: "",
+            fg: 0, has_fg: false, bg: 0, has_bg: false, bg_alpha: 255, border: 0, has_border: false, pad_x: 0, radius: 0,
+            bold: false, is_italic: false, is_mono: false, font_fam: "",
+            font_sz: b.font_sz, href: "", text_deco: 0, has_text_shadow: false, nowrap: false, letter_sp: 0, line_h_pct: 0, line_h_px: 0,
+            owner_bid: par_owner_bid
+        })
+        <<
+    }
+    if b.kind == BR_BOX_TEXT {
+        if b.rule.vis_hidden || b.eff_alpha == 0 { << }
+        txt := br_lay_apply_text_transform(&b.text, b.rule.text_transform)
+        ef_bg := hcore.aq_sel_i(b.rule.has_bg, b.rule.bg, par_bg)
+        ef_hbg := b.rule.has_bg || par_has_bg
+        ef_bga := hcore.aq_sel_i(b.rule.has_bg, b.rule.bg_alpha, par_bg_a)
+        ef_bdr := hcore.aq_sel_i(b.rule.has_border, b.rule.border, par_bdr)
+        ef_hbdr := b.rule.has_border || par_has_bdr
+        ef_px := hcore.aq_sel_i(!b.is_pre && (ef_hbg || ef_hbdr), par_px, 0)
+        ef_rad := hcore.aq_sel_i(ef_hbg || ef_hbdr, par_rad, 0)
+        out.push(BrInlineAtom{
+            is_box: false, box_id: -1, is_br: false, is_pre: b.is_pre, text: txt,
+            fg: b.rule.fg, has_fg: b.rule.has_fg, bg: ef_bg, has_bg: ef_hbg, bg_alpha: ef_bga,
+            border: ef_bdr, has_border: ef_hbdr, pad_x: ef_px, radius: ef_rad,
+            bold: b.bold, is_italic: b.rule.is_italic, is_mono: b.is_mono, font_fam: b.rule.font_fam + "", font_sz: b.font_sz, href: b.href + "",
+            text_deco: b.rule.text_deco, has_text_shadow: b.rule.has_text_shadow,
+            nowrap: b.rule.nowrap, letter_sp: b.rule.letter_sp, line_h_pct: b.rule.line_h_pct, line_h_px: b.rule.line_h_px,
+            owner_bid: par_owner_bid
+        })
+        <<
+    }
+    if b.kind != BR_BOX_INLINE && b.kind != BR_BOX_ANON_INLINE {
+        out.push(BrInlineAtom{
+            is_box: true, box_id: bid, is_br: false, is_pre: false, text: "",
+            fg: 0, has_fg: false, bg: 0, has_bg: false, bg_alpha: 255, border: 0, has_border: false, pad_x: 0, radius: 0,
+            bold: b.bold, is_italic: b.rule.is_italic, is_mono: b.is_mono, font_fam: b.rule.font_fam + "",
+            font_sz: b.font_sz, href: b.href + "", text_deco: 0, has_text_shadow: false, nowrap: false, letter_sp: 0, line_h_pct: 0, line_h_px: 0,
+            owner_bid: par_owner_bid
+        })
+        <<
+    }
+    _ := par_rule
+    $nbg := par_bg
+    $nhbg := par_has_bg
+    $nbga := par_bg_a
+    $nbdr := par_bdr
+    $nhbdr := par_has_bdr
+    $npx := par_px
+    $nrad := par_rad
+    $next_owner := par_owner_bid
+    if b.kind == BR_BOX_INLINE && b.dom_nid >= 0 {
+        next_owner = bid
+    }
+    if b.kind == BR_BOX_INLINE && !b.is_pre {
+        if b.rule.bg_cleared {
+            nbg = 0
+            nhbg = false
+            nbga = 255
+        } else if b.rule.has_bg {
+            nbg = b.rule.bg
+            nhbg = true
+            nbga = b.rule.bg_alpha
+        }
+        if b.rule.border_cleared {
+            nbdr = 0
+            nhbdr = false
+        } else if b.rule.has_border {
+            nbdr = b.rule.border
+            nhbdr = true
+        }
+        if nhbg || nhbdr {
+            $bpx := hcore.aq_max_i(b.rule.pad_l, b.rule.pad_r)
+            if b.rule.has_pad && bpx == 0 {
+                npx = 0
+            } else if bpx > 0 {
+                npx = hcore.aq_clamp_i(bpx, 0, 16)
+            }
+            if b.rule.has_radius { nrad = b.rule.radius }
+            else if nrad == 0 { nrad = 4 }
+        } else {
+            npx = 0
+            nrad = 0
+        }
+    }
+    for ci in 0:b.children.len {
+        br_lay_flatten_inline_atoms_ex(ctx, b.children[ci], &b.rule, nbg, nhbg, nbga, nbdr, nhbdr, npx, nrad, next_owner, out, depth + 1)
+    }
+}

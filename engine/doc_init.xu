@@ -457,14 +457,16 @@ pub fn eng_sync_vm_canvases(vm $&hjs.JsVm, img_cache $&[]himg.AqImgCacheEntry) {
     _ := eng_sync_vm_canvases_changed(vm, img_cache)
 }
 
-pub fn eng_sync_vm_media(
+pub fn eng_sync_vm_media_ex(
     vm $&hjs.JsVm,
     img_cache $&[]himg.AqImgCacheEntry,
     is_muted bool,
     offline_mode bool,
     anim_ms int,
     net_rules &[]EngineNetPolicyRule,
-    routes &[]EngineRouteRule
+    routes &[]EngineRouteRule,
+    allow_xum_bridge bool,
+    xum_bridge_down $&bool
 ) bool {
     $changed_dims := false
     if !vm.dom.has_media_tags && vm.media_players.len == 0 { << false }
@@ -512,16 +514,25 @@ pub fn eng_sync_vm_media(
             }
         }
         if need_poster.len > 0 {
-            empty_svg := ""
-            pidx := hnet.br_load_img_cached(img_cache, &base_u, &need_poster, &empty_svg, 320, 180, 0xFFFFFF)
-            if pidx >= 0 && img_cache[pidx].ok && img_cache[pidx].w > 0 && img_cache[pidx].h > 0 {
-                $ppx := []u32{}
-                ppx.reserve(img_cache[pidx].pixels.len)
-                for pi in 0:img_cache[pidx].pixels.len { ppx.push(img_cache[pidx].pixels[pi]) }
-                vm.media_players[i].poster_w = img_cache[pidx].w
-                vm.media_players[i].poster_h = img_cache[pidx].h
-                vm.media_players[i].poster_pixels = ppx
-                vm.media_players[i].dirty = true
+            pres_u := hcore.br_resolve_url(&base_u, &need_poster)
+            $p_ok := hcore.aq_starts_with(&pres_u, "data:")
+            if !p_ok && !offline_mode && hcore.br_is_allowed_target_url_sandbox(&base_u, &pres_u, vm.block_private_net, vm.allow_file_urls) {
+                $p_hdrs := ""
+                p_ok = eng_eval_net_policy(net_rules, &pres_u, $&p_hdrs)
+            }
+            if !p_ok && eng_match_route(routes, &pres_u) >= 0 { p_ok = true }
+            if p_ok {
+                empty_svg := ""
+                pidx := hnet.br_load_img_cached(img_cache, &base_u, &need_poster, &empty_svg, 320, 180, 0xFFFFFF)
+                if pidx >= 0 && img_cache[pidx].ok && img_cache[pidx].w > 0 && img_cache[pidx].h > 0 {
+                    $ppx := []u32{}
+                    ppx.reserve(img_cache[pidx].pixels.len)
+                    for pi in 0:img_cache[pidx].pixels.len { ppx.push(img_cache[pidx].pixels[pi]) }
+                    vm.media_players[i].poster_w = img_cache[pidx].w
+                    vm.media_players[i].poster_h = img_cache[pidx].h
+                    vm.media_players[i].poster_pixels = ppx
+                    vm.media_players[i].dirty = true
+                }
             }
         }
         if need_track_src.len > 0 {
@@ -605,7 +616,7 @@ pub fn eng_sync_vm_media(
                     shit := himg.br_cache_find(img_cache, &skey)
                     if shit >= 0 {
                         seg_body = img_cache[shit].raw_body + ""
-                    } else if !offline_mode && hcore.br_is_allowed_target_url(&base_u, &seg_u) {
+                    } else if !offline_mode && hcore.br_is_allowed_target_url_sandbox(&base_u, &seg_u, vm.block_private_net, vm.allow_file_urls) {
                         $sst := 0
                         $serr := ""
                         seg_body = hnet.br_fetch_binary_asset_for(&base_u, &seg_u, $&sst, $&serr)
@@ -620,6 +631,20 @@ pub fn eng_sync_vm_media(
             } else {
                 vm.media_players[i].error_code = 2
             }
+            if allow_xum_bridge && xu_target_os() == 6 && !offline_mode && !(*xum_bridge_down) && hmedia.br_media_needs_host_transcode(&vm.media_players[i]) &&
+               (hcore.aq_starts_with(&mres_u, "http://") || hcore.aq_starts_with(&mres_u, "https://")) {
+                vm.media_players[i].transcode_tried = true
+                mode_q := hcore.aq_sel_s(is_vid_m, "video", "audio")
+                br_u := "http://10.0.2.2:18088/transcode?url=" + hnet.br_url_encode_query(&mres_u) + "&mode=" + mode_q + "&maxw=480&fps=12"
+                $bst := 0
+                $berr := ""
+                bbody := hnet.br_fetch_binary_asset_for(&mres_u, &br_u, $&bst, $&berr)
+                if bst == 200 && bbody.len > 32 {
+                    _ := hmedia.br_media_load_string($&vm.media_players[i], &bbody, hcore.aq_sel_s(is_vid_m, "video/avi", "audio/wav"))
+                } else if bst == 0 {
+                    *xum_bridge_down = true
+                }
+            }
         }
         if vm.media_players[i].hls_need_next && vm.media_players[i].hls_next_url.len > 0 {
             next_u := vm.media_players[i].hls_next_url + ""
@@ -628,7 +653,7 @@ pub fn eng_sync_vm_media(
             nshit := himg.br_cache_find(img_cache, &nskey)
             if nshit >= 0 {
                 ns_body = img_cache[nshit].raw_body + ""
-            } else if !offline_mode && hcore.br_is_allowed_target_url(&base_u, &next_u) {
+            } else if !offline_mode && hcore.br_is_allowed_target_url_sandbox(&base_u, &next_u, vm.block_private_net, vm.allow_file_urls) {
                 $ns_hdrs := ""
                 if eng_eval_net_policy(net_rules, &next_u, $&ns_hdrs) {
                     $nsst := 0
@@ -681,6 +706,43 @@ pub fn eng_sync_vm_media(
         vm.media_players[i].dirty = false
     }
     << changed_dims
+}
+
+pub fn eng_sync_vm_media(
+    vm $&hjs.JsVm,
+    img_cache $&[]himg.AqImgCacheEntry,
+    is_muted bool,
+    offline_mode bool,
+    anim_ms int,
+    net_rules &[]EngineNetPolicyRule,
+    routes &[]EngineRouteRule
+) bool {
+    $dummy_down := false
+    << eng_sync_vm_media_ex(vm, img_cache, is_muted, offline_mode, anim_ms, net_rules, routes, false, $&dummy_down)
+}
+
+pub fn eng_tick_vm_media(vm $&hjs.JsVm, dt_ms int, is_muted bool) bool {
+    if dt_ms <= 0 || vm.media_players.len == 0 { << false }
+    $any_active := false
+    $ev_nids := []int{}
+    $ev_masks := []int{}
+    for i in 0:vm.media_players.len {
+        if is_muted { vm.media_players[i].muted = true }
+        if vm.media_players[i].paused || vm.media_players[i].ended { -> }
+        mask := hmedia.br_media_tick($&vm.media_players[i], dt_ms)
+        any_active = true
+        if mask != 0 {
+            ev_nids.push(vm.media_players[i].nid)
+            ev_masks.push(mask)
+        }
+    }
+    for k in 0:ev_nids.len {
+        nid_e := ev_nids[k]
+        m_e := ev_masks[k]
+        if (m_e & 1) != 0 { _ := hjs.js_dispatch_event(vm, nid_e, "timeupdate", "") }
+        if (m_e & 2) != 0 { _ := hjs.js_dispatch_event(vm, nid_e, "ended", "") }
+    }
+    << any_active
 }
 
 pub fn eng_sync_layout_rects(

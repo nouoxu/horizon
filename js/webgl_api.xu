@@ -1,0 +1,1530 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+
+fn gl_make_handle_obj(vm $&JsVm, ctor string, ctx_id int, hid int) JsVal {
+    o := js_new_obj(vm, -1)
+    js_obj_set(vm, o, "__ctor", jv_str(ctor))
+    js_obj_set(vm, o, "__ctx_id", jv_num(f64(ctx_id)))
+    js_obj_set(vm, o, "__gl_id", jv_num(f64(hid)))
+    << jv_obj(o)
+}
+
+fn gl_get_handle_id(vm &JsVm, v &JsVal) int {
+    if v.kind != JS_OBJ || v.id < 0 || v.id >= vm.objs.len { << -1 }
+    iv := js_obj_get(vm, v.id, &"__gl_id")
+    if iv.kind == JS_NUM { << int(iv.n) }
+    << -1
+}
+
+fn gl1_const_names() []string {
+    << [
+        "DEPTH_BUFFER_BIT", "STENCIL_BUFFER_BIT", "COLOR_BUFFER_BIT",
+        "POINTS", "LINES", "LINE_LOOP", "LINE_STRIP", "TRIANGLES", "TRIANGLE_STRIP", "TRIANGLE_FAN",
+        "ZERO", "ONE", "SRC_COLOR", "ONE_MINUS_SRC_COLOR", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA",
+        "DST_ALPHA", "ONE_MINUS_DST_ALPHA", "DST_COLOR", "ONE_MINUS_DST_COLOR",
+        "FUNC_ADD", "FUNC_SUBTRACT", "FUNC_REVERSE_SUBTRACT",
+        "NEVER", "LESS", "EQUAL", "LEQUAL", "GREATER", "NOTEQUAL", "GEQUAL", "ALWAYS",
+        "FRONT", "BACK", "FRONT_AND_BACK", "CW", "CCW",
+        "CULL_FACE", "DEPTH_TEST", "BLEND", "SCISSOR_TEST",
+        "ARRAY_BUFFER", "ELEMENT_ARRAY_BUFFER", "STATIC_DRAW", "DYNAMIC_DRAW", "STREAM_DRAW",
+        "BYTE", "UNSIGNED_BYTE", "SHORT", "UNSIGNED_SHORT", "INT", "UNSIGNED_INT", "FLOAT",
+        "FRAGMENT_SHADER", "VERTEX_SHADER", "SHADER_TYPE", "COMPILE_STATUS", "LINK_STATUS",
+        "DELETE_STATUS", "VALIDATE_STATUS", "ACTIVE_UNIFORMS", "ACTIVE_ATTRIBUTES",
+        "TEXTURE_2D", "NEAREST", "LINEAR", "TEXTURE_MAG_FILTER", "TEXTURE_MIN_FILTER",
+        "TEXTURE_WRAP_S", "TEXTURE_WRAP_T", "REPEAT", "CLAMP_TO_EDGE", "MIRRORED_REPEAT",
+        "RGBA", "RGB", "ALPHA", "DEPTH_COMPONENT", "UNPACK_FLIP_Y_WEBGL", "UNPACK_PREMULTIPLY_ALPHA_WEBGL",
+        "FRAMEBUFFER", "RENDERBUFFER", "COLOR_ATTACHMENT0", "DEPTH_ATTACHMENT", "DEPTH_COMPONENT16",
+        "FRAMEBUFFER_COMPLETE", "NO_ERROR", "INVALID_ENUM", "INVALID_VALUE", "INVALID_OPERATION",
+        "VENDOR", "RENDERER", "VERSION", "SHADING_LANGUAGE_VERSION", "VIEWPORT",
+        "MAX_TEXTURE_SIZE", "MAX_VIEWPORT_DIMS", "MAX_RENDERBUFFER_SIZE", "MAX_VERTEX_ATTRIBS",
+        "MAX_COMBINED_TEXTURE_IMAGE_UNITS", "HIGH_FLOAT", "MEDIUM_FLOAT", "LOW_FLOAT"
+    ]
+}
+
+fn gl1_const_vals() []int {
+    << [
+        256, 1024, 16384,
+        0, 1, 2, 3, 4, 5, 6,
+        0, 1, 768, 769, 770, 771,
+        772, 773, 774, 775,
+        32774, 32778, 32779,
+        512, 513, 514, 515, 516, 517, 518, 519,
+        1028, 1029, 1032, 2304, 2305,
+        2884, 2929, 3042, 3089,
+        34962, 34963, 35044, 35048, 35040,
+        5120, 5121, 5122, 5123, 5124, 5125, 5126,
+        35632, 35633, 35663, 35713, 35714,
+        35712, 35715, 35718, 35721,
+        3553, 9728, 9729, 10240, 10241,
+        10242, 10243, 10497, 33071, 33648,
+        6408, 6407, 6406, 6402, 37440, 37441,
+        36160, 36161, 36064, 36096, 33189,
+        36053, 0, 1280, 1281, 1282,
+        7936, 7937, 7938, 35724, 2978,
+        3379, 3386, 34024, 34921,
+        35661, 36338, 36337, 36336
+    ]
+}
+
+fn gl_bind_constants(vm $&JsVm, o int) {
+    names := gl1_const_names()
+    vals := gl1_const_vals()
+    for i in 0:names.len {
+        js_obj_set(vm, o, names[i] + "", jv_num(f64(vals[i])))
+    }
+    for ti in 0:16 {
+        js_obj_set(vm, o, "TEXTURE" + str(ti), jv_num(f64(33984 + ti)))
+    }
+}
+
+fn gl_unpack_argb_into(pix &[]u32, w int, h int, out_rgba $&[]u8) bool {
+    if w <= 0 || h <= 0 || pix.len < w * h { << false }
+    out_rgba.resize_zero(w * h * 4)
+    for pi in 0:(w * h) {
+        px := pix[pi]
+        off := pi * 4
+        out_rgba[off] = u8((px >> u32(16)) & u32(255))
+        out_rgba[off + 1] = u8((px >> u32(8)) & u32(255))
+        out_rgba[off + 2] = u8(px & u32(255))
+        out_rgba[off + 3] = u8((px >> u32(24)) & u32(255))
+    }
+    << true
+}
+
+fn gl_fit_rgba_rect(src &[]u8, sw int, sh int, dw int, dh int) []u8 {
+    $out := []u8{}
+    if dw <= 0 || dh <= 0 { << out }
+    out.resize_zero(dw * dh * 4)
+    cw := hcore.aq_sel_i(sw < dw, sw, dw)
+    ch := hcore.aq_sel_i(sh < dh, sh, dh)
+    if cw <= 0 || ch <= 0 { << out }
+    row_b := cw * 4
+    for r in 0:ch {
+        s_off := r * sw * 4
+        d_off := r * dw * 4
+        if s_off + row_b <= src.len && d_off + row_b <= out.len {
+            for b in 0:row_b {
+                out[d_off + b] = src[s_off + b]
+            }
+        }
+    }
+    << out
+}
+
+fn gl_extract_tex_image_source(vm $&JsVm, src_v &JsVal, out_w $&int, out_h $&int, out_rgba $&[]u8) bool {
+    *out_w = 0
+    *out_h = 0
+    if src_v.kind == JS_DOM {
+        nid := src_v.id
+        if nid < 0 || nid >= vm.dom.nodes.len { << false }
+        tag := hcore.br_to_lower_ascii(&vm.dom.nodes[nid].tag)
+        if tag == "canvas" {
+            scid := js_canvas_ensure(vm, nid)
+            if scid >= 0 && scid < vm.canvases.len {
+                w := vm.canvases[scid].w
+                h := vm.canvases[scid].h
+                if gl_unpack_argb_into(&vm.canvases[scid].pixels, w, h, out_rgba) {
+                    *out_w = w
+                    *out_h = h
+                    << true
+                }
+            }
+            << false
+        }
+        $sw := 0
+        $sh := 0
+        $spix := []u32{}
+        if js_canvas_extract_source_pixels(vm, src_v, $&sw, $&sh, $&spix) {
+            if gl_unpack_argb_into(&spix, sw, sh, out_rgba) {
+                *out_w = sw
+                *out_h = sh
+                << true
+            }
+        }
+        << false
+    }
+    if src_v.kind == JS_OBJ && src_v.id >= 0 && src_v.id < vm.objs.len {
+        src_o := src_v.id
+        src_ctor := js_obj_get(vm, src_o, &"__ctor").s + ""
+        if src_ctor == "OffscreenCanvas" {
+            scid := int(js_obj_get(vm, src_o, &"__cid").n)
+            if scid >= 0 && scid < vm.canvases.len {
+                w := vm.canvases[scid].w
+                h := vm.canvases[scid].h
+                if gl_unpack_argb_into(&vm.canvases[scid].pixels, w, h, out_rgba) {
+                    *out_w = w
+                    *out_h = h
+                    << true
+                }
+            }
+            << false
+        }
+        if src_ctor == "ImageBitmap" {
+            bid := int(js_obj_get(vm, src_o, &"__ib_id").n)
+            if bid >= 0 && bid < vm.img_bitmaps.len && !vm.img_bitmaps[bid].closed {
+                w := vm.img_bitmaps[bid].w
+                h := vm.img_bitmaps[bid].h
+                if gl_unpack_argb_into(&vm.img_bitmaps[bid].pixels, w, h, out_rgba) {
+                    *out_w = w
+                    *out_h = h
+                    << true
+                }
+            }
+            << false
+        }
+        if src_ctor == "ImageData" {
+            w := int(js_obj_get(vm, src_o, &"width").n)
+            h := int(js_obj_get(vm, src_o, &"height").n)
+            dv := js_obj_get(vm, src_o, &"data")
+            raw := js_extract_wasm_bytes(vm, &dv, 0)
+            bytes := js_raw_str_to_bytes(&raw)
+            need := w * h * 4
+            if w > 0 && h > 0 && bytes.len >= need {
+                out_rgba.resize_zero(need)
+                for b in 0:need {
+                    out_rgba[b] = bytes[b]
+                }
+                *out_w = w
+                *out_h = h
+                << true
+            }
+            << false
+        }
+        $sw := 0
+        $sh := 0
+        $spix := []u32{}
+        if js_canvas_extract_source_pixels(vm, src_v, $&sw, $&sh, $&spix) {
+            if gl_unpack_argb_into(&spix, sw, sh, out_rgba) {
+                *out_w = sw
+                *out_h = sh
+                << true
+            }
+        }
+    }
+    << false
+}
+
+fn gl_make_default_attrs() []JsGlAttrState {
+    $attrs := []JsGlAttrState{}
+    for _ in 0:16 {
+        attrs.push(JsGlAttrState{
+            enabled: false, buf_id: -1, size: 4, typ: 5126, norm: false, stride: 0, offset: 0,
+            divisor: 0, is_int: false, c0: 0.0, c1: 0.0, c2: 0.0, c3: 1.0
+        })
+    }
+    << attrs
+}
+
+fn js_webgl_create_context_with_ver(vm $&JsVm, cid int, canvas_nid int, canvas_val JsVal, ver int) JsVal {
+    $cw := 300
+    $ch := 150
+    if cid >= 0 && cid < vm.canvases.len {
+        cw = vm.canvases[cid].w
+        ch = vm.canvases[cid].h
+    }
+    o := js_new_obj(vm, -1)
+    ctx_id := vm.webgl_ctxs.len
+    $t2d := []int{}
+    $t3d := []int{}
+    $t2da := []int{}
+    $samps := []int{}
+    for _ in 0:16 {
+        t2d.push(-1)
+        t3d.push(-1)
+        t2da.push(-1)
+        samps.push(-1)
+    }
+    $ubos := []JsGlUboBind{}
+    for _ in 0:24 { ubos.push(JsGlUboBind{buf_id: -1, offset: 0, size: -1}) }
+    vm.webgl_ctxs.push(JsWebGlCtx{
+        version: ver, ctx_oid: o, canvas_nid: canvas_nid, cid: cid, err: 0,
+        vp_x: 0, vp_y: 0, vp_w: cw, vp_h: ch,
+        sc_x: 0, sc_y: 0, sc_w: cw, sc_h: ch,
+        clear_r: 0.0, clear_g: 0.0, clear_b: 0.0, clear_a: 0.0, clear_depth: 1.0,
+        depth_buf: []f32{}, depth_w: 0, depth_h: 0,
+        depth_test: false, depth_mask: true, blend: false, cull_face: false, scissor_test: false,
+        mask_r: true, mask_g: true, mask_b: true, mask_a: true,
+        depth_func: 513, cull_mode: 1029, front_face: 2305,
+        blend_srgb: 1, blend_drgb: 0, blend_sa: 1, blend_da: 0, blend_eq_rgb: 32774, blend_eq_a: 32774,
+        blend_cr: 0.0, blend_cg: 0.0, blend_cb: 0.0, blend_ca: 0.0,
+        active_tex: 0, tex_units: t2d, tex_units_3d: t3d, tex_units_2da: t2da, sampler_units: samps,
+        bound_array_buf: -1, bound_elem_buf: -1, bound_ubo_buf: -1,
+        bound_copy_read_buf: -1, bound_copy_write_buf: -1,
+        bound_pixel_pack_buf: -1, bound_pixel_unpack_buf: -1, bound_tf_buf: -1,
+        ubo_binds: ubos, bound_fbo: -1, bound_read_fbo: -1, bound_rbo: -1,
+        cur_prog: -1, bound_vao: -1,
+        default_vao: JsGlVao{attrs: gl_make_default_attrs(), elem_buf: -1},
+        unpack_flip_y: false,
+        attrs: gl_make_default_attrs(), bufs: []JsGlBuf{}, shaders: []JsGlShader{}, progs: []JsGlProgram{},
+        texs: []JsGlTex{}, fbos: []JsGlFbo{}, rbos: []JsGlRbo{},
+        vaos: []JsGlVao{}, samplers: []JsGlSampler{}, syncs: []JsGlSync{}, queries: []JsGlQuery{},
+        active_query_id: -1, samples_passed: 0, def_read_buf: 1029, def_draw_bufs: [1029]
+    })
+    ctor_s := hcore.aq_sel_s(ver >= 2, "WebGL2RenderingContext", "WebGLRenderingContext")
+    js_obj_set(vm, o, "__ctor", jv_str(ctor_s))
+    js_obj_set(vm, o, "__gl_ctx_id", jv_num(f64(ctx_id)))
+    js_obj_set(vm, o, "canvas", canvas_val)
+    js_obj_set(vm, o, "drawingBufferWidth", jv_num(f64(cw)))
+    js_obj_set(vm, o, "drawingBufferHeight", jv_num(f64(ch)))
+    gl_bind_constants(vm, o)
+
+    meths := [
+        "viewport", "scissor", "clearColor", "clearDepth", "clear", "enable", "disable", "isEnabled",
+        "depthFunc", "depthMask", "colorMask", "cullFace", "frontFace", "blendFunc", "blendFuncSeparate",
+        "blendEquation", "blendEquationSeparate", "blendColor",
+        "createBuffer", "bindBuffer", "bufferData", "bufferSubData", "deleteBuffer", "isBuffer",
+        "createShader", "shaderSource", "compileShader", "getShaderParameter", "getShaderInfoLog",
+        "deleteShader", "isShader",
+        "createProgram", "attachShader", "linkProgram", "useProgram", "getProgramParameter",
+        "getProgramInfoLog", "deleteProgram", "isProgram", "getAttachedShaders", "validateProgram",
+        "getAttribLocation", "bindAttribLocation", "getActiveAttrib", "getActiveUniform",
+        "enableVertexAttribArray", "disableVertexAttribArray", "vertexAttribPointer",
+        "vertexAttrib1f", "vertexAttrib2f", "vertexAttrib3f", "vertexAttrib4f",
+        "getUniformLocation", "uniform1f", "uniform2f", "uniform3f", "uniform4f", "uniform1i",
+        "uniform2i", "uniform3i", "uniform4i", "uniform1fv", "uniform2fv", "uniform3fv", "uniform4fv",
+        "uniform1iv", "uniform2iv", "uniform3iv", "uniform4iv",
+        "uniformMatrix2fv", "uniformMatrix3fv", "uniformMatrix4fv",
+        "createTexture", "activeTexture", "bindTexture", "texImage2D", "texSubImage2D", "texParameteri", "texParameterf", "pixelStorei",
+        "generateMipmap", "deleteTexture", "isTexture",
+        "createFramebuffer", "bindFramebuffer", "framebufferTexture2D",
+        "checkFramebufferStatus", "deleteFramebuffer", "isFramebuffer",
+        "createRenderbuffer", "bindRenderbuffer", "renderbufferStorage", "framebufferRenderbuffer", "deleteRenderbuffer", "isRenderbuffer",
+        "drawArrays", "drawElements", "readPixels", "getParameter", "getError",
+        "getExtension", "getSupportedExtensions", "getContextAttributes", "getShaderPrecisionFormat",
+        "isContextLost", "flush", "finish"
+    ]
+    for mi in 0:meths.len {
+        js_obj_set(vm, o, meths[mi] + "", jv_native("gl." + meths[mi], ctx_id))
+    }
+    if ver >= 2 {
+        gl2_bind_constants(vm, o)
+        gl2_bind_methods(vm, o, ctx_id)
+    }
+    << jv_obj(o)
+}
+
+fn js_webgl_create_context_for_cid(vm $&JsVm, cid int, canvas_nid int, canvas_val JsVal, args &[]JsVal) JsVal {
+    _ := args
+    << js_webgl_create_context_with_ver(vm, cid, canvas_nid, canvas_val, 1)
+}
+
+fn js_webgl_create_context(vm $&JsVm, canvas_nid int, args &[]JsVal) JsVal {
+    cid := js_canvas_ensure(vm, canvas_nid)
+    << js_webgl_create_context_for_cid(vm, cid, canvas_nid, jv_dom(canvas_nid), args)
+}
+
+fn gl_get_float_slice(vm &JsVm, v &JsVal) []f64 {
+    $out := []f64{}
+    if v.kind == JS_ARR && v.id >= 0 && v.id < vm.arrs.len {
+        aid := v.id
+        for i in 0:vm.arrs[aid].items.len { out.push(js_to_num(&vm.arrs[aid].items[i])) }
+        << out
+    }
+    if v.kind == JS_TYPED_ARR && v.id >= 0 && v.id < vm.typed_arrs.len {
+        tid := v.id
+        for i in 0:vm.typed_arrs[tid].length { out.push(js_ta_read(vm, tid, i).n) }
+        << out
+    }
+    << out
+}
+
+fn gl_buf_slot_get(ctx &JsWebGlCtx, tgt int) int {
+    if tgt == 34962 { << ctx.bound_array_buf }
+    if tgt == 34963 { << ctx.bound_elem_buf }
+    if tgt == 35345 { << ctx.bound_ubo_buf }
+    if tgt == 36662 { << ctx.bound_copy_read_buf }
+    if tgt == 36663 { << ctx.bound_copy_write_buf }
+    if tgt == 35051 { << ctx.bound_pixel_pack_buf }
+    if tgt == 35052 { << ctx.bound_pixel_unpack_buf }
+    if tgt == 35982 { << ctx.bound_tf_buf }
+    << -1
+}
+
+fn gl_buf_slot_set(ctx $&JsWebGlCtx, tgt int, bid int) {
+    if tgt == 34962 { ctx.bound_array_buf = bid }
+    else if tgt == 34963 { ctx.bound_elem_buf = bid }
+    else if tgt == 35345 { ctx.bound_ubo_buf = bid }
+    else if tgt == 36662 { ctx.bound_copy_read_buf = bid }
+    else if tgt == 36663 { ctx.bound_copy_write_buf = bid }
+    else if tgt == 35051 { ctx.bound_pixel_pack_buf = bid }
+    else if tgt == 35052 { ctx.bound_pixel_unpack_buf = bid }
+    else if tgt == 35982 { ctx.bound_tf_buf = bid }
+}
+
+fn gl_make_empty_fbo() JsGlFbo {
+    << JsGlFbo{
+        color_tex_id: -1,
+        color_tex_ids: [-1, -1, -1, -1, -1, -1, -1, -1],
+        color_layers: [0, 0, 0, 0, 0, 0, 0, 0],
+        draw_bufs: [36064],
+        read_buf: 36064,
+        rbo_color_ids: [-1, -1, -1, -1, -1, -1, -1, -1],
+        rbo_depth_id: -1,
+        depth_buf: []f32{}, w: 0, h: 0
+    }
+}
+
+fn gl_fbo_bind_get(ctx &JsWebGlCtx, tgt int) int {
+    if tgt == 36008 { << ctx.bound_read_fbo }
+    << ctx.bound_fbo
+}
+
+fn gl_fbo_bind_set(ctx $&JsWebGlCtx, tgt int, fid int) {
+    if tgt == 36008 { ctx.bound_read_fbo = fid }
+    else if tgt == 36009 { ctx.bound_fbo = fid }
+    else {
+        ctx.bound_fbo = fid
+        ctx.bound_read_fbo = fid
+    }
+}
+
+fn gl_tex_unit_get(ctx &JsWebGlCtx, tgt int, unit int) int {
+    u := hcore.aq_clamp_i(unit, 0, 15)
+    if tgt == 32879 && u < ctx.tex_units_3d.len { << ctx.tex_units_3d[u] }
+    if tgt == 35866 && u < ctx.tex_units_2da.len { << ctx.tex_units_2da[u] }
+    if u < ctx.tex_units.len { << ctx.tex_units[u] }
+    << -1
+}
+
+fn gl_tex_unit_set(ctx $&JsWebGlCtx, tgt int, unit int, tid int) {
+    u := hcore.aq_clamp_i(unit, 0, 15)
+    if tgt == 32879 && u < ctx.tex_units_3d.len { ctx.tex_units_3d[u] = tid }
+    else if tgt == 35866 && u < ctx.tex_units_2da.len { ctx.tex_units_2da[u] = tid }
+    else if u < ctx.tex_units.len { ctx.tex_units[u] = tid }
+}
+
+fn gl_extract_slice_bytes(vm &JsVm, v &JsVal, src_off_elems int) []u8 {
+    $bo := 0
+    if v.kind == JS_TYPED_ARR && v.id >= 0 && v.id < vm.typed_arrs.len && src_off_elems > 0 {
+        bo = src_off_elems * vm.typed_arrs[v.id].elem_size
+    } else if src_off_elems > 0 {
+        bo = src_off_elems
+    }
+    raw := js_extract_wasm_bytes(vm, v, bo)
+    << js_raw_str_to_bytes(&raw)
+}
+
+fn gl_unpack_tex_pixels(vm &JsVm, v &JsVal, px_count int, fmt int, typ int, out_rgba $&[]u8, out_f32 $&[]f32) {
+    out_rgba.resize_zero(px_count * 4)
+    if v.kind == JS_NULL || v.kind == JS_UNDEF || px_count <= 0 {
+        <<
+    }
+    $nch := 4
+    if fmt == 6407 || fmt == 36248 { nch = 3 }
+    else if fmt == 33319 || fmt == 6410 || fmt == 33320 { nch = 2 }
+    else if fmt == 6403 || fmt == 6406 || fmt == 6409 || fmt == 6402 || fmt == 36244 { nch = 1 }
+
+    $bpc := 1
+    if typ == 5122 || typ == 5123 || typ == 5131 { bpc = 2 }
+    else if typ == 5124 || typ == 5125 || typ == 5126 { bpc = 4 }
+
+    src := gl_extract_slice_bytes(vm, v, 0)
+    use_f32 := typ == 5126 || typ == 5124 || typ == 5125
+    if use_f32 {
+        out_f32.resize_zero(px_count * 4)
+    }
+    for pi in 0:px_count {
+        $cs := [0.0, 0.0, 0.0, 255.0]
+        if use_f32 { cs = [0.0, 0.0, 0.0, 1.0] }
+        for ch in 0:nch {
+            bo := (pi * nch + ch) * bpc
+            if bo + bpc <= src.len {
+                $val := 0.0
+                if typ == 5121 { val = f64(int(src[bo] & 255)) }
+                else if typ == 5120 { val = js_buf_read_val(&src, TA_I8, bo, true).n * (255.0 / 127.0) }
+                else if typ == 5123 { val = js_buf_read_val(&src, TA_U16, bo, true).n * (255.0 / 65535.0) }
+                else if typ == 5122 { val = js_buf_read_val(&src, TA_I16, bo, true).n * (255.0 / 32767.0) }
+                else if typ == 5126 { val = js_buf_read_val(&src, TA_F32, bo, true).n }
+                else if typ == 5124 { val = js_buf_read_val(&src, TA_I32, bo, true).n }
+                else if typ == 5125 { val = js_buf_read_val(&src, TA_U32, bo, true).n }
+                else if typ == 5131 { val = gl2_f16_to_f64(int(js_buf_read_val(&src, TA_U16, bo, true).n)) * 255.0 }
+                cs[ch] = val
+            }
+        }
+        if fmt == 6406 {
+            cs[3] = cs[0]
+            cs[0] = 0.0
+            cs[1] = 0.0
+            cs[2] = 0.0
+        } else if fmt == 6409 {
+            cs[1] = cs[0]
+            cs[2] = cs[0]
+        } else if fmt == 6410 {
+            cs[3] = cs[1]
+            cs[1] = cs[0]
+            cs[2] = cs[0]
+        }
+        base4 := pi * 4
+        if use_f32 && out_f32.len > base4 + 3 {
+            out_f32[base4] = f32(cs[0])
+            out_f32[base4 + 1] = f32(cs[1])
+            out_f32[base4 + 2] = f32(cs[2])
+            out_f32[base4 + 3] = f32(cs[3])
+            if typ == 5126 {
+                out_rgba[base4] = u8(hcore.aq_clamp_i(int(math.round(gl_clamp_f64(cs[0], 0.0, 1.0) * 255.0)), 0, 255))
+                out_rgba[base4 + 1] = u8(hcore.aq_clamp_i(int(math.round(gl_clamp_f64(cs[1], 0.0, 1.0) * 255.0)), 0, 255))
+                out_rgba[base4 + 2] = u8(hcore.aq_clamp_i(int(math.round(gl_clamp_f64(cs[2], 0.0, 1.0) * 255.0)), 0, 255))
+                out_rgba[base4 + 3] = u8(hcore.aq_clamp_i(int(math.round(gl_clamp_f64(cs[3], 0.0, 1.0) * 255.0)), 0, 255))
+            } else {
+                out_rgba[base4] = u8(hcore.aq_clamp_i(int(cs[0]), 0, 255))
+                out_rgba[base4 + 1] = u8(hcore.aq_clamp_i(int(cs[1]), 0, 255))
+                out_rgba[base4 + 2] = u8(hcore.aq_clamp_i(int(cs[2]), 0, 255))
+                out_rgba[base4 + 3] = u8(hcore.aq_clamp_i(int(cs[3]), 0, 255))
+            }
+        } else {
+            out_rgba[base4] = u8(hcore.aq_clamp_i(int(math.round(cs[0])), 0, 255))
+            out_rgba[base4 + 1] = u8(hcore.aq_clamp_i(int(math.round(cs[1])), 0, 255))
+            out_rgba[base4 + 2] = u8(hcore.aq_clamp_i(int(math.round(cs[2])), 0, 255))
+            out_rgba[base4 + 3] = u8(hcore.aq_clamp_i(int(math.round(cs[3])), 0, 255))
+        }
+    }
+}
+
+fn gl_flip_rows_rgba(rgba $&[]u8, w int, h int) {
+    if w <= 0 || h <= 1 || rgba.len < w * h * 4 { << }
+    half_h := h / 2
+    stride := w * 4
+    for row in 0:half_h {
+        src_off := row * stride
+        dst_off := (h - 1 - row) * stride
+        for col in 0:stride {
+            tmp := rgba[src_off + col]
+            rgba[src_off + col] = rgba[dst_off + col]
+            rgba[dst_off + col] = tmp
+        }
+    }
+}
+
+fn js_webgl_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    _ := this_v
+    if js_webgl_is_ctor_name(nm) {
+        << js_throw_error(vm, "TypeError", "Illegal constructor")
+    }
+    ctx_id := aux
+    if ctx_id < 0 || ctx_id >= vm.webgl_ctxs.len { << jv_undef() }
+
+    if *nm == "gl.viewport" {
+        vm.webgl_ctxs[ctx_id].vp_x = js_arg_int(args, 0, 0)
+        vm.webgl_ctxs[ctx_id].vp_y = js_arg_int(args, 1, 0)
+        vm.webgl_ctxs[ctx_id].vp_w = hcore.aq_max_i(0, js_arg_int(args, 2, 300))
+        vm.webgl_ctxs[ctx_id].vp_h = hcore.aq_max_i(0, js_arg_int(args, 3, 150))
+        << jv_undef()
+    }
+    if *nm == "gl.scissor" {
+        vm.webgl_ctxs[ctx_id].sc_x = js_arg_int(args, 0, 0)
+        vm.webgl_ctxs[ctx_id].sc_y = js_arg_int(args, 1, 0)
+        vm.webgl_ctxs[ctx_id].sc_w = hcore.aq_max_i(0, js_arg_int(args, 2, 0))
+        vm.webgl_ctxs[ctx_id].sc_h = hcore.aq_max_i(0, js_arg_int(args, 3, 0))
+        << jv_undef()
+    }
+    if *nm == "gl.clearColor" {
+        if args.len >= 4 {
+            vm.webgl_ctxs[ctx_id].clear_r = gl_clamp_f64(js_to_num(&args[0]), 0.0, 1.0)
+            vm.webgl_ctxs[ctx_id].clear_g = gl_clamp_f64(js_to_num(&args[1]), 0.0, 1.0)
+            vm.webgl_ctxs[ctx_id].clear_b = gl_clamp_f64(js_to_num(&args[2]), 0.0, 1.0)
+            vm.webgl_ctxs[ctx_id].clear_a = gl_clamp_f64(js_to_num(&args[3]), 0.0, 1.0)
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.clearDepth" {
+        if args.len >= 1 { vm.webgl_ctxs[ctx_id].clear_depth = gl_clamp_f64(js_to_num(&args[0]), 0.0, 1.0) }
+        << jv_undef()
+    }
+    if *nm == "gl.clear" {
+        mask := js_arg_int(args, 0, 16384)
+        $tw := 300
+        $th := 150
+        gl_target_dims(vm, &vm.webgl_ctxs[ctx_id], $&tw, $&th)
+        if (mask & 16384) != 0 { // COLOR_BUFFER_BIT
+            r := int(math.round(vm.webgl_ctxs[ctx_id].clear_r * 255.0))
+            g := int(math.round(vm.webgl_ctxs[ctx_id].clear_g * 255.0))
+            b := int(math.round(vm.webgl_ctxs[ctx_id].clear_b * 255.0))
+            a := int(math.round(vm.webgl_ctxs[ctx_id].clear_a * 255.0))
+            bf := vm.webgl_ctxs[ctx_id].bound_fbo
+            if bf >= 0 && bf < vm.webgl_ctxs[ctx_id].fbos.len {
+                dbufs := gl2_clone_ints(&vm.webgl_ctxs[ctx_id].fbos[bf].draw_bufs)
+                for gy in 0:th {
+                    for gx in 0:tw {
+                        if gl_in_scissor(&vm.webgl_ctxs[ctx_id], gx, gy) {
+                            for dbi in 0:dbufs.len {
+                                de := dbufs[dbi]
+                                if de >= 36064 && de < 36072 {
+                                    gl2_write_fbo_att_masked(vm, ctx_id, bf, de - 36064, gx, gy, r, g, b, a)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                for gy in 0:th {
+                    for gx in 0:tw {
+                        if gl_in_scissor(&vm.webgl_ctxs[ctx_id], gx, gy) {
+                            gl_write_pixel_rgba(vm, ctx_id, gx, gy, tw, th, r, g, b, a)
+                        }
+                    }
+                }
+            }
+        }
+        if (mask & 256) != 0 && vm.webgl_ctxs[ctx_id].depth_mask { // DEPTH_BUFFER_BIT
+            cd := f32(vm.webgl_ctxs[ctx_id].clear_depth)
+            if vm.webgl_ctxs[ctx_id].bound_fbo >= 0 && vm.webgl_ctxs[ctx_id].bound_fbo < vm.webgl_ctxs[ctx_id].fbos.len {
+                fidx := vm.webgl_ctxs[ctx_id].bound_fbo
+                for di in 0:vm.webgl_ctxs[ctx_id].fbos[fidx].depth_buf.len {
+                    vm.webgl_ctxs[ctx_id].fbos[fidx].depth_buf[di] = cd
+                }
+            } else {
+                gl_ensure_depth_buf($&vm.webgl_ctxs[ctx_id], tw, th)
+                for di in 0:vm.webgl_ctxs[ctx_id].depth_buf.len {
+                    vm.webgl_ctxs[ctx_id].depth_buf[di] = cd
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.enable" || *nm == "gl.disable" {
+        cap := js_arg_int(args, 0, 0)
+        on := *nm == "gl.enable"
+        if cap == 2929 { vm.webgl_ctxs[ctx_id].depth_test = on }
+        else if cap == 3042 { vm.webgl_ctxs[ctx_id].blend = on }
+        else if cap == 2884 { vm.webgl_ctxs[ctx_id].cull_face = on }
+        else if cap == 3089 { vm.webgl_ctxs[ctx_id].scissor_test = on }
+        << jv_undef()
+    }
+    if *nm == "gl.isEnabled" {
+        cap := js_arg_int(args, 0, 0)
+        if cap == 2929 { << jv_bool(vm.webgl_ctxs[ctx_id].depth_test) }
+        if cap == 3042 { << jv_bool(vm.webgl_ctxs[ctx_id].blend) }
+        if cap == 2884 { << jv_bool(vm.webgl_ctxs[ctx_id].cull_face) }
+        if cap == 3089 { << jv_bool(vm.webgl_ctxs[ctx_id].scissor_test) }
+        << jv_bool(false)
+    }
+    if *nm == "gl.depthFunc" {
+        vm.webgl_ctxs[ctx_id].depth_func = js_arg_int(args, 0, 513)
+        << jv_undef()
+    }
+    if *nm == "gl.depthMask" {
+        vm.webgl_ctxs[ctx_id].depth_mask = js_arg_bool(args, 0, true)
+        << jv_undef()
+    }
+    if *nm == "gl.colorMask" && args.len >= 4 {
+        vm.webgl_ctxs[ctx_id].mask_r = js_to_bool(&args[0])
+        vm.webgl_ctxs[ctx_id].mask_g = js_to_bool(&args[1])
+        vm.webgl_ctxs[ctx_id].mask_b = js_to_bool(&args[2])
+        vm.webgl_ctxs[ctx_id].mask_a = js_to_bool(&args[3])
+        << jv_undef()
+    }
+    if *nm == "gl.cullFace" {
+        vm.webgl_ctxs[ctx_id].cull_mode = js_arg_int(args, 0, 1029)
+        << jv_undef()
+    }
+    if *nm == "gl.frontFace" {
+        vm.webgl_ctxs[ctx_id].front_face = js_arg_int(args, 0, 2305)
+        << jv_undef()
+    }
+    if *nm == "gl.blendFunc" {
+        s := js_arg_int(args, 0, 1)
+        d := js_arg_int(args, 1, 0)
+        vm.webgl_ctxs[ctx_id].blend_srgb = s
+        vm.webgl_ctxs[ctx_id].blend_sa = s
+        vm.webgl_ctxs[ctx_id].blend_drgb = d
+        vm.webgl_ctxs[ctx_id].blend_da = d
+        << jv_undef()
+    }
+    if *nm == "gl.blendFuncSeparate" && args.len >= 4 {
+        vm.webgl_ctxs[ctx_id].blend_srgb = js_arg_int(args, 0, 1)
+        vm.webgl_ctxs[ctx_id].blend_drgb = js_arg_int(args, 1, 0)
+        vm.webgl_ctxs[ctx_id].blend_sa = js_arg_int(args, 2, 1)
+        vm.webgl_ctxs[ctx_id].blend_da = js_arg_int(args, 3, 0)
+        << jv_undef()
+    }
+    if *nm == "gl.blendEquation" {
+        eq := js_arg_int(args, 0, 32774)
+        vm.webgl_ctxs[ctx_id].blend_eq_rgb = eq
+        vm.webgl_ctxs[ctx_id].blend_eq_a = eq
+        << jv_undef()
+    }
+    if *nm == "gl.blendEquationSeparate" && args.len >= 2 {
+        vm.webgl_ctxs[ctx_id].blend_eq_rgb = js_arg_int(args, 0, 32774)
+        vm.webgl_ctxs[ctx_id].blend_eq_a = js_arg_int(args, 1, 32774)
+        << jv_undef()
+    }
+    if *nm == "gl.blendColor" && args.len >= 4 {
+        vm.webgl_ctxs[ctx_id].blend_cr = gl_clamp_f64(js_to_num(&args[0]), 0.0, 1.0)
+        vm.webgl_ctxs[ctx_id].blend_cg = gl_clamp_f64(js_to_num(&args[1]), 0.0, 1.0)
+        vm.webgl_ctxs[ctx_id].blend_cb = gl_clamp_f64(js_to_num(&args[2]), 0.0, 1.0)
+        vm.webgl_ctxs[ctx_id].blend_ca = gl_clamp_f64(js_to_num(&args[3]), 0.0, 1.0)
+        << jv_undef()
+    }
+
+    // Buffers
+    if *nm == "gl.createBuffer" {
+        bid := vm.webgl_ctxs[ctx_id].bufs.len
+        vm.webgl_ctxs[ctx_id].bufs.push(JsGlBuf{data: []u8{}})
+        << gl_make_handle_obj(vm, "WebGLBuffer", ctx_id, bid)
+    }
+    if *nm == "gl.bindBuffer" {
+        tgt := js_arg_int(args, 0, 34962)
+        $bid := -1
+        if args.len >= 2 && args[1].kind == JS_OBJ { bid = gl_get_handle_id(vm, &args[1]) }
+        gl_buf_slot_set($&vm.webgl_ctxs[ctx_id], tgt, bid)
+        << jv_undef()
+    }
+    if *nm == "gl.bufferData" && args.len >= 2 {
+        tgt := js_arg_int(args, 0, 34962)
+        bid := gl_buf_slot_get(&vm.webgl_ctxs[ctx_id], tgt)
+        if bid >= 0 && bid < vm.webgl_ctxs[ctx_id].bufs.len {
+            if args[1].kind == JS_NUM {
+                sz := hcore.aq_max_i(0, int(args[1].n))
+                $nb := []u8{}
+                nb.resize_zero(sz)
+                vm.webgl_ctxs[ctx_id].bufs[bid].data = nb
+            } else {
+                src_off := js_arg_int(args, 3, 0)
+                src_b := gl_extract_slice_bytes(vm, &args[1], src_off)
+                if args.len >= 5 && args[4].kind == JS_NUM {
+                    $elem_sz := 1
+                    if args[1].kind == JS_TYPED_ARR && args[1].id >= 0 && args[1].id < vm.typed_arrs.len {
+                        elem_sz = vm.typed_arrs[args[1].id].elem_size
+                    }
+                    want := hcore.aq_clamp_i(js_arg_int(args, 4, 0) * elem_sz, 0, src_b.len)
+                    vm.webgl_ctxs[ctx_id].bufs[bid].data = src_b[0:want]
+                } else {
+                    vm.webgl_ctxs[ctx_id].bufs[bid].data = src_b[0:src_b.len]
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.bufferSubData" && args.len >= 3 {
+        tgt := js_arg_int(args, 0, 34962)
+        off := hcore.aq_max_i(0, js_arg_int(args, 1, 0))
+        bid := gl_buf_slot_get(&vm.webgl_ctxs[ctx_id], tgt)
+        if bid >= 0 && bid < vm.webgl_ctxs[ctx_id].bufs.len {
+            src_off := js_arg_int(args, 3, 0)
+            src_b := gl_extract_slice_bytes(vm, &args[2], src_off)
+            $copy_n := src_b.len
+            if args.len >= 5 && args[4].kind == JS_NUM {
+                $elem_sz := 1
+                if args[2].kind == JS_TYPED_ARR && args[2].id >= 0 && args[2].id < vm.typed_arrs.len {
+                    elem_sz = vm.typed_arrs[args[2].id].elem_size
+                }
+                copy_n = hcore.aq_clamp_i(js_arg_int(args, 4, 0) * elem_sz, 0, src_b.len)
+            }
+            dst_len := vm.webgl_ctxs[ctx_id].bufs[bid].data.len
+            for i in 0:copy_n {
+                if off + i < dst_len { vm.webgl_ctxs[ctx_id].bufs[bid].data[off + i] = src_b[i] }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.deleteBuffer" { << jv_undef() }
+    if *nm == "gl.isBuffer" {
+        bid := hcore.aq_sel_i(args.len >= 1, gl_get_handle_id(vm, &args[0]), -1)
+        << jv_bool(bid >= 0 && bid < vm.webgl_ctxs[ctx_id].bufs.len)
+    }
+
+    // Shaders & Programs
+    if *nm == "gl.createShader" {
+        kind := js_arg_int(args, 0, 35633)
+        sid := vm.webgl_ctxs[ctx_id].shaders.len
+        vm.webgl_ctxs[ctx_id].shaders.push(JsGlShader{
+            kind: kind, version: 100, src: "", compiled: false, log: "",
+            attrs: []JsGlDeclVar{}, uniforms: []JsGlDeclVar{}, varyings: []JsGlDeclVar{},
+            frag_outs: []JsGlDeclVar{}, ubo_blocks: []JsGlUboBlock{}, consts: []JsGlConstDecl{},
+            exprs: []JsGlExpr{}, stmts: []JsGlStmt{}, funcs: []JsGlFn{}, main_idx: -1,
+            has_discard: false, writes_frag_depth: false, num_globals: 0,
+            attr_slots: []int{}, varying_slots: []int{}, frag_out_slots: []int{},
+            uni_slots: []int{}, const_slots: []int{}
+        })
+        << gl_make_handle_obj(vm, "WebGLShader", ctx_id, sid)
+    }
+    if *nm == "gl.shaderSource" && args.len >= 2 {
+        sid := gl_get_handle_id(vm, &args[0])
+        if sid >= 0 && sid < vm.webgl_ctxs[ctx_id].shaders.len {
+            vm.webgl_ctxs[ctx_id].shaders[sid].src = js_to_str(vm, &args[1])
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.compileShader" && args.len >= 1 {
+        sid := gl_get_handle_id(vm, &args[0])
+        if sid >= 0 && sid < vm.webgl_ctxs[ctx_id].shaders.len {
+            sk := vm.webgl_ctxs[ctx_id].shaders[sid].kind
+            ssrc := vm.webgl_ctxs[ctx_id].shaders[sid].src + ""
+            vm.webgl_ctxs[ctx_id].shaders[sid] = gl_compile_shader_ast(sk, ssrc)
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.getShaderParameter" && args.len >= 2 {
+        sid := gl_get_handle_id(vm, &args[0])
+        pname := js_arg_int(args, 1, 0)
+        if sid >= 0 && sid < vm.webgl_ctxs[ctx_id].shaders.len {
+            if pname == 35713 { << jv_bool(vm.webgl_ctxs[ctx_id].shaders[sid].compiled) }
+            if pname == 35663 { << jv_num(f64(vm.webgl_ctxs[ctx_id].shaders[sid].kind)) }
+        }
+        << jv_null()
+    }
+    if *nm == "gl.getShaderInfoLog" && args.len >= 1 {
+        sid := gl_get_handle_id(vm, &args[0])
+        if sid >= 0 && sid < vm.webgl_ctxs[ctx_id].shaders.len {
+            << jv_str(vm.webgl_ctxs[ctx_id].shaders[sid].log + "")
+        }
+        << jv_str("")
+    }
+    if *nm == "gl.deleteShader" { << jv_undef() }
+    if *nm == "gl.isShader" {
+        sid := hcore.aq_sel_i(args.len >= 1, gl_get_handle_id(vm, &args[0]), -1)
+        << jv_bool(sid >= 0 && sid < vm.webgl_ctxs[ctx_id].shaders.len)
+    }
+
+    if *nm == "gl.createProgram" {
+        pid := vm.webgl_ctxs[ctx_id].progs.len
+        vm.webgl_ctxs[ctx_id].progs.push(JsGlProgram{
+            vs_id: -1, fs_id: -1, linked: false, log: "",
+            attr_names: []string{}, attr_locs: []int{},
+            bound_attr_names: []string{}, bound_attr_locs: []int{},
+            uni_names: []string{}, uni_vals: []JsGlVal{},
+            ubo_names: []string{}, ubo_bindings: []int{}, ubo_blocks: []JsGlUboBlock{}
+        })
+        << gl_make_handle_obj(vm, "WebGLProgram", ctx_id, pid)
+    }
+    if *nm == "gl.attachShader" && args.len >= 2 {
+        pid := gl_get_handle_id(vm, &args[0])
+        sid := gl_get_handle_id(vm, &args[1])
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len && sid >= 0 && sid < vm.webgl_ctxs[ctx_id].shaders.len {
+            if vm.webgl_ctxs[ctx_id].shaders[sid].kind == 35633 {
+                vm.webgl_ctxs[ctx_id].progs[pid].vs_id = sid
+            } else {
+                vm.webgl_ctxs[ctx_id].progs[pid].fs_id = sid
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.linkProgram" && args.len >= 1 {
+        pid := gl_get_handle_id(vm, &args[0])
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            vsid := vm.webgl_ctxs[ctx_id].progs[pid].vs_id
+            fsid := vm.webgl_ctxs[ctx_id].progs[pid].fs_id
+            if vsid < 0 || fsid < 0 || vsid >= vm.webgl_ctxs[ctx_id].shaders.len || fsid >= vm.webgl_ctxs[ctx_id].shaders.len {
+                vm.webgl_ctxs[ctx_id].progs[pid].linked = false
+                vm.webgl_ctxs[ctx_id].progs[pid].log = "ERROR: Missing vertex or fragment shader"
+                << jv_undef()
+            }
+            if !vm.webgl_ctxs[ctx_id].shaders[vsid].compiled || !vm.webgl_ctxs[ctx_id].shaders[fsid].compiled {
+                vm.webgl_ctxs[ctx_id].progs[pid].linked = false
+                vm.webgl_ctxs[ctx_id].progs[pid].log = "ERROR: Shader not compiled"
+                << jv_undef()
+            }
+            vs := &vm.webgl_ctxs[ctx_id].shaders[vsid]
+            fs := &vm.webgl_ctxs[ctx_id].shaders[fsid]
+            pr := &vm.webgl_ctxs[ctx_id].progs[pid]
+            $anames := []string{}
+            $alocs := []int{}
+            $used_locs := [false, false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false, false]
+            for ai in 0:vs.attrs.len {
+                nm_a := vs.attrs[ai].name + ""
+                $loc := vs.attrs[ai].loc
+                if loc < 0 {
+                    for bi in 0:pr.bound_attr_names.len {
+                        if pr.bound_attr_names[bi] == nm_a { loc = pr.bound_attr_locs[bi] }
+                    }
+                }
+                if loc >= 0 && loc < 16 { used_locs[loc] = true }
+                anames.push(nm_a)
+                alocs.push(loc)
+            }
+            $seq_loc := 0
+            for ai in 0:alocs.len {
+                if alocs[ai] < 0 {
+                    while seq_loc < 15 && used_locs[seq_loc] { seq_loc += 1 }
+                    alocs[ai] = seq_loc
+                    if seq_loc < 16 { used_locs[seq_loc] = true }
+                }
+            }
+            $unames := []string{}
+            $uvals := []JsGlVal{}
+            for ui in 0:vs.uniforms.len {
+                unames.push(vs.uniforms[ui].name + "")
+                uvals.push(glv_default_for(vs.uniforms[ui].typ))
+            }
+            for ui in 0:fs.uniforms.len {
+                nm_u := &fs.uniforms[ui].name
+                $dup := false
+                for ei in 0:unames.len { if unames[ei] == *nm_u { dup = true
+                    <- } }
+                if !dup {
+                    unames.push(*nm_u + "")
+                    uvals.push(glv_default_for(fs.uniforms[ui].typ))
+                }
+            }
+            $ublks := gl_clone_ubo_blocks(&vs.ubo_blocks)
+            for bi in 0:fs.ubo_blocks.len {
+                bn := &fs.ubo_blocks[bi].name
+                $bdup := false
+                for ei in 0:ublks.len { if ublks[ei].name == *bn { bdup = true
+                    <- } }
+                if !bdup {
+                    ublks.push(gl_clone_ubo_block(&fs.ubo_blocks[bi]))
+                }
+            }
+            $ub_names := []string{}
+            $ub_binds := []int{}
+            for bi in 0:ublks.len {
+                ub_names.push(ublks[bi].name + "")
+                ub_binds.push(0)
+            }
+            vm.webgl_ctxs[ctx_id].progs[pid].linked = true
+            vm.webgl_ctxs[ctx_id].progs[pid].log = ""
+            vm.webgl_ctxs[ctx_id].progs[pid].attr_names = anames
+            vm.webgl_ctxs[ctx_id].progs[pid].attr_locs = alocs
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_names = unames
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals = uvals
+            vm.webgl_ctxs[ctx_id].progs[pid].ubo_blocks = ublks
+            vm.webgl_ctxs[ctx_id].progs[pid].ubo_names = ub_names
+            vm.webgl_ctxs[ctx_id].progs[pid].ubo_bindings = ub_binds
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.useProgram" {
+        $pid := -1
+        if args.len >= 1 && args[0].kind == JS_OBJ { pid = gl_get_handle_id(vm, &args[0]) }
+        vm.webgl_ctxs[ctx_id].cur_prog = pid
+        << jv_undef()
+    }
+    if *nm == "gl.getProgramParameter" && args.len >= 2 {
+        pid := gl_get_handle_id(vm, &args[0])
+        pname := js_arg_int(args, 1, 0)
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            if pname == 35714 { << jv_bool(vm.webgl_ctxs[ctx_id].progs[pid].linked) }
+            if pname == 35715 { << jv_bool(vm.webgl_ctxs[ctx_id].progs[pid].linked) }
+            if pname == 35718 { << jv_num(f64(vm.webgl_ctxs[ctx_id].progs[pid].uni_names.len)) }
+            if pname == 35721 { << jv_num(f64(vm.webgl_ctxs[ctx_id].progs[pid].attr_names.len)) }
+            if pname == 35382 { << jv_num(f64(vm.webgl_ctxs[ctx_id].progs[pid].ubo_blocks.len)) }
+        }
+        << jv_null()
+    }
+    if *nm == "gl.getProgramInfoLog" && args.len >= 1 {
+        pid := gl_get_handle_id(vm, &args[0])
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            << jv_str(vm.webgl_ctxs[ctx_id].progs[pid].log + "")
+        }
+        << jv_str("")
+    }
+    if *nm == "gl.deleteProgram" || *nm == "gl.validateProgram" { << jv_undef() }
+    if *nm == "gl.isProgram" {
+        pid := hcore.aq_sel_i(args.len >= 1, gl_get_handle_id(vm, &args[0]), -1)
+        << jv_bool(pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len)
+    }
+    if *nm == "gl.getAttachedShaders" && args.len >= 1 {
+        pid := gl_get_handle_id(vm, &args[0])
+        $out := []JsVal{}
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            vsid := vm.webgl_ctxs[ctx_id].progs[pid].vs_id
+            fsid := vm.webgl_ctxs[ctx_id].progs[pid].fs_id
+            if vsid >= 0 { out.push(gl_make_handle_obj(vm, "WebGLShader", ctx_id, vsid)) }
+            if fsid >= 0 { out.push(gl_make_handle_obj(vm, "WebGLShader", ctx_id, fsid)) }
+        }
+        << jv_arr(js_new_arr(vm, out))
+    }
+
+    // Attributes & Uniforms
+    if *nm == "gl.getAttribLocation" && args.len >= 2 {
+        pid := gl_get_handle_id(vm, &args[0])
+        an := js_to_str(vm, &args[1])
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            p := &vm.webgl_ctxs[ctx_id].progs[pid]
+            for i in 0:p.attr_names.len {
+                if p.attr_names[i] == an { << jv_num(f64(p.attr_locs[i])) }
+            }
+        }
+        << jv_num(-1.0)
+    }
+    if *nm == "gl.bindAttribLocation" && args.len >= 3 {
+        pid := gl_get_handle_id(vm, &args[0])
+        loc := js_arg_int(args, 1, 0)
+        an := js_to_str(vm, &args[2])
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            $bfound := false
+            for bi in 0:vm.webgl_ctxs[ctx_id].progs[pid].bound_attr_names.len {
+                if vm.webgl_ctxs[ctx_id].progs[pid].bound_attr_names[bi] == an {
+                    vm.webgl_ctxs[ctx_id].progs[pid].bound_attr_locs[bi] = loc
+                    bfound = true
+                }
+            }
+            if !bfound {
+                vm.webgl_ctxs[ctx_id].progs[pid].bound_attr_names.push(an + "")
+                vm.webgl_ctxs[ctx_id].progs[pid].bound_attr_locs.push(loc)
+            }
+            for i in 0:vm.webgl_ctxs[ctx_id].progs[pid].attr_names.len {
+                if vm.webgl_ctxs[ctx_id].progs[pid].attr_names[i] == an {
+                    vm.webgl_ctxs[ctx_id].progs[pid].attr_locs[i] = loc
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.getActiveAttrib" && args.len >= 2 {
+        pid := gl_get_handle_id(vm, &args[0])
+        idx := js_arg_int(args, 1, -1)
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            if idx >= 0 && idx < vm.webgl_ctxs[ctx_id].progs[pid].attr_names.len {
+                aname := vm.webgl_ctxs[ctx_id].progs[pid].attr_names[idx] + ""
+                ao := js_new_obj(vm, -1)
+                js_obj_set(vm, ao, "name", jv_str(aname))
+                js_obj_set(vm, ao, "size", jv_num(1.0))
+                js_obj_set(vm, ao, "type", jv_num(35666.0)) // FLOAT_VEC4
+                << jv_obj(ao)
+            }
+        }
+        << jv_null()
+    }
+    if *nm == "gl.getActiveUniform" && args.len >= 2 {
+        pid := gl_get_handle_id(vm, &args[0])
+        idx := js_arg_int(args, 1, -1)
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            if idx >= 0 && idx < vm.webgl_ctxs[ctx_id].progs[pid].uni_names.len {
+                uname := vm.webgl_ctxs[ctx_id].progs[pid].uni_names[idx] + ""
+                uo := js_new_obj(vm, -1)
+                js_obj_set(vm, uo, "name", jv_str(uname))
+                js_obj_set(vm, uo, "size", jv_num(1.0))
+                js_obj_set(vm, uo, "type", jv_num(5126.0))
+                << jv_obj(uo)
+            }
+        }
+        << jv_null()
+    }
+    if *nm == "gl.enableVertexAttribArray" || *nm == "gl.disableVertexAttribArray" {
+        loc := js_arg_int(args, 0, -1)
+        if loc >= 0 && loc < vm.webgl_ctxs[ctx_id].attrs.len {
+            vm.webgl_ctxs[ctx_id].attrs[loc].enabled = *nm == "gl.enableVertexAttribArray"
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.vertexAttribPointer" && args.len >= 6 {
+        loc := js_arg_int(args, 0, -1)
+        if loc >= 0 && loc < vm.webgl_ctxs[ctx_id].attrs.len {
+            vm.webgl_ctxs[ctx_id].attrs[loc].size = hcore.aq_clamp_i(js_arg_int(args, 1, 4), 1, 4)
+            vm.webgl_ctxs[ctx_id].attrs[loc].typ = js_arg_int(args, 2, 5126)
+            vm.webgl_ctxs[ctx_id].attrs[loc].norm = js_arg_bool(args, 3, false)
+            vm.webgl_ctxs[ctx_id].attrs[loc].stride = hcore.aq_max_i(0, js_arg_int(args, 4, 0))
+            vm.webgl_ctxs[ctx_id].attrs[loc].offset = hcore.aq_max_i(0, js_arg_int(args, 5, 0))
+            vm.webgl_ctxs[ctx_id].attrs[loc].is_int = false
+            vm.webgl_ctxs[ctx_id].attrs[loc].buf_id = vm.webgl_ctxs[ctx_id].bound_array_buf
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.vertexAttrib1f" || *nm == "gl.vertexAttrib2f" || *nm == "gl.vertexAttrib3f" || *nm == "gl.vertexAttrib4f" {
+        loc := js_arg_int(args, 0, -1)
+        if loc >= 0 && loc < vm.webgl_ctxs[ctx_id].attrs.len {
+            if args.len >= 2 { vm.webgl_ctxs[ctx_id].attrs[loc].c0 = js_to_num(&args[1]) }
+            if args.len >= 3 { vm.webgl_ctxs[ctx_id].attrs[loc].c1 = js_to_num(&args[2]) }
+            if args.len >= 4 { vm.webgl_ctxs[ctx_id].attrs[loc].c2 = js_to_num(&args[3]) }
+            if args.len >= 5 { vm.webgl_ctxs[ctx_id].attrs[loc].c3 = js_to_num(&args[4]) }
+        }
+        << jv_undef()
+    }
+
+    if *nm == "gl.getUniformLocation" && args.len >= 2 {
+        pid := gl_get_handle_id(vm, &args[0])
+        un := js_to_str(vm, &args[1])
+        if pid >= 0 && pid < vm.webgl_ctxs[ctx_id].progs.len {
+            $match_i := -1
+            if true {
+                p := &vm.webgl_ctxs[ctx_id].progs[pid]
+                for i in 0:p.uni_names.len {
+                    if p.uni_names[i] == un || p.uni_names[i] == un + "[0]" {
+                        match_i = i
+                        <-
+                    }
+                }
+            }
+            if match_i >= 0 {
+                o := js_new_obj(vm, -1)
+                js_obj_set(vm, o, "__ctor", jv_str("WebGLUniformLocation"))
+                js_obj_set(vm, o, "__prog_id", jv_num(f64(pid)))
+                js_obj_set(vm, o, "__ui", jv_num(f64(match_i)))
+                << jv_obj(o)
+            }
+        }
+        << jv_null()
+    }
+    if hcore.aq_starts_with(nm, "gl.uniform") && !hcore.aq_starts_with(nm, "gl.uniformBlock") && args.len >= 2 {
+        if args[0].kind != JS_OBJ || args[0].id < 0 || args[0].id >= vm.objs.len { << jv_undef() }
+        pid := int(js_obj_get(vm, args[0].id, &"__prog_id").n)
+        ui := int(js_obj_get(vm, args[0].id, &"__ui").n)
+        if pid < 0 || pid >= vm.webgl_ctxs[ctx_id].progs.len || ui < 0 || ui >= vm.webgl_ctxs[ctx_id].progs[pid].uni_vals.len {
+            << jv_undef()
+        }
+        cur_k := vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui].kind
+        if *nm == "gl.uniform1f" {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_float(js_to_num(&args[1]))
+        } else if *nm == "gl.uniform1i" {
+            n1 := i64(js_to_num(&args[1]))
+            if glv_is_sampler_kind(cur_k) {
+                vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui].x = f64(n1)
+            } else {
+                vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_int(n1)
+            }
+        } else if *nm == "gl.uniform2i" && args.len >= 3 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_ivec2(i64(js_to_num(&args[1])), i64(js_to_num(&args[2])))
+        } else if *nm == "gl.uniform3i" && args.len >= 4 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_ivec3(i64(js_to_num(&args[1])), i64(js_to_num(&args[2])), i64(js_to_num(&args[3])))
+        } else if *nm == "gl.uniform4i" && args.len >= 5 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_ivec4(i64(js_to_num(&args[1])), i64(js_to_num(&args[2])), i64(js_to_num(&args[3])), i64(js_to_num(&args[4])))
+        } else if *nm == "gl.uniform1ui" {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uint(glv_to_u32(js_to_num(&args[1])))
+        } else if *nm == "gl.uniform2ui" && args.len >= 3 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uvec2(glv_to_u32(js_to_num(&args[1])), glv_to_u32(js_to_num(&args[2])))
+        } else if *nm == "gl.uniform3ui" && args.len >= 4 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uvec3(glv_to_u32(js_to_num(&args[1])), glv_to_u32(js_to_num(&args[2])), glv_to_u32(js_to_num(&args[3])))
+        } else if *nm == "gl.uniform4ui" && args.len >= 5 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uvec4(glv_to_u32(js_to_num(&args[1])), glv_to_u32(js_to_num(&args[2])), glv_to_u32(js_to_num(&args[3])), glv_to_u32(js_to_num(&args[4])))
+        } else if *nm == "gl.uniform2f" && args.len >= 3 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_vec2(js_to_num(&args[1]), js_to_num(&args[2]))
+        } else if *nm == "gl.uniform3f" && args.len >= 4 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_vec3(js_to_num(&args[1]), js_to_num(&args[2]), js_to_num(&args[3]))
+        } else if *nm == "gl.uniform4f" && args.len >= 5 {
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_vec4(js_to_num(&args[1]), js_to_num(&args[2]), js_to_num(&args[3]), js_to_num(&args[4]))
+        } else if *nm == "gl.uniform1fv" || *nm == "gl.uniform2fv" || *nm == "gl.uniform3fv" || *nm == "gl.uniform4fv" {
+            fs := gl_get_float_slice(vm, &args[1])
+            off := hcore.aq_max_i(0, js_arg_int(args, 2, 0))
+            $f0 := 0.0
+            if off < fs.len { f0 = fs[off] }
+            $v := glv_float(f0)
+            if *nm == "gl.uniform2fv" && off + 1 < fs.len { v = glv_vec2(fs[off], fs[off + 1]) }
+            else if *nm == "gl.uniform3fv" && off + 2 < fs.len { v = glv_vec3(fs[off], fs[off + 1], fs[off + 2]) }
+            else if *nm == "gl.uniform4fv" && off + 3 < fs.len { v = glv_vec4(fs[off], fs[off + 1], fs[off + 2], fs[off + 3]) }
+            vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = v
+        } else if *nm == "gl.uniform1iv" || *nm == "gl.uniform2iv" || *nm == "gl.uniform3iv" || *nm == "gl.uniform4iv" ||
+                  *nm == "gl.uniform1uiv" || *nm == "gl.uniform2uiv" || *nm == "gl.uniform3uiv" || *nm == "gl.uniform4uiv" {
+            fs := gl_get_float_slice(vm, &args[1])
+            off := hcore.aq_max_i(0, js_arg_int(args, 2, 0))
+            $f0 := 0.0
+            if off < fs.len { f0 = fs[off] }
+            is_u := hcore.aq_ends_with(nm, "uiv")
+            if *nm == "gl.uniform1iv" {
+                if glv_is_sampler_kind(cur_k) {
+                    vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui].x = f64(i64(f0))
+                } else {
+                    vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_int(i64(f0))
+                }
+            } else if *nm == "gl.uniform1uiv" {
+                vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uint(glv_to_u32(f0))
+            } else if (*nm == "gl.uniform2iv" || *nm == "gl.uniform2uiv") && off + 1 < fs.len {
+                if is_u { vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uvec2(glv_to_u32(fs[off]), glv_to_u32(fs[off + 1])) }
+                else { vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_ivec2(i64(fs[off]), i64(fs[off + 1])) }
+            } else if (*nm == "gl.uniform3iv" || *nm == "gl.uniform3uiv") && off + 2 < fs.len {
+                if is_u { vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uvec3(glv_to_u32(fs[off]), glv_to_u32(fs[off + 1]), glv_to_u32(fs[off + 2])) }
+                else { vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_ivec3(i64(fs[off]), i64(fs[off + 1]), i64(fs[off + 2])) }
+            } else if (*nm == "gl.uniform4iv" || *nm == "gl.uniform4uiv") && off + 3 < fs.len {
+                if is_u { vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_uvec4(glv_to_u32(fs[off]), glv_to_u32(fs[off + 1]), glv_to_u32(fs[off + 2]), glv_to_u32(fs[off + 3])) }
+                else { vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[ui] = glv_ivec4(i64(fs[off]), i64(fs[off + 1]), i64(fs[off + 2]), i64(fs[off + 3])) }
+            }
+        } else if (*nm == "gl.uniformMatrix4fv" || *nm == "gl.uniformMatrix3fv" || *nm == "gl.uniformMatrix2fv") && args.len >= 3 {
+            trans := js_arg_bool(args, 1, false)
+            fs := gl_get_float_slice(vm, &args[2])
+            off := hcore.aq_max_i(0, js_arg_int(args, 3, 0))
+            src_len := hcore.aq_sel_i(args.len >= 5 && args[4].kind != JS_UNDEF, js_arg_int(args, 4, 0), fs.len - off)
+            avail := hcore.aq_min_i(fs.len - off, hcore.aq_max_i(0, src_len))
+            $stride := 16
+            $mk := GLT_MAT4
+            if *nm == "gl.uniformMatrix3fv" {
+                stride = 9
+                mk = GLT_MAT3
+            } else if *nm == "gl.uniformMatrix2fv" {
+                stride = 4
+                mk = GLT_MAT2
+            }
+            $arr_pfx := ""
+            if ui >= 0 && ui < vm.webgl_ctxs[ctx_id].progs[pid].uni_names.len {
+                un0 := vm.webgl_ctxs[ctx_id].progs[pid].uni_names[ui] + ""
+                bi := hcore.br_index_of(&un0, "[", 0)
+                if bi > 0 { arr_pfx = un0[0 : bi + 1] }
+            }
+            $ci := 0
+            while (ci + 1) * stride <= avail && ui + ci < vm.webgl_ctxs[ctx_id].progs[pid].uni_vals.len {
+                dst_ui := ui + ci
+                if ci > 0 {
+                    if arr_pfx.len == 0 || dst_ui >= vm.webgl_ctxs[ctx_id].progs[pid].uni_names.len { <- }
+                    un_ci := &vm.webgl_ctxs[ctx_id].progs[pid].uni_names[dst_ui]
+                    if !hcore.aq_starts_with(un_ci, arr_pfx) { <- }
+                }
+                base_off := off + ci * stride
+                $m := []f64{}
+                for k in 0:stride { m.push(fs[base_off + k]) }
+                $mv := JsGlVal{kind: mk, x: 0.0, y: 0.0, z: 0.0, w: 0.0, m: m}
+                if trans { mv = gl_transpose(&mv) }
+                vm.webgl_ctxs[ctx_id].progs[pid].uni_vals[dst_ui] = mv
+                ci += 1
+            }
+        }
+        << jv_undef()
+    }
+
+    // Textures & Framebuffers
+    if *nm == "gl.createTexture" {
+        tid := vm.webgl_ctxs[ctx_id].texs.len
+        vm.webgl_ctxs[ctx_id].texs.push(JsGlTex{
+            target: 3553, w: 0, h: 0, d: 1,
+            min_filter: 9729, mag_filter: 9729, wrap_s: 10497, wrap_t: 10497, wrap_r: 10497,
+            internal_fmt: 6408, immutable: false, rgba: []u8{}, f32_data: []f32{}
+        })
+        << gl_make_handle_obj(vm, "WebGLTexture", ctx_id, tid)
+    }
+    if *nm == "gl.activeTexture" {
+        unit := js_arg_int(args, 0, 33984) - 33984
+        vm.webgl_ctxs[ctx_id].active_tex = hcore.aq_clamp_i(unit, 0, 15)
+        << jv_undef()
+    }
+    if *nm == "gl.bindTexture" && args.len >= 2 {
+        tgt := js_arg_int(args, 0, 3553)
+        $tid := -1
+        if args[1].kind == JS_OBJ { tid = gl_get_handle_id(vm, &args[1]) }
+        u := vm.webgl_ctxs[ctx_id].active_tex
+        gl_tex_unit_set($&vm.webgl_ctxs[ctx_id], tgt, u, tid)
+        if tid >= 0 && tid < vm.webgl_ctxs[ctx_id].texs.len {
+            vm.webgl_ctxs[ctx_id].texs[tid].target = tgt
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.pixelStorei" && args.len >= 2 {
+        if js_arg_int(args, 0, 0) == 37440 {
+            vm.webgl_ctxs[ctx_id].unpack_flip_y = js_to_bool(&args[1])
+        }
+        << jv_undef()
+    }
+    if (*nm == "gl.texParameteri" || *nm == "gl.texParameterf") && args.len >= 3 {
+        tgt := js_arg_int(args, 0, 3553)
+        u := vm.webgl_ctxs[ctx_id].active_tex
+        tid := gl_tex_unit_get(&vm.webgl_ctxs[ctx_id], tgt, u)
+        if tid >= 0 && tid < vm.webgl_ctxs[ctx_id].texs.len {
+            pn := js_arg_int(args, 1, 0)
+            pv := js_arg_int(args, 2, 0)
+            if pn == 10241 { vm.webgl_ctxs[ctx_id].texs[tid].min_filter = pv }
+            else if pn == 10240 { vm.webgl_ctxs[ctx_id].texs[tid].mag_filter = pv }
+            else if pn == 10242 { vm.webgl_ctxs[ctx_id].texs[tid].wrap_s = pv }
+            else if pn == 10243 { vm.webgl_ctxs[ctx_id].texs[tid].wrap_t = pv }
+            else if pn == 32882 { vm.webgl_ctxs[ctx_id].texs[tid].wrap_r = pv }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.texImage2D" {
+        tgt := js_arg_int(args, 0, 3553)
+        u := vm.webgl_ctxs[ctx_id].active_tex
+        tid := gl_tex_unit_get(&vm.webgl_ctxs[ctx_id], tgt, u)
+        if tid < 0 || tid >= vm.webgl_ctxs[ctx_id].texs.len { << jv_undef() }
+        $w := 0
+        $h := 0
+        $ifmt := js_arg_int(args, 2, 6408)
+        $rgba := []u8{}
+        $f32s := []f32{}
+        if args.len >= 9 {
+            w = hcore.aq_clamp_i(js_arg_int(args, 3, 0), 0, js_canvas_max_w())
+            h = hcore.aq_clamp_i(js_arg_int(args, 4, 0), 0, js_canvas_max_h())
+            fmt := js_arg_int(args, 6, 6408)
+            typ := js_arg_int(args, 7, 5121)
+            $sw := 0
+            $sh := 0
+            if gl_extract_tex_image_source(vm, &args[8], $&sw, $&sh, $&rgba) {
+                if sw != w || sh != h {
+                    fit := gl_fit_rgba_rect(&rgba, sw, sh, w, h)
+                    rgba = fit
+                }
+            } else {
+                gl_unpack_tex_pixels(vm, &args[8], w * h, fmt, typ, $&rgba, $&f32s)
+            }
+        } else if args.len >= 6 {
+            _ := gl_extract_tex_image_source(vm, &args[5], $&w, $&h, $&rgba)
+        }
+        if vm.webgl_ctxs[ctx_id].unpack_flip_y {
+            gl_flip_rows_rgba($&rgba, w, h)
+        }
+        vm.webgl_ctxs[ctx_id].texs[tid].target = tgt
+        vm.webgl_ctxs[ctx_id].texs[tid].w = w
+        vm.webgl_ctxs[ctx_id].texs[tid].h = h
+        vm.webgl_ctxs[ctx_id].texs[tid].d = 1
+        vm.webgl_ctxs[ctx_id].texs[tid].internal_fmt = ifmt
+        vm.webgl_ctxs[ctx_id].texs[tid].rgba = rgba
+        vm.webgl_ctxs[ctx_id].texs[tid].f32_data = f32s
+        << jv_undef()
+    }
+    if *nm == "gl.texSubImage2D" && args.len >= 7 {
+        tgt := js_arg_int(args, 0, 3553)
+        xoff := js_arg_int(args, 2, 0)
+        yoff := js_arg_int(args, 3, 0)
+        u := vm.webgl_ctxs[ctx_id].active_tex
+        tid := gl_tex_unit_get(&vm.webgl_ctxs[ctx_id], tgt, u)
+        if tid < 0 || tid >= vm.webgl_ctxs[ctx_id].texs.len { << jv_undef() }
+        $rw := 0
+        $rh := 0
+        $sub_rgba := []u8{}
+        $sub_f32 := []f32{}
+        if args.len >= 9 {
+            rw = hcore.aq_clamp_i(js_arg_int(args, 4, 0), 0, js_canvas_max_w())
+            rh = hcore.aq_clamp_i(js_arg_int(args, 5, 0), 0, js_canvas_max_h())
+            fmt := js_arg_int(args, 6, 6408)
+            typ := js_arg_int(args, 7, 5121)
+            $sw := 0
+            $sh := 0
+            if gl_extract_tex_image_source(vm, &args[8], $&sw, $&sh, $&sub_rgba) {
+                if sw != rw || sh != rh {
+                    fit := gl_fit_rgba_rect(&sub_rgba, sw, sh, rw, rh)
+                    sub_rgba = fit
+                }
+            } else {
+                gl_unpack_tex_pixels(vm, &args[8], rw * rh, fmt, typ, $&sub_rgba, $&sub_f32)
+            }
+        } else {
+            _ := gl_extract_tex_image_source(vm, &args[6], $&rw, $&rh, $&sub_rgba)
+        }
+        if rw > 0 && rh > 0 {
+            if vm.webgl_ctxs[ctx_id].unpack_flip_y {
+                gl_flip_rows_rgba($&sub_rgba, rw, rh)
+            }
+            tw := vm.webgl_ctxs[ctx_id].texs[tid].w
+            th := vm.webgl_ctxs[ctx_id].texs[tid].h
+            if xoff == 0 && yoff == 0 && rw == tw && rh == th && sub_rgba.len == tw * th * 4 &&
+               sub_f32.len == 0 && vm.webgl_ctxs[ctx_id].texs[tid].f32_data.len == 0 {
+                nbytes := tw * th * 4
+                if vm.webgl_ctxs[ctx_id].texs[tid].rgba.len != nbytes {
+                    vm.webgl_ctxs[ctx_id].texs[tid].rgba.resize_zero(nbytes)
+                }
+                for bi in 0:nbytes {
+                    vm.webgl_ctxs[ctx_id].texs[tid].rgba[bi] = sub_rgba[bi]
+                }
+            } else {
+                for r in 0:rh {
+                    dy := yoff + r
+                    if dy >= 0 && dy < th {
+                        for c in 0:rw {
+                            dx := xoff + c
+                            if dx >= 0 && dx < tw {
+                                s4 := (r * rw + c) * 4
+                                d4 := (dy * tw + dx) * 4
+                                if d4 + 3 < vm.webgl_ctxs[ctx_id].texs[tid].rgba.len && s4 + 3 < sub_rgba.len {
+                                    for ch in 0:4 { vm.webgl_ctxs[ctx_id].texs[tid].rgba[d4 + ch] = sub_rgba[s4 + ch] }
+                                }
+                                if sub_f32.len > s4 + 3 && vm.webgl_ctxs[ctx_id].texs[tid].f32_data.len > d4 + 3 {
+                                    for ch in 0:4 { vm.webgl_ctxs[ctx_id].texs[tid].f32_data[d4 + ch] = sub_f32[s4 + ch] }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.generateMipmap" || *nm == "gl.deleteTexture" { << jv_undef() }
+    if *nm == "gl.isTexture" {
+        tid := hcore.aq_sel_i(args.len >= 1, gl_get_handle_id(vm, &args[0]), -1)
+        << jv_bool(tid >= 0 && tid < vm.webgl_ctxs[ctx_id].texs.len)
+    }
+
+    if *nm == "gl.createFramebuffer" {
+        fid := vm.webgl_ctxs[ctx_id].fbos.len
+        vm.webgl_ctxs[ctx_id].fbos.push(gl_make_empty_fbo())
+        << gl_make_handle_obj(vm, "WebGLFramebuffer", ctx_id, fid)
+    }
+    if *nm == "gl.bindFramebuffer" && args.len >= 2 {
+        tgt := js_arg_int(args, 0, 36160)
+        $fid := -1
+        if args[1].kind == JS_OBJ { fid = gl_get_handle_id(vm, &args[1]) }
+        gl_fbo_bind_set($&vm.webgl_ctxs[ctx_id], tgt, fid)
+        << jv_undef()
+    }
+    if *nm == "gl.framebufferTexture2D" && args.len >= 4 {
+        tgt := js_arg_int(args, 0, 36160)
+        fid := gl_fbo_bind_get(&vm.webgl_ctxs[ctx_id], tgt)
+        att := js_arg_int(args, 1, 36064)
+        $tid := -1
+        if args[3].kind == JS_OBJ { tid = gl_get_handle_id(vm, &args[3]) }
+        if fid >= 0 && fid < vm.webgl_ctxs[ctx_id].fbos.len {
+            if att >= 36064 && att < 36072 {
+                ai := att - 36064
+                vm.webgl_ctxs[ctx_id].fbos[fid].color_tex_ids[ai] = tid
+                vm.webgl_ctxs[ctx_id].fbos[fid].color_layers[ai] = 0
+                if ai == 0 { vm.webgl_ctxs[ctx_id].fbos[fid].color_tex_id = tid }
+                if tid >= 0 && tid < vm.webgl_ctxs[ctx_id].texs.len {
+                    tw := vm.webgl_ctxs[ctx_id].texs[tid].w
+                    th := vm.webgl_ctxs[ctx_id].texs[tid].h
+                    if vm.webgl_ctxs[ctx_id].fbos[fid].w <= 0 || ai == 0 {
+                        vm.webgl_ctxs[ctx_id].fbos[fid].w = tw
+                        vm.webgl_ctxs[ctx_id].fbos[fid].h = th
+                        $db := []f32{}
+                        db.resize_zero(tw * th)
+                        for i in 0:db.len { db[i] = f32(1.0) }
+                        vm.webgl_ctxs[ctx_id].fbos[fid].depth_buf = db
+                    }
+                }
+            } else if att == 36096 || att == 33306 {
+                if tid >= 0 && tid < vm.webgl_ctxs[ctx_id].texs.len {
+                    tw := vm.webgl_ctxs[ctx_id].texs[tid].w
+                    th := vm.webgl_ctxs[ctx_id].texs[tid].h
+                    $db := []f32{}
+                    db.resize_zero(tw * th)
+                    for i in 0:db.len { db[i] = f32(1.0) }
+                    vm.webgl_ctxs[ctx_id].fbos[fid].depth_buf = db
+                    if vm.webgl_ctxs[ctx_id].fbos[fid].w <= 0 {
+                        vm.webgl_ctxs[ctx_id].fbos[fid].w = tw
+                        vm.webgl_ctxs[ctx_id].fbos[fid].h = th
+                    }
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.checkFramebufferStatus" {
+        tgt := hcore.aq_sel_i(args.len >= 1, js_arg_int(args, 0, 36160), 36160)
+        fid := gl_fbo_bind_get(&vm.webgl_ctxs[ctx_id], tgt)
+        if fid < 0 { << jv_num(36053.0) }
+        if fid < vm.webgl_ctxs[ctx_id].fbos.len {
+            f := &vm.webgl_ctxs[ctx_id].fbos[fid]
+            if f.color_tex_id >= 0 || f.rbo_depth_id >= 0 { << jv_num(36053.0) }
+            for ai in 0:f.color_tex_ids.len {
+                if f.color_tex_ids[ai] >= 0 || f.rbo_color_ids[ai] >= 0 { << jv_num(36053.0) }
+            }
+        }
+        << jv_num(36055.0)
+    }
+    if *nm == "gl.deleteFramebuffer" { << jv_undef() }
+    if *nm == "gl.isFramebuffer" {
+        fid := hcore.aq_sel_i(args.len >= 1, gl_get_handle_id(vm, &args[0]), -1)
+        << jv_bool(fid >= 0 && fid < vm.webgl_ctxs[ctx_id].fbos.len)
+    }
+
+    // Drawing & Readback
+    if *nm == "gl.drawArrays" && args.len >= 3 {
+        mode := js_arg_int(args, 0, 4)
+        first := hcore.aq_max_i(0, js_arg_int(args, 1, 0))
+        cnt := hcore.aq_max_i(0, js_arg_int(args, 2, 0))
+        $idxs := []int{}
+        idxs.reserve(cnt)
+        for i in 0:cnt { idxs.push(first + i) }
+        gl_draw_indices(vm, ctx_id, mode, &idxs)
+        << jv_undef()
+    }
+    if *nm == "gl.drawElements" && args.len >= 4 {
+        mode := js_arg_int(args, 0, 4)
+        cnt := hcore.aq_max_i(0, js_arg_int(args, 1, 0))
+        typ := js_arg_int(args, 2, 5123)
+        off := hcore.aq_max_i(0, js_arg_int(args, 3, 0))
+        ebid := vm.webgl_ctxs[ctx_id].bound_elem_buf
+        if ebid >= 0 && ebid < vm.webgl_ctxs[ctx_id].bufs.len {
+            buf := &vm.webgl_ctxs[ctx_id].bufs[ebid].data
+            step := hcore.aq_sel_i(typ == 5121, 1, hcore.aq_sel_i(typ == 5125, 4, 2))
+            $idxs := []int{}
+            for i in 0:cnt {
+                bo := off + i * step
+                if bo + step <= buf.len {
+                    if step == 1 { idxs.push(int(buf[bo] & 255)) }
+                    else if step == 2 { idxs.push(int(js_buf_read_val(buf, TA_U16, bo, true).n)) }
+                    else { idxs.push(int(js_buf_read_val(buf, TA_U32, bo, true).n)) }
+                }
+            }
+            gl_draw_indices(vm, ctx_id, mode, &idxs)
+        }
+        << jv_undef()
+    }
+    if *nm == "gl.readPixels" && args.len >= 7 {
+        x0 := js_arg_int(args, 0, 0)
+        y0 := js_arg_int(args, 1, 0)
+        w := hcore.aq_max_i(0, js_arg_int(args, 2, 0))
+        h := hcore.aq_max_i(0, js_arg_int(args, 3, 0))
+        typ := js_arg_int(args, 5, 5121)
+        $tw := 300
+        $th := 150
+        rf := hcore.aq_sel_i(vm.webgl_ctxs[ctx_id].version >= 2, vm.webgl_ctxs[ctx_id].bound_read_fbo, vm.webgl_ctxs[ctx_id].bound_fbo)
+        if rf >= 0 && rf < vm.webgl_ctxs[ctx_id].fbos.len {
+            tw = vm.webgl_ctxs[ctx_id].fbos[rf].w
+            th = vm.webgl_ctxs[ctx_id].fbos[rf].h
+        } else {
+            gl_target_dims(vm, &vm.webgl_ctxs[ctx_id], $&tw, $&th)
+        }
+        if args[6].kind == JS_TYPED_ARR && args[6].id >= 0 && args[6].id < vm.typed_arrs.len {
+            tid := args[6].id
+            dst_off := hcore.aq_max_i(0, js_arg_int(args, 7, 0))
+            for row in 0:h {
+                for col in 0:w {
+                    px := gl_read_pixel_rgba(vm, ctx_id, x0 + col, y0 + row, tw, th)
+                    base := dst_off + (row * w + col) * 4
+                    if base + 3 < vm.typed_arrs[tid].length {
+                        r := f64(int((px >> u32(16)) & u32(255)))
+                        g := f64(int((px >> u32(8)) & u32(255)))
+                        b := f64(int(px & u32(255)))
+                        a := f64(int((px >> u32(24)) & u32(255)))
+                        if typ == 5126 {
+                            _ := js_ta_write(vm, tid, base, &jv_num(r / 255.0))
+                            _ := js_ta_write(vm, tid, base + 1, &jv_num(g / 255.0))
+                            _ := js_ta_write(vm, tid, base + 2, &jv_num(b / 255.0))
+                            _ := js_ta_write(vm, tid, base + 3, &jv_num(a / 255.0))
+                        } else {
+                            _ := js_ta_write(vm, tid, base, &jv_num(r))
+                            _ := js_ta_write(vm, tid, base + 1, &jv_num(g))
+                            _ := js_ta_write(vm, tid, base + 2, &jv_num(b))
+                            _ := js_ta_write(vm, tid, base + 3, &jv_num(a))
+                        }
+                    }
+                }
+            }
+        }
+        << jv_undef()
+    }
+
+    // Queries & Metadata
+    if *nm == "gl.getParameter" {
+        pn := js_arg_int(args, 0, 0)
+        is_gl2 := vm.webgl_ctxs[ctx_id].version >= 2
+        if pn == 7936 { << jv_str(hcore.aq_sel_s(is_gl2, "Horizon WebGL 2.0", "Horizon WebGL 1.0")) }
+        if pn == 7937 { << jv_str("Horizon Software 3D Rasterizer") }
+        if pn == 7938 { << jv_str(hcore.aq_sel_s(is_gl2, "WebGL 2.0 (OpenGL ES 3.0 Horizon)", "WebGL 1.0 (OpenGL ES 2.0 Horizon)")) }
+        if pn == 35724 { << jv_str(hcore.aq_sel_s(is_gl2, "WebGL GLSL ES 3.00 (Horizon)", "WebGL GLSL ES 1.00 (Horizon)")) }
+        if pn == 3379 { << jv_num(f64(js_canvas_max_w())) }
+        if pn == 3386 {
+            mxw := f64(js_canvas_max_w())
+            mxh := f64(js_canvas_max_h())
+            << jv_arr(js_new_arr(vm, [jv_num(mxw), jv_num(mxh)]))
+        }
+        if pn == 34024 { << jv_num(f64(js_canvas_max_w())) }
+        if pn == 34921 { << jv_num(16.0) }
+        if pn == 35661 { << jv_num(16.0) }
+        if pn == 2978 {
+            vx := f64(vm.webgl_ctxs[ctx_id].vp_x)
+            vy := f64(vm.webgl_ctxs[ctx_id].vp_y)
+            vw := f64(vm.webgl_ctxs[ctx_id].vp_w)
+            vh := f64(vm.webgl_ctxs[ctx_id].vp_h)
+            << jv_arr(js_new_arr(vm, [jv_num(vx), jv_num(vy), jv_num(vw), jv_num(vh)]))
+        }
+        << js_webgl2_handle_native(vm, nm, ctx_id, args, handled)
+    }
+    if *nm == "gl.getError" {
+        e := vm.webgl_ctxs[ctx_id].err
+        vm.webgl_ctxs[ctx_id].err = 0
+        << jv_num(f64(e))
+    }
+    if *nm == "gl.getExtension" { << jv_null() }
+    if *nm == "gl.getSupportedExtensions" { << jv_arr(js_new_arr(vm, []JsVal{})) }
+    if *nm == "gl.getContextAttributes" {
+        ca := js_new_obj(vm, -1)
+        js_obj_set(vm, ca, "alpha", jv_bool(true))
+        js_obj_set(vm, ca, "depth", jv_bool(true))
+        js_obj_set(vm, ca, "stencil", jv_bool(false))
+        js_obj_set(vm, ca, "antialias", jv_bool(false))
+        js_obj_set(vm, ca, "preserveDrawingBuffer", jv_bool(true))
+        << jv_obj(ca)
+    }
+    if *nm == "gl.getShaderPrecisionFormat" {
+        sp := js_new_obj(vm, -1)
+        js_obj_set(vm, sp, "rangeMin", jv_num(127.0))
+        js_obj_set(vm, sp, "rangeMax", jv_num(127.0))
+        js_obj_set(vm, sp, "precision", jv_num(23.0))
+        << jv_obj(sp)
+    }
+    if *nm == "gl.isContextLost" { << jv_bool(false) }
+    if *nm == "gl.flush" || *nm == "gl.finish" { << jv_undef() }
+
+    << js_webgl2_handle_native(vm, nm, ctx_id, args, handled)
+}

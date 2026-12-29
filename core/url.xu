@@ -1,0 +1,681 @@
+@"github.com/xulang-org/horizon/core"
+
+#strings
+
+pub fn br_http_scheme() string {
+    << "ht" + "tp://"
+}
+
+pub fn br_https_scheme() string {
+    << "ht" + "tps://"
+}
+
+pub fn br_https_url(rest string) string {
+    << br_https_scheme() + rest
+}
+
+
+// === URL & HTTP/HTTPS Fetch Stack ===
+
+pub fn br_split_frag(url &string, out_frag $&string) string {
+    *out_frag = ""
+    if url.len >= 5 {
+        ul := br_to_lower_ascii(&(*url)[0:5])
+        if ul == "data:" { << *url + "" }
+    }
+    hash := br_index_of(url, "#", 0)
+    if hash < 0 { << *url + "" }
+    if hash + 1 < url.len {
+        *out_frag = (*url)[hash + 1 : url.len]
+    }
+    << (*url)[0:hash]
+}
+
+pub fn br_is_privileged_url(u &string) bool {
+    ul := br_to_lower_ascii(u)
+    << aq_starts_with(&ul, "horizon://") || aq_starts_with(&ul, "xuos://")
+}
+
+pub fn br_is_safe_file_url_path(p &string) bool {
+    if p.len == 0 { << false }
+    pl := br_to_lower_ascii(p)
+    if br_index_of(&pl, "%00", 0) >= 0 { << false }
+    for i in 0:p.len {
+        if ((*p)[i] & 255) == 0 { << false }
+    }
+    $i := 0
+    while i < pl.len {
+        $j := i
+        while j < pl.len {
+            c := pl[j] & 255
+            if c == 47 || c == 92 { <- }
+            j += 1
+        }
+        seg := pl[i:j]
+        if seg == ".." || seg == "%2e%2e" || seg == ".%2e" || seg == "%2e." {
+            << false
+        }
+        i = j + 1
+    }
+    << true
+}
+
+pub fn br_url_origin(u &string) string {
+    $is_tls := false
+    $host := ""
+    $port := 80
+    $path_q := "/"
+    if !br_parse_net_url(u, $&is_tls, $&host, $&port, $&path_q) { << "" }
+    hl := br_to_lower_ascii(&host)
+    if hl.len == 0 { << "" }
+    if is_tls {
+        if port == 443 { << "https://" + hl }
+        << "https://" + hl + ":" + str(port)
+    }
+    if port == 80 { << "http://" + hl }
+    << "http://" + hl + ":" + str(port)
+}
+
+pub fn br_same_origin(a &string, b &string) bool {
+    oa := br_url_origin(a)
+    if oa.len == 0 { << false }
+    ob := br_url_origin(b)
+    << oa == ob
+}
+
+fn br_starts_with_ascii_digit(s &string) bool {
+    if s.len == 0 { << false }
+    c := (*s)[0] & 255
+    << c >= 48 && c <= 57
+}
+
+fn br_parse_u8_octet(s &string) int {
+    if s.len == 0 || s.len > 3 { << -1 }
+    $v := 0
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c < 48 || c > 57 { << -1 }
+        v = v * 10 + (c - 48)
+    }
+    if v < 0 || v > 255 { << -1 }
+    << v
+}
+
+pub fn br_storage_origin_key(u &string) string {
+    orig := br_url_origin(u)
+    if orig.len > 0 { << orig }
+    ul := br_to_lower_ascii(u)
+    if aq_starts_with(&ul, "horizon://") {
+        h := br_host_from_url(u)
+        if h.len > 0 { << "horizon://" + h }
+        << "horizon://internal"
+    }
+    if aq_starts_with(&ul, "app://") {
+        h := br_host_from_url(u)
+        if h.len > 0 { << "app://" + h }
+        << "app://internal"
+    }
+    if aq_starts_with(&ul, "file://") {
+        << "file://"
+    }
+    << br_host_from_url(u)
+}
+
+fn br_parse_ipv4_num_part(s &string, out_val $&i64) bool {
+    if s.len == 0 || s.len > 16 { << false }
+    $base := 10
+    $i := 0
+    if ((*s)[0] & 255) == 48 && s.len > 1 {
+        c1 := (*s)[1] & 255
+        if c1 == 120 || c1 == 88 {
+            base = 16
+            i = 2
+        } else {
+            base = 8
+        }
+    }
+    if i >= s.len { << false }
+    $acc := i64(0)
+    while i < s.len {
+        c := (*s)[i] & 255
+        $d := -1
+        if c >= 48 && c <= 57 { d = c - 48 }
+        else if c >= 97 && c <= 102 { d = c - 87 }
+        else if c >= 65 && c <= 70 { d = c - 55 }
+        if d < 0 || d >= base { << false }
+        acc = acc * i64(base) + i64(d)
+        if acc > i64(0xFFFFFFFF) { << false }
+        i += 1
+    }
+    *out_val = acc
+    << true
+}
+
+fn br_parse_ipv4_any(hl &string, out_a $&int, out_b $&int, out_c $&int, out_d $&int) bool {
+    if hl.len == 0 || hl.len > 64 { << false }
+    $parts := []string{}
+    $start := 0
+    for i in 0:hl.len {
+        if ((*hl)[i] & 255) == 46 {
+            parts.push((*hl)[start:i])
+            start = i + 1
+        }
+    }
+    parts.push((*hl)[start:hl.len])
+    if parts.len < 1 || parts.len > 4 { << false }
+    $vals := []i64{}
+    for pi in 0:parts.len {
+        $v := i64(0)
+        if !br_parse_ipv4_num_part(&parts[pi], $&v) { << false }
+        vals.push(v)
+    }
+    if parts.len == 1 {
+        v0 := vals[0]
+        *out_a = int((v0 >> i64(24)) & i64(255))
+        *out_b = int((v0 >> i64(16)) & i64(255))
+        *out_c = int((v0 >> i64(8)) & i64(255))
+        *out_d = int(v0 & i64(255))
+        << true
+    }
+    if parts.len == 2 {
+        if vals[0] > i64(255) || vals[1] > i64(0xFFFFFF) { << false }
+        *out_a = int(vals[0])
+        *out_b = int((vals[1] >> i64(16)) & i64(255))
+        *out_c = int((vals[1] >> i64(8)) & i64(255))
+        *out_d = int(vals[1] & i64(255))
+        << true
+    }
+    if parts.len == 3 {
+        if vals[0] > i64(255) || vals[1] > i64(255) || vals[2] > i64(0xFFFF) { << false }
+        *out_a = int(vals[0])
+        *out_b = int(vals[1])
+        *out_c = int((vals[2] >> i64(8)) & i64(255))
+        *out_d = int(vals[2] & i64(255))
+        << true
+    }
+    if vals[0] > i64(255) || vals[1] > i64(255) || vals[2] > i64(255) || vals[3] > i64(255) { << false }
+    *out_a = int(vals[0])
+    *out_b = int(vals[1])
+    *out_c = int(vals[2])
+    *out_d = int(vals[3])
+    << true
+}
+
+fn br_is_private_ipv4_octets(a int, b int) bool {
+    << a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127)
+}
+
+fn br_parse_hex_u16(s &string) int {
+    if s.len == 0 || s.len > 4 { << -1 }
+    $v := 0
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        $d := -1
+        if c >= 48 && c <= 57 { d = c - 48 }
+        else if c >= 97 && c <= 102 { d = c - 87 }
+        else if c >= 65 && c <= 70 { d = c - 55 }
+        if d < 0 { << -1 }
+        v = (v << 4) | d
+    }
+    << v
+}
+
+pub fn br_is_numeric_ip_literal(host &string) bool {
+    $hl := br_to_lower_ascii(&strings.trim_space(host))
+    if aq_starts_with(&hl, "[") && aq_ends_with(&hl, "]") && hl.len >= 2 {
+        hl = hl[1 : hl.len - 1]
+    }
+    if br_index_of(&hl, ":", 0) >= 0 { << true }
+    $a := 0
+    $b := 0
+    $c := 0
+    $d := 0
+    << br_parse_ipv4_any(&hl, $&a, $&b, $&c, $&d)
+}
+
+pub fn br_is_loopback_host(host &string) bool {
+    $hl := br_to_lower_ascii(&strings.trim_space(host))
+    if aq_starts_with(&hl, "[") && aq_ends_with(&hl, "]") && hl.len >= 2 {
+        hl = hl[1 : hl.len - 1]
+    }
+    if hl == "localhost" || hl == "::1" || aq_starts_with(&hl, "::ffff:127.") { << true }
+    if aq_starts_with(&hl, "127.") { << true }
+    $a := 0
+    $b := 0
+    $c := 0
+    $d := 0
+    if br_parse_ipv4_any(&hl, $&a, $&b, $&c, $&d) && a == 127 { << true }
+    << false
+}
+
+pub fn br_is_private_or_loopback_host(host &string) bool {
+    $hl := br_to_lower_ascii(&strings.trim_space(host))
+    if aq_starts_with(&hl, "[") && aq_ends_with(&hl, "]") && hl.len >= 2 {
+        hl = hl[1 : hl.len - 1]
+    }
+    if hl.len == 0 { << false }
+    if br_is_loopback_host(&hl) { << true }
+    if hl == "0.0.0.0" || hl == "::" { << true }
+    if aq_ends_with(&hl, ".local") || aq_ends_with(&hl, ".localhost") { << true }
+    if aq_starts_with(&hl, "fe80:") || aq_starts_with(&hl, "fc") || aq_starts_with(&hl, "fd") {
+        if br_index_of(&hl, ":", 0) >= 0 { << true }
+    }
+    if aq_starts_with(&hl, "::ffff:") {
+        v4 := hl[7:hl.len]
+        col := br_index_of(&v4, ":", 0)
+        if col > 0 {
+            h1 := br_parse_hex_u16(&v4[0:col])
+            h2 := br_parse_hex_u16(&v4[col + 1 : v4.len])
+            if h1 >= 0 && h2 >= 0 {
+                << br_is_private_ipv4_octets((h1 >> 8) & 255, h1 & 255)
+            }
+        }
+        << br_is_private_or_loopback_host(&v4)
+    }
+    $a := 0
+    $b := 0
+    $c := 0
+    $d := 0
+    if br_parse_ipv4_any(&hl, $&a, $&b, $&c, $&d) {
+        << br_is_private_ipv4_octets(a, b)
+    }
+    << false
+}
+
+pub fn br_strip_url_userinfo(u &string) string {
+    se := br_index_of(u, "://", 0)
+    if se <= 0 { << *u + "" }
+    auth_start := se + 3
+    $auth_end := u.len
+    for i in auth_start:u.len {
+        c := (*u)[i] & 255
+        if c == 47 || c == 63 || c == 35 {
+            auth_end = i
+            <-
+        }
+    }
+    $at := -1
+    for i in auth_start:auth_end {
+        if ((*u)[i] & 255) == 64 {
+            at = i
+        }
+    }
+    if at < 0 { << *u + "" }
+    << (*u)[0:auth_start] + (*u)[at + 1 : u.len]
+}
+
+pub fn br_is_remote_url(u &string) bool {
+    ul := br_to_lower_ascii(u)
+    hs := br_http_scheme()
+    hss := br_https_scheme()
+    << aq_starts_with(&ul, hs + "") || aq_starts_with(&ul, hss + "")
+}
+
+pub fn br_is_allowed_target_url(from_url &string, target_url &string) bool {
+    fl := br_to_lower_ascii(from_url)
+    from_priv := aq_starts_with(&fl, "horizon://") || aq_starts_with(&fl, "xuos://")
+    from_file := aq_starts_with(&fl, "file://")
+    $t_raw := *target_url + ""
+    $tl := br_to_lower_ascii(target_url)
+    if aq_starts_with(&tl, "view-source:") {
+        tl = tl[12:tl.len]
+        t_raw = t_raw[12:t_raw.len]
+    }
+    if aq_starts_with(&tl, "file://") {
+        if !from_priv && !from_file { << false }
+        fp := t_raw[7:t_raw.len]
+        if !br_is_safe_file_url_path(&fp) { << false }
+        << true
+    }
+    if aq_starts_with(&tl, "horizon://") || aq_starts_with(&tl, "xuos://") {
+        << from_priv
+    }
+    << true
+}
+
+pub fn br_url_host_any_scheme(target_url &string) string {
+    $t_raw := strings.trim_space(target_url)
+    $tl := br_to_lower_ascii(&t_raw)
+    if aq_starts_with(&tl, "view-source:") {
+        t_raw = t_raw[12:t_raw.len]
+        tl = tl[12:tl.len]
+    }
+    if aq_starts_with(&tl, "ws://") {
+        u_tmp := "http://" + t_raw[5:t_raw.len]
+        << br_host_from_url(&u_tmp)
+    }
+    if aq_starts_with(&tl, "wss://") {
+        u_tmp := "https://" + t_raw[6:t_raw.len]
+        << br_host_from_url(&u_tmp)
+    }
+    << br_host_from_url(&t_raw)
+}
+
+pub fn br_is_allowed_target_url_sandbox(from_url &string, target_url &string, block_private_net bool, allow_file_urls bool) bool {
+    $t_raw := strings.trim_space(target_url)
+    $tl := br_to_lower_ascii(&t_raw)
+    if aq_starts_with(&tl, "view-source:") {
+        t_raw = t_raw[12:t_raw.len]
+        tl = tl[12:tl.len]
+    }
+    if !allow_file_urls && aq_starts_with(&tl, "file://") {
+        << false
+    }
+    if !br_is_allowed_target_url(from_url, target_url) {
+        << false
+    }
+    if block_private_net {
+        hs := br_http_scheme()
+        hss := br_https_scheme()
+        if aq_starts_with(&tl, hs + "") || aq_starts_with(&tl, hss + "") || aq_starts_with(&tl, "ws://") || aq_starts_with(&tl, "wss://") {
+            host := br_url_host_any_scheme(&t_raw)
+            if host.len == 0 || br_is_private_or_loopback_host(&host) {
+                << false
+            }
+        }
+    }
+    << true
+}
+
+fn br_normalize_posix_path(raw_path &string) string {
+    if raw_path.len == 0 { << "/" }
+    $segs := []string{}
+    $start := 0
+    n := raw_path.len
+    while start <= n {
+        $end := start
+        while end < n && ((*raw_path)[end] & 255) != 47 && ((*raw_path)[end] & 255) != 92 {
+            end += 1
+        }
+        seg := (*raw_path)[start:end]
+        if seg == ".." {
+            if segs.len > 0 { segs = segs[0 : segs.len - 1] }
+        } else if seg.len > 0 && seg != "." {
+            segs.push(seg + "")
+        }
+        start = end + 1
+    }
+    $out := "/"
+    for i in 0:segs.len {
+        if i > 0 { out.push_byte(47) }
+        out.push_str(segs[i])
+    }
+    if n > 0 && (((*raw_path)[n - 1] & 255) == 47 || ((*raw_path)[n - 1] & 255) == 92) && out.len > 1 {
+        out.push_byte(47)
+    }
+    << out
+}
+
+
+pub fn br_file_url_path_to_os(fp &string) string {
+    if fp.len >= 3 && ((*fp)[0] & 255) == 47 && ((*fp)[2] & 255) == 58 {
+        d := (*fp)[1] & 255
+        if (d >= 65 && d <= 90) || (d >= 97 && d <= 122) {
+            << (*fp)[1 : fp.len]
+        }
+    }
+    << *fp + ""
+}
+
+pub fn br_normalize_file_url(u &string) string {
+    $frag := ""
+    base := br_split_frag(u, $&frag)
+    bl := br_to_lower_ascii(&base)
+    if !aq_starts_with(&bl, "file://") { << *u + "" }
+    $fp_start := 7
+    if !aq_starts_with(&bl, "file:///") {
+        // Handle Windows drive paths written as file://C:/... or file://C:\...
+        if base.len >= 9 {
+            d0 := base[7] & 255
+            d1 := base[8] & 255
+            if ((d0 >= 65 && d0 <= 90) || (d0 >= 97 && d0 <= 122)) && d1 == 58 {
+                fp_start = 7
+            } else {
+                << *u + ""
+            }
+        } else {
+            << *u + ""
+        }
+    }
+    $fp := base[fp_start:base.len]
+    $has_q := false
+    $query := ""
+    qm := br_index_of(&fp, "?", 0)
+    if qm >= 0 {
+        has_q = true
+        query = fp[qm + 1 : fp.len]
+        fp = fp[0:qm]
+    }
+    fpl := br_to_lower_ascii(&fp)
+    if br_index_of(&fpl, "%00", 0) >= 0 || br_index_of(&fpl, "%2e", 0) >= 0 {
+        << *u + ""
+    }
+    for i in 0:fp.len {
+        if (fp[i] & 255) == 0 { << *u + "" }
+    }
+    norm := br_normalize_posix_path(&fp)
+    $res := "file://" + norm
+    if has_q { res = res + "?" + query }
+    if frag.len > 0 { res = res + "#" + frag }
+    << res
+}
+
+pub fn br_resolve_url(base_url &string, raw_href &string) string {
+    h := strings.trim_space(raw_href)
+    if h.len == 0 { << *base_url + "" }
+    h_low := br_to_lower_ascii(&h)
+    if h_low == "about:blank" {
+        << "about:blank"
+    }
+    if aq_starts_with(&h_low, "javascript:") || aq_starts_with(&h_low, "mailto:") || aq_starts_with(&h_low, "tel:") || aq_starts_with(&h_low, "data:") || aq_starts_with(&h_low, "blob:") {
+        << *base_url + ""
+    }
+    $unused_frag := ""
+    base_clean := br_split_frag(base_url, $&unused_frag)
+    if (h[0] & 255) == 35 {
+        << base_clean + h
+    }
+    hs := br_http_scheme()
+    hss := br_https_scheme()
+    if aq_starts_with(&h, "//") {
+        if aq_starts_with(&base_clean, hs + "") {
+            << "ht" + "tp:" + h
+        }
+        << "ht" + "tps:" + h
+    }
+    if aq_starts_with(&h_low, hs + "") || aq_starts_with(&h_low, hss + "") || aq_starts_with(&h_low, "app://") {
+        << h
+    }
+    if aq_starts_with(&h_low, "horizon://") || aq_starts_with(&h_low, "xuos://") {
+        if !br_is_privileged_url(&base_clean) { << "" }
+        << h
+    }
+    if aq_starts_with(&h_low, "file://") {
+        base_low := br_to_lower_ascii(&base_clean)
+        if !br_is_privileged_url(&base_clean) && !aq_starts_with(&base_low, "file://") { << "" }
+        $fp := h[7:h.len]
+        qm_hf := br_index_of(&fp, "?", 0)
+        if qm_hf >= 0 { fp = fp[0:qm_hf] }
+        if !br_is_safe_file_url_path(&fp) { << "" }
+        << br_normalize_file_url(&h)
+    }
+    if aq_starts_with(&base_clean, hs + "") || aq_starts_with(&base_clean, hss + "") || aq_starts_with(&base_clean, "app://") {
+        scheme_end := br_index_of(&base_clean, "://", 0)
+        if scheme_end > 0 {
+            host_start := scheme_end + 3
+            $base_no_q := base_clean + ""
+            qpos := br_index_of(&base_clean, "?", host_start)
+            if qpos > 0 { base_no_q = base_clean[0:qpos] }
+            if (h[0] & 255) == 63 { << base_no_q + h }
+            slash := br_index_of(&base_no_q, "/", host_start)
+            $origin := base_no_q + ""
+            $dir := "/"
+            if slash > 0 {
+                origin = base_no_q[0:slash]
+                last_sl := aq_last_index_of_ch(&base_no_q, 47)
+                if last_sl >= slash {
+                    dir = base_no_q[slash : last_sl + 1]
+                }
+            }
+            if (h[0] & 255) == 47 { << origin + h }
+            $rel := h + ""
+            while aq_starts_with(&rel, "./") {
+                rel = rel[2:rel.len]
+            }
+            while aq_starts_with(&rel, "../") {
+                rel = rel[3:rel.len]
+                if dir.len > 1 {
+                    trimmed := dir[0 : dir.len - 1]
+                    prev_sl := aq_last_index_of_ch(&trimmed, 47)
+                    if prev_sl >= 0 {
+                        dir = trimmed[0 : prev_sl + 1]
+                    } else {
+                        dir = "/"
+                    }
+                }
+            }
+            << origin + dir + rel
+        }
+    }
+    if aq_starts_with(&h, "/tmp/") && !br_is_remote_url(&base_clean) {
+        << "file://" + h
+    }
+    if aq_starts_with(&base_clean, "file://") {
+        $base_no_q := base_clean + ""
+        q_b := br_index_of(&base_clean, "?", 7)
+        if q_b >= 7 { base_no_q = base_clean[0:q_b] }
+        if (h[0] & 255) == 63 { << base_no_q + h }
+        if (h[0] & 255) == 47 {
+            $hp := h + ""
+            $has_hq := false
+            $hq := ""
+            q_h := br_index_of(&hp, "?", 0)
+            if q_h >= 0 {
+                has_hq = true
+                hq = hp[q_h + 1 : hp.len]
+                hp = hp[0:q_h]
+            }
+            hp_l := br_to_lower_ascii(&hp)
+            if br_index_of(&hp_l, "%00", 0) >= 0 || br_index_of(&hp_l, "%2e", 0) >= 0 { << "" }
+            norm_hp := br_normalize_posix_path(&hp)
+            if !br_is_safe_file_url_path(&norm_hp) { << "" }
+            $out_abs := "file://" + norm_hp
+            if has_hq { out_abs = out_abs + "?" + hq }
+            << out_abs
+        }
+        $rel_path := h + ""
+        $has_rq := false
+        $rel_q := ""
+        q_r := br_index_of(&rel_path, "?", 0)
+        if q_r >= 0 {
+            has_rq = true
+            rel_q = rel_path[q_r + 1 : rel_path.len]
+            rel_path = rel_path[0:q_r]
+        }
+        lsl := aq_max_i(aq_last_index_of_ch(&base_no_q, 47), aq_last_index_of_ch(&base_no_q, 92))
+        $dir_f := "/tmp/"
+        if lsl >= 7 {
+            dir_f = base_no_q[7 : lsl + 1]
+        }
+        $norm_in := dir_f + rel_path
+        norm_in_l := br_to_lower_ascii(&norm_in)
+        if br_index_of(&norm_in_l, "%00", 0) >= 0 || br_index_of(&norm_in_l, "%2e", 0) >= 0 {
+            << ""
+        }
+        for ci in 0:norm_in.len {
+            if (norm_in[ci] & 255) == 0 { << "" }
+        }
+        final_fp := br_normalize_posix_path(&norm_in)
+        if !br_is_safe_file_url_path(&final_fp) { << "" }
+        $out_rel := "file://" + final_fp
+        if has_rq { out_rel = out_rel + "?" + rel_q }
+        << out_rel
+    }
+    << "horizon://" + h
+}
+
+pub fn br_parse_net_url(url &string, out_tls $&bool, out_host $&string, out_port $&int, out_path $&string) bool {
+    $frag := ""
+    clean := br_split_frag(url, $&frag)
+    hs := br_http_scheme()
+    hss := br_https_scheme()
+    $rest := ""
+    if aq_starts_with(&clean, hss + "") {
+        *out_tls = true
+        *out_port = 443
+        rest = clean[hss.len : clean.len]
+    } else if aq_starts_with(&clean, hs + "") {
+        *out_tls = false
+        *out_port = 80
+        rest = clean[hs.len : clean.len]
+    } else {
+        << false
+    }
+    if rest.len == 0 { << false }
+    $auth_end := rest.len
+    sl := br_index_of(&rest, "/", 0)
+    qm := br_index_of(&rest, "?", 0)
+    if sl >= 0 && sl < auth_end { auth_end = sl }
+    if qm >= 0 && qm < auth_end { auth_end = qm }
+    auth := rest[0:auth_end]
+    if auth.len == 0 { << false }
+    if auth_end >= rest.len {
+        *out_path = "/"
+    } else {
+        tail := rest[auth_end:rest.len]
+        if (tail[0] & 255) == 47 { *out_path = tail }
+        else { *out_path = "/" + tail }
+    }
+    $host_port := auth + ""
+    at := aq_last_index_of_ch(&auth, 64)
+    if at >= 0 {
+        host_port = auth[at + 1 : auth.len]
+    }
+    if host_port.len == 0 { << false }
+    if (host_port[0] & 255) == 91 {
+        rb := br_index_of(&host_port, "]", 1)
+        if rb <= 1 { << false }
+        *out_host = host_port[0 : rb + 1]
+        if rb + 1 < host_port.len && (host_port[rb + 1] & 255) == 58 {
+            ps := host_port[rb + 2 : host_port.len]
+            pv := aq_parse_int(&ps)
+            if pv > 0 && pv <= 65535 { *out_port = pv }
+        }
+    } else {
+        colon := br_index_of(&host_port, ":", 0)
+        if colon > 0 {
+            *out_host = host_port[0:colon]
+            ps := host_port[colon + 1 : host_port.len]
+            pv := aq_parse_int(&ps)
+            if pv > 0 && pv <= 65535 { *out_port = pv }
+        } else {
+            *out_host = host_port
+        }
+    }
+    << (*out_host).len > 0
+}
+
+pub fn br_host_from_url(url &string) string {
+    $is_tls := false
+    $host := ""
+    $port := 80
+    $path_q := "/"
+    if br_parse_net_url(url, $&is_tls, $&host, $&port, $&path_q) {
+        << br_to_lower_ascii(&host)
+    }
+    if aq_starts_with(url, "horizon://") { << "horizon.internal" }
+    if aq_starts_with(url, "file://") { << "local.file" }
+    << ""
+}
+
+pub fn br_sanitize_hdr_part(s &string) string {
+    $out := ""
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c != 10 && c != 13 && c != 0 {
+            out = out + (*s)[i : i + 1]
+        }
+    }
+    << strings.trim_space(&out)
+}
+

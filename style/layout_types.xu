@@ -1,0 +1,925 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+hgfx #"github.com/xulang-org/horizon/gfx"
+hdom #"github.com/xulang-org/horizon/dom"
+himg #"github.com/xulang-org/horizon/img"
+#strings
+#ui/font
+
+const BR_BOX_BLOCK        = 1
+
+const BR_BOX_INLINE_BLOCK = 2
+
+const BR_BOX_FLEX         = 3
+
+const BR_BOX_INLINE_FLEX  = 4
+
+const BR_BOX_GRID         = 5
+
+const BR_BOX_INLINE_GRID  = 6
+
+const BR_BOX_TABLE        = 7
+
+const BR_BOX_ANON_INLINE  = 8
+
+const BR_BOX_TEXT         = 9
+
+const BR_BOX_REPLACED     = 10
+
+const BR_BOX_BR           = 11
+
+const BR_BOX_INLINE       = 12
+
+const BR_REP_NONE     = 0
+
+const BR_REP_IMG      = 1
+
+const BR_REP_HR       = 2
+
+const BR_REP_INPUT    = 3
+
+const BR_REP_CHECKBOX = 4
+
+const BR_REP_RADIO    = 5
+
+const BR_REP_RANGE    = 6
+
+const BR_REP_BTN      = 7
+
+const BR_REP_SELECT   = 8
+
+const BR_REP_TEXTAREA = 9
+
+const BR_REP_PROGRESS = 10
+
+const BR_REP_IFRAME   = 11
+
+const BR_MONO_ADV = 0.6000
+
+const BR_CJK_ADV  = 1.0000
+
+const BR_SANS_ADV [128]f64 = [128]f64{
+    0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
+    0.5400, 1.2500, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
+    0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
+    0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
+    0.1930, 0.3430, 0.3970, 0.5800, 0.5800, 0.7860, 0.7030, 0.2300,
+    0.3000, 0.3000, 0.4000, 0.5800, 0.2120, 0.3470, 0.2120, 0.3730,
+    0.5800, 0.5800, 0.5800, 0.5800, 0.5800, 0.5800, 0.5800, 0.5800,
+    0.5800, 0.5800, 0.2520, 0.2520, 0.5800, 0.5800, 0.5800, 0.3980,
+    0.8220, 0.6800, 0.6470, 0.6850, 0.7530, 0.5810, 0.5660, 0.7340,
+    0.7560, 0.3070, 0.4440, 0.6810, 0.5140, 0.9200, 0.7560, 0.7980,
+    0.6110, 0.7980, 0.6440, 0.5300, 0.5900, 0.7300, 0.6800, 1.0190,
+    0.6430, 0.6290, 0.6240, 0.3000, 0.3750, 0.3000, 0.5800, 0.3940,
+    0.3070, 0.5070, 0.5590, 0.4670, 0.5590, 0.5240, 0.3370, 0.5110,
+    0.5560, 0.2560, 0.2540, 0.5240, 0.2560, 0.8210, 0.5560, 0.5560,
+    0.5520, 0.5590, 0.4030, 0.4340, 0.3730, 0.5560, 0.5120, 0.7660,
+    0.5040, 0.5120, 0.4620, 0.3000, 0.3000, 0.3000, 0.5800, 0.5400
+}
+
+pub struct BrRuleIndex {
+    pub id_buckets [][]int
+    pub cls_buckets [][]int
+    pub tag_buckets [][]int
+    pub univ []int
+    pub before_rules []int
+    pub after_rules []int
+    pub hover_rules []int
+    pub active_rules []int
+    pub focus_rules []int
+    pub post_dyn_rules []int
+    pub rule_anc_masks []u64
+}
+
+pub struct BrComputedStyle {
+    pub rule AqCssRule
+    pub local_vars []AqCssVar
+    pub local_vars_owner int
+    pub eff_alpha int
+    pub before_idx int
+    pub after_idx int
+    pub own_has_fg bool
+    pub has_eff_vars bool
+    pub eff_vars []AqCssVar
+    pub eff_vidx BrCssVarIdx
+}
+
+pub struct BrTblCellData {
+    pub td_nid int
+    pub cell_bid int
+    pub text string
+    pub colspan int
+    pub rowspan int
+    pub href string
+    pub align int
+    pub fg int
+    pub has_fg bool
+    pub bg int
+    pub has_bg bool
+    pub bg_alpha int
+    pub border int
+    pub has_border bool
+    pub border_w int
+    pub border_b int
+    pub has_border_b bool
+    pub bold bool
+    pub is_mono bool
+    pub font_sz f64
+    pub width_pct f64
+    pub width_px int
+    pub has_width bool
+    pub pad_l int
+    pub pad_r int
+    pub pad_t int
+    pub pad_b int
+    pub text_deco int
+    pub is_spanned bool
+    pub img_url string
+    pub img_w int
+    pub img_h int
+    pub img_href string
+    pub img_svg_nid int
+}
+
+pub struct BrTblRowData {
+    pub is_header bool
+    pub bg int
+    pub has_bg bool
+    pub bg_alpha int
+    pub border_b int
+    pub has_border_b bool
+    pub cells []BrTblCellData
+}
+
+pub struct BrBox {
+    pub id int
+    pub dom_nid int
+    pub parent int
+    pub children []int
+    pub kind int
+    pub is_inline bool
+    pub rep_kind int
+    pub rule AqCssRule
+    pub tag string
+    pub id_attr string
+    pub text string
+    pub href string
+    pub img_cache_idx int
+    pub eff_alpha int
+    pub font_sz f64
+    pub bold bool
+    pub is_mono bool
+    pub align int
+    pub is_pre bool
+    pub is_link_root bool
+    pub has_border_box bool
+    pub nat_w int
+    pub nat_h int
+    pub bar_pct f64
+    pub bar_parity f64
+    pub bar_fill int
+    pub bar_track int
+    pub bar_dom_nid int
+    pub tbl_rows []BrTblRowData
+    pub iframe_html string
+    pub x int
+    pub y int
+    pub w int
+    pub h int
+    pub meas_w int
+    pub has_meas_w bool
+    pub meas_min_w int
+    pub has_meas_min_w bool
+    pub out_of_flow bool
+    pub local_lines []AqDomLine
+    pub local_boxes []AqDomBox
+    pub local_imgs []AqDomImg
+    pub local_bars []AqDomBar
+    pub subgrid_col_w []int
+    pub subgrid_row_h []int
+    pub subgrid_cgap int
+    pub subgrid_rgap int
+    pub cq_restyle_done bool
+}
+
+pub struct BrInlineAtom {
+    pub is_box bool
+    pub box_id int
+    pub is_br bool
+    pub is_pre bool
+    pub text string
+    pub fg int
+    pub has_fg bool
+    pub bg int
+    pub has_bg bool
+    pub bg_alpha int
+    pub border int
+    pub has_border bool
+    pub pad_x int
+    pub radius int
+    pub bold bool
+    pub is_italic bool
+    pub is_mono bool
+    pub font_fam string
+    pub font_sz f64
+    pub href string
+    pub text_deco int
+    pub has_text_shadow bool
+    pub nowrap bool
+    pub letter_sp int
+    pub line_h_pct int
+    pub line_h_px int
+    pub owner_bid int
+}
+
+pub struct BrLayCtx {
+    pub vw int
+    pub vh int
+    pub dark bool
+    pub z_f f64
+    pub rem_px f64
+    pub base_url string
+    pub img_cache $&[]himg.AqImgCacheEntry
+    pub rules &[]AqCssRule
+    pub vars &[]AqCssVar
+    pub vidx BrCssVarIdx
+    pub ridx &BrRuleIndex
+    pub doc &hdom.JsDomDoc
+    pub styles []BrComputedStyle
+    pub style_map []int
+    pub pseudo_rules []AqCssRule
+    pub boxes []BrBox
+    pub out_lines $&[]AqDomLine
+    pub out_boxes $&[]AqDomBox
+    pub out_imgs $&[]AqDomImg
+    pub out_bars $&[]AqDomBar
+    pub out_anchor_ids $&[]string
+    pub out_anchor_ys $&[]int
+    pub pal_fg int
+    pub pal_muted int
+    pub pal_link int
+    pub pal_bdr int
+    pub pal_code int
+    pub pal_card int
+    pub pal_brand int
+    pub ext_img_cnt int
+    pub remote_img_fetches int
+    pub layout_start_us int
+    pub paint_seq int
+    pub kfs &[]BrKeyframeRule
+    pub motions []BrMotionNode
+    pub has_cq_rules bool
+    pub has_starting_rules bool
+    pub active_cq_depth int
+    pub active_cq_names []string
+    pub active_cq_ws []int
+    pub active_cq_hs []int
+    pub active_cq_types []int
+    pub prop_names []string
+    pub prop_inh []bool
+    pub prop_syn []string
+    pub prop_init []string
+    pub anchor_names []string
+    pub anchor_bids []int
+    pub def_anc_cids []int
+    pub def_anc_cbx []int
+    pub def_anc_cby []int
+    pub def_anc_cbw []int
+    pub def_anc_cbh []int
+    pub shadow_sr_ids []int
+    pub shadow_r_start []int
+    pub shadow_r_len []int
+    pub shadow_all_rules []AqCssRule
+    pub shadow_v_start []int
+    pub shadow_v_len []int
+    pub shadow_all_vars []AqCssVar
+    pub cur_shadow_sr int
+    pub cur_slot_sr int
+    pub tl_names []string
+    pub tl_progs []f64
+    pub near_scroll_top int
+    pub near_scroll_max int
+    pub is_iframe bool
+    pub lay_rect_map []int
+    pub lay_rect_nids []int
+    pub lay_rect_x []int
+    pub lay_rect_y []int
+    pub lay_rect_w []int
+    pub lay_rect_h []int
+}
+
+pub fn br_font_metrics_calibrated() bool {
+    base := hplat.aq_font_cal_base()
+    if base == usize(0) { << false }
+    unsafe {
+        << *(base as *raw u64) != u64(0)
+    }
+}
+
+fn br_is_cjk_wide_cp(cp int) bool {
+    << (cp >= 0x1100 && cp <= 0x115F) ||
+       (cp >= 0x2E80 && cp <= 0x303E) ||
+       (cp >= 0x3040 && cp <= 0x33FF) ||
+       (cp >= 0x3400 && cp <= 0x4DBF) ||
+       (cp >= 0x4E00 && cp <= 0x9FFF) ||
+       (cp >= 0xAC00 && cp <= 0xD7AF) ||
+       (cp >= 0xF900 && cp <= 0xFAFF) ||
+       (cp >= 0xFE10 && cp <= 0xFE6F) ||
+       (cp >= 0xFF01 && cp <= 0xFF60) ||
+       (cp >= 0xFFE0 && cp <= 0xFFE6) ||
+       (cp >= 0x1F300 && cp <= 0x1FAFF)
+}
+
+fn br_cal_cp_slot(cp int) int {
+    << 132 + (((cp * 26544357) ^ (cp >> 5)) & 2047)
+}
+
+fn br_cal_store_cp_adv(base usize, fstack &font.FontStack, atl $&font.GlyphAtlas, cp int) {
+    if base == usize(0) || cp < 128 { << }
+    $has_real := hgfx.aq_is_ui_symbol_fallback(cp)
+    if !has_real {
+        rg := fstack.resolve(cp) >>> (err) {
+            _ := err
+            <<
+        }
+        if rg.glyph_id > 0 && rg.font_id != 2 {
+            has_real = true
+        }
+    }
+    if !has_real { << }
+    ch := hcore.br_encode_utf8(cp)
+    cw := hgfx.aq_text_width(fstack, atl, 20.0, &ch) / 20.0
+    if cw >= 0.10 && cw <= 1.60 {
+        slot := br_cal_cp_slot(cp)
+        packed := (u64(cp) << u64(32)) | u64(int(cw * 10000.0 + 0.5))
+        unsafe {
+            *((base + usize(slot * 8)) as *raw u64) = packed
+        }
+    }
+}
+
+fn br_cal_lookup_cp_adv(cal_base usize, cp int) f64 {
+    if cal_base == usize(0) || cp < 128 { << -1.0 }
+    slot := br_cal_cp_slot(cp)
+    $packed := u64(0)
+    unsafe {
+        packed = *((cal_base + usize(slot * 8)) as *raw u64)
+    }
+    if int(packed >> u64(32)) == cp {
+        av := f64(int(packed & u64(0xFFFFFFFF))) / 10000.0
+        if av >= 0.10 && av <= 1.60 { << av }
+    }
+    << -1.0
+}
+
+pub fn br_calibrate_font_metrics(fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    base := hplat.aq_font_cal_base()
+    if base == usize(0) { << }
+    probe_m := "M"
+    m_w := hgfx.aq_text_width(fstack, atl, 20.0, &probe_m)
+    if m_w <= 0.5 { << }
+    unsafe {
+        for bi in 0:128 {
+            *((base + usize((3 + bi) * 8)) as *raw u64) = u64(int(BR_SANS_ADV[bi] * 10000.0 + 0.5))
+        }
+        for bi in 32:127 {
+            ch := hcore.aq_ascii_char(bi)
+            cw := hgfx.aq_text_width(fstack, atl, 20.0, &ch) / 20.0
+            if cw >= 0.12 && cw <= 1.35 {
+                *((base + usize((3 + bi) * 8)) as *raw u64) = u64(int(cw * 10000.0 + 0.5))
+            }
+        }
+        mm_w := hgfx.aq_text_width(mfstack, matl, 20.0, &probe_m) / 20.0
+        $mono_v := BR_MONO_ADV
+        if mm_w >= 0.35 && mm_w <= 0.90 { mono_v = mm_w }
+        *((base + usize(8)) as *raw u64) = u64(int(mono_v * 10000.0 + 0.5))
+        probe_cjk := hcore.br_encode_utf8(0x4E2D)
+        cw_cjk := hgfx.aq_text_width(fstack, atl, 20.0, &probe_cjk) / 20.0
+        $cjk_v := BR_CJK_ADV
+        if cw_cjk >= 0.75 && cw_cjk <= 1.25 { cjk_v = cw_cjk }
+        *((base + usize(16)) as *raw u64) = u64(int(cjk_v * 10000.0 + 0.5))
+        *(base as *raw u64) = u64(1)
+    }
+    // Calibrate common non-ASCII ranges: Latin Ext, Greek, Cyrillic, punctuation, arrows, Kana/CJK symbols
+    for cp in 0x00A0:0x0180 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0x0370:0x03D0 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0x0400:0x0500 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0x2010:0x2028 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0x2190:0x219A { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0x25B2:0x25C4 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0x3000:0x3100 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    for cp in 0xFF01:0xFF61 { br_cal_store_cp_adv(base, fstack, atl, cp) }
+    br_cal_store_cp_adv(base, fstack, atl, 0x2318)
+    br_cal_store_cp_adv(base, fstack, atl, 0x22EF)
+    br_cal_store_cp_adv(base, fstack, atl, 0x2600)
+    br_cal_store_cp_adv(base, fstack, atl, 0x2605)
+    br_cal_store_cp_adv(base, fstack, atl, 0x2606)
+    br_cal_store_cp_adv(base, fstack, atl, 0x263E)
+    br_cal_store_cp_adv(base, fstack, atl, 0x26A1)
+    br_cal_store_cp_adv(base, fstack, atl, 0x2713)
+    br_cal_store_cp_adv(base, fstack, atl, 0x2714)
+    br_cal_store_cp_adv(base, fstack, atl, 0x2715)
+}
+
+pub fn br_rule_index_empty() BrRuleIndex {
+    << BrRuleIndex{
+        id_buckets: [][]int{}, cls_buckets: [][]int{}, tag_buckets: [][]int{},
+        univ: []int{}, before_rules: []int{}, after_rules: []int{},
+        hover_rules: []int{}, active_rules: []int{}, focus_rules: []int{},
+        post_dyn_rules: []int{}, rule_anc_masks: []u64{}
+    }
+}
+
+fn br_is_sel_ident_byte(c int) bool {
+    << (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95 || c >= 128
+}
+
+fn br_compound_bloom_mask(comp &string) u64 {
+    $mask := u64(0)
+    $i := 0
+    n := comp.len
+    while i < n {
+        c := (*comp)[i] & 255
+        if c != 32 && c != 9 && c != 10 && c != 13 { <- }
+        i += 1
+    }
+    if i >= n { << u64(0) }
+    c0 := (*comp)[i] & 255
+    if br_is_sel_ident_byte(c0) {
+        t0 := i
+        while i < n && br_is_sel_ident_byte((*comp)[i] & 255) { i += 1 }
+        if i > t0 {
+            tg := (*comp)[t0:i]
+            mask = mask | hdom.js_dom_bloom_token(116, &tg)
+        }
+    } else if c0 == 42 {
+        i += 1
+    }
+    while i < n {
+        c := (*comp)[i] & 255
+        if c == 91 {
+            i += 1
+            while i < n && ((*comp)[i] & 255) != 93 { i += 1 }
+            if i < n { i += 1 }
+            ->
+        }
+        if c == 58 {
+            i += 1
+            while i < n && ((*comp)[i] & 255) == 58 { i += 1 }
+            while i < n && br_is_sel_ident_byte((*comp)[i] & 255) { i += 1 }
+            if i < n && ((*comp)[i] & 255) == 40 {
+                $pdep := 1
+                i += 1
+                while i < n && pdep > 0 {
+                    pc := (*comp)[i] & 255
+                    if pc == 40 { pdep += 1 } else if pc == 41 { pdep -= 1 }
+                    i += 1
+                }
+            }
+            ->
+        }
+        if c == 35 || c == 46 {
+            pfx := c
+            i += 1
+            s0 := i
+            while i < n && br_is_sel_ident_byte((*comp)[i] & 255) { i += 1 }
+            if i > s0 {
+                tok := (*comp)[s0:i]
+                mask = mask | hdom.js_dom_bloom_token(pfx, &tok)
+            }
+            ->
+        }
+        i += 1
+    }
+    << mask
+}
+
+pub fn br_sel_ancestor_bloom_mask(sel &string) u64 {
+    n := sel.len
+    if n == 0 { << u64(0) }
+    if hcore.br_index_of(sel, ":is(", 0) >= 0 || hcore.br_index_of(sel, ":where(", 0) >= 0 ||
+       hcore.br_index_of(sel, ":not(", 0) >= 0 || hcore.br_index_of(sel, ":has(", 0) >= 0 ||
+       hcore.br_index_of(sel, ":host", 0) >= 0 || hcore.br_index_of(sel, "::slotted(", 0) >= 0 ||
+       hcore.br_index_of(sel, ":scope", 0) >= 0 {
+        << u64(0)
+    }
+    $bdep := 0
+    $pdep := 0
+    $in_q := 0
+    $parts := []string{}
+    $seg0 := 0
+    $i := 0
+    while i < n {
+        c := (*sel)[i] & 255
+        if in_q != 0 {
+            if c == 92 && i + 1 < n {
+                i += 2
+                ->
+            }
+            if c == in_q { in_q = 0 }
+            i += 1
+            ->
+        }
+        if c == 34 || c == 39 {
+            in_q = c
+            i += 1
+            ->
+        }
+        if c == 91 {
+            bdep += 1
+            i += 1
+            ->
+        }
+        if c == 93 {
+            if bdep > 0 { bdep -= 1 }
+            i += 1
+            ->
+        }
+        if c == 40 {
+            pdep += 1
+            i += 1
+            ->
+        }
+        if c == 41 {
+            if pdep > 0 { pdep -= 1 }
+            i += 1
+            ->
+        }
+        if bdep == 0 && pdep == 0 {
+            if c == 44 || c == 43 || c == 126 || c == 38 || c == 124 {
+                << u64(0)
+            }
+            if c == 62 || c == 32 || c == 9 || c == 10 || c == 13 {
+                if i > seg0 {
+                    tr := strings.trim_space(&(*sel)[seg0:i])
+                    if tr.len > 0 { parts.push(tr) }
+                }
+                i += 1
+                while i < n {
+                    nc := (*sel)[i] & 255
+                    if nc == 43 || nc == 126 || nc == 44 || nc == 38 || nc == 124 { << u64(0) }
+                    if nc != 62 && nc != 32 && nc != 9 && nc != 10 && nc != 13 { <- }
+                    i += 1
+                }
+                seg0 = i
+                ->
+            }
+        }
+        i += 1
+    }
+    if seg0 < n {
+        tr := strings.trim_space(&(*sel)[seg0:n])
+        if tr.len > 0 { parts.push(tr) }
+    }
+    if parts.len <= 1 { << u64(0) }
+    $mask := u64(0)
+    for pi in 0:(parts.len - 1) {
+        mask = mask | br_compound_bloom_mask(&parts[pi])
+    }
+    << mask
+}
+
+fn br_sel_chain_has_non_subj_dyn(chain &string) bool {
+    s := strings.trim_space(chain)
+    n := s.len
+    $i := 0
+    $cur := ""
+    $parts := []string{}
+    $in_b := 0
+    $in_p := 0
+    while i < n {
+        c := s[i] & 255
+        if c == 91 { in_b += 1 }
+        else if c == 93 && in_b > 0 { in_b -= 1 }
+        else if c == 40 { in_p += 1 }
+        else if c == 41 && in_p > 0 { in_p -= 1 }
+        if in_b == 0 && in_p == 0 && (c == 32 || c == 9 || c == 10 || c == 13 || c == 62 || c == 43 || c == 126) {
+            if cur.len > 0 {
+                parts.push(cur)
+                cur = ""
+            }
+            i += 1
+            ->
+        }
+        cur.push_byte(c)
+        i += 1
+    }
+    if cur.len > 0 { parts.push(cur) }
+    if parts.len <= 1 { << false }
+    last_i := parts.len - 1
+    for pi in 0:last_i {
+        if br_sel_dyn_mask(&parts[pi]) != 0 { << true }
+    }
+    << false
+}
+
+fn br_sel_has_non_subj_dyn(sel &string) bool {
+    if hcore.br_index_of(sel, ",", 0) < 0 {
+        << br_sel_chain_has_non_subj_dyn(sel)
+    }
+    $cur := ""
+    $in_b := 0
+    $in_p := 0
+    for i in 0:sel.len {
+        c := (*sel)[i] & 255
+        if c == 91 { in_b += 1 }
+        else if c == 93 && in_b > 0 { in_b -= 1 }
+        else if c == 40 { in_p += 1 }
+        else if c == 41 && in_p > 0 { in_p -= 1 }
+        else if c == 44 && in_b == 0 && in_p == 0 {
+            if cur.len > 0 && br_sel_chain_has_non_subj_dyn(&cur) { << true }
+            cur = ""
+            ->
+        }
+        cur.push_byte(c)
+    }
+    if cur.len > 0 && br_sel_chain_has_non_subj_dyn(&cur) { << true }
+    << false
+}
+
+pub fn br_hash_str_fnv(s &string) u64 {
+    $h := u64(14695981039346656037u64)
+    n := s.len
+    if n <= 0 { << h }
+    unsafe {
+        p := usize(*(s as *raw u64))
+        for i in 0:n {
+            h = (h ^ u64(*((p + usize(i)) as *raw u8))) * u64(1099511628211u64)
+        }
+    }
+    << h
+}
+
+// === Utility Helpers ===
+
+fn br_lay_copy_ints(src &[]int) []int {
+    $out := []int{}
+    for i in 0:src.len { out.push(src[i]) }
+    << out
+}
+
+fn br_lay_copy_vars(src &[]AqCssVar) []AqCssVar {
+    $out := []AqCssVar{}
+    for i in 0:src.len { out.push(AqCssVar{name: src[i].name + "", val: src[i].val + ""}) }
+    << out
+}
+
+fn br_lay_cache_find(cache $&[]himg.AqImgCacheEntry, key &string) int {
+    << himg.br_cache_find(cache, key)
+}
+
+fn br_lay_has_anchor(aids $&[]string, id_s &string) bool {
+    for ai in 0:aids.len {
+        if aids[ai] == *id_s { << true }
+    }
+    << false
+}
+
+fn br_lay_clone_line(ln &AqDomLine) AqDomLine {
+    $cells := []string{}
+    for ci in 0:ln.cells.len { cells.push(ln.cells[ci] + "") }
+    $links := []AqDomSpanLink{}
+    for li in 0:ln.links.len {
+        lk := &ln.links[li]
+        links.push(AqDomSpanLink{x0: lk.x0, x1: lk.x1, px0: lk.px0, px1: lk.px1, href: lk.href + ""})
+    }
+    $spans := []AqDomColorSpan{}
+    for si in 0:ln.spans.len {
+        sp := &ln.spans[si]
+        spans.push(AqDomColorSpan{
+            x0: sp.x0, x1: sp.x1, fg: sp.fg, has_fg: sp.has_fg,
+            bg: sp.bg, has_bg: sp.has_bg, bg_alpha: sp.bg_alpha, border: sp.border, has_border: sp.has_border,
+            pad_x: sp.pad_x, radius: sp.radius, bold: sp.bold, is_italic: sp.is_italic, is_mono: sp.is_mono,
+            text_deco: sp.text_deco, font_sz: sp.font_sz, font_fam: sp.font_fam + ""
+        })
+    }
+    << AqDomLine{
+        kind: ln.kind, x: ln.x, y: ln.y, w: ln.w, h: ln.h,
+        x_pad: ln.x_pad, r_pad: ln.r_pad, font_sz: ln.font_sz, bold: ln.bold, is_italic: ln.is_italic,
+        align: ln.align, text_deco: ln.text_deco, letter_sp: ln.letter_sp, fg: ln.fg, has_fg: ln.has_fg,
+        box_bg: ln.box_bg, has_bg: ln.has_bg, box_bg_alpha: ln.box_bg_alpha, box_border: ln.box_border, has_border: ln.has_border,
+        box_border_l: ln.box_border_l, has_border_l: ln.has_border_l, box_pos: ln.box_pos,
+        radius: ln.radius,
+        has_clip: ln.has_clip, clip_x0: ln.clip_x0, clip_y0: ln.clip_y0, clip_x1: ln.clip_x1, clip_y1: ln.clip_y1, clip_radius: ln.clip_radius,
+        paint_layer: ln.paint_layer, paint_sub: ln.paint_sub, paint_seq: ln.paint_seq, sticky_mode: ln.sticky_mode, sticky_top: ln.sticky_top, sticky_orig_y: ln.sticky_orig_y, sticky_max_y: ln.sticky_max_y,
+        text: ln.text + "", cells: cells, links: links, spans: spans,
+        font_fam: ln.font_fam + "",
+        dom_nid: ln.dom_nid, motion_id: ln.motion_id, scroll_host_bidx: ln.scroll_host_bidx, inner_clip_moves: ln.inner_clip_moves, cached_text_w: ln.cached_text_w, cursor_kind: ln.cursor_kind, writing_mode: ln.writing_mode
+    }
+}
+
+fn br_lay_hash_str(s &string, mod_n int) int {
+    if mod_n <= 1 || s.len == 0 { << 0 }
+    $h := 2166136261
+    for i in 0:s.len {
+        $c := (*s)[i] & 255
+        if c >= 65 && c <= 90 { c += 32 }
+        h = (h ^ c) * 16777619
+        h = h & 0x7FFFFFFF
+    }
+    << h % mod_n
+}
+
+fn br_lay_text_width(text &string, font_sz f64, bold bool, is_mono bool, letter_sp int) f64 {
+    if text.len == 0 || font_sz <= 0.0 { << 0.0 }
+    bold_px := br_sel_f(bold, 0.45, 0.0)
+    cal_base := hplat.aq_font_cal_base()
+    $has_cal := false
+    if cal_base != usize(0) {
+        unsafe {
+            has_cal = *(cal_base as *raw u64) != u64(0)
+        }
+    }
+    if is_mono {
+        $cols := f64(hcore.br_visual_cols(text, 0, text.len))
+        $m_adv := BR_MONO_ADV
+        if has_cal {
+            unsafe {
+                mv := f64(int(*((cal_base + usize(8)) as *raw u64))) / 10000.0
+                if mv >= 0.35 && mv <= 0.90 { m_adv = mv }
+            }
+        }
+        << cols * (font_sz * m_adv + bold_px + f64(letter_sp) * 0.75)
+    }
+    $w := 0.0
+    $i := 0
+    n := text.len
+    $cjk_adv := BR_CJK_ADV
+    $sp_adv := BR_SANS_ADV[32]
+    if has_cal {
+        unsafe {
+            cv := f64(int(*((cal_base + usize(16)) as *raw u64))) / 10000.0
+            if cv >= 0.75 && cv <= 1.25 { cjk_adv = cv }
+            sv := f64(int(*((cal_base + usize((3 + 32) * 8)) as *raw u64))) / 10000.0
+            if sv >= 0.12 && sv <= 1.35 { sp_adv = sv }
+        }
+    }
+    lsp := f64(letter_sp) * 0.75
+    while i < n {
+        b := (*text)[i] & 255
+        if b < 128 {
+            $adv := BR_SANS_ADV[b]
+            if has_cal {
+                unsafe {
+                    av := f64(int(*((cal_base + usize((3 + b) * 8)) as *raw u64))) / 10000.0
+                    if av >= 0.12 && av <= 1.35 { adv = av }
+                }
+            }
+            w += adv * font_sz + bold_px + lsp
+            i += 1
+        } else {
+            // Multi-byte UTF-8 glyphs (CJK fullwidth / arrow / bullet)
+            $step := 2
+            if (b & 240) == 224 { step = 3 }
+            else if (b & 248) == 240 { step = 4 }
+            ncp := hgfx.aq_norm_text_cp(hgfx.aq_utf8_cp(text, i))
+            if ncp < 0 {
+                i += step
+                ->
+            }
+            if ncp == 32 {
+                w += sp_adv * font_sz + bold_px + lsp
+            } else {
+                $cal_adv := -1.0
+                if has_cal { cal_adv = br_cal_lookup_cp_adv(cal_base, ncp) }
+                if cal_adv > 0.0 {
+                    w += font_sz * cal_adv + bold_px + lsp
+                } else if ncp >= 0xE000 && ncp <= 0xF8FF {
+                    w += font_sz * 1.0 + bold_px + lsp
+                } else if br_is_cjk_wide_cp(ncp) {
+                    w += font_sz * cjk_adv + bold_px + lsp
+                } else if ncp == 0x2014 {
+                    w += font_sz * 0.90 + bold_px + lsp
+                } else if ncp == 0x2013 || ncp == 0x2026 || ncp == 0x22EF {
+                    w += font_sz * 0.60 + bold_px + lsp
+                } else if ncp == 0x2018 || ncp == 0x2019 || ncp == 0x00B7 || ncp == 0x2022 {
+                    w += font_sz * 0.28 + bold_px + lsp
+                } else if ncp == 0x201C || ncp == 0x201D {
+                    w += font_sz * 0.42 + bold_px + lsp
+                } else if ncp >= 0x25B2 && ncp <= 0x25C4 {
+                    w += font_sz * 0.50 + bold_px + lsp
+                } else if ncp == 0x2318 || (ncp >= 0x2190 && ncp <= 0x2199) {
+                    w += font_sz * 0.85 + bold_px + lsp
+                } else if ncp >= 0x0400 && ncp <= 0x04FF {
+                    w += font_sz * 0.56 + bold_px + lsp
+                } else if step == 2 {
+                    w += font_sz * 0.55 + bold_px + lsp
+                } else {
+                    w += font_sz * 0.62 + bold_px + lsp
+                }
+            }
+            i += step
+        }
+    }
+    << w
+}
+
+fn br_lay_apply_text_transform(s &string, tmode int) string {
+    if tmode == 0 || s.len == 0 { << *s + "" }
+    if tmode == 2 { << hcore.br_to_lower_ascii(s) }
+    if tmode == 1 {
+        $up := ""
+        for i in 0:s.len {
+            c := (*s)[i] & 255
+            if c >= 97 && c <= 122 { up.push_byte(c - 32) } else { up.push_byte(c) }
+        }
+        << up
+    }
+    if tmode == 3 {
+        $cap := ""
+        $nw := true
+        for i in 0:s.len {
+            c := (*s)[i] & 255
+            if nw && c >= 97 && c <= 122 {
+                cap.push_byte(c - 32)
+                nw = false
+            } else {
+                cap.push_byte(c)
+                nw = (c == 32 || c == 9 || c == 10 || c == 45)
+            }
+        }
+        << cap
+    }
+    << *s + ""
+}
+
+fn br_lay_effective_bw_t(r &AqCssRule) int {
+    if r.has_border_t {
+        if r.border_t_w > 0 { << r.border_t_w }
+        << 3
+    }
+    if r.has_border || (r.border_transparent && r.border_w > 0) {
+        if r.border_w > 0 { << r.border_w }
+        << 1
+    }
+    << 0
+}
+
+fn br_lay_effective_bw_r(r &AqCssRule) int {
+    if r.has_border_r {
+        if r.border_r_w > 0 { << r.border_r_w }
+        << 3
+    }
+    if r.has_border || (r.border_transparent && r.border_w > 0) {
+        if r.border_w > 0 { << r.border_w }
+        << 1
+    }
+    << 0
+}
+
+fn br_lay_effective_bw_b(r &AqCssRule) int {
+    if r.has_border_b {
+        if r.border_b_w > 0 { << r.border_b_w }
+        << 1
+    }
+    if r.has_border || (r.border_transparent && r.border_w > 0) {
+        if r.border_w > 0 { << r.border_w }
+        << 1
+    }
+    << 0
+}
+
+fn br_lay_effective_bw_l(r &AqCssRule) int {
+    if r.has_border_l {
+        if r.border_l_w > 0 { << r.border_l_w }
+        << 3
+    }
+    if r.has_border || (r.border_transparent && r.border_w > 0) {
+        if r.border_w > 0 { << r.border_w }
+        << 1
+    }
+    << 0
+}
+
+fn br_lay_pack_border_widths(r &AqCssRule) int {
+    t := hcore.aq_clamp_i(br_lay_effective_bw_t(r), 0, 15)
+    l := hcore.aq_clamp_i(br_lay_effective_bw_l(r), 0, 15)
+    b := hcore.aq_clamp_i(br_lay_effective_bw_b(r), 0, 15)
+    rw := hcore.aq_clamp_i(br_lay_effective_bw_r(r), 0, 15)
+    << (t & 15) | ((l & 15) << 4) | ((b & 15) << 8) | ((rw & 15) << 12)
+}
+
+fn br_lay_split_ws_tokens(s &string) []string {
+    $out := []string{}
+    $i := 0
+    while i < s.len {
+        while i < s.len {
+            c := (*s)[i] & 255
+            if c != 32 && c != 9 && c != 10 && c != 13 { <- }
+            i += 1
+        }
+        if i >= s.len { <- }
+        s0 := i
+        while i < s.len {
+            c := (*s)[i] & 255
+            if c == 32 || c == 9 || c == 10 || c == 13 { <- }
+            i += 1
+        }
+        if i > s0 { out.push((*s)[s0:i]) }
+    }
+    << out
+}
+
+// === Stage 1: DOM Construction ===

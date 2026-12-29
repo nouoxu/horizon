@@ -25,7 +25,7 @@ APP_SRCS := $(shell find . -maxdepth 3 -name '*.xu' ! -path './tests/*' ! -path 
 URL ?= horizon://home
 OUT ?= build/screenshot.png
 
-.PHONY: all build run smoke screenshot test ext-test rpc-test rpc-node-test example audit-example verify-version verify-standalone package package-macos-app check macos-arm64 macos-x64 linux-x64 linux-arm64 linux-riscv64 linux-loongarch64 windows-x64 windows-arm64 xuos-x64 xuos-arm64 all-targets clean
+.PHONY: all build run smoke screenshot test xuui-test ext-test rpc-test rpc-node-test example audit-example verify-version verify-standalone package package-macos-app check macos-arm64 macos-x64 linux-x64 linux-arm64 linux-riscv64 linux-loongarch64 windows-x64 windows-arm64 xuos-x64 xuos-arm64 all-targets clean
 
 all: build
 
@@ -44,8 +44,12 @@ smoke: $(HOST_BIN)
 screenshot: $(HOST_BIN)
 	./$(HOST_BIN) --headless --screenshot $(OUT) $(URL)
 
-test:
+test: xuui-test
 	$(XU) run tests/browser_test.xu
+
+xuui-test:
+	$(XU) check examples/xuui_webview.xu
+	$(XU) run tests/xuui_webview_test.xu
 
 ext-test: $(HOST_BIN)
 	python3 examples/test_extensions.py --bin $(HOST_BIN)

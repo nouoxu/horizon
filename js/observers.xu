@@ -1,0 +1,699 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+#math
+#strings
+
+// === Real MutationObserver, IntersectionObserver & ResizeObserver ===
+
+pub fn js_mo_construct(vm $&JsVm, cb JsVal) int {
+    ob := js_new_obj(vm, -1)
+    idx := vm.mut_obs.len
+    vm.mut_obs.push(JsMutObs{
+        oid: ob,
+        cb: jv_clone(&cb),
+        targets: []JsMutObsTarget{},
+        pending_recs: []int{},
+        scheduled: false
+    })
+    js_obj_set(vm, ob, "__ctor", jv_str("MutationObserver"))
+    js_obj_set(vm, ob, "__recs", jv_arr(js_new_arr(vm, []JsVal{})))
+    js_obj_set(vm, ob, "observe", jv_native("mo.observe", idx))
+    js_obj_set(vm, ob, "disconnect", jv_native("mo.disconnect", idx))
+    js_obj_set(vm, ob, "takeRecords", jv_native("mo.takeRecords", idx))
+    << ob
+}
+
+fn js_mo_read_bool_opt(vm $&JsVm, opts_oid int, key &string, has_key $&bool) bool {
+    v := js_obj_get(vm, opts_oid, key)
+    if v.kind == JS_UNDEF {
+        *has_key = false
+        << false
+    }
+    *has_key = true
+    << js_to_bool(&v)
+}
+
+pub fn js_mo_observe(vm $&JsVm, idx int, target_nid int, opts &JsVal) {
+    if idx < 0 || idx >= vm.mut_obs.len { << }
+    if target_nid < 0 || target_nid >= vm.dom.nodes.len {
+        _ := js_throw_error(vm, "TypeError", "MutationObserver.observe: target must be a Node")
+        <<
+    }
+    if opts.kind != JS_OBJ {
+        _ := js_throw_error(vm, "TypeError", "MutationObserver.observe: options must be an object")
+        <<
+    }
+    o_id := opts.id
+    $has_cl := false
+    $has_at := false
+    $has_cd := false
+    $has_sub := false
+    $has_aov := false
+    $has_cdov := false
+    $cl := js_mo_read_bool_opt(vm, o_id, &"childList", $&has_cl)
+    $at := js_mo_read_bool_opt(vm, o_id, &"attributes", $&has_at)
+    $cd := js_mo_read_bool_opt(vm, o_id, &"characterData", $&has_cd)
+    sub := js_mo_read_bool_opt(vm, o_id, &"subtree", $&has_sub)
+    aov := js_mo_read_bool_opt(vm, o_id, &"attributeOldValue", $&has_aov)
+    cdov := js_mo_read_bool_opt(vm, o_id, &"characterDataOldValue", $&has_cdov)
+    $af := []string{}
+    af_v := js_obj_get(vm, o_id, &"attributeFilter")
+    has_af := af_v.kind == JS_ARR && af_v.id >= 0 && af_v.id < vm.arrs.len
+    if has_af {
+        af_aid := af_v.id
+        for ai in 0:vm.arrs[af_aid].items.len {
+            af.push(js_to_str(vm, &vm.arrs[af_aid].items[ai]))
+        }
+    }
+    if !has_at && (aov || has_af) { at = true }
+    if !has_cd && cdov { cd = true }
+    if !cl && !at && !cd {
+        _ := js_throw_error(vm, "TypeError", "MutationObserver.observe: at least one of childList, attributes, or characterData must be true")
+        <<
+    }
+    spec := JsMutObsTarget{
+        nid: target_nid,
+        child_list: cl,
+        attributes: at,
+        character_data: cd,
+        subtree: sub,
+        attr_old_value: aov,
+        char_old_value: cdov,
+        attr_filter: af
+    }
+    for ti in 0:vm.mut_obs[idx].targets.len {
+        if vm.mut_obs[idx].targets[ti].nid == target_nid {
+            vm.mut_obs[idx].targets[ti] = spec
+            <<
+        }
+    }
+    vm.mut_obs[idx].targets.push(spec)
+}
+
+pub fn js_mo_disconnect(vm $&JsVm, idx int) {
+    if idx < 0 || idx >= vm.mut_obs.len { << }
+    vm.mut_obs[idx].targets = []JsMutObsTarget{}
+    vm.mut_obs[idx].pending_recs = []int{}
+    vm.mut_obs[idx].scheduled = false
+}
+
+pub fn js_mo_take_records(vm $&JsVm, idx int) JsVal {
+    if idx < 0 || idx >= vm.mut_obs.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+    $items := []JsVal{}
+    for ri in 0:vm.mut_obs[idx].pending_recs.len {
+        items.push(jv_obj(vm.mut_obs[idx].pending_recs[ri]))
+    }
+    vm.mut_obs[idx].pending_recs = []int{}
+    vm.mut_obs[idx].scheduled = false
+    oid := vm.mut_obs[idx].oid
+    if oid >= 0 && oid < vm.objs.len {
+        js_obj_set(vm, oid, "__recs", jv_arr(js_new_arr(vm, []JsVal{})))
+    }
+    << jv_arr(js_new_arr(vm, items))
+}
+
+pub fn js_notify_mutation_ex(
+    vm $&JsVm,
+    target_nid int,
+    mut_type string,
+    attr_name string,
+    added_nids []int,
+    removed_nids []int,
+    old_val string
+) {
+    if vm.mut_obs.len == 0 || vm.depth >= js_max_depth() { << }
+    for mi in 0:vm.mut_obs.len {
+        if vm.mut_obs[mi].targets.len == 0 { -> }
+        $matched := false
+        $want_old := false
+        for ti in 0:vm.mut_obs[mi].targets.len {
+            t := &vm.mut_obs[mi].targets[ti]
+            is_self := t.nid == target_nid
+            is_sub := !is_self && t.subtree && hdom.js_dom_contains(&vm.dom, t.nid, target_nid)
+            if !is_self && !is_sub { -> }
+            if mut_type == "childList" && !t.child_list { -> }
+            if mut_type == "characterData" && !t.character_data { -> }
+            if mut_type == "attributes" {
+                if !t.attributes { -> }
+                if t.attr_filter.len > 0 {
+                    $in_f := false
+                    for fi in 0:t.attr_filter.len {
+                        if t.attr_filter[fi] == attr_name {
+                            in_f = true
+                            <-
+                        }
+                    }
+                    if !in_f { -> }
+                }
+                if t.attr_old_value { want_old = true }
+            }
+            if mut_type == "characterData" && t.char_old_value { want_old = true }
+            matched = true
+        }
+        if !matched { -> }
+        rec := js_new_obj(vm, -1)
+        js_obj_set(vm, rec, "type", jv_str(mut_type + ""))
+        js_obj_set(vm, rec, "target", jv_dom(target_nid))
+        if mut_type == "attributes" && attr_name.len > 0 {
+            js_obj_set(vm, rec, "attributeName", jv_str(attr_name + ""))
+        } else {
+            js_obj_set(vm, rec, "attributeName", jv_null())
+        }
+        $adds := []JsVal{}
+        for ai in 0:added_nids.len { adds.push(jv_dom(added_nids[ai])) }
+        $rems := []JsVal{}
+        for ri in 0:removed_nids.len { rems.push(jv_dom(removed_nids[ri])) }
+        js_obj_set(vm, rec, "addedNodes", jv_arr(js_new_arr(vm, adds)))
+        js_obj_set(vm, rec, "removedNodes", jv_arr(js_new_arr(vm, rems)))
+        if want_old {
+            js_obj_set(vm, rec, "oldValue", jv_str(old_val + ""))
+        } else {
+            js_obj_set(vm, rec, "oldValue", jv_null())
+        }
+        vm.mut_obs[mi].pending_recs.push(rec)
+        if !vm.mut_obs[mi].scheduled {
+            vm.mut_obs[mi].scheduled = true
+            js_enqueue_microtask(vm, JsMicrotask{
+                kind: 3, np: mi, cb: jv_undef(), arg: jv_undef(), arg2: jv_undef(),
+                is_rej: false, is_fin: false
+            })
+        }
+    }
+}
+
+pub fn js_flush_mutation_observer(vm $&JsVm, mi int) {
+    if mi < 0 || mi >= vm.mut_obs.len { << }
+    vm.mut_obs[mi].scheduled = false
+    if vm.mut_obs[mi].pending_recs.len == 0 { << }
+    $items := []JsVal{}
+    for ri in 0:vm.mut_obs[mi].pending_recs.len {
+        items.push(jv_obj(vm.mut_obs[mi].pending_recs[ri]))
+    }
+    vm.mut_obs[mi].pending_recs = []int{}
+    cb := jv_clone(&vm.mut_obs[mi].cb)
+    oid := vm.mut_obs[mi].oid
+    if !js_is_callable_vm(vm, &cb) { << }
+    arr_r := js_new_arr(vm, items)
+    _ := js_call_val(vm, cb, jv_obj(oid), &[jv_arr(arr_r), jv_obj(oid)])
+}
+
+fn js_io_parse_margin_px(s &string) []f64 {
+    $res := [0.0, 0.0, 0.0, 0.0]
+    tr := strings.trim_space(s)
+    if tr.len == 0 { << res }
+    $vals := []f64{}
+    $i := 0
+    while i < tr.len {
+        while i < tr.len && ((tr[i] & 255) == 32 || (tr[i] & 255) == 9) { i += 1 }
+        if i >= tr.len { <- }
+        start := i
+        while i < tr.len && (tr[i] & 255) != 32 && (tr[i] & 255) != 9 { i += 1 }
+        tok := tr[start:i]
+        vals.push(hcore.br_css_parse_f64(&tok))
+    }
+    if vals.len == 1 {
+        res = [vals[0], vals[0], vals[0], vals[0]]
+    } else if vals.len == 2 {
+        res = [vals[0], vals[1], vals[0], vals[1]]
+    } else if vals.len == 3 {
+        res = [vals[0], vals[1], vals[2], vals[1]]
+    } else if vals.len >= 4 {
+        res = [vals[0], vals[1], vals[2], vals[3]]
+    }
+    << res
+}
+
+fn js_io_make_rect_obj(vm $&JsVm, x f64, y f64, w f64, h f64) int {
+    r := js_new_obj(vm, -1)
+    js_obj_set(vm, r, "x", jv_num(x))
+    js_obj_set(vm, r, "y", jv_num(y))
+    js_obj_set(vm, r, "width", jv_num(w))
+    js_obj_set(vm, r, "height", jv_num(h))
+    js_obj_set(vm, r, "top", jv_num(y))
+    js_obj_set(vm, r, "left", jv_num(x))
+    js_obj_set(vm, r, "bottom", jv_num(y + h))
+    js_obj_set(vm, r, "right", jv_num(x + w))
+    << r
+}
+
+fn js_io_bucket_for(ratio f64, inter bool, thresholds &[]f64) int {
+    if !inter { << -1 }
+    $b := 0
+    for ti in 0:thresholds.len {
+        th := thresholds[ti]
+        if th == 0.0 {
+            if ratio > 0.0 || inter { b = ti + 1 }
+        } else if ratio >= th {
+            b = ti + 1
+        }
+    }
+    << b
+}
+
+fn js_io_eval_target(
+    vm &JsVm,
+    obs &JsInterObs,
+    nid int,
+    out_bx $&f64, out_by $&f64, out_bw $&f64, out_bh $&f64,
+    out_rx $&f64, out_ry $&f64, out_rw $&f64, out_rh $&f64,
+    out_ix $&f64, out_iy $&f64, out_iw $&f64, out_ih $&f64,
+    out_ratio $&f64,
+    out_inter $&bool
+) bool {
+    if nid < 0 || nid >= vm.dom.nodes.len || !hdom.js_dom_is_connected(&vm.dom, nid) {
+        *out_bx = 0.0
+        *out_by = 0.0
+        *out_bw = 0.0
+        *out_bh = 0.0
+        *out_ix = 0.0
+        *out_iy = 0.0
+        *out_iw = 0.0
+        *out_ih = 0.0
+        *out_ratio = 0.0
+        *out_inter = false
+        << false
+    }
+    $tx := 0
+    $ty := 0
+    $tw := 0
+    $th := 0
+    if !js_dom_rect_find(vm, nid, $&tx, $&ty, $&tw, $&th) {
+        << false
+    }
+    // Root bounds (viewport if root_nid < 0)
+    $rx := 0.0
+    $ry := 0.0
+    $rw := f64(hcore.aq_max_i(64, vm.vp_w))
+    $rh := f64(hcore.aq_max_i(64, vm.vp_h))
+    $bx := f64(tx - vm.scroll_x)
+    $by := f64(ty - vm.scroll_y)
+    if obs.root_nid >= 0 && obs.root_nid < vm.dom.nodes.len {
+        $rrx := 0
+        $rry := 0
+        $rrw := 0
+        $rrh := 0
+        if js_dom_rect_find(vm, obs.root_nid, $&rrx, $&rry, $&rrw, $&rrh) {
+            rx = f64(rrx - vm.scroll_x)
+            ry = f64(rry - vm.scroll_y)
+            rw = f64(rrw)
+            rh = f64(rrh)
+        }
+    }
+    // Apply rootMargin [t, r, b, l]
+    erx := rx - obs.rm_l
+    ery := ry - obs.rm_t
+    erw := rw + obs.rm_l + obs.rm_r
+    erh := rh + obs.rm_t + obs.rm_b
+    bw := f64(tw)
+    bh := f64(th)
+    *out_bx = bx
+    *out_by = by
+    *out_bw = bw
+    *out_bh = bh
+    *out_rx = rx
+    *out_ry = ry
+    *out_rw = rw
+    *out_rh = rh
+
+    x0 := math.max(bx, erx)
+    y0 := math.max(by, ery)
+    x1 := math.min(bx + bw, erx + erw)
+    y1 := math.min(by + bh, ery + erh)
+    iw := math.max(0.0, x1 - x0)
+    ih := math.max(0.0, y1 - y0)
+    inter := x1 >= x0 && y1 >= y0 && erw >= 0.0 && erh >= 0.0 && (iw * ih > 0.0 || ((bx + bw >= erx && bx <= erx + erw) && (by + bh >= ery && by <= ery + erh)))
+    if !inter {
+        *out_ix = 0.0
+        *out_iy = 0.0
+        *out_iw = 0.0
+        *out_ih = 0.0
+        *out_ratio = 0.0
+        *out_inter = false
+    } else {
+        *out_ix = x0
+        *out_iy = y0
+        *out_iw = iw
+        *out_ih = ih
+        area := bw * bh
+        if area <= 0.0 {
+            *out_ratio = 1.0
+        } else {
+            *out_ratio = math.min(1.0, math.max(0.0, (iw * ih) / area))
+        }
+        *out_inter = true
+    }
+    << true
+}
+
+fn js_io_build_entry(
+    vm $&JsVm,
+    nid int,
+    bx f64, by f64, bw f64, bh f64,
+    rx f64, ry f64, rw f64, rh f64,
+    ix f64, iy f64, iw f64, ih f64,
+    ratio f64,
+    inter bool,
+    t_ms f64
+) int {
+    br := js_io_make_rect_obj(vm, bx, by, bw, bh)
+    ir := js_io_make_rect_obj(vm, ix, iy, iw, ih)
+    rb := js_io_make_rect_obj(vm, rx, ry, rw, rh)
+    ent := js_new_obj(vm, -1)
+    js_obj_set(vm, ent, "target", jv_dom(nid))
+    js_obj_set(vm, ent, "isIntersecting", jv_bool(inter))
+    js_obj_set(vm, ent, "intersectionRatio", jv_num(ratio))
+    js_obj_set(vm, ent, "isVisible", jv_bool(inter))
+    js_obj_set(vm, ent, "time", jv_num(t_ms))
+    js_obj_set(vm, ent, "boundingClientRect", jv_obj(br))
+    js_obj_set(vm, ent, "intersectionRect", jv_obj(ir))
+    js_obj_set(vm, ent, "rootBounds", jv_obj(rb))
+    << ent
+}
+
+pub fn js_io_construct(vm $&JsVm, cb JsVal, opts &JsVal) int {
+    ob := js_new_obj(vm, -1)
+    $root_nid := -1
+    $rm_t := 0.0
+    $rm_r := 0.0
+    $rm_b := 0.0
+    $rm_l := 0.0
+    $thresh := [0.0]
+    if opts.kind == JS_OBJ {
+        rv := js_obj_get(vm, opts.id, &"root")
+        if rv.kind == JS_DOM { root_nid = rv.id }
+        rmv := js_obj_get(vm, opts.id, &"rootMargin")
+        if rmv.kind == JS_STR {
+            ms := js_io_parse_margin_px(&rmv.s)
+            rm_t = ms[0]
+            rm_r = ms[1]
+            rm_b = ms[2]
+            rm_l = ms[3]
+        }
+        tv := js_obj_get(vm, opts.id, &"threshold")
+        if tv.kind == JS_NUM {
+            thresh = [hcore.aq_sel_f(tv.n < 0.0, 0.0, hcore.aq_sel_f(tv.n > 1.0, 1.0, tv.n))]
+        } else if tv.kind == JS_ARR && tv.id >= 0 && tv.id < vm.arrs.len && vm.arrs[tv.id].items.len > 0 {
+            $ts := []f64{}
+            tv_aid := tv.id
+            for i in 0:vm.arrs[tv_aid].items.len {
+                n := js_to_num(&vm.arrs[tv_aid].items[i])
+                if n >= 0.0 && n <= 1.0 { ts.push(n) }
+            }
+            if ts.len > 0 {
+                thresh = []f64{}
+                for ti in 0:ts.len { thresh.push(ts[ti]) }
+            }
+        }
+    }
+    idx := vm.inter_obs.len
+    vm.inter_obs.push(JsInterObs{
+        oid: ob,
+        cb: jv_clone(&cb),
+        root_nid: root_nid,
+        rm_t: rm_t, rm_r: rm_r, rm_b: rm_b, rm_l: rm_l,
+        thresholds: thresh,
+        targets: []int{},
+        last_ratios: []f64{},
+        last_inter: []bool{},
+        last_buckets: []int{},
+        pending_entries: []int{},
+        ever_disconnected: false
+    })
+    js_obj_set(vm, ob, "__ctor", jv_str("IntersectionObserver"))
+    if root_nid >= 0 { js_obj_set(vm, ob, "root", jv_dom(root_nid)) }
+    else { js_obj_set(vm, ob, "root", jv_null()) }
+    js_obj_set(vm, ob, "observe", jv_native("io.observe", idx))
+    js_obj_set(vm, ob, "unobserve", jv_native("io.unobserve", idx))
+    js_obj_set(vm, ob, "disconnect", jv_native("io.disconnect", idx))
+    js_obj_set(vm, ob, "takeRecords", jv_native("io.takeRecords", idx))
+    << ob
+}
+
+pub fn js_io_observe(vm $&JsVm, idx int, target_nid int) {
+    if idx < 0 || idx >= vm.inter_obs.len { << }
+    if target_nid < 0 || target_nid >= vm.dom.nodes.len { << }
+    for i in 0:vm.inter_obs[idx].targets.len {
+        if vm.inter_obs[idx].targets[i] == target_nid { << }
+    }
+    t_now := js_perf_now_ms(vm)
+    $bx := 0.0
+    $by := 0.0
+    $bw := 0.0
+    $bh := 0.0
+    $rx := 0.0
+    $ry := 0.0
+    $rw := f64(hcore.aq_max_i(64, vm.vp_w))
+    $rh := f64(hcore.aq_max_i(64, vm.vp_h))
+    $ix := 0.0
+    $iy := 0.0
+    $iw := 0.0
+    $ih := 0.0
+    $ratio := 0.0
+    $inter := false
+    has_rect := js_io_eval_target(vm, &vm.inter_obs[idx], target_nid, $&bx, $&by, $&bw, $&bh, $&rx, $&ry, $&rw, $&rh, $&ix, $&iy, $&iw, $&ih, $&ratio, $&inter)
+    $ent := -1
+    $bucket := -1
+    if has_rect {
+        bucket = js_io_bucket_for(ratio, inter, &vm.inter_obs[idx].thresholds)
+        ent = js_io_build_entry(vm, target_nid, bx, by, bw, bh, rx, ry, rw, rh, ix, iy, iw, ih, ratio, inter, t_now)
+    } else if !vm.inter_obs[idx].ever_disconnected {
+        // Pre-layout fallback for scripts running before first layout pass
+        inter = true
+        ratio = 1.0
+        bucket = vm.inter_obs[idx].thresholds.len
+        ent = js_io_build_entry(vm, target_nid, 0.0, 0.0, rw, 200.0, 0.0, 0.0, rw, rh, 0.0, 0.0, rw, 200.0, 1.0, true, t_now)
+    } else {
+        bucket = -1
+    }
+    vm.inter_obs[idx].targets.push(target_nid)
+    vm.inter_obs[idx].last_ratios.push(ratio)
+    vm.inter_obs[idx].last_inter.push(inter)
+    vm.inter_obs[idx].last_buckets.push(bucket)
+
+    cb := jv_clone(&vm.inter_obs[idx].cb)
+    oid := vm.inter_obs[idx].oid
+    if ent >= 0 && js_is_callable_vm(vm, &cb) && vm.depth < js_max_depth() {
+        arr_e := js_new_arr(vm, [jv_obj(ent)])
+        _ := js_call_val(vm, jv_clone(&cb), jv_obj(oid), &[jv_arr(arr_e), jv_obj(oid)])
+        if vm.sig == JS_SIG_THROW { vm.sig = JS_SIG_NONE }
+    }
+}
+
+pub fn js_io_unobserve(vm $&JsVm, idx int, target_nid int) {
+    if idx < 0 || idx >= vm.inter_obs.len { << }
+    $nt := []int{}
+    $nr := []f64{}
+    $ni := []bool{}
+    $nb := []int{}
+    for i in 0:vm.inter_obs[idx].targets.len {
+        if vm.inter_obs[idx].targets[i] != target_nid {
+            nt.push(vm.inter_obs[idx].targets[i])
+            nr.push(vm.inter_obs[idx].last_ratios[i])
+            ni.push(vm.inter_obs[idx].last_inter[i])
+            nb.push(vm.inter_obs[idx].last_buckets[i])
+        }
+    }
+    vm.inter_obs[idx].targets = nt
+    vm.inter_obs[idx].last_ratios = nr
+    vm.inter_obs[idx].last_inter = ni
+    vm.inter_obs[idx].last_buckets = nb
+}
+
+pub fn js_io_disconnect(vm $&JsVm, idx int) {
+    if idx < 0 || idx >= vm.inter_obs.len { << }
+    vm.inter_obs[idx].ever_disconnected = true
+    vm.inter_obs[idx].targets = []int{}
+    vm.inter_obs[idx].last_ratios = []f64{}
+    vm.inter_obs[idx].last_inter = []bool{}
+    vm.inter_obs[idx].last_buckets = []int{}
+    vm.inter_obs[idx].pending_entries = []int{}
+}
+
+pub fn js_io_take_records(vm $&JsVm, idx int) JsVal {
+    if idx < 0 || idx >= vm.inter_obs.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+    $items := []JsVal{}
+    for i in 0:vm.inter_obs[idx].pending_entries.len {
+        items.push(jv_obj(vm.inter_obs[idx].pending_entries[i]))
+    }
+    vm.inter_obs[idx].pending_entries = []int{}
+    << jv_arr(js_new_arr(vm, items))
+}
+
+pub fn js_ro_construct(vm $&JsVm, cb JsVal) int {
+    ob := js_new_obj(vm, -1)
+    idx := vm.resize_obs.len
+    vm.resize_obs.push(JsResizeObs{
+        oid: ob,
+        cb: jv_clone(&cb),
+        targets: []int{},
+        last_w: []f64{},
+        last_h: []f64{},
+        initialized: []bool{}
+    })
+    js_obj_set(vm, ob, "__ctor", jv_str("ResizeObserver"))
+    js_obj_set(vm, ob, "observe", jv_native("ro.observe", idx))
+    js_obj_set(vm, ob, "unobserve", jv_native("ro.unobserve", idx))
+    js_obj_set(vm, ob, "disconnect", jv_native("ro.disconnect", idx))
+    << ob
+}
+
+pub fn js_ro_observe(vm $&JsVm, idx int, target_nid int) {
+    if idx < 0 || idx >= vm.resize_obs.len { << }
+    if target_nid < 0 || target_nid >= vm.dom.nodes.len { << }
+    for i in 0:vm.resize_obs[idx].targets.len {
+        if vm.resize_obs[idx].targets[i] == target_nid { << }
+    }
+    $rx := 0
+    $ry := 0
+    $rw := 0
+    $rh := 0
+    has_r := js_dom_rect_find(vm, target_nid, $&rx, $&ry, $&rw, $&rh)
+    vm.resize_obs[idx].targets.push(target_nid)
+    vm.resize_obs[idx].last_w.push(hcore.aq_sel_f(has_r, f64(rw), 0.0))
+    vm.resize_obs[idx].last_h.push(hcore.aq_sel_f(has_r, f64(rh), 0.0))
+    vm.resize_obs[idx].initialized.push(has_r)
+    if has_r {
+        cr := js_io_make_rect_obj(vm, 0.0, 0.0, f64(rw), f64(rh))
+        bs := js_new_obj(vm, -1)
+        js_obj_set(vm, bs, "inlineSize", jv_num(f64(rw)))
+        js_obj_set(vm, bs, "blockSize", jv_num(f64(rh)))
+        ent := js_new_obj(vm, -1)
+        js_obj_set(vm, ent, "target", jv_dom(target_nid))
+        js_obj_set(vm, ent, "contentRect", jv_obj(cr))
+        js_obj_set(vm, ent, "borderBoxSize", jv_arr(js_new_arr(vm, [jv_obj(bs)])))
+        js_obj_set(vm, ent, "contentBoxSize", jv_arr(js_new_arr(vm, [jv_obj(bs)])))
+        cb := jv_clone(&vm.resize_obs[idx].cb)
+        oid := vm.resize_obs[idx].oid
+        if js_is_callable_vm(vm, &cb) && vm.depth < js_max_depth() {
+            arr_e := js_new_arr(vm, [jv_obj(ent)])
+            _ := js_call_val(vm, jv_clone(&cb), jv_obj(oid), &[jv_arr(arr_e), jv_obj(oid)])
+            if vm.sig == JS_SIG_THROW { vm.sig = JS_SIG_NONE }
+        }
+    }
+}
+
+pub fn js_ro_unobserve(vm $&JsVm, idx int, target_nid int) {
+    if idx < 0 || idx >= vm.resize_obs.len { << }
+    $nt := []int{}
+    $nw := []f64{}
+    $nh := []f64{}
+    $ni := []bool{}
+    for i in 0:vm.resize_obs[idx].targets.len {
+        if vm.resize_obs[idx].targets[i] != target_nid {
+            nt.push(vm.resize_obs[idx].targets[i])
+            nw.push(vm.resize_obs[idx].last_w[i])
+            nh.push(vm.resize_obs[idx].last_h[i])
+            ni.push(vm.resize_obs[idx].initialized[i])
+        }
+    }
+    vm.resize_obs[idx].targets = nt
+    vm.resize_obs[idx].last_w = nw
+    vm.resize_obs[idx].last_h = nh
+    vm.resize_obs[idx].initialized = ni
+}
+
+pub fn js_ro_disconnect(vm $&JsVm, idx int) {
+    if idx < 0 || idx >= vm.resize_obs.len { << }
+    vm.resize_obs[idx].targets = []int{}
+    vm.resize_obs[idx].last_w = []f64{}
+    vm.resize_obs[idx].last_h = []f64{}
+    vm.resize_obs[idx].initialized = []bool{}
+}
+
+pub fn js_observers_tick(vm $&JsVm) bool {
+    if (vm.inter_obs.len == 0 && vm.resize_obs.len == 0) || vm.depth >= js_max_depth() { << false }
+    $fired := false
+    t_now := js_perf_now_ms(vm)
+    for ii in 0:vm.inter_obs.len {
+        if vm.inter_obs[ii].targets.len == 0 { -> }
+        $ents := []JsVal{}
+        for ti in 0:vm.inter_obs[ii].targets.len {
+            nid := vm.inter_obs[ii].targets[ti]
+            $bx := 0.0
+            $by := 0.0
+            $bw := 0.0
+            $bh := 0.0
+            $rx := 0.0
+            $ry := 0.0
+            $rw := 0.0
+            $rh := 0.0
+            $ix := 0.0
+            $iy := 0.0
+            $iw := 0.0
+            $ih := 0.0
+            $ratio := 0.0
+            $inter := false
+            if !js_io_eval_target(vm, &vm.inter_obs[ii], nid, $&bx, $&by, $&bw, $&bh, $&rx, $&ry, $&rw, $&rh, $&ix, $&iy, $&iw, $&ih, $&ratio, $&inter) {
+                ->
+            }
+            nb := js_io_bucket_for(ratio, inter, &vm.inter_obs[ii].thresholds)
+            prev_i := vm.inter_obs[ii].last_inter[ti]
+            prev_b := vm.inter_obs[ii].last_buckets[ti]
+            if inter != prev_i || nb != prev_b {
+                vm.inter_obs[ii].last_inter[ti] = inter
+                vm.inter_obs[ii].last_ratios[ti] = ratio
+                vm.inter_obs[ii].last_buckets[ti] = nb
+                ent := js_io_build_entry(vm, nid, bx, by, bw, bh, rx, ry, rw, rh, ix, iy, iw, ih, ratio, inter, t_now)
+                ents.push(jv_obj(ent))
+            }
+        }
+        if ents.len > 0 {
+            arr_e := js_new_arr(vm, []JsVal{})
+            for ei in 0:ents.len { vm.arrs[arr_e].items.push(jv_clone(&ents[ei])) }
+            cb := jv_clone(&vm.inter_obs[ii].cb)
+            oid := vm.inter_obs[ii].oid
+            if js_is_callable_vm(vm, &cb) {
+                _ := js_call_val(vm, jv_clone(&cb), jv_obj(oid), &[jv_arr(arr_e), jv_obj(oid)])
+                if vm.sig == JS_SIG_THROW { vm.sig = JS_SIG_NONE }
+                fired = true
+            }
+        }
+    }
+    for ri in 0:vm.resize_obs.len {
+        if vm.resize_obs[ri].targets.len == 0 { -> }
+        $ents := []JsVal{}
+        for ti in 0:vm.resize_obs[ri].targets.len {
+            nid := vm.resize_obs[ri].targets[ti]
+            $rx := 0
+            $ry := 0
+            $rw := 0
+            $rh := 0
+            if !js_dom_rect_find(vm, nid, $&rx, $&ry, $&rw, $&rh) { -> }
+            fw := f64(rw)
+            fh := f64(rh)
+            was_init := vm.resize_obs[ri].initialized[ti]
+            if !was_init || vm.resize_obs[ri].last_w[ti] != fw || vm.resize_obs[ri].last_h[ti] != fh {
+                vm.resize_obs[ri].initialized[ti] = true
+                vm.resize_obs[ri].last_w[ti] = fw
+                vm.resize_obs[ri].last_h[ti] = fh
+                cr := js_io_make_rect_obj(vm, 0.0, 0.0, fw, fh)
+                bs := js_new_obj(vm, -1)
+                js_obj_set(vm, bs, "inlineSize", jv_num(fw))
+                js_obj_set(vm, bs, "blockSize", jv_num(fh))
+                ent := js_new_obj(vm, -1)
+                js_obj_set(vm, ent, "target", jv_dom(nid))
+                js_obj_set(vm, ent, "contentRect", jv_obj(cr))
+                js_obj_set(vm, ent, "borderBoxSize", jv_arr(js_new_arr(vm, [jv_obj(bs)])))
+                js_obj_set(vm, ent, "contentBoxSize", jv_arr(js_new_arr(vm, [jv_obj(bs)])))
+                ents.push(jv_obj(ent))
+            }
+        }
+        if ents.len > 0 {
+            arr_e := js_new_arr(vm, []JsVal{})
+            for ei in 0:ents.len { vm.arrs[arr_e].items.push(jv_clone(&ents[ei])) }
+            cb := jv_clone(&vm.resize_obs[ri].cb)
+            oid := vm.resize_obs[ri].oid
+            if js_is_callable_vm(vm, &cb) {
+                _ := js_call_val(vm, jv_clone(&cb), jv_obj(oid), &[jv_arr(arr_e), jv_obj(oid)])
+                if vm.sig == JS_SIG_THROW { vm.sig = JS_SIG_NONE }
+                fired = true
+            }
+        }
+    }
+    if fired {
+        js_drain_microtasks(vm)
+    }
+    << fired
+}

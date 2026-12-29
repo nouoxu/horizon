@@ -1,0 +1,1420 @@
+@"github.com/xulang-org/horizon/dom"
+
+hcore #"github.com/xulang-org/horizon/core"
+#strings
+
+fn js_dom_has_byte(s &string, b int) bool {
+    << hcore.br_simd_find_byte(s, b, 0) >= 0
+}
+
+fn js_dom_adjust_svg_tag(tl &string) string {
+    t := *tl
+    if t == "altglyph" { << "altGlyph" }
+    if t == "altglyphdef" { << "altGlyphDef" }
+    if t == "altglyphitem" { << "altGlyphItem" }
+    if t == "animatecolor" { << "animateColor" }
+    if t == "animatemotion" { << "animateMotion" }
+    if t == "animatetransform" { << "animateTransform" }
+    if t == "clippath" { << "clipPath" }
+    if t == "feblend" { << "feBlend" }
+    if t == "fecolormatrix" { << "feColorMatrix" }
+    if t == "fecomponenttransfer" { << "feComponentTransfer" }
+    if t == "fecomposite" { << "feComposite" }
+    if t == "feconvolvematrix" { << "feConvolveMatrix" }
+    if t == "fediffuselighting" { << "feDiffuseLighting" }
+    if t == "fedisplacementmap" { << "feDisplacementMap" }
+    if t == "fedistantlight" { << "feDistantLight" }
+    if t == "fedropshadow" { << "feDropShadow" }
+    if t == "feflood" { << "feFlood" }
+    if t == "fefunca" { << "feFuncA" }
+    if t == "fefuncb" { << "feFuncB" }
+    if t == "fefuncg" { << "feFuncG" }
+    if t == "fefuncr" { << "feFuncR" }
+    if t == "fegaussianblur" { << "feGaussianBlur" }
+    if t == "feimage" { << "feImage" }
+    if t == "femerge" { << "feMerge" }
+    if t == "femergenode" { << "feMergeNode" }
+    if t == "femorphology" { << "feMorphology" }
+    if t == "feoffset" { << "feOffset" }
+    if t == "fepointlight" { << "fePointLight" }
+    if t == "fespecularlighting" { << "feSpecularLighting" }
+    if t == "fespotlight" { << "feSpotLight" }
+    if t == "fetile" { << "feTile" }
+    if t == "feturbulence" { << "feTurbulence" }
+    if t == "foreignobject" { << "foreignObject" }
+    if t == "glyphref" { << "glyphRef" }
+    if t == "lineargradient" { << "linearGradient" }
+    if t == "radialgradient" { << "radialGradient" }
+    if t == "textpath" { << "textPath" }
+    << t + ""
+}
+
+pub fn js_dom_adjust_foreign_attr(ns int, key_low &string) string {
+    k := *key_low
+    if ns == 2 {
+        if k == "definitionurl" { << "definitionURL" }
+        << k + ""
+    }
+    if ns != 1 { << k + "" }
+    if k == "viewbox" { << "viewBox" }
+    if k == "preserveaspectratio" { << "preserveAspectRatio" }
+    if k == "gradientunits" { << "gradientUnits" }
+    if k == "gradienttransform" { << "gradientTransform" }
+    if k == "patternunits" { << "patternUnits" }
+    if k == "patterntransform" { << "patternTransform" }
+    if k == "patterncontentunits" { << "patternContentUnits" }
+    if k == "clippathunits" { << "clipPathUnits" }
+    if k == "maskunits" { << "maskUnits" }
+    if k == "maskcontentunits" { << "maskContentUnits" }
+    if k == "filterunits" { << "filterUnits" }
+    if k == "primitiveunits" { << "primitiveUnits" }
+    if k == "spreadmethod" { << "spreadMethod" }
+    if k == "stddeviation" { << "stdDeviation" }
+    if k == "markerwidth" { << "markerWidth" }
+    if k == "markerheight" { << "markerHeight" }
+    if k == "markerunits" { << "markerUnits" }
+    if k == "refx" { << "refX" }
+    if k == "refy" { << "refY" }
+    if k == "basefrequency" { << "baseFrequency" }
+    if k == "numoctaves" { << "numOctaves" }
+    if k == "startoffset" { << "startOffset" }
+    if k == "textlength" { << "textLength" }
+    if k == "lengthadjust" { << "lengthAdjust" }
+    if k == "pathlength" { << "pathLength" }
+    if k == "attributename" { << "attributeName" }
+    if k == "attributetype" { << "attributeType" }
+    if k == "repeatcount" { << "repeatCount" }
+    if k == "repeatdur" { << "repeatDur" }
+    if k == "calcmode" { << "calcMode" }
+    if k == "keysplines" { << "keySplines" }
+    if k == "keytimes" { << "keyTimes" }
+    if k == "tablevalues" { << "tableValues" }
+    if k == "specularconstant" { << "specularConstant" }
+    if k == "specularexponent" { << "specularExponent" }
+    if k == "surfacescale" { << "surfaceScale" }
+    if k == "diffuseconstant" { << "diffuseConstant" }
+    if k == "edgesmode" { << "edgeMode" }
+    if k == "edgemode" { << "edgeMode" }
+    << k + ""
+}
+
+fn js_dom_parse_attrs_into_ns(doc $&JsDomDoc, nid int, attr_str &string, cur_ns int) {
+    $i := 0
+    n := attr_str.len
+    while i < n {
+        while i < n {
+            c := (*attr_str)[i] & 255
+            if c != 32 && c != 9 && c != 10 && c != 13 && c != 12 && c != 47 { <- }
+            i += 1
+        }
+        if i >= n { <- }
+        k0 := i
+        while i < n {
+            c := (*attr_str)[i] & 255
+            if c == 61 || c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 47 { <- }
+            i += 1
+        }
+        if i <= k0 {
+            i += 1
+            ->
+        }
+        $key := (*attr_str)[k0:i]
+        if js_dom_has_upper_ascii(&key) {
+            key = hcore.br_to_lower_ascii(&key)
+        }
+        if cur_ns != 0 {
+            key = js_dom_adjust_foreign_attr(cur_ns, &key)
+        }
+        while i < n {
+            ws_c := (*attr_str)[i] & 255
+            if ws_c != 32 && ws_c != 9 && ws_c != 10 && ws_c != 13 && ws_c != 12 { <- }
+            i += 1
+        }
+        $val := ""
+        if i < n && ((*attr_str)[i] & 255) == 61 {
+            i += 1
+            while i < n {
+                ws_c := (*attr_str)[i] & 255
+                if ws_c != 32 && ws_c != 9 && ws_c != 10 && ws_c != 13 && ws_c != 12 { <- }
+                i += 1
+            }
+            if i < n {
+                q := (*attr_str)[i] & 255
+                if q == 34 || q == 39 {
+                    i += 1
+                    v0 := i
+                    qe := hcore.br_simd_find_byte(attr_str, q, v0)
+                    if qe >= 0 { i = qe } else { i = n }
+                    raw_v := (*attr_str)[v0:i]
+                    if js_dom_has_byte(&raw_v, 38) {
+                        val = hcore.br_decode_entities_ex(&raw_v, true)
+                    } else {
+                        val = raw_v
+                    }
+                    if i < n { i += 1 }
+                } else {
+                    v0 := i
+                    while i < n {
+                        c := (*attr_str)[i] & 255
+                        if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || (c == 47 && i + 1 >= n) { <- }
+                        i += 1
+                    }
+                    raw_v := (*attr_str)[v0:i]
+                    if js_dom_has_byte(&raw_v, 38) {
+                        val = hcore.br_decode_entities_ex(&raw_v, true)
+                    } else {
+                        val = raw_v
+                    }
+                }
+            }
+        }
+        $dup_attr := false
+        for ai in 0:doc.nodes[nid].attr_keys.len {
+            if doc.nodes[nid].attr_keys[ai] == key {
+                dup_attr = true
+                <-
+            }
+        }
+        if !dup_attr {
+            attr_cap := hcore.aq_sel_i(doc.max_attrs_per_node > 0, hcore.aq_min_i(256, doc.max_attrs_per_node), 256)
+            if doc.nodes[nid].attr_keys.len >= attr_cap {
+                js_dom_record_soft_err(doc, "attr_quota_exceeded")
+                <-
+            }
+            doc.nodes[nid].attr_keys.push(key)
+            doc.nodes[nid].attr_vals.push(val)
+            if doc.nodes[nid].attr_keys[doc.nodes[nid].attr_keys.len - 1] == "id" {
+                new_id_v := doc.nodes[nid].attr_vals[doc.nodes[nid].attr_vals.len - 1] + ""
+                js_dom_id_idx_add(doc, nid, &new_id_v)
+            }
+        }
+    }
+}
+
+fn js_dom_parse_attrs_into(doc $&JsDomDoc, nid int, attr_str &string) {
+    js_dom_parse_attrs_into_ns(doc, nid, attr_str, 0)
+}
+
+fn js_dom_stack_truncated(stack &[]int, keep_len int) []int {
+    if keep_len < 1 { << []int{} }
+    n := hcore.aq_min_i(keep_len, stack.len)
+    $ns := []int{}
+    ns.reserve(n)
+    for _ in 0:n { ns.push(0) }
+    $k := n - 1
+    while k >= 0 {
+        ns[k] = stack[k]
+        k -= 1
+    }
+    << ns
+}
+
+fn js_dom_foreign_ns(doc &JsDomDoc, stack &[]int) int {
+    $si := stack.len - 1
+    while si >= 0 {
+        stk_id := stack[si]
+        nd := &doc.nodes[stk_id]
+        tg := &nd.tag
+        if *tg == "svg" { << 1 }
+        if *tg == "math" { << 2 }
+        if (*tg == "foreignobject" || *tg == "desc" || *tg == "title") && nd.ns == 1 { << 0 }
+        if *tg == "annotation-xml" && nd.ns == 2 {
+            enc := hcore.br_to_lower_ascii(&strings.trim_space(&js_dom_get_attr(doc, stk_id, "encoding")))
+            if enc == "text/html" || enc == "application/xhtml+xml" { << 0 }
+        }
+        if (*tg == "mi" || *tg == "mo" || *tg == "mn" || *tg == "ms" || *tg == "mtext") && nd.ns == 2 { << 0 }
+        si -= 1
+    }
+    << 0
+}
+
+fn js_dom_in_foreign_ns(doc &JsDomDoc, stack &[]int) bool {
+    << js_dom_foreign_ns(doc, stack) != 0
+}
+
+fn js_dom_has_non_ws(s &string) bool {
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c != 32 && c != 9 && c != 10 && c != 13 && c != 12 { << true }
+    }
+    << false
+}
+
+fn js_dom_is_raw_tag_match_at(html &string, pos int, want_close bool, tag &string, out_end $&int) bool {
+    // Check <tag[ws/>] or </tag[ws/>] (case-insensitive) and advance out_end past '>'
+    n := html.len
+    if pos >= n || ((*html)[pos] & 255) != 60 { << false }
+    $p := pos + 1
+    if want_close {
+        if p >= n || ((*html)[p] & 255) != 47 { << false }
+        p += 1
+    }
+    tlen := tag.len
+    if p + tlen > n { << false }
+    for ti in 0:tlen {
+        $bc := (*html)[p + ti] & 255
+        if bc >= 65 && bc <= 90 { bc += 32 }
+        if bc != ((*tag)[ti] & 255) { << false }
+    }
+    p += tlen
+    if p >= n { << false }
+    nxt := (*html)[p] & 255
+    if nxt == 62 {
+        *out_end = p + 1
+        << true
+    }
+    if nxt != 32 && nxt != 9 && nxt != 10 && nxt != 13 && nxt != 12 && nxt != 47 { << false }
+    while p < n {
+        if ((*html)[p] & 255) == 62 {
+            *out_end = p + 1
+            << true
+        }
+        p += 1
+    }
+    << false
+}
+
+fn js_dom_find_raw_close(html &string, tag &string, from_pos int, out_open $&int, out_end $&int) bool {
+    $p := from_pos
+    n := html.len
+    while p < n {
+        lt := hcore.br_index_of(html, "<", p)
+        if lt < 0 { << false }
+        $end_p := 0
+        if js_dom_is_raw_tag_match_at(html, lt, true, tag, $&end_p) {
+            *out_open = lt
+            *out_end = end_p
+            << true
+        }
+        p = lt + 1
+    }
+    << false
+}
+
+fn js_dom_find_script_close(html &string, from_pos int, out_open $&int, out_end $&int) bool {
+    // WHATWG HTML5 script data / escaped (<!--) / double-escaped (<script>...</script>) state machine
+    script_tag := "scr" + "ipt"
+    $state := 0 // 0=data, 1=escaped, 2=double-escaped
+    $p := from_pos
+    n := html.len
+    while p < n {
+        c := (*html)[p] & 255
+        if state == 0 {
+            if c == 60 {
+                if p + 4 <= n && (*html)[p : p + 4] == "<!--" {
+                    state = 1
+                    p += 4
+                    ->
+                }
+                $end_p := 0
+                if js_dom_is_raw_tag_match_at(html, p, true, &script_tag, $&end_p) {
+                    *out_open = p
+                    *out_end = end_p
+                    << true
+                }
+            }
+            p += 1
+        } else if state == 1 {
+            if c == 45 && p + 3 <= n && (*html)[p : p + 3] == "-->" {
+                state = 0
+                p += 3
+                ->
+            }
+            if c == 60 {
+                $end_p := 0
+                if js_dom_is_raw_tag_match_at(html, p, true, &script_tag, $&end_p) {
+                    *out_open = p
+                    *out_end = end_p
+                    << true
+                }
+                if js_dom_is_raw_tag_match_at(html, p, false, &script_tag, $&end_p) {
+                    state = 2
+                    p = end_p
+                    ->
+                }
+            }
+            p += 1
+        } else {
+            if c == 45 && p + 3 <= n && (*html)[p : p + 3] == "-->" {
+                state = 0
+                p += 3
+                ->
+            }
+            if c == 60 {
+                $end_p := 0
+                if js_dom_is_raw_tag_match_at(html, p, true, &script_tag, $&end_p) {
+                    state = 1
+                    p = end_p
+                    ->
+                }
+            }
+            p += 1
+        }
+    }
+    << false
+}
+
+fn js_dom_is_p_closing_tag(tag &string) bool {
+    << *tag == "section" || *tag == "nav" || *tag == "article" || *tag == "aside" ||
+       *tag == "header" || *tag == "footer" || *tag == "main" || *tag == "figure" ||
+       *tag == "figcaption" || *tag == "hgroup" || *tag == "search" || *tag == "summary" ||
+       *tag == "listing" || *tag == "plaintext" || *tag == "xmp" ||
+       *tag == "div" || *tag == "p" || *tag == "blockquote" || *tag == "details" ||
+       *tag == "fieldset" || *tag == "form" || *tag == "hr" || *tag == "menu" ||
+       *tag == "ol" || *tag == "pre" || *tag == "table" || *tag == "ul" ||
+       *tag == "h1" || *tag == "h2" || *tag == "h3" || *tag == "h4" || *tag == "h5" || *tag == "h6" ||
+       *tag == "address" || *tag == "dl" || *tag == "dialog"
+}
+
+fn js_dom_is_heading_tag(tg &string) bool {
+    << *tg == "h1" || *tg == "h2" || *tg == "h3" || *tg == "h4" || *tg == "h5" || *tg == "h6"
+}
+
+fn js_dom_is_scope_boundary(tg &string) bool {
+    << *tg == "html" || *tg == "body" || *tg == "template" || *tg == "table" ||
+       *tg == "ul" || *tg == "ol" || *tg == "menu" || *tg == "dl" || *tg == "select"
+}
+
+fn js_dom_is_table_section_close(tg &string) bool {
+    << *tg == "td" || *tg == "th" || *tg == "tr" || *tg == "thead" || *tg == "tbody" || *tg == "tfoot" || *tg == "colgroup"
+}
+
+fn js_dom_norm_cr(s &string) string {
+    if hcore.br_simd_find_byte(s, 13, 0) < 0 {
+        if s.len == 0 { << "" }
+        << (*s)[0:s.len]
+    }
+    $out := ""
+    $i := 0
+    n := s.len
+    while i < n {
+        c := (*s)[i] & 255
+        if c == 13 {
+            out.push_byte(10)
+            if i + 1 < n && ((*s)[i + 1] & 255) == 10 { i += 1 }
+        } else {
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    << out
+}
+
+fn js_dom_is_fmt_tag(tg &string) bool {
+    << *tg == "b" || *tg == "i" || *tg == "em" || *tg == "strong" || *tg == "u" || *tg == "s" ||
+       *tg == "small" || *tg == "big" || *tg == "code" || *tg == "font" || *tg == "a" ||
+       *tg == "nobr" || *tg == "tt" || *tg == "strike"
+}
+
+fn js_dom_is_special_block_tag(tg &string) bool {
+    << *tg == "p" || *tg == "div" || *tg == "li" || *tg == "ul" || *tg == "ol" || *tg == "dl" ||
+       *tg == "dt" || *tg == "dd" || *tg == "blockquote" || *tg == "section" || *tg == "article" ||
+       *tg == "aside" || *tg == "header" || *tg == "footer" || *tg == "nav" || *tg == "main" ||
+       *tg == "h1" || *tg == "h2" || *tg == "h3" || *tg == "h4" || *tg == "h5" || *tg == "h6" ||
+       *tg == "pre" || *tg == "table" || *tg == "address" || *tg == "form"
+}
+
+fn js_dom_move_node(doc $&JsDomDoc, cid int, new_pid int) {
+    if cid < 0 || cid >= doc.nodes.len || new_pid < 0 || new_pid >= doc.nodes.len { << }
+    old_p := doc.nodes[cid].parent
+    if old_p >= 0 && old_p < doc.nodes.len {
+        _ := js_dom_remove_child(doc, old_p, cid)
+    }
+    doc.nodes[cid].parent = new_pid
+    doc.nodes[new_pid].children.push(cid)
+}
+
+fn js_dom_find_enclosing_table(doc &JsDomDoc, stack &[]int) int {
+    $si := stack.len - 1
+    while si >= 0 {
+        s_idx := stack[si]
+        st_tg := &doc.nodes[s_idx].tag
+        if *st_tg == "table" { << s_idx }
+        if *st_tg == "template" || *st_tg == "td" || *st_tg == "th" || *st_tg == "caption" { << -1 }
+        si -= 1
+    }
+    << -1
+}
+
+fn js_dom_is_table_foster_tag(tg &string) bool {
+    << *tg != "caption" && *tg != "colgroup" && *tg != "col" && *tg != "thead" &&
+       *tg != "tbody" && *tg != "tfoot" && *tg != "tr" && *tg != "td" && *tg != "th" &&
+       *tg != "scr" + "ipt" && *tg != "style" && *tg != "template" && *tg != "form"
+}
+
+fn js_dom_stack_remove_at(stack &[]int, idx int) []int {
+    $out := []int{}
+    for i in 0:stack.len {
+        if i != idx { out.push(stack[i]) }
+    }
+    << out
+}
+
+fn js_dom_attach_target(doc &JsDomDoc, pid int) int {
+    if pid >= 0 && pid < doc.nodes.len && doc.nodes[pid].tag == "template" && doc.nodes[pid].template_frag >= 0 {
+        << doc.nodes[pid].template_frag
+    }
+    << pid
+}
+
+fn js_dom_is_marker_scope_tag(tg &string) bool {
+    << *tg == "template" || *tg == "table" || *tg == "td" || *tg == "th" ||
+       *tg == "caption" || *tg == "button" || *tg == "marquee" || *tg == "object"
+}
+
+fn js_dom_collect_shadow_styles_rec(doc $&JsDomDoc, nid int, depth int) {
+    if depth > 64 || nid <= 0 || nid >= doc.nodes.len || doc.nodes[nid].is_text { << }
+    tg := doc.nodes[nid].tag + ""
+    if tg == "template" || tg == "#shadow-root" { << }
+    if tg == "style" {
+        doc.style_nids.push(nid)
+        doc.style_ver += 1
+        <<
+    }
+    for i in 0:doc.nodes[nid].children.len {
+        js_dom_collect_shadow_styles_rec(doc, doc.nodes[nid].children[i], depth + 1)
+    }
+}
+
+fn js_dom_clear_fmt_to_marker(active_fmt &[]int) []int {
+    $k := active_fmt.len - 1
+    while k >= 0 {
+        if active_fmt[k] == -1 { <- }
+        k -= 1
+    }
+    if k < 0 { << []int{} }
+    << js_dom_stack_truncated(active_fmt, k)
+}
+
+fn js_dom_stack_contains(stack &[]int, nid int) bool {
+    for i in 0:stack.len {
+        if stack[i] == nid { << true }
+    }
+    << false
+}
+
+fn js_dom_reconstruct_active_fmt(doc $&JsDomDoc, stack $&[]int, active_fmt $&[]int) {
+    if active_fmt.len == 0 || stack.len == 0 { << }
+    $i := active_fmt.len - 1
+    if active_fmt[i] == -1 || js_dom_stack_contains(stack, active_fmt[i]) { << }
+    while i > 0 {
+        i -= 1
+        entry := active_fmt[i]
+        if entry == -1 || js_dom_stack_contains(stack, entry) {
+            i += 1
+            <-
+        }
+    }
+    while i < active_fmt.len {
+        orig_nid := active_fmt[i]
+        if orig_nid >= 0 && orig_nid < doc.nodes.len {
+            clone_nid := js_dom_create_elem_ns(doc, doc.nodes[orig_nid].tag + "", doc.nodes[orig_nid].ns, false)
+            for ai in 0:doc.nodes[orig_nid].attr_keys.len {
+                ak := doc.nodes[orig_nid].attr_keys[ai] + ""
+                av := doc.nodes[orig_nid].attr_vals[ai] + ""
+                doc.nodes[clone_nid].attr_keys.push(ak)
+                doc.nodes[clone_nid].attr_vals.push(av)
+                if doc.nodes[clone_nid].attr_keys[doc.nodes[clone_nid].attr_keys.len - 1] == "id" {
+                    new_id_v := doc.nodes[clone_nid].attr_vals[doc.nodes[clone_nid].attr_vals.len - 1] + ""
+                    js_dom_id_idx_add(doc, clone_nid, &new_id_v)
+                }
+            }
+            par := js_dom_attach_target(doc, stack[stack.len - 1])
+            doc.nodes[clone_nid].parent = par
+            doc.nodes[par].children.push(clone_nid)
+            stack.push(clone_nid)
+            active_fmt[i] = clone_nid
+        }
+        i += 1
+    }
+}
+
+fn js_dom_attach_parsed_text(doc $&JsDomDoc, stack $&[]int, active_fmt $&[]int, cur_parent int, txt string) {
+    if cur_parent >= 0 && cur_parent < doc.nodes.len && js_dom_foreign_ns(doc, stack) == 0 && js_dom_has_non_ws(&txt) {
+        ptg := &doc.nodes[cur_parent].tag
+        in_tbl_p := *ptg == "table" || *ptg == "thead" || *ptg == "tbody" || *ptg == "tfoot" || *ptg == "tr" || *ptg == "colgroup"
+        if !in_tbl_p && active_fmt.len > 0 {
+            js_dom_reconstruct_active_fmt(doc, stack, active_fmt)
+        }
+    }
+    $eff_cur := cur_parent
+    if stack.len > 0 { eff_cur = stack[stack.len - 1] }
+    tid := js_dom_create_text(doc, txt)
+    if js_dom_has_non_ws(&doc.nodes[tid].text) && eff_cur >= 0 && eff_cur < doc.nodes.len {
+        ptg := &doc.nodes[eff_cur].tag
+        if *ptg == "table" || *ptg == "thead" || *ptg == "tbody" || *ptg == "tfoot" || *ptg == "tr" || *ptg == "colgroup" {
+            tbl_nid := js_dom_find_enclosing_table(doc, stack)
+            if tbl_nid >= 0 {
+                tbl_parent := doc.nodes[tbl_nid].parent
+                if tbl_parent >= 0 && tbl_parent < doc.nodes.len {
+                    _ := js_dom_insert_before(doc, tbl_parent, tid, tbl_nid)
+                    <<
+                }
+            }
+        }
+    }
+    att := js_dom_attach_target(doc, eff_cur)
+    doc.nodes[tid].parent = att
+    doc.nodes[att].children.push(tid)
+}
+
+fn js_dom_stack_has_tag(doc &JsDomDoc, stack &[]int, tag &string) bool {
+    for si in 0:stack.len {
+        if doc.nodes[stack[si]].tag == *tag { << true }
+    }
+    << false
+}
+
+fn js_dom_merge_attrs(doc $&JsDomDoc, dst_nid int, attr_str &string) {
+    if dst_nid < 0 || dst_nid >= doc.nodes.len || attr_str.len == 0 { << }
+    tmp_id := js_dom_create_elem_ns(doc, "div", 0, false)
+    js_dom_parse_attrs_into_ns(doc, tmp_id, attr_str, 0)
+    $ks := []string{}
+    $vs := []string{}
+    for ai in 0:doc.nodes[tmp_id].attr_keys.len {
+        ks.push(doc.nodes[tmp_id].attr_keys[ai] + "")
+        vs.push(doc.nodes[tmp_id].attr_vals[ai] + "")
+    }
+    for ai in 0:ks.len {
+        if !js_dom_has_attr(doc, dst_nid, ks[ai] + "") {
+            js_dom_set_attr(doc, dst_nid, ks[ai] + "", vs[ai] + "")
+        }
+    }
+}
+
+pub fn js_dom_parse_fragment(doc $&JsDomDoc, parent_id int, html_raw &string, collect_scripts bool) {
+    max_bytes := hcore.aq_sel_i(doc.max_html_bytes > 0, doc.max_html_bytes, 16777216)
+    $html_in := html_raw
+    $html_clipped := ""
+    if html_raw.len > max_bytes {
+        js_dom_record_soft_err(doc, "html_bytes_quota_exceeded")
+        html_clipped = (*html_raw)[0:max_bytes]
+        html_in = &html_clipped
+    }
+    html_norm := js_dom_norm_cr(html_in)
+    html := &html_norm
+    lt_ch := hcore.aq_ascii_char(60)
+    gt_ch := hcore.aq_ascii_char(62)
+    cmt_open := lt_ch + "!--"
+    cmt_close := "--" + gt_ch
+    script_tag := "scr" + "ipt"
+    cdata_open := lt_ch + "![CDATA["
+    cdata_close := "]]" + gt_ch
+    max_nodes := hcore.aq_sel_i(doc.max_dom_nodes > 0, doc.max_dom_nodes, hcore.aq_sel_i(xu_target_os() == 6, 32768, 393216))
+    max_depth := hcore.aq_sel_i(doc.max_tree_depth > 0, hcore.aq_min_i(256, doc.max_tree_depth), 256)
+
+    $stack := []int{}
+    $active_fmt := []int{}
+    stack.push(parent_id)
+    $pos := 0
+    n := html.len
+    for guard in 0:1000000 {
+        if pos >= n { <- }
+        if doc.nodes.len >= max_nodes {
+            js_dom_record_soft_err(doc, "dom_node_quota_exceeded")
+            <-
+        }
+        lt := hcore.br_simd_find_byte(html, 60, pos)
+        cur_parent := stack[stack.len - 1]
+        if lt < 0 {
+            $tail := (*html)[pos:n]
+            if tail.len > 0 {
+                if js_dom_has_byte(&tail, 38) { tail = hcore.br_decode_entities(&tail) }
+                js_dom_attach_parsed_text(doc, $&stack, $&active_fmt, cur_parent, tail)
+            }
+            <-
+        }
+        if lt > pos {
+            $chunk := (*html)[pos:lt]
+            if js_dom_has_byte(&chunk, 38) { chunk = hcore.br_decode_entities(&chunk) }
+            js_dom_attach_parsed_text(doc, $&stack, $&active_fmt, cur_parent, chunk)
+        }
+        if lt + 4 <= n && (*html)[lt : lt + 4] == cmt_open {
+            att_c := js_dom_attach_target(doc, cur_parent)
+            // HTML5 abruptly-closed comments: <!--> and <!--->
+            if lt + 4 < n && ((*html)[lt + 4] & 255) == 62 {
+                cid := js_dom_create_comment(doc, "")
+                doc.nodes[cid].parent = att_c
+                doc.nodes[att_c].children.push(cid)
+                pos = lt + 5
+                ->
+            }
+            if lt + 5 < n && ((*html)[lt + 4] & 255) == 45 && ((*html)[lt + 5] & 255) == 62 {
+                cid := js_dom_create_comment(doc, "")
+                doc.nodes[cid].parent = att_c
+                doc.nodes[att_c].children.push(cid)
+                pos = lt + 6
+                ->
+            }
+            ce := hcore.br_index_of(html, cmt_close + "", lt + 4)
+            ceb := hcore.br_index_of(html, "--!" + gt_ch, lt + 4)
+            $use_ce := ce
+            $close_len := 3
+            if ceb >= 0 && (use_ce < 0 || ceb < use_ce) {
+                use_ce = ceb
+                close_len = 4
+            }
+            if use_ce < 0 {
+                cmt_txt := (*html)[lt + 4 : n]
+                cid := js_dom_create_comment(doc, cmt_txt)
+                doc.nodes[cid].parent = att_c
+                doc.nodes[att_c].children.push(cid)
+                <-
+            }
+            cmt_txt := (*html)[lt + 4 : use_ce]
+            cid := js_dom_create_comment(doc, cmt_txt)
+            doc.nodes[cid].parent = att_c
+            doc.nodes[att_c].children.push(cid)
+            pos = use_ce + close_len
+            ->
+        }
+        if lt + 9 <= n && (*html)[lt : lt + 9] == cdata_open {
+            // HTML5 CDATA section: text node in foreign SVG/MathML content, bogus comment in HTML
+            cur_fns := js_dom_foreign_ns(doc, &stack)
+            if cur_fns != 0 {
+                cd_end := hcore.br_index_of(html, cdata_close + "", lt + 9)
+                $cd_payload := ""
+                if cd_end < 0 {
+                    cd_payload = (*html)[lt + 9 : n]
+                    pos = n
+                } else {
+                    cd_payload = (*html)[lt + 9 : cd_end]
+                    pos = cd_end + 3
+                }
+                if cd_payload.len > 0 {
+                    att_cd := js_dom_attach_target(doc, cur_parent)
+                    tid_cd := js_dom_create_text(doc, cd_payload)
+                    doc.nodes[tid_cd].parent = att_cd
+                    doc.nodes[att_cd].children.push(tid_cd)
+                }
+                ->
+            }
+        }
+        if lt + 1 >= n {
+            js_dom_attach_parsed_text(doc, $&stack, $&active_fmt, cur_parent, lt_ch + "")
+            <-
+        }
+        ch1 := (*html)[lt + 1] & 255
+        is_tag_start := (ch1 >= 65 && ch1 <= 90) || (ch1 >= 97 && ch1 <= 122) || ch1 == 47 || ch1 == 33 || ch1 == 63
+        if !is_tag_start {
+            js_dom_attach_parsed_text(doc, $&stack, $&active_fmt, cur_parent, lt_ch + "")
+            pos = lt + 1
+            ->
+        }
+        gt := hcore.br_find_tag_end(html, lt)
+        if gt < 0 {
+            $tail := (*html)[lt:n]
+            if tail.len > 0 {
+                if js_dom_has_byte(&tail, 38) { tail = hcore.br_decode_entities(&tail) }
+                js_dom_attach_parsed_text(doc, $&stack, $&active_fmt, cur_parent, tail)
+            }
+            <-
+        }
+        raw_tag := (*html)[lt + 1 : gt]
+        pos = gt + 1
+        tt := strings.trim_space(&raw_tag)
+        if tt.len == 0 { -> }
+        if (tt[0] & 255) == 63 {
+            att_pi := js_dom_attach_target(doc, cur_parent)
+            cid_pi := js_dom_create_comment(doc, raw_tag)
+            doc.nodes[cid_pi].parent = att_pi
+            doc.nodes[att_pi].children.push(cid_pi)
+            ->
+        }
+        if (tt[0] & 255) == 33 {
+            tt_l := hcore.br_to_lower_ascii(&tt)
+            if hcore.aq_starts_with(&tt_l, "!doctype") {
+                if cur_parent == 0 && (parent_id == 0 || doc.nodes[parent_id].tag == "#document") {
+                    dt_id := js_dom_create_elem_ns(doc, "!doctype", 0, false)
+                    doc.nodes[dt_id].text = tt + ""
+                    doc.nodes[dt_id].parent = 0
+                    doc.nodes[0].children.push(dt_id)
+                }
+            } else {
+                // HTML5 bogus comment state (including <![CDATA[...]]> in HTML): strip leading '!'
+                $cd_txt := ""
+                if raw_tag.len > 1 { cd_txt = raw_tag[1:raw_tag.len] }
+                att_bg := js_dom_attach_target(doc, cur_parent)
+                cid_bg := js_dom_create_comment(doc, cd_txt)
+                doc.nodes[cid_bg].parent = att_bg
+                doc.nodes[att_bg].children.push(cid_bg)
+            }
+            ->
+        }
+
+        $is_close := false
+        $tname_raw := ""
+        $ne := 0
+        if (tt[0] & 255) == 47 {
+            is_close = true
+            sub_tb := tt[1:tt.len]
+            tb := strings.trim_space(&sub_tb)
+            while ne < tb.len {
+                c := tb[ne] & 255
+                if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 47 { <- }
+                ne += 1
+            }
+            tname_raw = tb[0:ne]
+        } else {
+            while ne < tt.len {
+                c := tt[ne] & 255
+                if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 47 { <- }
+                ne += 1
+            }
+            tname_raw = tt[0:ne]
+        }
+        $tag := tname_raw
+        if js_dom_has_upper_ascii(&tag) {
+            tag = hcore.br_to_lower_ascii(&tag)
+        }
+        parent_fns := js_dom_foreign_ns(doc, &stack)
+        $cur_ns := parent_fns
+        if tag == "svg" { cur_ns = 1 }
+        else if tag == "math" { cur_ns = 2 }
+        is_foreign := cur_ns != 0
+        // Inside foreign content, only HTML/SVG integration breaks back to HTML; self-closing syntax honors '/'
+        self_close := hcore.br_is_void_tag(&tag) || (is_foreign && hcore.aq_ends_with(&tt, "/"))
+
+        if is_close {
+            // HTML5 Adoption Agency Algorithm for formatting elements crossing block boundaries
+            if js_dom_is_fmt_tag(&tag) {
+                $af_i := active_fmt.len - 1
+                $fmt_nid := -1
+                while af_i >= 0 {
+                    cand_n := active_fmt[af_i]
+                    if cand_n == -1 { <- }
+                    if cand_n >= 0 && cand_n < doc.nodes.len && doc.nodes[cand_n].tag == tag {
+                        fmt_nid = cand_n
+                        <-
+                    }
+                    af_i -= 1
+                }
+                $fmt_st := -1
+                if fmt_nid >= 0 {
+                    $ssi := stack.len - 1
+                    while ssi >= 1 {
+                        if stack[ssi] == fmt_nid {
+                            fmt_st = ssi
+                            <-
+                        }
+                        ssi -= 1
+                    }
+                }
+                if fmt_st >= 1 {
+                    $fb_st := -1
+                    $fsi := fmt_st + 1
+                    while fsi < stack.len {
+                        st_n := stack[fsi]
+                        if js_dom_is_special_block_tag(&doc.nodes[st_n].tag) {
+                            fb_st = fsi
+                            <-
+                        }
+                        fsi += 1
+                    }
+                    if fb_st >= 0 {
+                        fb_nid := stack[fb_st]
+                        ca_nid := stack[fmt_st - 1]
+                        $last_node := fb_nid
+                        $walk := fb_st - 1
+                        while walk > fmt_st {
+                            w_nid := stack[walk]
+                            $w_af := active_fmt.len - 1
+                            while w_af >= 0 && active_fmt[w_af] != -1 {
+                                if active_fmt[w_af] == w_nid { <- }
+                                w_af -= 1
+                            }
+                            if w_af >= 0 && active_fmt[w_af] == w_nid {
+                                w_clone := js_dom_create_elem_ns(doc, doc.nodes[w_nid].tag + "", doc.nodes[w_nid].ns, false)
+                                for ai in 0:doc.nodes[w_nid].attr_keys.len {
+                                    wak := doc.nodes[w_nid].attr_keys[ai] + ""
+                                    wav := doc.nodes[w_nid].attr_vals[ai] + ""
+                                    doc.nodes[w_clone].attr_keys.push(wak)
+                                    doc.nodes[w_clone].attr_vals.push(wav)
+                                    if doc.nodes[w_clone].attr_keys[doc.nodes[w_clone].attr_keys.len - 1] == "id" {
+                                        new_id_v := doc.nodes[w_clone].attr_vals[doc.nodes[w_clone].attr_vals.len - 1] + ""
+                                        js_dom_id_idx_add(doc, w_clone, &new_id_v)
+                                    }
+                                }
+                                active_fmt[w_af] = w_clone
+                                stack[walk] = w_clone
+                                js_dom_move_node(doc, last_node, w_clone)
+                                last_node = w_clone
+                            }
+                            walk -= 1
+                        }
+                        js_dom_move_node(doc, last_node, ca_nid)
+                        fmt_clone := js_dom_create_elem_ns(doc, doc.nodes[fmt_nid].tag + "", doc.nodes[fmt_nid].ns, false)
+                        for ai in 0:doc.nodes[fmt_nid].attr_keys.len {
+                            fak := doc.nodes[fmt_nid].attr_keys[ai] + ""
+                            fav := doc.nodes[fmt_nid].attr_vals[ai] + ""
+                            doc.nodes[fmt_clone].attr_keys.push(fak)
+                            doc.nodes[fmt_clone].attr_vals.push(fav)
+                            if doc.nodes[fmt_clone].attr_keys[doc.nodes[fmt_clone].attr_keys.len - 1] == "id" {
+                                new_id_v := doc.nodes[fmt_clone].attr_vals[doc.nodes[fmt_clone].attr_vals.len - 1] + ""
+                                js_dom_id_idx_add(doc, fmt_clone, &new_id_v)
+                            }
+                        }
+                        $fb_kids := []int{}
+                        for ki in 0:doc.nodes[fb_nid].children.len { fb_kids.push(doc.nodes[fb_nid].children[ki]) }
+                        for fk in fb_kids { js_dom_move_node(doc, fk, fmt_clone) }
+                        js_dom_move_node(doc, fmt_clone, fb_nid)
+                        active_fmt = js_dom_stack_remove_at(&active_fmt, af_i)
+                        stack = js_dom_stack_remove_at(&stack, fmt_st)
+                        ->
+                    } else if fmt_st < stack.len - 1 {
+                        // Inline misnested formatting (e.g. <b><i>foo</b>bar</i> -> <b><i>foo</i></b><i>bar</i>)
+                        $saved_fmt := []int{}
+                        for ki in (fmt_st + 1):stack.len {
+                            cand_k := stack[ki]
+                            $k_af := active_fmt.len - 1
+                            while k_af >= 0 && active_fmt[k_af] != -1 {
+                                if active_fmt[k_af] == cand_k { <- }
+                                k_af -= 1
+                            }
+                            if k_af >= 0 && active_fmt[k_af] == cand_k {
+                                saved_fmt.push(cand_k)
+                            }
+                        }
+                        stack = js_dom_stack_truncated(&stack, fmt_st)
+                        active_fmt = js_dom_stack_remove_at(&active_fmt, af_i)
+                        for si_r in 0:saved_fmt.len {
+                            orig_n := saved_fmt[si_r]
+                            re_nid := js_dom_create_elem_ns(doc, doc.nodes[orig_n].tag + "", doc.nodes[orig_n].ns, false)
+                            for ai in 0:doc.nodes[orig_n].attr_keys.len {
+                                rak := doc.nodes[orig_n].attr_keys[ai] + ""
+                                rav := doc.nodes[orig_n].attr_vals[ai] + ""
+                                doc.nodes[re_nid].attr_keys.push(rak)
+                                doc.nodes[re_nid].attr_vals.push(rav)
+                                if doc.nodes[re_nid].attr_keys[doc.nodes[re_nid].attr_keys.len - 1] == "id" {
+                                    new_id_v := doc.nodes[re_nid].attr_vals[doc.nodes[re_nid].attr_vals.len - 1] + ""
+                                    js_dom_id_idx_add(doc, re_nid, &new_id_v)
+                                }
+                            }
+                            par_r := js_dom_attach_target(doc, stack[stack.len - 1])
+                            doc.nodes[re_nid].parent = par_r
+                            doc.nodes[par_r].children.push(re_nid)
+                            stack.push(re_nid)
+                            $u_af := active_fmt.len - 1
+                            while u_af >= 0 && active_fmt[u_af] != -1 {
+                                if active_fmt[u_af] == orig_n {
+                                    active_fmt[u_af] = re_nid
+                                    <-
+                                }
+                                u_af -= 1
+                            }
+                        }
+                        ->
+                    }
+                }
+                if af_i >= 0 && af_i < active_fmt.len && active_fmt[af_i] == fmt_nid {
+                    active_fmt = js_dom_stack_remove_at(&active_fmt, af_i)
+                }
+            }
+            // Pop back to matching tag if found (respecting template boundary)
+            $match_idx := -1
+            $si := stack.len - 1
+            $lim_s := hcore.aq_max_i(1, stack.len - 512)
+            while si >= lim_s {
+                st_tg := doc.nodes[stack[si]].tag
+                if st_tg == tag {
+                    match_idx = si
+                    <-
+                }
+                if st_tg == "template" { <- }
+                si -= 1
+            }
+            if match_idx >= 1 {
+                if tag == "template" {
+                    tmpl_nid := stack[match_idx]
+                    srm := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, tmpl_nid, "shadowrootmode"))
+                    if srm == "open" || srm == "closed" {
+                        host_nid := doc.nodes[tmpl_nid].parent
+                        tfrag := doc.nodes[tmpl_nid].template_frag
+                        if host_nid > 0 && host_nid < doc.nodes.len && !doc.nodes[host_nid].is_text && js_dom_get_attr(doc, host_nid, "__xjs_shadow_root").len == 0 {
+                            srid := js_dom_create_elem_ns(doc, "#shadow-root", 0, false)
+                            js_dom_set_attr(doc, srid, "__xjs_shadow_host", str(host_nid))
+                            js_dom_set_attr(doc, srid, "__xjs_shadow_mode", srm)
+                            js_dom_set_attr(doc, host_nid, "__xjs_shadow_root", str(srid))
+                            if tfrag >= 0 && tfrag < doc.nodes.len {
+                                $t_kids := []int{}
+                                for ki in 0:doc.nodes[tfrag].children.len { t_kids.push(doc.nodes[tfrag].children[ki]) }
+                                for tk in t_kids {
+                                    doc.nodes[tk].parent = srid
+                                    doc.nodes[srid].children.push(tk)
+                                    js_dom_collect_shadow_styles_rec(doc, tk, 0)
+                                }
+                                doc.nodes[tfrag].children = []int{}
+                            }
+                            _ := js_dom_remove_child(doc, host_nid, tmpl_nid)
+                        }
+                    }
+                }
+                if js_dom_is_marker_scope_tag(&tag) {
+                    active_fmt = js_dom_clear_fmt_to_marker(&active_fmt)
+                }
+                stack = js_dom_stack_truncated(&stack, match_idx)
+            }
+            ->
+        }
+
+        // Duplicate <html>/<head>/<body> attribute merging in document parse mode (outside template/foreign)
+        if parent_id == 0 && !is_foreign && !js_dom_stack_has_tag(doc, &stack, &"template") {
+            if tag == "html" && doc.html_id >= 0 {
+                if ne < tt.len { js_dom_merge_attrs(doc, doc.html_id, &tt[ne:tt.len]) }
+                ->
+            }
+            if tag == "head" && doc.head_id >= 0 {
+                if ne < tt.len { js_dom_merge_attrs(doc, doc.head_id, &tt[ne:tt.len]) }
+                ->
+            }
+            if tag == "body" && doc.body_id >= 0 {
+                if ne < tt.len { js_dom_merge_attrs(doc, doc.body_id, &tt[ne:tt.len]) }
+                ->
+            }
+        }
+
+        $eff_parent := cur_parent
+        if stack.len > 1 && cur_ns == 0 {
+            // Scoped implicit closing (HTML5 tree construction subset)
+            $pop_to := -1
+            is_head_tag := js_dom_is_head_only_tag(&tag) || tag == "style" || tag == script_tag || tag == "noscript" || tag == "template"
+            if tag == "body" || !is_head_tag {
+                $hsi := stack.len - 1
+                while hsi >= 1 {
+                    if doc.nodes[stack[hsi]].tag == "head" {
+                        pop_to = hsi
+                        <-
+                    }
+                    hsi -= 1
+                }
+            }
+            if pop_to < 0 && js_dom_is_heading_tag(&tag) {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if js_dom_is_heading_tag(&st_tg) {
+                        pop_to = si
+                        <-
+                    }
+                    if st_tg != "p" && !js_dom_is_fmt_tag(&st_tg) { <- }
+                    si -= 1
+                }
+            }
+            if pop_to < 0 && (tag == "a" || tag == "button" || tag == "nobr") {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == tag {
+                        pop_to = si
+                        <-
+                    }
+                    if js_dom_is_scope_boundary(&st_tg) || st_tg == "p" || st_tg == "div" { <- }
+                    si -= 1
+                }
+            }
+            if pop_to < 0 && (tag == "rt" || tag == "rp") {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "rt" || st_tg == "rp" {
+                        pop_to = si
+                        <-
+                    }
+                    if st_tg == "ruby" || st_tg == "template" || st_tg == "body" { <- }
+                    si -= 1
+                }
+            }
+            if pop_to < 0 && js_dom_is_p_closing_tag(&tag) {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "p" {
+                        pop_to = si
+                        <-
+                    }
+                    if js_dom_is_scope_boundary(&st_tg) { <- }
+                    si -= 1
+                }
+            } else if pop_to < 0 && tag == "li" {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "li" {
+                        pop_to = si
+                        <-
+                    }
+                    if st_tg == "ul" || st_tg == "ol" || st_tg == "menu" || st_tg == "template" || st_tg == "body" { <- }
+                    si -= 1
+                }
+            } else if pop_to < 0 && (tag == "dt" || tag == "dd") {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "dt" || st_tg == "dd" {
+                        pop_to = si
+                        <-
+                    }
+                    if st_tg == "dl" || st_tg == "template" || st_tg == "body" { <- }
+                    si -= 1
+                }
+            } else if pop_to < 0 && (tag == "option" || tag == "optgroup") {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "option" || (tag == "optgroup" && st_tg == "optgroup") {
+                        pop_to = si
+                    } else if st_tg == "select" || st_tg == "template" || st_tg == "body" {
+                        <-
+                    }
+                    si -= 1
+                }
+            } else if pop_to < 0 && (tag == "td" || tag == "th") {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "td" || st_tg == "th" {
+                        pop_to = si
+                        <-
+                    }
+                    if st_tg == "tr" || st_tg == "table" || st_tg == "thead" || st_tg == "tbody" || st_tg == "tfoot" || st_tg == "template" || st_tg == "body" { <- }
+                    si -= 1
+                }
+            } else if pop_to < 0 && tag == "tr" {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if st_tg == "td" || st_tg == "th" || st_tg == "tr" {
+                        pop_to = si
+                    } else if st_tg == "table" || st_tg == "thead" || st_tg == "tbody" || st_tg == "tfoot" || st_tg == "template" || st_tg == "body" {
+                        <-
+                    }
+                    si -= 1
+                }
+            } else if pop_to < 0 && (tag == "thead" || tag == "tbody" || tag == "tfoot" || tag == "caption" || tag == "colgroup") {
+                $si := stack.len - 1
+                while si >= 1 {
+                    st_tg := doc.nodes[stack[si]].tag
+                    if js_dom_is_table_section_close(&st_tg) || (tag != "colgroup" && st_tg == "caption") {
+                        pop_to = si
+                    } else if st_tg == "table" || st_tg == "template" || st_tg == "body" {
+                        <-
+                    }
+                    si -= 1
+                }
+            }
+            if pop_to >= 1 {
+                pop_nid := stack[pop_to]
+                if tag == "a" || tag == "nobr" {
+                    $ri := active_fmt.len - 1
+                    while ri >= 0 && active_fmt[ri] != -1 {
+                        if active_fmt[ri] == pop_nid {
+                            active_fmt = js_dom_stack_remove_at(&active_fmt, ri)
+                            <-
+                        }
+                        ri -= 1
+                    }
+                }
+                stack = js_dom_stack_truncated(&stack, pop_to)
+                eff_parent = stack[stack.len - 1]
+            }
+        }
+        // Synthesize implicit <tbody> and <tr> when <td>/<th>/<tr> appears directly under <table>/section
+        if (tag == "td" || tag == "th") && (doc.nodes[eff_parent].tag == "table" || doc.nodes[eff_parent].tag == "thead" || doc.nodes[eff_parent].tag == "tbody" || doc.nodes[eff_parent].tag == "tfoot") {
+            if doc.nodes[eff_parent].tag == "table" {
+                tb_nid := js_dom_create_elem(doc, "tbody")
+                doc.nodes[tb_nid].parent = eff_parent
+                doc.nodes[eff_parent].children.push(tb_nid)
+                stack.push(tb_nid)
+                eff_parent = tb_nid
+            }
+            tr_nid := js_dom_create_elem(doc, "tr")
+            doc.nodes[tr_nid].parent = eff_parent
+            doc.nodes[eff_parent].children.push(tr_nid)
+            stack.push(tr_nid)
+            eff_parent = tr_nid
+        }
+        if tag == "tr" && doc.nodes[eff_parent].tag == "table" {
+            tb_nid := js_dom_create_elem(doc, "tbody")
+            doc.nodes[tb_nid].parent = eff_parent
+            doc.nodes[eff_parent].children.push(tb_nid)
+            stack.push(tb_nid)
+            eff_parent = tb_nid
+        }
+        // Synthesize implicit <colgroup> when <col> appears directly under <table>
+        if tag == "col" && doc.nodes[eff_parent].tag == "table" {
+            cg_nid := js_dom_create_elem(doc, "colgroup")
+            doc.nodes[cg_nid].parent = eff_parent
+            doc.nodes[eff_parent].children.push(cg_nid)
+            stack.push(cg_nid)
+            eff_parent = cg_nid
+        }
+
+        if cur_ns == 0 && active_fmt.len > 0 && !js_dom_is_special_block_tag(&tag) && !js_dom_is_head_only_tag(&tag) &&
+           tag != "html" && tag != "body" && tag != "head" && tag != script_tag && tag != "style" && tag != "template" &&
+           tag != "li" && tag != "tr" && tag != "td" && tag != "th" && tag != "thead" && tag != "tbody" && tag != "tfoot" &&
+           tag != "caption" && tag != "colgroup" && tag != "col" {
+            js_dom_reconstruct_active_fmt(doc, $&stack, $&active_fmt)
+            eff_parent = stack[stack.len - 1]
+        }
+
+        in_tmpl_now := js_dom_stack_has_tag(doc, &stack, &"template")
+        eff_attach_parent := hcore.aq_sel_i(doc.nodes[eff_parent].tag == "template" && doc.nodes[eff_parent].template_frag >= 0, doc.nodes[eff_parent].template_frag, eff_parent)
+        nid := js_dom_create_elem_ns(doc, tag + "", cur_ns, !in_tmpl_now)
+        if !is_close && ne < tt.len {
+            attr_s := tt[ne:tt.len]
+            js_dom_parse_attrs_into_ns(doc, nid, &attr_s, cur_ns)
+        }
+        ep_tg := &doc.nodes[eff_parent].tag
+        in_table_mode := *ep_tg == "table" || *ep_tg == "thead" || *ep_tg == "tbody" || *ep_tg == "tfoot" || *ep_tg == "tr" || *ep_tg == "colgroup"
+        $did_table_place := false
+        if in_table_mode && cur_ns == 0 {
+            tbl_nid := js_dom_find_enclosing_table(doc, &stack)
+            if tbl_nid >= 0 {
+                if tag == "form" {
+                    doc.nodes[nid].parent = tbl_nid
+                    doc.nodes[tbl_nid].children.push(nid)
+                    did_table_place = true
+                } else if tag == "input" && hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type")) == "hidden" {
+                    doc.nodes[nid].parent = tbl_nid
+                    doc.nodes[tbl_nid].children.push(nid)
+                    did_table_place = true
+                } else if js_dom_is_table_foster_tag(&tag) {
+                    tbl_parent := doc.nodes[tbl_nid].parent
+                    if tbl_parent >= 0 && tbl_parent < doc.nodes.len {
+                        _ := js_dom_insert_before(doc, tbl_parent, nid, tbl_nid)
+                        did_table_place = true
+                        if !self_close { stack.push(nid) }
+                    }
+                }
+            }
+        }
+        if did_table_place {
+            if js_dom_is_fmt_tag(&tag) && !self_close { active_fmt.push(nid) }
+            ->
+        }
+        doc.nodes[nid].parent = eff_attach_parent
+        doc.nodes[eff_attach_parent].children.push(nid)
+
+        if !in_tmpl_now && cur_ns == 0 {
+            if tag == "html" && doc.html_id < 0 { doc.html_id = nid }
+            else if tag == "head" && doc.head_id < 0 { doc.head_id = nid }
+            else if tag == "body" && doc.body_id < 0 { doc.body_id = nid }
+        }
+
+        // Raw-text / RCDATA / plaintext elements (HTML namespace only; foreign <style>/<title> use normal CDATA/text rules)
+        is_raw_html := (cur_ns == 0) && (tag == script_tag || tag == "style" || tag == "textarea" || tag == "title" ||
+                                         (tag == "noscript" && collect_scripts) || tag == "xmp" || tag == "iframe" || tag == "noembed" ||
+                                         tag == "noframes" || tag == "plaintext")
+        if !self_close && is_raw_html {
+            $copen := -1
+            $cend := -1
+            $inner := ""
+            if tag == "plaintext" {
+                inner = (*html)[pos:n]
+                pos = n
+            } else {
+                $found_close := false
+                if tag == script_tag {
+                    found_close = js_dom_find_script_close(html, pos, $&copen, $&cend)
+                } else {
+                    found_close = js_dom_find_raw_close(html, &tag, pos, $&copen, $&cend)
+                }
+                if found_close {
+                    if copen >= pos && copen < cend {
+                        inner = (*html)[pos:copen]
+                    }
+                    pos = cend
+                } else {
+                    inner = (*html)[pos:n]
+                    pos = n
+                }
+            }
+            if inner.len > 0 {
+                dec_in := hcore.aq_sel_s(tag == "textarea" || tag == "title", hcore.br_decode_entities(&inner), inner + "")
+                tid := js_dom_create_text(doc, dec_in)
+                doc.nodes[tid].parent = nid
+                doc.nodes[nid].children.push(tid)
+            }
+            if collect_scripts && !in_tmpl_now && tag == script_tag {
+                s_src := js_dom_get_attr(doc, nid, "src")
+                s_typ := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+                s_def := js_dom_has_attr(doc, nid, "defer")
+                s_asy := js_dom_has_attr(doc, nid, "async")
+                doc.scripts.push(JsScriptItem{
+                    nid: nid, src: s_src, body: inner, typ: s_typ,
+                    is_defer: s_def, is_async: s_asy
+                })
+            }
+            ->
+        }
+        // Foreign <style> raw text (allows <![CDATA[...]]> stripping inside SVG)
+        if !self_close && cur_ns != 0 && tag == "style" {
+            $copen := -1
+            $cend := -1
+            $inner := ""
+            if js_dom_find_raw_close(html, &tag, pos, $&copen, $&cend) {
+                if copen >= pos && copen < cend { inner = (*html)[pos:copen] }
+                pos = cend
+            } else {
+                inner = (*html)[pos:n]
+                pos = n
+            }
+            if inner.len > 0 {
+                // If wrapped in <![CDATA[...]]>, extract text cleanly
+                tr_s := strings.trim_space(&inner)
+                if hcore.aq_starts_with(&tr_s, cdata_open + "") && hcore.aq_ends_with(&tr_s, cdata_close + "") && tr_s.len >= 12 {
+                    inner = tr_s[9 : tr_s.len - 3]
+                }
+                tid := js_dom_create_text(doc, inner)
+                doc.nodes[tid].parent = nid
+                doc.nodes[nid].children.push(tid)
+            }
+            ->
+        }
+
+        if !self_close {
+            if stack.len >= max_depth {
+                js_dom_record_soft_err(doc, "tree_depth_quota_exceeded")
+            } else {
+                stack.push(nid)
+                if js_dom_is_fmt_tag(&tag) { active_fmt.push(nid) }
+                else if js_dom_is_marker_scope_tag(&tag) { active_fmt.push(-1) }
+            }
+        }
+    }
+    doc.bloom_valid = false
+}
+
+fn js_dom_is_head_only_tag(tag &string) bool {
+    << *tag == "html" || *tag == "head" || *tag == "body" || *tag == "title" ||
+       *tag == "meta" || *tag == "link" || *tag == "base"
+}
+
+pub fn js_dom_parse_html(html &string) JsDomDoc {
+    << js_dom_parse_html_quota(html, 32768, 256, 256, 16777216)
+}
+
+pub fn js_dom_parse_html_quota(html &string, max_nodes int, max_depth int, max_attrs int, max_bytes int) JsDomDoc {
+    $doc := js_dom_new_quota(max_nodes, max_depth, max_attrs, max_bytes)
+    js_dom_parse_fragment($&doc, 0, html, true)
+    if doc.html_id < 0 {
+        hid := js_dom_create_elem($&doc, "html")
+        doc.html_id = hid
+        doc.nodes[hid].parent = 0
+        // Reparent any top-level non-html children into <html>
+        $kept0 := []int{}
+        for ci in 0:doc.nodes[0].children.len {
+            cid := doc.nodes[0].children[ci]
+            if cid != hid {
+                doc.nodes[cid].parent = hid
+                doc.nodes[hid].children.push(cid)
+            }
+        }
+        kept0.push(hid)
+        doc.nodes[0].children = kept0
+    }
+    if doc.body_id < 0 {
+        bid := js_dom_create_elem($&doc, "body")
+        doc.body_id = bid
+        doc.nodes[bid].parent = doc.html_id
+        // Move non-metadata children from <html> and #document into synthesized <body>
+        $kept_h := []int{}
+        for ci in 0:doc.nodes[doc.html_id].children.len {
+            cid := doc.nodes[doc.html_id].children[ci]
+            cn := &doc.nodes[cid]
+            if cn.is_text || !js_dom_is_head_only_tag(&cn.tag) {
+                doc.nodes[cid].parent = bid
+                doc.nodes[bid].children.push(cid)
+            } else {
+                kept_h.push(cid)
+            }
+        }
+        kept_h.push(bid)
+        doc.nodes[doc.html_id].children = kept_h
+        $kept_r := []int{}
+        for ci in 0:doc.nodes[0].children.len {
+            cid := doc.nodes[0].children[ci]
+            if cid == doc.html_id {
+                kept_r.push(cid)
+            } else {
+                cn := &doc.nodes[cid]
+                if cn.is_text || !js_dom_is_head_only_tag(&cn.tag) {
+                    doc.nodes[cid].parent = bid
+                    doc.nodes[bid].children.push(cid)
+                } else {
+                    kept_r.push(cid)
+                }
+            }
+        }
+        doc.nodes[0].children = kept_r
+    }
+    if doc.head_id < 0 && doc.html_id >= 0 {
+        hdid := js_dom_create_elem($&doc, "head")
+        doc.head_id = hdid
+        hid := doc.html_id
+        bid := doc.body_id
+        if bid >= 0 && doc.nodes[bid].parent == hid {
+            _ := js_dom_insert_before($&doc, hid, hdid, bid)
+        } else {
+            _ := js_dom_append_child($&doc, hid, hdid)
+        }
+    }
+    doc.dirty = false
+    << doc
+}
+
+pub fn js_dom_set_inner_html(doc $&JsDomDoc, nid int, html &string) {
+    if nid < 0 || nid >= doc.nodes.len { << }
+    $target_id := nid
+    is_tmpl := doc.nodes[nid].tag == "template"
+    if is_tmpl {
+        if doc.nodes[nid].template_frag < 0 {
+            fid := doc.nodes.len
+            doc.nodes.push(js_dom_empty_node(fid, "#fragment", false, ""))
+            doc.nodes[fid].template_owner = nid
+            doc.nodes[nid].template_frag = fid
+        }
+        target_id = doc.nodes[nid].template_frag
+    }
+    for ci in 0:doc.nodes[target_id].children.len {
+        oc := doc.nodes[target_id].children[ci]
+        if oc >= 0 && oc < doc.nodes.len { doc.nodes[oc].parent = -1 }
+    }
+    had_kids := doc.nodes[target_id].children.len > 0
+    doc.nodes[target_id].children = []int{}
+    if !is_tmpl && doc.style_nids.len > 0 && (doc.nodes[nid].tag == "style" || had_kids) {
+        doc.style_ver += 1
+    }
+    if html.len > 0 {
+        js_dom_parse_fragment(doc, target_id, html, false)
+    }
+    if doc.nodes[nid].tag == "html" {
+        $has_head := false
+        $has_body := false
+        for ci in 0:doc.nodes[nid].children.len {
+            cid := doc.nodes[nid].children[ci]
+            if cid >= 0 && cid < doc.nodes.len {
+                if doc.nodes[cid].tag == "head" { has_head = true }
+                else if doc.nodes[cid].tag == "body" { has_body = true }
+            }
+        }
+        if !has_head {
+            hid := js_dom_create_elem(doc, "head")
+            doc.nodes[hid].parent = nid
+            $nk := [hid]
+            for cid in doc.nodes[nid].children { nk.push(cid) }
+            doc.nodes[nid].children = nk
+            if nid == doc.html_id { doc.head_id = hid }
+        }
+        if !has_body {
+            bid := js_dom_create_elem(doc, "body")
+            doc.nodes[bid].parent = nid
+            doc.nodes[nid].children.push(bid)
+            if nid == doc.html_id { doc.body_id = bid }
+        }
+    }
+    doc.bloom_valid = false
+    js_dom_mark_dirty(doc, nid, DOM_DIRTY_STYLE | DOM_DIRTY_LAYOUT | DOM_DIRTY_PAINT)
+    doc.dirty = true
+}
+

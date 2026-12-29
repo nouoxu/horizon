@@ -55,7 +55,7 @@ fn br_palette_push_if_match(
     payload string,
     tab_idx int
 ) {
-    if out.len >= 12 { << }
+    if out.len >= 24 { << }
     if br_palette_matches(ql, &title, &subtitle, &payload) {
         out.push(PaletteItem{
             kind: kind,
@@ -68,6 +68,12 @@ fn br_palette_push_if_match(
             tab_idx: tab_idx
         })
     }
+}
+
+pub fn br_palette_scroll_off(n_items int, sel int) int {
+    if n_items <= 8 { << 0 }
+    s := hcore.aq_clamp_i(sel, 0, n_items - 1)
+    << hcore.aq_clamp_i(s - 7, 0, n_items - 8)
 }
 
 pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
@@ -85,6 +91,20 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
     cat_priv := hi18n.br_i18n_tr(&loc, "pal.cat_priv")
     cat_lib := hi18n.br_i18n_tr(&loc, "pal.cat_lib")
     cat_stor := hi18n.br_i18n_tr(&loc, "pal.cat_stor")
+
+    // On empty query with multiple tabs open, surface up to 3 open tabs immediately
+    $top_tab_cnt := 0
+    if ql.len == 0 && d.br.tabs.len > 1 {
+        top_tab_cnt = hcore.aq_min_i(3, d.br.tabs.len)
+        for ti in 0:top_tab_cnt {
+            tb := &d.br.tabs[ti]
+            $ic_t := 0xE97E
+            $ic_c := 0
+            br_internal_icon_for_url(&tb.url, tb.is_private, tb.is_source, tb.is_reader, d.dark_mode, $&ic_t, $&ic_c)
+            tt_t := hcore.aq_sel_s(tb.title.len > 0, tb.title + "", tb.url + "")
+            br_palette_push_if_match($&out, &ql, 1, ic_t, tt_t, cat_tabs + " " + str(ti + 1), "", HZ_PAL_ACT_TAB, tb.url + "", ti)
+        }
+    }
 
     // 1. Actions (keep English keywords in payload so queries work in every locale)
     th_lbl := hcore.aq_sel_s(d.dark_mode, hi18n.br_i18n_tr(&loc, "pal.switch_light"), hi18n.br_i18n_tr(&loc, "pal.switch_dark"))
@@ -104,14 +124,14 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
     br_palette_push_if_match($&out, &ql, 0, 0xEA42, hi18n.br_i18n_tr(&loc, "pal.clear_cache"), cat_stor + "", "", HZ_PAL_ACT_CLEAR_CACHE, "clear cache storage", -1)
 
     // 2. Open Tabs
-    for ti in 0:d.br.tabs.len {
-        if out.len >= 12 { <- }
+    for ti in top_tab_cnt:d.br.tabs.len {
+        if out.len >= 24 { <- }
         tb := &d.br.tabs[ti]
         $ic_t := 0xE97E
         $ic_c := 0
         br_internal_icon_for_url(&tb.url, tb.is_private, tb.is_source, tb.is_reader, d.dark_mode, $&ic_t, $&ic_c)
         tt_t := hcore.aq_sel_s(tb.title.len > 0, tb.title + "", tb.url + "")
-        br_palette_push_if_match($&out, &ql, 1, ic_t, tt_t, "Tab " + str(ti + 1) + " · " + tb.url, "", HZ_PAL_ACT_TAB, tb.url + "", ti)
+        br_palette_push_if_match($&out, &ql, 1, ic_t, tt_t, cat_tabs + " " + str(ti + 1), "", HZ_PAL_ACT_TAB, tb.url + "", ti)
     }
 
     // 3. Built-in horizon:// Pages
@@ -127,7 +147,7 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
         hi18n.br_i18n_tr(&loc, "nav.docs")
     ]
     for pi in 0:pg_urls.len {
-        if out.len >= 12 { <- }
+        if out.len >= 24 { <- }
         pu := pg_urls[pi] + ""
         $pic := 0xEA6C
         $pc := 0
@@ -137,7 +157,7 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
 
     // 4. Bookmarks
     for bi in 0:d.br.user_bms.len {
-        if out.len >= 12 { <- }
+        if out.len >= 24 { <- }
         bu := d.br.user_bms[bi] + ""
         br_palette_push_if_match($&out, &ql, 3, 0xE9FB, br_short_bm_label(&bu), bu + "", "", HZ_PAL_ACT_NAV, bu + "", -1)
     }
@@ -146,12 +166,12 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
 }
 
 pub fn br_palette_rect(lay &ChromeLayout, n_items int, ox $&int, oy $&int, ow $&int, oh $&int) {
-    w_p := hcore.aq_min_i(540, hcore.aq_max_i(280, lay.ww - 48))
+    w_p := hcore.aq_min_i(560, hcore.aq_max_i(280, lay.ww - 48))
     vis_n := hcore.aq_clamp_i(n_items, 1, 8)
     *ow = w_p
     *ox = lay.wx + (lay.ww - w_p) / 2
     *oy = lay.nav_y + lay.nav_h + 12
-    *oh = 46 + vis_n * 34 + 8
+    *oh = 46 + vis_n * 34 + 34
 }
 
 pub fn (d $&AqDesktop) br_palette_toggle() {
@@ -297,66 +317,94 @@ pub fn ui_draw_command_palette(
     if q_empty {
         q_disp = hi18n.br_i18n_tr(&loc_d, "pal.placeholder")
     }
-    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 40), f64(py + 14), 13.0, hcore.aq_sel_i(q_empty, th.ink_muted, th.ink_primary), 255, false, &q_disp, px + 38, py + 8, px + pw - 62, py + 38)
-    if !q_empty {
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 44), f64(py + 14), 13.0, hcore.aq_sel_i(q_empty, th.ink_muted, th.ink_primary), 255, false, &q_disp, px + 40, py + 8, px + pw - 62, py + 38)
+    if q_empty {
+        hgfx.aq_fill_rrect(base, f64(px + 40), f64(py + 14), 1.6, 16.0, 0.5, th.accent_brand, 255)
+    } else {
         qw := int(hgfx.aq_text_width(fstack, atl, 13.0, &d.br.cmd_palette_q) + 0.5)
-        cx_p := hcore.aq_clamp_i(px + 40 + qw + 1, px + 40, px + pw - 64)
+        cx_p := hcore.aq_clamp_i(px + 44 + qw + 1, px + 44, px + pw - 64)
         hgfx.aq_fill_rrect(base, f64(cx_p), f64(py + 14), 1.6, 16.0, 0.5, th.accent_brand, 255)
     }
     esc_hint := "ESC"
-    hgfx.aq_fill_rrect(base, f64(px + pw - 48), f64(py + 13), 34.0, 19.0, 5.0, th.bg_subtle, 220)
-    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + pw - 42), f64(py + 16), 9.5, th.ink_secondary, 235, true, &esc_hint, px + pw - 48, py + 12, px + pw - 12, py + 34)
+    esc_tw := int(hgfx.aq_text_width(fstack, atl, 9.5, &esc_hint) + 0.5)
+    hgfx.aq_fill_rrect(base, f64(px + pw - 50), f64(py + 13), 36.0, 19.0, 5.0, th.bg_subtle, 235)
+    hgfx.aq_stroke_rrect(base, f64(px + pw - 50), f64(py + 13), 36.0, 19.0, 5.0, 1.0, th.border_hairline, 230)
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + pw - 50 + hcore.aq_max_i(4, (36 - esc_tw) / 2)), f64(py + 16), 9.5, th.ink_secondary, 235, true, &esc_hint, px + pw - 50, py + 12, px + pw - 14, py + 34)
 
     hgfx.aq_fill_rrect(base, f64(px + 1), f64(py + 44), f64(pw - 2), 1.0, 0.0, th.border_hairline, 210)
 
     if items.len == 0 {
         empty_m := hi18n.br_i18n_tr(&loc_d, "pal.empty")
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 18), f64(py + 56), 12.0, th.ink_muted, 240, false, &empty_m, px + 14, py + 48, px + pw - 14, py + 80)
+        foot_y0 := py + ph - 26
+        hgfx.aq_fill_rrect(base, f64(px + 1), f64(foot_y0), f64(pw - 2), 1.0, 0.0, th.border_hairline, 180)
+        phint0 := hi18n.br_i18n_tr(&loc_d, "pal.hint")
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 16), f64(foot_y0 + 6), 10.5, th.ink_muted, 230, false, &phint0, px + 14, foot_y0, px + pw - 14, py + ph)
         <<
     }
 
     vis_cnt := hcore.aq_min_i(8, items.len)
-    sel_idx := hcore.aq_clamp_i(d.br.cmd_palette_sel, 0, vis_cnt - 1)
-    for ii in 0:vis_cnt {
+    sel_idx := hcore.aq_clamp_i(d.br.cmd_palette_sel, 0, items.len - 1)
+    scroll_off := br_palette_scroll_off(items.len, sel_idx)
+    $has_any_sc := false
+    for vi0 in 0:vis_cnt {
+        if items[scroll_off + vi0].shortcut.len > 0 { has_any_sc = true }
+    }
+    sc_col_w := hcore.aq_sel_i(has_any_sc && pw >= 380, 96, 0)
+    for vi in 0:vis_cnt {
+        ii := scroll_off + vi
         it := &items[ii]
-        ry := py + 48 + ii * 34
+        ry := py + 48 + vi * 34
         hov_r := mx >= px + 8 && mx <= px + pw - 8 && my >= ry && my < ry + 32
         is_sel := ii == sel_idx
         if is_sel {
-            hgfx.aq_fill_rrect(base, f64(px + 8), f64(ry), f64(pw - 16), 32.0, 7.0, th.accent_brand, 235)
+            hgfx.aq_fill_rrect(base, f64(px + 8), f64(ry), f64(pw - 16), 32.0, 8.0, th.accent_soft, hcore.aq_sel_i(th.dark, 225, 245))
+            hgfx.aq_stroke_rrect(base, f64(px + 8), f64(ry), f64(pw - 16), 32.0, 8.0, 1.0, th.accent_brand, 115)
+            hgfx.aq_fill_rrect(base, f64(px + 9), f64(ry + 7), 2.5, 18.0, 1.2, th.accent_brand, 245)
         } else if hov_r {
-            hgfx.aq_fill_rrect(base, f64(px + 8), f64(ry), f64(pw - 16), 32.0, 7.0, th.bg_hover, 235)
+            hgfx.aq_fill_rrect(base, f64(px + 8), f64(ry), f64(pw - 16), 32.0, 8.0, th.bg_hover, 235)
         }
         ic_s := hcore.br_encode_utf8(it.icon)
-        ic_c := hcore.aq_sel_i(is_sel, 0xFFFFFF, hcore.aq_sel_i(hov_r, th.ink_primary, th.ink_secondary))
-        t_c := hcore.aq_sel_i(is_sel, 0xFFFFFF, th.ink_primary)
-        s_c := hcore.aq_sel_i(is_sel, 0xFFE4E6, hcore.aq_sel_i(hov_r, th.ink_secondary, th.ink_muted))
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 18), f64(ry + 9), 13.0, ic_c, 245, false, &ic_s, px + 14, ry, px + 36, ry + 32)
+        ic_c := hcore.aq_sel_i(is_sel, th.accent_brand, hcore.aq_sel_i(hov_r, th.ink_primary, th.ink_secondary))
+        t_c := th.ink_primary
+        s_c := hcore.aq_sel_i(is_sel || hov_r, th.ink_secondary, th.ink_muted)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 20), f64(ry + 9), 13.0, ic_c, 245, false, &ic_s, px + 14, ry, px + 38, ry + 32)
         ks := it.shortcut + ""
         $sc_w := 0
         if ks.len > 0 {
-            sc_w = hcore.aq_max_i(34, int(hgfx.aq_text_width(fstack, atl, 10.0, &ks) + 0.5) + 16)
+            sc_w = hcore.aq_max_i(34, int(hgfx.aq_text_width(fstack, atl, 10.0, &ks) + 0.5) + 14)
         }
-        right_lim := px + pw - 16 - sc_w
+        right_lim := px + pw - 16 - hcore.aq_sel_i(sc_col_w > 0, sc_col_w, sc_w)
         ttl_s := it.title + ""
         sub_s := it.subtitle + ""
-        sub_w := hcore.aq_sel_i(sub_s.len > 0, int(hgfx.aq_text_width(fstack, atl, 11.0, &sub_s) + 0.5), 0)
+        $sub_draw_w := 0
+        if sub_s.len > 0 && right_lim > px + 210 {
+            sub_draw_w = hcore.aq_min_i(int(hgfx.aq_text_width(fstack, atl, 10.5, &sub_s) + 0.5), 130)
+        }
         bold_pad := hcore.aq_sel_i(is_sel, (ttl_s.len + 2) / 2, 0)
-        sub_reserve := hcore.aq_sel_i(sub_s.len > 0 && right_lim > px + 210, hcore.aq_min_i(sub_w + 14, 110), 4)
-        ttl_budget := hcore.aq_max_i(80, right_lim - (px + 42) - sub_reserve - bold_pad)
+        sub_reserve := hcore.aq_sel_i(sub_draw_w > 0, sub_draw_w + 18, 4)
+        ttl_budget := hcore.aq_max_i(80, right_lim - (px + 44) - sub_reserve - bold_pad)
         ttl_disp := br_ellipsize_text(fstack, atl, 12.5, &ttl_s, ttl_budget)
         ttl_clip_r := hcore.aq_max_i(px + 120, right_lim - sub_reserve)
-        end_ttl_x := hgfx.aq_draw_text_span_clipped(base, fstack, atl, f64(px + 42), f64(ry + 8), 12.5, t_c, 255, is_sel, &ttl_disp, px + 40, ry, ttl_clip_r, ry + 32)
-        if sub_s.len > 0 && right_lim > px + 210 {
-            sub_x := int(end_ttl_x + 10.5)
-            if right_lim - sub_x > 44 {
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(sub_x), f64(ry + 9), 11.0, s_c, 225, false, &sub_s, sub_x, ry, right_lim - 4, ry + 32)
-            }
+        _ := hgfx.aq_draw_text_span_clipped(base, fstack, atl, f64(px + 44), f64(ry + 8), 12.5, t_c, 255, is_sel, &ttl_disp, px + 40, ry, ttl_clip_r, ry + 32)
+        if sub_draw_w > 0 {
+            sub_x := right_lim - sub_draw_w - 6
+            sub_disp := br_ellipsize_text(fstack, atl, 10.5, &sub_s, sub_draw_w + 2)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(sub_x), f64(ry + 9), 10.5, s_c, 230, false, &sub_disp, sub_x - 2, ry, right_lim - 2, ry + 32)
         }
         if ks.len > 0 {
             kx := px + pw - 14 - sc_w
-            hgfx.aq_fill_rrect(base, f64(kx), f64(ry + 6), f64(sc_w), 20.0, 5.0, hcore.aq_sel_i(is_sel, 0xFFFFFF, th.bg_subtle), hcore.aq_sel_i(is_sel, 48, 220))
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(kx + 8), f64(ry + 9), 10.0, hcore.aq_sel_i(is_sel, 0xFFFFFF, th.ink_secondary), 245, false, &ks, kx, ry + 6, kx + sc_w, ry + 26)
+            kbg := hcore.aq_sel_i(is_sel, th.bg_elevated, th.bg_subtle)
+            kbdr := hcore.aq_sel_i(is_sel, th.accent_brand, th.border_hairline)
+            kfg := hcore.aq_sel_i(is_sel, th.ink_primary, th.ink_secondary)
+            hgfx.aq_fill_rrect(base, f64(kx), f64(ry + 6), f64(sc_w), 20.0, 5.0, kbg, 235)
+            hgfx.aq_stroke_rrect(base, f64(kx), f64(ry + 6), f64(sc_w), 20.0, 5.0, 1.0, kbdr, hcore.aq_sel_i(is_sel, 110, 210))
+            ktw := int(hgfx.aq_text_width(fstack, atl, 10.0, &ks) + 0.5)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(kx + hcore.aq_max_i(4, (sc_w - ktw) / 2)), f64(ry + 9), 10.0, kfg, 245, false, &ks, kx, ry + 6, kx + sc_w, ry + 26)
         }
     }
+    foot_y := py + ph - 26
+    hgfx.aq_fill_rrect(base, f64(px + 1), f64(foot_y), f64(pw - 2), 1.0, 0.0, th.border_hairline, 180)
+    phint := hi18n.br_i18n_tr(&loc_d, "pal.hint")
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 16), f64(foot_y + 6), 10.5, th.ink_muted, 230, false, &phint, px + 14, foot_y, px + pw - 14, py + ph)
 }

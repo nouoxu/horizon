@@ -1,0 +1,324 @@
+@"github.com/xulang-org/horizon/dom"
+
+hcore #"github.com/xulang-org/horizon/core"
+#strings
+
+pub fn js_dom_camel_to_kebab(s &string) string {
+    $out := ""
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c >= 65 && c <= 90 {
+            out.push_byte(45)
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    << out
+}
+
+pub fn js_dom_kebab_to_camel(s &string) string {
+    $out := ""
+    $up := false
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 45 {
+            up = true
+        } else if up {
+            if c >= 97 && c <= 122 { out.push_byte(c - 32) }
+            else { out.push_byte(c) }
+            up = false
+        } else {
+            out.push_byte(c)
+        }
+    }
+    << out
+}
+
+fn js_dom_eq_slice(a &string, b &string, p0 int, p1 int) bool {
+    n := p1 - p0
+    if a.len != n { << false }
+    for i in 0:n {
+        if ((*a)[i] & 255) != ((*b)[p0 + i] & 255) { << false }
+    }
+    << true
+}
+
+fn js_dom_eq_lower_slice(tag_lower &string, b &string, p0 int, p1 int) bool {
+    n := p1 - p0
+    if tag_lower.len != n { << false }
+    for i in 0:n {
+        $bc := (*b)[p0 + i] & 255
+        if bc >= 65 && bc <= 90 { bc += 32 }
+        if ((*tag_lower)[i] & 255) != bc { << false }
+    }
+    << true
+}
+
+fn js_dom_str_has_token_slice(hay &string, tok_src &string, p0 int, p1 int) bool {
+    tlen := p1 - p0
+    hlen := hay.len
+    if tlen <= 0 || hlen < tlen { << false }
+    $i := 0
+    while i < hlen {
+        while i < hlen {
+            c := (*hay)[i] & 255
+            if c != 32 && c != 9 && c != 10 && c != 13 && c != 12 { <- }
+            i += 1
+        }
+        s0 := i
+        while i < hlen {
+            c := (*hay)[i] & 255
+            if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 { <- }
+            i += 1
+        }
+        if i - s0 == tlen {
+            $eq := true
+            for j in 0:tlen {
+                if ((*hay)[s0 + j] & 255) != ((*tok_src)[p0 + j] & 255) {
+                    eq = false
+                    <-
+                }
+            }
+            if eq { << true }
+        }
+    }
+    << false
+}
+
+fn js_dom_str_has_token(hay &string, tok &string) bool {
+    tlen := tok.len
+    hlen := hay.len
+    if tlen == 0 || hlen < tlen { << false }
+    $i := 0
+    while i < hlen {
+        while i < hlen {
+            c := (*hay)[i] & 255
+            if c != 32 && c != 9 && c != 10 && c != 13 && c != 12 { <- }
+            i += 1
+        }
+        s0 := i
+        while i < hlen {
+            c := (*hay)[i] & 255
+            if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 { <- }
+            i += 1
+        }
+        if i - s0 == tlen {
+            $eq := true
+            for j in 0:tlen {
+                if ((*hay)[s0 + j] & 255) != ((*tok)[j] & 255) {
+                    eq = false
+                    <-
+                }
+            }
+            if eq { << true }
+        }
+    }
+    << false
+}
+
+pub fn js_dom_class_contains(doc &JsDomDoc, nid int, cls string) bool {
+    if cls.len == 0 || nid < 0 || nid >= doc.nodes.len { << false }
+    n := &doc.nodes[nid]
+    for i in 0:n.attr_keys.len {
+        if n.attr_keys[i] == "class" {
+            << js_dom_str_has_token(&n.attr_vals[i], &cls)
+        }
+    }
+    << false
+}
+
+pub fn js_dom_class_add(doc $&JsDomDoc, nid int, cls string) {
+    js_dom_token_add(doc, nid, "class", cls)
+}
+
+pub fn js_dom_class_remove(doc $&JsDomDoc, nid int, cls string) {
+    js_dom_token_remove(doc, nid, "class", cls)
+}
+
+pub fn js_dom_class_toggle(doc $&JsDomDoc, nid int, cls string, has_force bool, force bool) bool {
+    << js_dom_token_toggle(doc, nid, "class", cls, has_force, force)
+}
+
+fn js_dom_parse_inline_pairs(cur &string, out_keys $&[]string, out_vals $&[]string) {
+    if cur.len == 0 { << }
+    $pos := 0
+    n := cur.len
+    while pos < n {
+        $semi := -1
+        $qc := 0
+        $pdep := 0
+        $i := pos
+        while i < n {
+            c := (*cur)[i] & 255
+            if qc != 0 {
+                if c == qc { qc = 0 }
+            } else if c == 34 || c == 39 {
+                qc = c
+            } else if c == 40 {
+                pdep += 1
+            } else if c == 41 && pdep > 0 {
+                pdep -= 1
+            } else if c == 59 && pdep == 0 {
+                semi = i
+                <-
+            }
+            i += 1
+        }
+        end := hcore.aq_sel_i(semi >= 0, semi, n)
+        if end > pos {
+            t := strings.trim_space(&(*cur)[pos:end])
+            col := hcore.br_index_of(&t, ":", 0)
+            if col > 0 {
+                kr := strings.trim_space(&t[0:col])
+                vr := strings.trim_space(&t[col + 1 : t.len])
+                if kr.len > 0 && vr.len > 0 {
+                    k := hcore.aq_sel_s(hcore.aq_starts_with(&kr, "--"), kr + "", hcore.br_to_lower_ascii(&kr))
+                    $found := false
+                    for ki in 0:out_keys.len {
+                        if out_keys[ki] == k {
+                            out_vals[ki] = vr + ""
+                            found = true
+                            <-
+                        }
+                    }
+                    if !found {
+                        out_keys.push(k)
+                        out_vals.push(vr)
+                    }
+                }
+            }
+        }
+        if semi < 0 { <- }
+        pos = semi + 1
+    }
+}
+
+fn js_dom_ensure_inline_parsed(doc $&JsDomDoc, nid int) {
+    if nid < 0 || nid >= doc.nodes.len || doc.nodes[nid].inline_parsed { << }
+    $raw_s := ""
+    for ai in 0:doc.nodes[nid].attr_keys.len {
+        if doc.nodes[nid].attr_keys[ai] == "style" {
+            raw_s = doc.nodes[nid].attr_vals[ai] + ""
+            <-
+        }
+    }
+    $ks := []string{}
+    $vs := []string{}
+    js_dom_parse_inline_pairs(&raw_s, $&ks, $&vs)
+    doc.nodes[nid].inline_keys = ks
+    doc.nodes[nid].inline_vals = vs
+    doc.nodes[nid].inline_parsed = true
+    doc.nodes[nid].inline_attr_dirty = false
+}
+
+pub fn js_dom_flush_node_inline_style(doc $&JsDomDoc, nid int) {
+    if nid < 0 || nid >= doc.nodes.len || !doc.nodes[nid].inline_attr_dirty { << }
+    ser := js_dom_format_inline_pairs(&doc.nodes[nid].inline_keys, &doc.nodes[nid].inline_vals)
+    doc.nodes[nid].inline_attr_dirty = false
+    for ai in 0:doc.nodes[nid].attr_keys.len {
+        if doc.nodes[nid].attr_keys[ai] == "style" {
+            doc.nodes[nid].attr_vals[ai] = ser
+            <<
+        }
+    }
+    doc.nodes[nid].attr_keys.push("style")
+    doc.nodes[nid].attr_vals.push(ser)
+}
+
+pub fn js_dom_flush_all_inline_styles(doc $&JsDomDoc) {
+    for ni in 0:doc.nodes.len {
+        if doc.nodes[ni].inline_attr_dirty {
+            js_dom_flush_node_inline_style(doc, ni)
+        }
+    }
+}
+
+pub fn js_dom_style_set(doc $&JsDomDoc, nid int, prop string, val string) {
+    if nid < 0 || nid >= doc.nodes.len || prop.len == 0 { << }
+    js_dom_ensure_inline_parsed(doc, nid)
+    is_var := hcore.aq_starts_with(&prop, "--")
+    pl := hcore.aq_sel_s(is_var, prop + "", hcore.br_to_lower_ascii(&prop))
+    val_t := strings.trim_space(&val)
+    $found_i := -1
+    for i in 0:doc.nodes[nid].inline_keys.len {
+        if doc.nodes[nid].inline_keys[i] == pl {
+            found_i = i
+            <-
+        }
+    }
+    if val_t.len == 0 {
+        if found_i >= 0 {
+            $nk := []string{}
+            $nv := []string{}
+            for i in 0:doc.nodes[nid].inline_keys.len {
+                if i != found_i {
+                    nk.push(doc.nodes[nid].inline_keys[i] + "")
+                    nv.push(doc.nodes[nid].inline_vals[i] + "")
+                }
+            }
+            doc.nodes[nid].inline_keys = nk
+            doc.nodes[nid].inline_vals = nv
+            doc.nodes[nid].inline_attr_dirty = true
+            js_dom_mark_dirty(doc, nid, DOM_DIRTY_STYLE | DOM_DIRTY_LAYOUT | DOM_DIRTY_PAINT)
+            doc.dirty = true
+        }
+        <<
+    }
+    if found_i >= 0 {
+        if doc.nodes[nid].inline_vals[found_i] == val_t { << }
+        doc.nodes[nid].inline_vals[found_i] = val_t
+    } else {
+        doc.nodes[nid].inline_keys.push(pl)
+        doc.nodes[nid].inline_vals.push(val_t)
+    }
+    doc.nodes[nid].inline_attr_dirty = true
+    js_dom_mark_dirty(doc, nid, DOM_DIRTY_STYLE | DOM_DIRTY_LAYOUT | DOM_DIRTY_PAINT)
+    doc.dirty = true
+}
+
+pub fn js_dom_style_remove(doc $&JsDomDoc, nid int, prop string) string {
+    prev := js_dom_style_get(doc, nid, prop + "")
+    js_dom_style_set(doc, nid, prop, "")
+    << prev
+}
+
+pub fn js_dom_style_count(doc &JsDomDoc, nid int) int {
+    if nid < 0 || nid >= doc.nodes.len { << 0 }
+    n := &doc.nodes[nid]
+    if n.inline_parsed {
+        << n.inline_keys.len
+    }
+    cur := js_dom_get_attr(doc, nid, "style")
+    if cur.len == 0 { << 0 }
+    $ks := []string{}
+    $vs := []string{}
+    js_dom_parse_inline_pairs(&cur, $&ks, $&vs)
+    << ks.len
+}
+
+pub fn js_dom_style_get(doc &JsDomDoc, nid int, prop string) string {
+    if nid < 0 || nid >= doc.nodes.len || prop.len == 0 { << "" }
+    pl := hcore.aq_sel_s(hcore.aq_starts_with(&prop, "--"), prop + "", hcore.br_to_lower_ascii(&prop))
+    n := &doc.nodes[nid]
+    if n.inline_parsed {
+        for i in 0:hcore.aq_min_i(n.inline_keys.len, n.inline_vals.len) {
+            if n.inline_keys[i] == pl {
+                << n.inline_vals[i] + ""
+            }
+        }
+        << ""
+    }
+    cur := js_dom_get_attr(doc, nid, "style")
+    if cur.len == 0 { << "" }
+    $ks := []string{}
+    $vs := []string{}
+    js_dom_parse_inline_pairs(&cur, $&ks, $&vs)
+    for i in 0:hcore.aq_min_i(ks.len, vs.len) {
+        if ks[i] == pl {
+            << vs[i] + ""
+        }
+    }
+    << ""
+}
+

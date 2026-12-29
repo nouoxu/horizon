@@ -1,0 +1,2402 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+pub struct JsCoroLoop {
+    pub label string
+    pub break_patches []int
+    pub cont_patches []int
+    pub env_depth int
+    pub try_depth int
+    pub iter_depth int
+    pub pend_depth int
+    pub is_switch bool
+}
+
+pub struct JsCoroComp {
+    pub ast_idx int
+    pub ops []JsGenOp
+    pub loops []JsCoroLoop
+    pub env_depth int
+    pub try_depth int
+    pub iter_depth int
+    pub pend_depth int
+}
+fn js_ast_has_suspend(ast &JsAst, nid int, depth int) bool {
+    if depth > 64 || nid < 0 || nid >= ast.nodes.len { << false }
+    k := ast.nodes[nid].kind
+    if k == JSN_FUNC || k == JSN_CLASS { << false }
+    if k == JSN_YIELD || k == JSN_AWAIT { << true }
+    if k == JSN_FOR_IN && (ast.nodes[nid].flag & 8) != 0 { << true }
+    for i in 0:ast.nodes[nid].kids.len {
+        if js_ast_has_suspend(ast, ast.nodes[nid].kids[i], depth + 1) { << true }
+    }
+    << false
+}
+
+fn js_ast_needs_coro_stmt(ast &JsAst, nid int, depth int) bool {
+    if depth > 64 || nid < 0 || nid >= ast.nodes.len { << false }
+    k := ast.nodes[nid].kind
+    if k == JSN_FUNC || k == JSN_CLASS { << false }
+    if k == JSN_YIELD || k == JSN_AWAIT || k == JSN_RETURN || k == JSN_BREAK || k == JSN_CONT || k == JSN_THROW || k == JSN_IMPORT || k == JSN_EXPORT_DEFAULT || k == JSN_EXPORT_NAMED {
+        << true
+    }
+    if k == JSN_FOR_IN && (ast.nodes[nid].flag & 8) != 0 { << true }
+    for i in 0:ast.nodes[nid].kids.len {
+        if js_ast_needs_coro_stmt(ast, ast.nodes[nid].kids[i], depth + 1) { << true }
+    }
+    << false
+}
+
+fn js_ast_has_tla(ast &JsAst, nid int, depth int) bool {
+    if depth > 64 || nid < 0 || nid >= ast.nodes.len { << false }
+    k := ast.nodes[nid].kind
+    if k == JSN_FUNC || k == JSN_CLASS { << false }
+    if k == JSN_AWAIT { << true }
+    if k == JSN_FOR_IN && (ast.nodes[nid].flag & 8) != 0 { << true }
+    for i in 0:ast.nodes[nid].kids.len {
+        if js_ast_has_tla(ast, ast.nodes[nid].kids[i], depth + 1) { << true }
+    }
+    << false
+}
+
+fn js_coro_emit(c $&JsCoroComp, op int, a int, b int, cc int, s string) int {
+    idx := c.ops.len
+    c.ops.push(JsGenOp{op: op, a: a, b: b, c: cc, s: s})
+    << idx
+}
+
+fn js_coro_emit_jump_unwind(c $&JsCoroComp, target_pc int, ed int, td int, id int) int {
+    << js_coro_emit(c, OP_JUMP_UNWIND, target_pc, ed, td, str(id))
+}
+
+fn js_coro_emit_expr(c $&JsCoroComp, ast &JsAst, nid int) {
+    if nid < 0 || nid >= ast.nodes.len {
+        _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "")
+        <<
+    }
+    if !js_ast_has_suspend(ast, nid, 0) {
+        _ := js_coro_emit(c, OP_EVAL_EXPR, nid, 0, 0, "")
+        <<
+    }
+    nd := &ast.nodes[nid]
+    k := nd.kind
+    if k == JSN_YIELD {
+        if nd.kids.len >= 1 && nd.kids[0] >= 0 {
+            js_coro_emit_expr(c, ast, nd.kids[0])
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "")
+        }
+        if (nd.flag & 1) != 0 {
+            _ := js_coro_emit(c, OP_YIELD_STAR, 0, 0, 0, "")
+        } else {
+            _ := js_coro_emit(c, OP_YIELD, 0, 0, 0, "")
+        }
+        <<
+    }
+    if k == JSN_AWAIT {
+        if nd.kids.len >= 1 && nd.kids[0] >= 0 {
+            js_coro_emit_expr(c, ast, nd.kids[0])
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "")
+        }
+        _ := js_coro_emit(c, OP_AWAIT, 0, 0, 0, "")
+        <<
+    }
+    if k == JSN_SEQ {
+        if nd.kids.len == 0 {
+            _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "")
+            <<
+        }
+        for i in 0:nd.kids.len {
+            js_coro_emit_expr(c, ast, nd.kids[i])
+            if i + 1 < nd.kids.len { _ := js_coro_emit(c, OP_POP, 0, 0, 0, "") }
+        }
+        <<
+    }
+    if k == JSN_TERN {
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        jf := js_coro_emit(c, OP_JUMP_IF_FALSE, -1, 0, 0, "")
+        js_coro_emit_expr(c, ast, nd.kids[1])
+        je := js_coro_emit(c, OP_JUMP, -1, 0, 0, "")
+        c.ops[jf].a = c.ops.len
+        js_coro_emit_expr(c, ast, nd.kids[2])
+        c.ops[je].a = c.ops.len
+        <<
+    }
+    if k == JSN_BIN {
+        op := nd.text + ""
+        lhs_id := nd.kids[0]
+        rhs_id := nd.kids[1]
+        if op == "in" && lhs_id >= 0 && lhs_id < ast.nodes.len &&
+           ast.nodes[lhs_id].kind == JSN_IDENT && js_is_priv_key(&ast.nodes[lhs_id].text) {
+            js_coro_emit_expr(c, ast, rhs_id)
+            _ := js_coro_emit(c, OP_BIN, nid, 0, 0, "#in")
+            <<
+        }
+        if op == "&&" || op == "||" || op == "??" {
+            js_coro_emit_expr(c, ast, lhs_id)
+            $jp := -1
+            if op == "&&" { jp = js_coro_emit(c, OP_JUMP_IF_FALSE_KEEP, -1, 0, 0, "") }
+            else if op == "||" { jp = js_coro_emit(c, OP_JUMP_IF_TRUE_KEEP, -1, 0, 0, "") }
+            else { jp = js_coro_emit(c, OP_JUMP_IF_NULLISH_KEEP, -1, 1, 0, "") }
+            _ := js_coro_emit(c, OP_POP, 0, 0, 0, "")
+            js_coro_emit_expr(c, ast, rhs_id)
+            c.ops[jp].a = c.ops.len
+            <<
+        }
+        js_coro_emit_expr(c, ast, lhs_id)
+        js_coro_emit_expr(c, ast, rhs_id)
+        _ := js_coro_emit(c, OP_BIN, nid, 0, 0, op)
+        <<
+    }
+    if k == JSN_UNARY {
+        op := nd.text + ""
+        is_post := nd.flag
+        arg_id := nd.kids[0]
+        if op == "++" || op == "--" {
+            if arg_id >= 0 && arg_id < ast.nodes.len && ast.nodes[arg_id].kind == JSN_MEMBER {
+                js_coro_emit_expr(c, ast, ast.nodes[arg_id].kids[0])
+                if (ast.nodes[arg_id].flag & 1) != 0 {
+                    js_coro_emit_expr(c, ast, ast.nodes[arg_id].kids[1])
+                } else {
+                    _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, ast.nodes[arg_id].text + "")
+                }
+            }
+            _ := js_coro_emit(c, OP_INCDEC, arg_id, is_post, 0, op)
+            <<
+        }
+        if op == "typeof" {
+            if arg_id >= 0 && arg_id < ast.nodes.len && ast.nodes[arg_id].kind == JSN_IDENT {
+                _ := js_coro_emit(c, OP_GET_VAR, 1, 0, 0, ast.nodes[arg_id].text + "")
+                _ := js_coro_emit(c, OP_UNARY, 0, 0, 0, "typeof")
+                <<
+            }
+        }
+        if op == "delete" {
+            if arg_id >= 0 && arg_id < ast.nodes.len && ast.nodes[arg_id].kind == JSN_MEMBER {
+                js_coro_emit_expr(c, ast, ast.nodes[arg_id].kids[0])
+                if (ast.nodes[arg_id].flag & 1) != 0 {
+                    js_coro_emit_expr(c, ast, ast.nodes[arg_id].kids[1])
+                } else {
+                    _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, ast.nodes[arg_id].text + "")
+                }
+                _ := js_coro_emit(c, OP_UNARY, 1, 0, 0, "delete")
+            } else if arg_id >= 0 && arg_id < ast.nodes.len && ast.nodes[arg_id].kind == JSN_IDENT {
+                _ := js_coro_emit(c, OP_UNARY, 2, 0, 0, ast.nodes[arg_id].text + "")
+            } else {
+                _ := js_coro_emit(c, OP_PUSH_BOOL, 1, 0, 0, "")
+            }
+            <<
+        }
+        js_coro_emit_expr(c, ast, arg_id)
+        _ := js_coro_emit(c, OP_UNARY, 0, 0, 0, op)
+        <<
+    }
+    if k == JSN_ASSIGN {
+        op := nd.text + ""
+        lhs_id := nd.kids[0]
+        rhs_id := nd.kids[1]
+        if lhs_id >= 0 && lhs_id < ast.nodes.len && ast.nodes[lhs_id].kind == JSN_IDENT {
+            vname := ast.nodes[lhs_id].text + ""
+            if op == "??=" || op == "||=" || op == "&&=" {
+                _ := js_coro_emit(c, OP_GET_VAR, 0, 0, 0, vname + "")
+                $jp := -1
+                if op == "&&=" { jp = js_coro_emit(c, OP_JUMP_IF_FALSE_KEEP, -1, 0, 0, "") }
+                else if op == "||=" { jp = js_coro_emit(c, OP_JUMP_IF_TRUE_KEEP, -1, 0, 0, "") }
+                else { jp = js_coro_emit(c, OP_JUMP_IF_NULLISH_KEEP, -1, 1, 0, "") }
+                _ := js_coro_emit(c, OP_POP, 0, 0, 0, "")
+                js_coro_emit_expr(c, ast, rhs_id)
+                _ := js_coro_emit(c, OP_SET_VAR, 0, 0, 0, vname + "")
+                c.ops[jp].a = c.ops.len
+                <<
+            }
+            js_coro_emit_expr(c, ast, rhs_id)
+            if op == "=" { _ := js_coro_emit(c, OP_SET_VAR, 0, 0, 0, vname) }
+            else { _ := js_coro_emit(c, OP_SET_VAR_COMP, nid, 0, 0, vname) }
+            <<
+        }
+        if lhs_id >= 0 && lhs_id < ast.nodes.len && ast.nodes[lhs_id].kind == JSN_MEMBER {
+            mfl := ast.nodes[lhs_id].flag
+            js_coro_emit_expr(c, ast, ast.nodes[lhs_id].kids[0])
+            if (mfl & 1) != 0 {
+                js_coro_emit_expr(c, ast, ast.nodes[lhs_id].kids[1])
+            } else {
+                _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, ast.nodes[lhs_id].text + "")
+            }
+            if op == "??=" || op == "||=" || op == "&&=" {
+                // Evaluate member once by hoisting into temp? Use OP_SET_MEMBER_COMP for compound,
+                // or for logical assign peek obj+key via DUP2? Easier: evaluate rhs conditionally via OP_GET_MEMBER on stack top!
+                // Wait: stack has [obj, key]. Let's handle simple assignment/compound cleanly:
+                js_coro_emit_expr(c, ast, rhs_id)
+                _ := js_coro_emit(c, OP_SET_MEMBER_COMP, nid, 0, 0, op)
+                <<
+            }
+            js_coro_emit_expr(c, ast, rhs_id)
+            if op == "=" { _ := js_coro_emit(c, OP_SET_MEMBER, 0, 0, 0, "") }
+            else { _ := js_coro_emit(c, OP_SET_MEMBER_COMP, nid, 0, 0, op) }
+            <<
+        }
+        // Destructuring assignment
+        js_coro_emit_expr(c, ast, rhs_id)
+        _ := js_coro_emit(c, OP_DUP, 0, 0, 0, "")
+        _ := js_coro_emit(c, OP_BIND_PAT, lhs_id, 4, 0, "")
+        <<
+    }
+    if k == JSN_OPT_CHAIN {
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        <<
+    }
+    if k == JSN_MEMBER {
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        if (nd.flag & 1) != 0 {
+            js_coro_emit_expr(c, ast, nd.kids[1])
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, nd.text + "")
+        }
+        _ := js_coro_emit(c, OP_GET_MEMBER, nd.flag, 0, 0, "")
+        <<
+    }
+    if k == JSN_ARR {
+        _ := js_coro_emit(c, OP_ARR_INIT, 0, 0, 0, "")
+        for i in 0:nd.kids.len {
+            kid_id := nd.kids[i]
+            if kid_id >= 0 && kid_id < ast.nodes.len && ast.nodes[kid_id].kind == JSN_SPREAD {
+                js_coro_emit_expr(c, ast, ast.nodes[kid_id].kids[0])
+                _ := js_coro_emit(c, OP_ARR_SPREAD, 0, 0, 0, "")
+            } else {
+                js_coro_emit_expr(c, ast, kid_id)
+                _ := js_coro_emit(c, OP_ARR_PUSH, 0, 0, 0, "")
+            }
+        }
+        <<
+    }
+    if k == JSN_OBJ {
+        _ := js_coro_emit(c, OP_OBJ_INIT, 0, 0, 0, "")
+        for i in 0:nd.kids.len {
+            kn := nd.names[i] + ""
+            kid_id := nd.kids[i]
+            if kn == "__spread__" && kid_id >= 0 && kid_id < ast.nodes.len {
+                js_coro_emit_expr(c, ast, ast.nodes[kid_id].kids[0])
+                _ := js_coro_emit(c, OP_OBJ_SPREAD, 0, 0, 0, "")
+            } else if kn == "__prop__" && kid_id >= 0 && kid_id < ast.nodes.len && ast.nodes[kid_id].kids.len >= 2 {
+                js_coro_emit_expr(c, ast, ast.nodes[kid_id].kids[0])
+                js_coro_emit_expr(c, ast, ast.nodes[kid_id].kids[1])
+                _ := js_coro_emit(c, OP_OBJ_SET, ast.nodes[kid_id].flag, 0, 0, "")
+            } else {
+                _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, kn)
+                js_coro_emit_expr(c, ast, kid_id)
+                _ := js_coro_emit(c, OP_OBJ_SET, 0, 0, 0, "")
+            }
+        }
+        <<
+    }
+    if k == JSN_CALL {
+        callee_id := nd.kids[0]
+        $is_eval_id := 0
+        if callee_id >= 0 && callee_id < ast.nodes.len && ast.nodes[callee_id].kind == JSN_IDENT && ast.nodes[callee_id].text == "eval" {
+            is_eval_id = 1
+        }
+        if callee_id >= 0 && callee_id < ast.nodes.len && ast.nodes[callee_id].kind == JSN_MEMBER {
+            mnd := &ast.nodes[callee_id]
+            js_coro_emit_expr(c, ast, mnd.kids[0])
+            _ := js_coro_emit(c, OP_DUP, 0, 0, 0, "") // stack: [obj, obj]
+            if (mnd.flag & 1) != 0 {
+                js_coro_emit_expr(c, ast, mnd.kids[1])
+            } else {
+                _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, mnd.text + "")
+            }
+            _ := js_coro_emit(c, OP_GET_MEMBER, mnd.flag, 0, 0, "") // stack: [this_v, callee]
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_WINDOW, 0, 0, 0, "")
+            js_coro_emit_expr(c, ast, callee_id)
+        }
+        _ := js_coro_emit(c, OP_ARR_INIT, 0, 0, 0, "")
+        for i in 1:nd.kids.len {
+            akid := nd.kids[i]
+            if akid >= 0 && akid < ast.nodes.len && ast.nodes[akid].kind == JSN_SPREAD {
+                js_coro_emit_expr(c, ast, ast.nodes[akid].kids[0])
+                _ := js_coro_emit(c, OP_ARR_SPREAD, 0, 0, 0, "")
+            } else {
+                js_coro_emit_expr(c, ast, akid)
+                _ := js_coro_emit(c, OP_ARR_PUSH, 0, 0, 0, "")
+            }
+        }
+        _ := js_coro_emit(c, OP_CALL, is_eval_id, nd.flag, 0, "")
+        <<
+    }
+    if k == JSN_TAGGED_TMPL {
+        tag_id := nd.kids[0]
+        if tag_id >= 0 && tag_id < ast.nodes.len && ast.nodes[tag_id].kind == JSN_MEMBER {
+            mnd := &ast.nodes[tag_id]
+            js_coro_emit_expr(c, ast, mnd.kids[0])
+            _ := js_coro_emit(c, OP_DUP, 0, 0, 0, "")
+            if (mnd.flag & 1) != 0 {
+                js_coro_emit_expr(c, ast, mnd.kids[1])
+            } else {
+                _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, mnd.text + "")
+            }
+            _ := js_coro_emit(c, OP_GET_MEMBER, mnd.flag, 0, 0, "")
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_WINDOW, 0, 0, 0, "")
+            js_coro_emit_expr(c, ast, tag_id)
+        }
+        _ := js_coro_emit(c, OP_ARR_INIT, 0, 0, 0, "")
+        for i in 1:nd.kids.len {
+            js_coro_emit_expr(c, ast, nd.kids[i])
+            _ := js_coro_emit(c, OP_ARR_PUSH, 0, 0, 0, "")
+        }
+        _ := js_coro_emit(c, OP_CALL_TAGGED, nid, 0, 0, "")
+        <<
+    }
+    if k == JSN_SUPER {
+        if (nd.flag & 1) != 0 {
+            _ := js_coro_emit(c, OP_ARR_INIT, 0, 0, 0, "")
+            for i in 0:nd.kids.len {
+                akid := nd.kids[i]
+                if akid >= 0 && akid < ast.nodes.len && ast.nodes[akid].kind == JSN_SPREAD {
+                    js_coro_emit_expr(c, ast, ast.nodes[akid].kids[0])
+                    _ := js_coro_emit(c, OP_ARR_SPREAD, 0, 0, 0, "")
+                } else {
+                    js_coro_emit_expr(c, ast, akid)
+                    _ := js_coro_emit(c, OP_ARR_PUSH, 0, 0, 0, "")
+                }
+            }
+            _ := js_coro_emit(c, OP_SUPER_CALL, 0, 0, 0, "")
+        } else {
+            if (nd.flag & 4) != 0 && nd.kids.len > 0 {
+                js_coro_emit_expr(c, ast, nd.kids[0])
+            } else {
+                _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, nd.text + "")
+            }
+            _ := js_coro_emit(c, OP_SUPER_GET, nd.flag, 0, 0, "")
+        }
+        <<
+    }
+    if k == JSN_IMPORT_META {
+        _ := js_coro_emit(c, OP_PUSH_IMPORT_META, 0, 0, 0, "")
+        <<
+    }
+    if k == JSN_IMPORT_CALL {
+        if nd.kids.len >= 1 && nd.kids[0] >= 0 {
+            js_coro_emit_expr(c, ast, nd.kids[0])
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_STR, 0, 0, 0, "")
+        }
+        _ := js_coro_emit(c, OP_IMPORT_CALL, 0, 0, 0, "")
+        <<
+    }
+    _ := js_coro_emit(c, OP_EVAL_EXPR, nid, 0, 0, "")
+}
+
+fn js_coro_pop_loop(c $&JsCoroComp) {
+    nl := c.loops.len - 1
+    $out := []JsCoroLoop{}
+    for i in 0:nl {
+        src := &c.loops[i]
+        $bps := []int{}
+        for k in 0:src.break_patches.len { bps.push(src.break_patches[k]) }
+        $cps := []int{}
+        for k in 0:src.cont_patches.len { cps.push(src.cont_patches[k]) }
+        out.push(JsCoroLoop{
+            label: src.label + "", break_patches: bps, cont_patches: cps,
+            env_depth: src.env_depth, try_depth: src.try_depth, iter_depth: src.iter_depth,
+            pend_depth: src.pend_depth, is_switch: src.is_switch
+        })
+    }
+    c.loops = out
+}
+
+fn js_frame_val_trunc(vm $&JsVm, fid int, n int) {
+    fi := fid
+    $out := []JsVal{}
+    for i in 0:n { out.push(jv_clone(&vm.frames[fi].val_stk[i])) }
+    vm.frames[fi].val_stk = out
+}
+
+fn js_frame_iter_trunc(vm $&JsVm, fid int, n int) {
+    fi := fid
+    $out := []JsVal{}
+    for i in 0:n { out.push(jv_clone(&vm.frames[fi].iter_stk[i])) }
+    vm.frames[fi].iter_stk = out
+}
+
+fn js_frame_try_trunc(vm $&JsVm, fid int, n int) {
+    fi := fid
+    $out := []JsTryRec{}
+    for i in 0:n {
+        tr := &vm.frames[fi].try_stk[i]
+        out.push(JsTryRec{
+            catch_pc: tr.catch_pc, finally_pc: tr.finally_pc,
+            catch_param: tr.catch_param + "", catch_pat: tr.catch_pat,
+            env_depth: tr.env_depth, stk_depth: tr.stk_depth, iter_depth: tr.iter_depth
+        })
+    }
+    vm.frames[fi].try_stk = out
+}
+
+fn js_frame_pend_trunc(vm $&JsVm, fid int, n int) {
+    fi := fid
+    $out := []JsPendRec{}
+    for i in 0:n {
+        pr := &vm.frames[fi].pend_stk[i]
+        out.push(JsPendRec{act: pr.act, val: jv_clone(&pr.val), pc: pr.pc, ed: pr.ed, td: pr.td, id: pr.id})
+    }
+    vm.frames[fi].pend_stk = out
+}
+
+fn js_coro_emit_stmt(vm &JsVm, c $&JsCoroComp, ast &JsAst, nid int, is_fn_body bool, pending_lbl string) {
+    if nid < 0 || nid >= ast.nodes.len { << }
+    if !is_fn_body && pending_lbl.len == 0 && !js_ast_needs_coro_stmt(ast, nid, 0) {
+        _ := js_coro_emit(c, OP_EVAL_STMT, nid, 0, 0, "")
+        <<
+    }
+    nd := &ast.nodes[nid]
+    k := nd.kind
+    if k == JSN_EMPTY { << }
+    if k == JSN_PROG || k == JSN_BLOCK {
+        entered := !is_fn_body && k == JSN_BLOCK
+        if entered {
+            _ := js_coro_emit(c, OP_ENTER_ENV, 0, 0, 0, "")
+            c.env_depth += 1
+        }
+        _ := js_coro_emit(c, OP_HOIST_BLOCK, nid, 0, 0, "")
+        for i in 0:nd.kids.len {
+            js_coro_emit_stmt(vm, c, ast, nd.kids[i], false, "")
+        }
+        if entered {
+            _ := js_coro_emit(c, OP_EXIT_ENV, 0, 0, 0, "")
+            c.env_depth -= 1
+        }
+        <<
+    }
+    if k == JSN_EXPR_STMT {
+        if nd.kids.len >= 1 {
+            js_coro_emit_expr(c, ast, nd.kids[0])
+            _ := js_coro_emit(c, OP_POP, 0, 0, 0, "")
+        }
+        <<
+    }
+    if k == JSN_VAR {
+        vfl := nd.flag
+        for i in 0:nd.names.len {
+            vname := nd.names[i] + ""
+            init_id := nd.kids[i]
+            if vname == "__pat__" && init_id >= 0 && init_id < ast.nodes.len {
+                pat_id := ast.nodes[init_id].kids[0]
+                rhs_id := ast.nodes[init_id].kids[1]
+                if rhs_id >= 0 { js_coro_emit_expr(c, ast, rhs_id) }
+                else { _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "") }
+                _ := js_coro_emit(c, OP_BIND_PAT, pat_id, vfl, 0, "")
+            } else {
+                if init_id >= 0 { js_coro_emit_expr(c, ast, init_id) }
+                else { _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "") }
+                _ := js_coro_emit(c, OP_DECL_VAR, vfl, 0, 0, vname)
+            }
+        }
+        <<
+    }
+    if k == JSN_IF {
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        jf := js_coro_emit(c, OP_JUMP_IF_FALSE, -1, 0, 0, "")
+        js_coro_emit_stmt(vm, c, ast, nd.kids[1], false, "")
+        if nd.kids.len >= 3 && nd.kids[2] >= 0 {
+            je := js_coro_emit(c, OP_JUMP, -1, 0, 0, "")
+            c.ops[jf].a = c.ops.len
+            js_coro_emit_stmt(vm, c, ast, nd.kids[2], false, "")
+            c.ops[je].a = c.ops.len
+        } else {
+            c.ops[jf].a = c.ops.len
+        }
+        <<
+    }
+    if k == JSN_RETURN {
+        if nd.kids.len >= 1 && nd.kids[0] >= 0 {
+            js_coro_emit_expr(c, ast, nd.kids[0])
+        } else {
+            _ := js_coro_emit(c, OP_PUSH_UNDEF, 0, 0, 0, "")
+        }
+        _ := js_coro_emit(c, OP_RETURN, 0, 0, 0, "")
+        <<
+    }
+    if k == JSN_THROW {
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        _ := js_coro_emit(c, OP_THROW, 0, 0, 0, "")
+        <<
+    }
+    if k == JSN_BREAK || k == JSN_CONT {
+        is_brk := k == JSN_BREAK
+        lbl := nd.text + ""
+        $li := c.loops.len - 1
+        while li >= 0 {
+            if !is_brk && c.loops[li].is_switch {
+                li -= 1
+                ->
+            }
+            if lbl.len == 0 || c.loops[li].label == lbl {
+                lp_ed := c.loops[li].env_depth
+                lp_td := c.loops[li].try_depth
+                lp_id := c.loops[li].iter_depth
+                ji := js_coro_emit_jump_unwind(c, -1, lp_ed, lp_td, lp_id)
+                c.ops[ji].b = lp_ed
+                if is_brk { c.loops[li].break_patches.push(ji) }
+                else { c.loops[li].cont_patches.push(ji) }
+                <<
+            }
+            li -= 1
+        }
+        <<
+    }
+    if k == JSN_LABEL {
+        lbl := nd.text + ""
+        cid := nd.kids[0]
+        if cid >= 0 && cid < ast.nodes.len {
+            ck := ast.nodes[cid].kind
+            if ck == JSN_WHILE || ck == JSN_DO_WHILE || ck == JSN_FOR || ck == JSN_FOR_IN || ck == JSN_SWITCH {
+                js_coro_emit_stmt(vm, c, ast, cid, false, lbl)
+                <<
+            }
+        }
+        c.loops.push(JsCoroLoop{
+            label: lbl, break_patches: []int{}, cont_patches: []int{},
+            env_depth: c.env_depth, try_depth: c.try_depth, iter_depth: c.iter_depth,
+            pend_depth: c.pend_depth, is_switch: true
+        })
+        js_coro_emit_stmt(vm, c, ast, cid, false, "")
+        end_pc := c.ops.len
+        li_last := c.loops.len - 1
+        for bi in 0:c.loops[li_last].break_patches.len {
+            pidx := c.loops[li_last].break_patches[bi]
+            c.ops[pidx].a = end_pc
+        }
+        js_coro_pop_loop(c)
+        <<
+    }
+    if k == JSN_WITH {
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        _ := js_coro_emit(c, OP_ENTER_WITH, 0, 0, 0, "")
+        c.env_depth += 1
+        js_coro_emit_stmt(vm, c, ast, nd.kids[1], false, "")
+        _ := js_coro_emit(c, OP_EXIT_ENV, 0, 0, 0, "")
+        c.env_depth -= 1
+        <<
+    }
+    if k == JSN_WHILE {
+        cond_pc := c.ops.len
+        c.loops.push(JsCoroLoop{
+            label: pending_lbl, break_patches: []int{}, cont_patches: []int{},
+            env_depth: c.env_depth, try_depth: c.try_depth, iter_depth: c.iter_depth,
+            pend_depth: c.pend_depth, is_switch: false
+        })
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        jf := js_coro_emit(c, OP_JUMP_IF_FALSE, -1, 0, 0, "")
+        js_coro_emit_stmt(vm, c, ast, nd.kids[1], false, "")
+        _ := js_coro_emit(c, OP_JUMP, cond_pc, 0, 0, "")
+        end_pc := c.ops.len
+        c.ops[jf].a = end_pc
+        li_last := c.loops.len - 1
+        for bi in 0:c.loops[li_last].break_patches.len {
+            pidx := c.loops[li_last].break_patches[bi]
+            c.ops[pidx].a = end_pc
+        }
+        for ci in 0:c.loops[li_last].cont_patches.len {
+            pidx := c.loops[li_last].cont_patches[ci]
+            c.ops[pidx].a = cond_pc
+        }
+        js_coro_pop_loop(c)
+        <<
+    }
+    if k == JSN_DO_WHILE {
+        body_pc := c.ops.len
+        c.loops.push(JsCoroLoop{
+            label: pending_lbl, break_patches: []int{}, cont_patches: []int{},
+            env_depth: c.env_depth, try_depth: c.try_depth, iter_depth: c.iter_depth,
+            pend_depth: c.pend_depth, is_switch: false
+        })
+        js_coro_emit_stmt(vm, c, ast, nd.kids[0], false, "")
+        cond_pc := c.ops.len
+        js_coro_emit_expr(c, ast, nd.kids[1])
+        _ := js_coro_emit(c, OP_JUMP_IF_TRUE, body_pc, 0, 0, "")
+        end_pc := c.ops.len
+        li_last := c.loops.len - 1
+        for bi in 0:c.loops[li_last].break_patches.len {
+            pidx := c.loops[li_last].break_patches[bi]
+            c.ops[pidx].a = end_pc
+        }
+        for ci in 0:c.loops[li_last].cont_patches.len {
+            pidx := c.loops[li_last].cont_patches[ci]
+            c.ops[pidx].a = cond_pc
+        }
+        js_coro_pop_loop(c)
+        <<
+    }
+    if k == JSN_FOR {
+        init_id := nd.kids[0]
+        cond_id := nd.kids[1]
+        step_id := nd.kids[2]
+        body_id := nd.kids[3]
+        _ := js_coro_emit(c, OP_ENTER_ENV, 0, 0, 0, "")
+        c.env_depth += 1
+        base_env_d := c.env_depth
+        if init_id >= 0 { js_coro_emit_stmt(vm, c, ast, init_id, false, "") }
+        let_names := js_for_collect_lets(vm, c.ast_idx, init_id)
+        has_lets := let_names.len > 0
+        cond_pc := c.ops.len
+        $iter_env_d := base_env_d
+        if has_lets {
+            _ := js_coro_emit(c, OP_FOR_LET_ENTER, init_id, 0, 0, "")
+            c.env_depth += 1
+            iter_env_d = c.env_depth
+        }
+        $jf := -1
+        if cond_id >= 0 {
+            js_coro_emit_expr(c, ast, cond_id)
+            jf = js_coro_emit(c, OP_JUMP_IF_FALSE, -1, 0, 0, "")
+        }
+        c.loops.push(JsCoroLoop{
+            label: pending_lbl, break_patches: []int{}, cont_patches: []int{},
+            env_depth: base_env_d, try_depth: c.try_depth, iter_depth: c.iter_depth,
+            pend_depth: c.pend_depth, is_switch: false
+        })
+        js_coro_emit_stmt(vm, c, ast, body_id, false, "")
+        step_pc := c.ops.len
+        if has_lets { _ := js_coro_emit(c, OP_FOR_LET_STEP, init_id, 0, 0, "") }
+        if step_id >= 0 {
+            js_coro_emit_expr(c, ast, step_id)
+            _ := js_coro_emit(c, OP_POP, 0, 0, 0, "")
+        }
+        if has_lets {
+            _ := js_coro_emit(c, OP_FOR_LET_COMMIT, init_id, 0, 0, "")
+            c.env_depth -= 1
+        }
+        _ := js_coro_emit(c, OP_JUMP, cond_pc, 0, 0, "")
+        if jf >= 0 {
+            c.ops[jf].a = c.ops.len
+            if has_lets { _ := js_coro_emit(c, OP_EXIT_ENV, 0, 0, 0, "") }
+        }
+        break_pc := c.ops.len
+        li_last := c.loops.len - 1
+        for bi in 0:c.loops[li_last].break_patches.len {
+            pidx := c.loops[li_last].break_patches[bi]
+            c.ops[pidx].a = break_pc
+            c.ops[pidx].b = base_env_d
+        }
+        for ci in 0:c.loops[li_last].cont_patches.len {
+            pidx := c.loops[li_last].cont_patches[ci]
+            c.ops[pidx].a = step_pc
+            c.ops[pidx].b = iter_env_d
+        }
+        js_coro_pop_loop(c)
+        _ := js_coro_emit(c, OP_EXIT_ENV, 0, 0, 0, "")
+        c.env_depth -= 1
+        <<
+    }
+    if k == JSN_FOR_IN {
+        vname := nd.text + ""
+        fi_fl := nd.flag
+        is_of := (fi_fl & 1) != 0
+        fi_var := (fi_fl & 2) != 0
+        fi_const := (fi_fl & 4) != 0
+        is_fawait := (fi_fl & 8) != 0
+        iter_id := nd.kids[0]
+        body_id := nd.kids[1]
+        $pat_id := -1
+        if nd.kids.len >= 3 { pat_id = nd.kids[2] }
+        js_coro_emit_expr(c, ast, iter_id)
+        if is_fawait {
+            _ := js_coro_emit(c, OP_FOR_AWAIT_INIT, 0, 0, 0, "")
+        } else {
+            _ := js_coro_emit(c, OP_FOR_OF_INIT, hcore.aq_sel_i(is_of, 1, 0), 0, 0, "")
+        }
+        base_iter_d := c.iter_depth
+        c.iter_depth += 1
+        head_pc := c.ops.len
+        $jf := -1
+        if is_fawait {
+            _ := js_coro_emit(c, OP_FOR_AWAIT_CALL, 0, 0, 0, "")
+            _ := js_coro_emit(c, OP_AWAIT, 0, 0, 0, "")
+            jf = js_coro_emit(c, OP_FOR_AWAIT_CHECK, -1, 0, 0, "")
+        } else {
+            jf = js_coro_emit(c, OP_FOR_OF_NEXT, -1, 0, 0, "")
+        }
+        base_env_d := c.env_depth
+        _ := js_coro_emit(c, OP_ENTER_ENV, 0, 0, 0, "")
+        c.env_depth += 1
+        bind_fl := hcore.aq_sel_i(fi_var, 2, hcore.aq_sel_i(fi_const, 1, 0))
+        if vname == "__pat__" && pat_id >= 0 {
+            _ := js_coro_emit(c, OP_BIND_PAT, pat_id, bind_fl, 0, "")
+        } else {
+            _ := js_coro_emit(c, OP_DECL_VAR, bind_fl, 0, 0, vname)
+        }
+        c.loops.push(JsCoroLoop{
+            label: pending_lbl, break_patches: []int{}, cont_patches: []int{},
+            env_depth: base_env_d, try_depth: c.try_depth, iter_depth: c.iter_depth,
+            pend_depth: c.pend_depth, is_switch: false
+        })
+        js_coro_emit_stmt(vm, c, ast, body_id, false, "")
+        _ := js_coro_emit(c, OP_EXIT_ENV, 0, 0, 0, "")
+        c.env_depth -= 1
+        _ := js_coro_emit(c, OP_JUMP, head_pc, 0, 0, "")
+        end_pc := c.ops.len
+        c.ops[jf].a = end_pc
+        li_last := c.loops.len - 1
+        for bi in 0:c.loops[li_last].break_patches.len {
+            pidx := c.loops[li_last].break_patches[bi]
+            c.ops[pidx].a = end_pc
+            c.ops[pidx].b = base_env_d
+            c.ops[pidx].s = str(base_iter_d)
+        }
+        for ci in 0:c.loops[li_last].cont_patches.len {
+            pidx := c.loops[li_last].cont_patches[ci]
+            c.ops[pidx].a = head_pc
+            c.ops[pidx].b = base_env_d
+            c.ops[pidx].s = str(c.iter_depth)
+        }
+        js_coro_pop_loop(c)
+        c.iter_depth -= 1
+        <<
+    }
+    if k == JSN_TRY {
+        tb := nd.kids[0]
+        cb := nd.kids[1]
+        fb := nd.kids[2]
+        cvar := nd.text + ""
+        push_pc := js_coro_emit(c, OP_TRY_PUSH, -1, -1, nid, cvar + "")
+        c.try_depth += 1
+        js_coro_emit_stmt(vm, c, ast, tb, false, "")
+        $try_exit_jmp := -1
+        if fb >= 0 {
+            _ := js_coro_emit(c, OP_FINALLY_NORMAL, 0, 0, 0, "")
+            try_exit_jmp = js_coro_emit(c, OP_JUMP, -1, 0, 0, "")
+        } else {
+            _ := js_coro_emit(c, OP_TRY_POP, 0, 0, 0, "")
+            try_exit_jmp = js_coro_emit(c, OP_JUMP, -1, 0, 0, "")
+        }
+        if cb >= 0 {
+            c.ops[push_pc].a = c.ops.len
+            $cpat := -1
+            if nd.kids.len >= 4 { cpat = nd.kids[3] }
+            c.env_depth += 1
+            _ := js_coro_emit(c, OP_BIND_CATCH, cpat, 0, 0, cvar)
+            js_coro_emit_stmt(vm, c, ast, cb, false, "")
+            _ := js_coro_emit(c, OP_EXIT_ENV, 0, 0, 0, "")
+            c.env_depth -= 1
+            if fb >= 0 {
+                _ := js_coro_emit(c, OP_FINALLY_NORMAL, 0, 0, 0, "")
+            } else {
+                _ := js_coro_emit(c, OP_TRY_POP, 0, 0, 0, "")
+            }
+        }
+        c.try_depth -= 1
+        if fb >= 0 {
+            fin_pc := c.ops.len
+            c.ops[push_pc].b = fin_pc
+            c.ops[try_exit_jmp].a = fin_pc
+            c.pend_depth += 1
+            js_coro_emit_stmt(vm, c, ast, fb, false, "")
+            c.pend_depth -= 1
+            _ := js_coro_emit(c, OP_FINALLY_END, 0, 0, 0, "")
+        } else {
+            c.ops[try_exit_jmp].a = c.ops.len
+        }
+        <<
+    }
+    if k == JSN_SWITCH {
+        nk := nd.kids.len
+        if nk == 0 { << }
+        js_coro_emit_expr(c, ast, nd.kids[0])
+        n_cases := (nk - 1) / 2
+        $case_jmps := []int{}
+        $def_case := -1
+        for ci in 0:n_cases {
+            ce := nd.kids[1 + ci * 2]
+            if ce < 0 {
+                if def_case < 0 { def_case = ci }
+                case_jmps.push(-1)
+            } else {
+                _ := js_coro_emit(c, OP_DUP, 0, 0, 0, "")
+                js_coro_emit_expr(c, ast, ce)
+                _ := js_coro_emit(c, OP_BIN, 0, 0, 0, "===")
+                jp := js_coro_emit(c, OP_JUMP_IF_TRUE, -1, 0, 0, "")
+                case_jmps.push(jp)
+            }
+        }
+        _ := js_coro_emit(c, OP_POP, 0, 0, 0, "")
+        def_jmp := js_coro_emit(c, OP_JUMP, -1, 0, 0, "")
+        c.loops.push(JsCoroLoop{
+            label: pending_lbl, break_patches: []int{}, cont_patches: []int{},
+            env_depth: c.env_depth, try_depth: c.try_depth, iter_depth: c.iter_depth,
+            pend_depth: c.pend_depth, is_switch: true
+        })
+        $pop_pcs := []int{}
+        for ci in 0:n_cases {
+            body_start := c.ops.len
+            if case_jmps[ci] >= 0 {
+                pop_pc := c.ops.len
+                c.ops[case_jmps[ci]].a = pop_pc
+                _ := js_coro_emit(c, OP_POP, 0, 0, 0, "")
+                skip_pc := js_coro_emit(c, OP_JUMP, -1, 0, 0, "")
+                c.ops[skip_pc].a = c.ops.len
+            }
+            if def_case == ci { c.ops[def_jmp].a = c.ops.len }
+            js_coro_emit_stmt(vm, c, ast, nd.kids[2 + ci * 2], false, "")
+        }
+        end_pc := c.ops.len
+        if def_case < 0 { c.ops[def_jmp].a = end_pc }
+        li_last := c.loops.len - 1
+        for bi in 0:c.loops[li_last].break_patches.len {
+            pidx := c.loops[li_last].break_patches[bi]
+            c.ops[pidx].a = end_pc
+        }
+        js_coro_pop_loop(c)
+        <<
+    }
+    if k == JSN_EXPORT_DEFAULT {
+        if nd.kids.len >= 1 && nd.kids[0] >= 0 {
+            js_coro_emit_expr(c, ast, nd.kids[0])
+            _ := js_coro_emit(c, OP_INIT_LEX, 0, 0, 0, "__default__")
+        }
+        <<
+    }
+    if k == JSN_EXPORT_NAMED {
+        if nd.kids.len >= 1 {
+            decl := nd.kids[0]
+            if decl >= 0 && decl < ast.nodes.len && ast.nodes[decl].kind == JSN_VAR {
+                js_coro_emit_stmt(vm, c, ast, decl, false, "")
+                <<
+            }
+        }
+        _ := js_coro_emit(c, OP_EVAL_STMT, nid, 0, 0, "")
+        <<
+    }
+    if k == JSN_IMPORT {
+        _ := js_coro_emit(c, OP_EVAL_STMT, nid, 0, 0, "")
+        _ := js_coro_emit(c, OP_AWAIT_MOD, nid, 0, 0, "")
+        <<
+    }
+    if k == JSN_EXPORT_LIST || k == JSN_EXPORT_ALL {
+        _ := js_coro_emit(c, OP_EVAL_STMT, nid, 0, 0, "")
+        <<
+    }
+    _ := js_coro_emit(c, OP_EVAL_STMT, nid, 0, 0, "")
+}
+
+fn js_compile_coro(vm &JsVm, ast_idx int, body_node int) []JsGenOp {
+    $c := JsCoroComp{
+        ast_idx: ast_idx, ops: []JsGenOp{}, loops: []JsCoroLoop{},
+        env_depth: 1, try_depth: 0, iter_depth: 0, pend_depth: 0
+    }
+    ast := &vm.asts[ast_idx]
+    if body_node >= 0 && body_node < ast.nodes.len {
+        bk := ast.nodes[body_node].kind
+        if bk == JSN_BLOCK || bk == JSN_PROG {
+            js_coro_emit_stmt(vm, $&c, ast, body_node, true, "")
+            _ := js_coro_emit($&c, OP_PUSH_UNDEF, 0, 0, 0, "")
+            _ := js_coro_emit($&c, OP_RETURN, 0, 0, 0, "")
+        } else {
+            // Arrow concise expression body
+            js_coro_emit_expr($&c, ast, body_node)
+            _ := js_coro_emit($&c, OP_RETURN, 0, 0, 0, "")
+        }
+    } else {
+        _ := js_coro_emit($&c, OP_PUSH_UNDEF, 0, 0, 0, "")
+        _ := js_coro_emit($&c, OP_RETURN, 0, 0, 0, "")
+    }
+    $out := []JsGenOp{}
+    for oi in 0:c.ops.len {
+        op0 := &c.ops[oi]
+        out.push(JsGenOp{op: op0.op, a: op0.a, b: op0.b, c: op0.c, s: op0.s + ""})
+    }
+    << out
+}
+
+fn js_frame_push(vm $&JsVm, fid int, v JsVal) {
+    fi := fid
+    vm.frames[fi].val_stk.push(v)
+}
+
+fn js_frame_pop(vm $&JsVm, fid int) JsVal {
+    fi := fid
+    n := vm.frames[fi].val_stk.len
+    if n == 0 { << jv_undef() }
+    top_idx := n - 1
+    v := jv_clone(&vm.frames[fi].val_stk[top_idx])
+    js_frame_val_trunc(vm, fi, top_idx)
+    << v
+}
+
+fn js_frame_cur_env(vm &JsVm, fid int) int {
+    fi := fid
+    n := vm.frames[fi].env_stk.len
+    if n == 0 { << vm.global_env }
+    top_idx := n - 1
+    << vm.frames[fi].env_stk[top_idx]
+}
+
+fn js_frame_close_iters(vm $&JsVm, fid int, target_depth int) {
+    fi := fid
+    while vm.frames[fi].iter_stk.len > target_depth {
+        ti := vm.frames[fi].iter_stk.len - 1
+        it := jv_clone(&vm.frames[fi].iter_stk[ti])
+        js_frame_iter_trunc(vm, fi, ti)
+        js_iter_close(vm, it)
+    }
+}
+
+fn js_frame_unwind(vm $&JsVm, fid int, act int, val JsVal, jump_pc int, target_ed int, target_td int, target_id int) bool {
+    fi := fid
+    while vm.frames[fi].try_stk.len > target_td {
+        ti := vm.frames[fi].try_stk.len - 1
+        c_pc := vm.frames[fi].try_stk[ti].catch_pc
+        f_pc := vm.frames[fi].try_stk[ti].finally_pc
+        ed := vm.frames[fi].try_stk[ti].env_depth
+        sd := vm.frames[fi].try_stk[ti].stk_depth
+        id := vm.frames[fi].try_stk[ti].iter_depth
+        if act == CORO_PEND_THROW && c_pc >= 0 {
+            js_frame_close_iters(vm, fi, id)
+            while vm.frames[fi].env_stk.len > ed {
+                el := vm.frames[fi].env_stk.len - 1
+                vm.frames[fi].env_stk = vm.frames[fi].env_stk[0:el]
+            }
+            if vm.frames[fi].val_stk.len > sd {
+                js_frame_val_trunc(vm, fi, sd)
+            }
+            vm.frames[fi].try_stk[ti].catch_pc = -1
+            vm.frames[fi].val_stk.push(jv_clone(&val))
+            vm.frames[fi].pc = c_pc
+            << true
+        }
+        js_frame_try_trunc(vm, fi, ti)
+        if f_pc >= 0 {
+            js_frame_close_iters(vm, fi, id)
+            while vm.frames[fi].env_stk.len > ed {
+                el := vm.frames[fi].env_stk.len - 1
+                vm.frames[fi].env_stk = vm.frames[fi].env_stk[0:el]
+            }
+            if vm.frames[fi].val_stk.len > sd {
+                js_frame_val_trunc(vm, fi, sd)
+            }
+            vm.frames[fi].pend_stk.push(JsPendRec{
+                act: act, val: jv_clone(&val), pc: jump_pc, ed: target_ed, td: target_td, id: target_id
+            })
+            vm.frames[fi].pc = f_pc
+            << true
+        }
+    }
+    if act == CORO_PEND_JUMP {
+        js_frame_close_iters(vm, fi, target_id)
+        while vm.frames[fi].env_stk.len > target_ed {
+            el := vm.frames[fi].env_stk.len - 1
+            vm.frames[fi].env_stk = vm.frames[fi].env_stk[0:el]
+        }
+        vm.frames[fi].pc = jump_pc
+        << true
+    }
+    js_frame_close_iters(vm, fi, 0)
+    vm.frames[fi].state = 3
+    << false
+}
+
+fn js_make_iter_result(vm $&JsVm, val JsVal, done bool) JsVal {
+    ro := js_new_obj(vm, -1)
+    js_obj_set(vm, ro, "value", val)
+    js_obj_set(vm, ro, "done", jv_bool(done))
+    << jv_obj(ro)
+}
+
+fn js_agen_dequeue_next(vm $&JsVm, fid int) {
+    if fid < 0 || fid >= vm.frames.len { << }
+    if vm.frames[fid].req_busy || vm.frames[fid].req_modes.len == 0 { << }
+    mode := vm.frames[fid].req_modes[0]
+    val := jv_clone(&vm.frames[fid].req_vals[0])
+    pid := vm.frames[fid].req_pids[0]
+    $n_modes := []int{}
+    $n_vals := []JsVal{}
+    $n_pids := []int{}
+    for ri in 1:vm.frames[fid].req_modes.len {
+        n_modes.push(vm.frames[fid].req_modes[ri])
+        n_vals.push(jv_clone(&vm.frames[fid].req_vals[ri]))
+        n_pids.push(vm.frames[fid].req_pids[ri])
+    }
+    vm.frames[fid].req_modes = n_modes
+    vm.frames[fid].req_vals = n_vals
+    vm.frames[fid].req_pids = n_pids
+    vm.frames[fid].promise_id = pid
+    vm.frames[fid].req_busy = true
+    if vm.frames[fid].state == 3 {
+        if mode == 2 {
+            _ := js_frame_complete(vm, fid, true, jv_clone(&val))
+        } else if mode == 1 {
+            _ := js_frame_complete(vm, fid, false, jv_clone(&val))
+        } else {
+            _ := js_frame_complete(vm, fid, false, jv_undef())
+        }
+        <<
+    }
+    _ := js_frame_step(vm, fid, mode, jv_clone(&val))
+}
+
+fn js_frame_complete(vm $&JsVm, fid int, is_rej bool, val JsVal) JsVal {
+    fi := fid
+    vm.frames[fi].state = 3
+    is_as := vm.frames[fi].is_async
+    is_gn := vm.frames[fi].is_gen
+    pid := vm.frames[fi].promise_id
+    if is_as && !is_gn {
+        vm.frames[fi].promise_id = -1
+        if pid >= 0 { js_promise_settle(vm, pid, is_rej, jv_clone(&val)) }
+        << val
+    }
+    res_obj := hcore.aq_sel_s(is_rej, "rej", "ful")
+    _ := res_obj
+    if is_as && is_gn {
+        vm.frames[fi].promise_id = -1
+        vm.frames[fi].req_busy = false
+        if is_rej {
+            if pid >= 0 { js_promise_settle(vm, pid, true, jv_clone(&val)) }
+            js_agen_dequeue_next(vm, fi)
+            << jv_undef()
+        }
+        ir := js_make_iter_result(vm, jv_clone(&val), true)
+        if pid >= 0 { js_promise_settle(vm, pid, false, jv_clone(&ir)) }
+        js_agen_dequeue_next(vm, fi)
+        << ir
+    }
+    if is_rej {
+        vm.sig = JS_SIG_THROW
+        vm.sig_val = val
+        << jv_undef()
+    }
+    << js_make_iter_result(vm, val, true)
+}
+
+fn js_frame_yield_res(vm $&JsVm, fid int, val JsVal) JsVal {
+    fi := fid
+    vm.frames[fi].state = 1
+    is_as := vm.frames[fi].is_async
+    is_gn := vm.frames[fi].is_gen
+    ir := js_make_iter_result(vm, val, false)
+    if is_as && is_gn {
+        pid := vm.frames[fi].promise_id
+        vm.frames[fi].promise_id = -1
+        vm.frames[fi].req_busy = false
+        if pid >= 0 { js_promise_settle(vm, pid, false, jv_clone(&ir)) }
+        js_agen_dequeue_next(vm, fi)
+    }
+    << ir
+}
+
+fn js_frame_step(vm $&JsVm, fid int, resume_mode int, resume_val JsVal) JsVal {
+    fi := fid
+    if fi < 0 || fi >= vm.frames.len { << js_make_iter_result(vm, jv_undef(), true) }
+    fn_id := vm.frames[fi].fn_id
+    ast_idx := vm.frames[fi].ast_idx
+    prev_cid := vm.cur_class_id
+    if fn_id >= 0 && fn_id < vm.funcs.len && vm.funcs[fn_id].class_id > 0 {
+        vm.cur_class_id = vm.funcs[fn_id].class_id
+    }
+    st0 := vm.frames[fi].state
+    if st0 == 3 {
+        vm.cur_class_id = prev_cid
+        if resume_mode == 2 {
+            << js_frame_complete(vm, fi, true, resume_val)
+        }
+        if resume_mode == 1 {
+            << js_frame_complete(vm, fi, false, resume_val)
+        }
+        << js_frame_complete(vm, fi, false, jv_undef())
+    }
+    if st0 == 0 {
+        vm.frames[fi].state = 2
+        if resume_mode == 1 {
+            vm.cur_class_id = prev_cid
+            << js_frame_complete(vm, fi, false, jv_clone(&resume_val))
+        }
+        if resume_mode == 2 {
+            vm.cur_class_id = prev_cid
+            << js_frame_complete(vm, fi, true, jv_clone(&resume_val))
+        }
+    } else if st0 == 1 {
+        vm.frames[fi].state = 2
+        if vm.frames[fi].has_delegate {
+            vm.frames[fi].delegate_mode = resume_mode
+            js_frame_push(vm, fi, jv_clone(&resume_val))
+        } else {
+            if resume_mode == 1 {
+                if !js_frame_unwind(vm, fi, CORO_PEND_RETURN, jv_clone(&resume_val), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, false, jv_clone(&resume_val))
+                }
+            } else if resume_mode == 2 {
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&resume_val), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, jv_clone(&resume_val))
+                }
+            } else {
+                js_frame_push(vm, fi, jv_clone(&resume_val))
+            }
+        }
+    } else if st0 == 4 {
+        vm.frames[fi].state = 2
+        if resume_mode == 2 {
+            if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&resume_val), -1, 0, 0, 0) {
+                vm.cur_class_id = prev_cid
+                << js_frame_complete(vm, fi, true, jv_clone(&resume_val))
+            }
+        } else {
+            js_frame_push(vm, fi, jv_clone(&resume_val))
+        }
+    }
+
+    while true {
+        pc := vm.frames[fi].pc
+        n_ops := vm.frames[fi].ops.len
+        if pc < 0 || pc >= n_ops {
+            vm.cur_class_id = prev_cid
+            << js_frame_complete(vm, fi, false, jv_undef())
+        }
+        if vm.steps >= JS_MAX_STEPS {
+            ev_b := js_make_error(vm, "RangeError", "Script execution budget exceeded")
+            vm.cur_class_id = prev_cid
+            << js_frame_complete(vm, fi, true, ev_b)
+        }
+        vm.steps += 1
+        op_code := vm.frames[fi].ops[pc].op
+        op_a := vm.frames[fi].ops[pc].a
+        op_b := vm.frames[fi].ops[pc].b
+        op_c := vm.frames[fi].ops[pc].c
+        $op_s := ""
+        if vm.frames[fi].ops[pc].s.len > 0 {
+            op_s = vm.frames[fi].ops[pc].s + ""
+        }
+        cur_env := js_frame_cur_env(vm, fi)
+
+        if op_code == OP_EVAL_STMT {
+            _ := js_eval_node(vm, ast_idx, op_a, cur_env)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            if vm.sig == JS_SIG_RETURN {
+                rv := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_RETURN, jv_clone(&rv), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, false, rv)
+                }
+                ->
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_EVAL_EXPR {
+            v := js_eval_node(vm, ast_idx, op_a, cur_env)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, v)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_PUSH_UNDEF {
+            js_frame_push(vm, fi, jv_undef())
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_PUSH_BOOL {
+            js_frame_push(vm, fi, jv_bool(op_a != 0))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_PUSH_STR {
+            js_frame_push(vm, fi, jv_str(op_s))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_PUSH_WINDOW {
+            js_frame_push(vm, fi, jv_obj(vm.window_obj))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_POP {
+            _ := js_frame_pop(vm, fi)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_DUP {
+            n := vm.frames[fi].val_stk.len
+            if n > 0 {
+                top_i := n - 1
+                js_frame_push(vm, fi, jv_clone(&vm.frames[fi].val_stk[top_i]))
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_ENTER_ENV {
+            ne := js_new_env(vm, cur_env)
+            vm.frames[fi].env_stk.push(ne)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_EXIT_ENV {
+            if vm.frames[fi].env_stk.len > 1 {
+                nl := vm.frames[fi].env_stk.len - 1
+                vm.frames[fi].env_stk = vm.frames[fi].env_stk[0:nl]
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_ENTER_WITH {
+            obj := js_frame_pop(vm, fi)
+            $we := cur_env
+            if obj.kind == JS_OBJ && obj.id >= 0 && obj.id < vm.objs.len {
+                we = js_new_with_env(vm, cur_env, obj.id)
+            }
+            vm.frames[fi].env_stk.push(we)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_HOIST_BLOCK {
+            js_hoist_block(vm, ast_idx, op_a, cur_env)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_LET_ENTER {
+            lns := js_for_collect_lets(vm, ast_idx, op_a)
+            ie := js_new_env(vm, cur_env)
+            for li in 0:lns.len {
+                js_env_define(vm, ie, lns[li] + "", js_env_get(vm, cur_env, &lns[li]))
+            }
+            vm.frames[fi].env_stk.push(ie)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_LET_STEP {
+            lns := js_for_collect_lets(vm, ast_idx, op_a)
+            $base_e := cur_env
+            if vm.frames[fi].env_stk.len >= 2 {
+                bi := vm.frames[fi].env_stk.len - 2
+                base_e = vm.frames[fi].env_stk[bi]
+            }
+            se := js_new_env(vm, base_e)
+            for li in 0:lns.len {
+                js_env_define(vm, se, lns[li] + "", js_env_get(vm, cur_env, &lns[li]))
+            }
+            if vm.frames[fi].env_stk.len >= 1 {
+                ti := vm.frames[fi].env_stk.len - 1
+                vm.frames[fi].env_stk[ti] = se
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_LET_COMMIT {
+            lns := js_for_collect_lets(vm, ast_idx, op_a)
+            if vm.frames[fi].env_stk.len >= 2 {
+                bi := vm.frames[fi].env_stk.len - 2
+                base_e := vm.frames[fi].env_stk[bi]
+                for li in 0:lns.len {
+                    js_env_define(vm, base_e, lns[li] + "", js_env_get(vm, cur_env, &lns[li]))
+                }
+                vm.frames[fi].env_stk = vm.frames[fi].env_stk[0 : bi + 1]
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_JUMP {
+            vm.frames[fi].pc = op_a
+            ->
+        }
+        if op_code == OP_JUMP_IF_FALSE {
+            cv := js_frame_pop(vm, fi)
+            if !js_to_bool(&cv) { vm.frames[fi].pc = op_a }
+            else { vm.frames[fi].pc = pc + 1 }
+            ->
+        }
+        if op_code == OP_JUMP_IF_TRUE {
+            cv := js_frame_pop(vm, fi)
+            if js_to_bool(&cv) { vm.frames[fi].pc = op_a }
+            else { vm.frames[fi].pc = pc + 1 }
+            ->
+        }
+        if op_code == OP_JUMP_IF_FALSE_KEEP {
+            n := vm.frames[fi].val_stk.len
+            if n > 0 {
+                top_v := n - 1
+                if !js_to_bool(&vm.frames[fi].val_stk[top_v]) { vm.frames[fi].pc = op_a }
+                else { vm.frames[fi].pc = pc + 1 }
+            } else {
+                vm.frames[fi].pc = pc + 1
+            }
+            ->
+        }
+        if op_code == OP_JUMP_IF_TRUE_KEEP {
+            n := vm.frames[fi].val_stk.len
+            if n > 0 {
+                top_v := n - 1
+                if js_to_bool(&vm.frames[fi].val_stk[top_v]) { vm.frames[fi].pc = op_a }
+                else { vm.frames[fi].pc = pc + 1 }
+            } else {
+                vm.frames[fi].pc = pc + 1
+            }
+            ->
+        }
+        if op_code == OP_JUMP_IF_NULLISH_KEEP {
+            n := vm.frames[fi].val_stk.len
+            $is_nul := true
+            if n > 0 {
+                top_i := n - 1
+                tk := vm.frames[fi].val_stk[top_i].kind
+                is_nul = tk == JS_NULL || tk == JS_UNDEF
+            }
+            cond := hcore.aq_sel_i(op_b != 0, hcore.aq_sel_i(!is_nul, 1, 0), hcore.aq_sel_i(is_nul, 1, 0))
+            if cond != 0 { vm.frames[fi].pc = op_a }
+            else { vm.frames[fi].pc = pc + 1 }
+            ->
+        }
+        if op_code == OP_JUMP_UNWIND {
+            tid := hcore.aq_parse_int(&op_s)
+            _ := js_frame_unwind(vm, fi, CORO_PEND_JUMP, jv_undef(), op_a, op_b, op_c, tid)
+            ->
+        }
+        if op_code == OP_YIELD {
+            yv := js_frame_pop(vm, fi)
+            vm.frames[fi].pc = pc + 1
+            vm.cur_class_id = prev_cid
+            << js_frame_yield_res(vm, fi, yv)
+        }
+        if op_code == OP_YIELD_STAR {
+            $send_v := jv_undef()
+            $dmode := 0
+            if !vm.frames[fi].has_delegate {
+                iterable := js_frame_pop(vm, fi)
+                it_o := js_get_iterator(vm, iterable)
+                if vm.sig == JS_SIG_THROW {
+                    ev := jv_clone(&vm.sig_val)
+                    vm.sig = JS_SIG_NONE
+                    vm.sig_val = jv_undef()
+                    if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, true, ev)
+                    }
+                    ->
+                }
+                vm.frames[fi].delegate_iter = it_o
+                vm.frames[fi].has_delegate = true
+                vm.frames[fi].delegate_mode = 0
+            } else {
+                send_v = js_frame_pop(vm, fi)
+                dmode = vm.frames[fi].delegate_mode
+            }
+            dit := jv_clone(&vm.frames[fi].delegate_iter)
+            $call_ok := true
+            $m_name := "next"
+            if dmode == 1 { m_name = "return" }
+            else if dmode == 2 { m_name = "throw" }
+            mfn := js_get_prop(vm, jv_clone(&dit), &m_name)
+            if mfn.kind != JS_FUNC && mfn.kind != JS_NATIVE {
+                if dmode == 2 {
+                    vm.frames[fi].has_delegate = false
+                    js_iter_close(vm, jv_clone(&dit))
+                    ev := js_make_error(vm, "TypeError", "The iterator does not provide a throw method")
+                    if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, true, ev)
+                    }
+                    ->
+                }
+                if dmode == 1 {
+                    vm.frames[fi].has_delegate = false
+                    if !js_frame_unwind(vm, fi, CORO_PEND_RETURN, jv_clone(&send_v), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, false, send_v)
+                    }
+                    ->
+                }
+                call_ok = false
+            }
+            $res_o := jv_undef()
+            if call_ok {
+                res_o = js_call_val(vm, jv_clone(&mfn), jv_clone(&dit), &[jv_clone(&send_v)])
+            }
+            if vm.sig == JS_SIG_THROW {
+                vm.frames[fi].has_delegate = false
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            dv := js_get_prop(vm, jv_clone(&res_o), &"done")
+            vv := js_get_prop(vm, res_o, &"value")
+            if !js_to_bool(&dv) {
+                vm.cur_class_id = prev_cid
+                << js_frame_yield_res(vm, fi, vv)
+            }
+            vm.frames[fi].has_delegate = false
+            if dmode == 1 {
+                if !js_frame_unwind(vm, fi, CORO_PEND_RETURN, jv_clone(&vv), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, false, vv)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, vv)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_AWAIT {
+            ev := js_frame_pop(vm, fi)
+            $aw_p := -1
+            if ev.kind == JS_OBJ && ev.id >= 0 && ev.id < vm.objs.len &&
+               js_obj_get(vm, ev.id, &"__ctor").s == "Promise" &&
+               js_obj_get(vm, ev.id, &"__state").kind == JS_NUM {
+                aw_p = ev.id
+            } else {
+                aw_p = js_make_promise(vm)
+                js_promise_settle(vm, aw_p, false, jv_clone(&ev))
+            }
+            vm.frames[fi].pc = pc + 1
+            vm.frames[fi].state = 4
+            on_ful := jv_native("async.resume_ful", fi)
+            on_rej := jv_native("async.resume_rej", fi)
+            _ := js_promise_then(vm, aw_p, on_ful, on_rej)
+            vm.cur_class_id = prev_cid
+            << jv_undef()
+        }
+        if op_code == OP_RETURN {
+            rv := js_frame_pop(vm, fi)
+            if !js_frame_unwind(vm, fi, CORO_PEND_RETURN, jv_clone(&rv), -1, 0, 0, 0) {
+                vm.cur_class_id = prev_cid
+                << js_frame_complete(vm, fi, false, rv)
+            }
+            ->
+        }
+        if op_code == OP_THROW {
+            ev := js_frame_pop(vm, fi)
+            if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                vm.cur_class_id = prev_cid
+                << js_frame_complete(vm, fi, true, ev)
+            }
+            ->
+        }
+        if op_code == OP_TRY_PUSH {
+            $cpat := -1
+            if op_c >= 0 && ast_idx >= 0 && ast_idx < vm.asts.len && op_c < vm.asts[ast_idx].nodes.len {
+                if vm.asts[ast_idx].nodes[op_c].kids.len >= 4 {
+                    cpat = vm.asts[ast_idx].nodes[op_c].kids[3]
+                }
+            }
+            ed := vm.frames[fi].env_stk.len
+            sd := vm.frames[fi].val_stk.len
+            id := vm.frames[fi].iter_stk.len
+            vm.frames[fi].try_stk.push(JsTryRec{
+                catch_pc: op_a, finally_pc: op_b, catch_param: op_s, catch_pat: cpat,
+                env_depth: ed, stk_depth: sd, iter_depth: id
+            })
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_TRY_POP {
+            tl := vm.frames[fi].try_stk.len
+            if tl > 0 { js_frame_try_trunc(vm, fi, tl - 1) }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FINALLY_NORMAL {
+            tl := vm.frames[fi].try_stk.len
+            if tl > 0 { js_frame_try_trunc(vm, fi, tl - 1) }
+            vm.frames[fi].pend_stk.push(JsPendRec{act: CORO_PEND_NONE, val: jv_undef(), pc: -1, ed: 0, td: 0, id: 0})
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FINALLY_END {
+            pl := vm.frames[fi].pend_stk.len
+            if pl == 0 {
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            pi := pl - 1
+            pr_act := vm.frames[fi].pend_stk[pi].act
+            pr_val := jv_clone(&vm.frames[fi].pend_stk[pi].val)
+            pr_pc := vm.frames[fi].pend_stk[pi].pc
+            pr_ed := vm.frames[fi].pend_stk[pi].ed
+            pr_td := vm.frames[fi].pend_stk[pi].td
+            pr_id := vm.frames[fi].pend_stk[pi].id
+            js_frame_pend_trunc(vm, fi, pi)
+            if pr_act == CORO_PEND_NONE {
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            if !js_frame_unwind(vm, fi, pr_act, jv_clone(&pr_val), pr_pc, pr_ed, pr_td, pr_id) {
+                vm.cur_class_id = prev_cid
+                << js_frame_complete(vm, fi, pr_act == CORO_PEND_THROW, pr_val)
+            }
+            ->
+        }
+        if op_code == OP_BIND_CATCH {
+            err_v := js_frame_pop(vm, fi)
+            c_env := js_new_env(vm, cur_env)
+            vm.frames[fi].env_stk.push(c_env)
+            if op_s == "__pat__" && op_a >= 0 {
+                js_bind_pattern(vm, ast_idx, op_a, c_env, jv_clone(&err_v), false, false, 0)
+            } else if op_s.len > 0 {
+                js_env_define(vm, c_env, op_s, jv_clone(&err_v))
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_DECL_VAR {
+            val := js_frame_pop(vm, fi)
+            if op_a == 2 { js_env_define_var(vm, cur_env, op_s, jv_clone(&val)) }
+            else { js_env_init_lex(vm, cur_env, op_s, jv_clone(&val), op_a == 1) }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_INIT_LEX {
+            val := js_frame_pop(vm, fi)
+            js_env_init_lex(vm, cur_env, op_s, jv_clone(&val), op_a != 0)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_PUSH_IMPORT_META {
+            js_frame_push(vm, fi, js_get_import_meta_obj(vm))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_IMPORT_CALL {
+            spec_v := js_frame_pop(vm, fi)
+            spec_s := js_to_str(vm, &spec_v)
+            js_frame_push(vm, fi, js_eval_dynamic_import(vm, &spec_s))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_AWAIT_MOD {
+            dep_p := js_mod_pending_promise_for_import(vm, ast_idx, op_a)
+            if dep_p >= 0 {
+                vm.frames[fi].pc = pc + 1
+                vm.frames[fi].state = 4
+                on_ful := jv_native("async.resume_ful", fi)
+                on_rej := jv_native("async.resume_rej", fi)
+                _ := js_promise_then(vm, dep_p, on_ful, on_rej)
+                vm.cur_class_id = prev_cid
+                << jv_undef()
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_BIND_PAT {
+            val := js_frame_pop(vm, fi)
+            is_var := (op_b & 2) != 0
+            is_const := (op_b & 1) != 0
+            is_assign := (op_b & 4) != 0
+            js_bind_pattern_ex(vm, ast_idx, op_a, cur_env, val, is_var, is_const, is_assign, 0)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_GET_VAR {
+            $with_oid := -1
+            $gv := js_env_get_checked(vm, cur_env, &op_s, op_a == 0, $&with_oid)
+            if with_oid >= 0 {
+                gv = js_get_prop(vm, jv_obj(with_oid), &op_s)
+            }
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, gv)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_SET_VAR {
+            n := vm.frames[fi].val_stk.len
+            $rv := jv_undef()
+            if n > 0 {
+                top_i := n - 1
+                rv = jv_clone(&vm.frames[fi].val_stk[top_i])
+            }
+            js_env_set(vm, cur_env, op_s, rv)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_SET_VAR_COMP {
+            rv := js_frame_pop(vm, fi)
+            cop := vm.asts[ast_idx].nodes[op_a].text + ""
+            $with_oid := -1
+            $cur := js_env_get_checked(vm, cur_env, &op_s, true, $&with_oid)
+            if with_oid >= 0 { cur = js_get_prop(vm, jv_obj(with_oid), &op_s) }
+            if vm.sig == JS_SIG_NONE {
+                nv := js_apply_compound(vm, &cur, &cop, &rv)
+                if vm.sig == JS_SIG_NONE { js_env_set(vm, cur_env, op_s, jv_clone(&nv)) }
+                if vm.sig == JS_SIG_NONE {
+                    js_frame_push(vm, fi, nv)
+                    vm.frames[fi].pc = pc + 1
+                    ->
+                }
+            }
+            ev := jv_clone(&vm.sig_val)
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                vm.cur_class_id = prev_cid
+                << js_frame_complete(vm, fi, true, ev)
+            }
+            ->
+        }
+        if op_code == OP_GET_MEMBER {
+            kv := js_frame_pop(vm, fi)
+            obj := js_frame_pop(vm, fi)
+            if (op_a & 2) != 0 && (obj.kind == JS_NULL || obj.kind == JS_UNDEF) {
+                js_frame_push(vm, fi, jv_undef())
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            pkey := js_prop_key(vm, &kv)
+            if obj.kind == JS_NULL || obj.kind == JS_UNDEF {
+                ev := js_make_error(vm, "TypeError", "Cannot read properties of " + hcore.aq_sel_s(obj.kind == JS_NULL, "null", "undefined") + " (reading '" + pkey + "')")
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            res := js_get_prop(vm, obj, &pkey)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, res)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_SET_MEMBER {
+            rv := js_frame_pop(vm, fi)
+            kv := js_frame_pop(vm, fi)
+            obj := js_frame_pop(vm, fi)
+            pkey := js_prop_key(vm, &kv)
+            if obj.kind == JS_NULL || obj.kind == JS_UNDEF {
+                ev := js_make_error(vm, "TypeError", "Cannot set properties of " + hcore.aq_sel_s(obj.kind == JS_NULL, "null", "undefined") + " (setting '" + pkey + "')")
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            ok_sm := js_set_prop_checked(vm, obj, pkey + "", jv_clone(&rv))
+            if !ok_sm && vm.sig == JS_SIG_NONE && js_env_is_strict(vm, cur_env) {
+                _ := js_throw_error(vm, "TypeError", "Cannot assign to read only property '" + pkey + "' of object")
+            }
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, rv)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_SET_MEMBER_COMP {
+            rv := js_frame_pop(vm, fi)
+            kv := js_frame_pop(vm, fi)
+            obj := js_frame_pop(vm, fi)
+            pkey := js_prop_key(vm, &kv)
+            cur := js_get_prop(vm, jv_clone(&obj), &pkey)
+            if vm.sig == JS_SIG_NONE {
+                $nv := jv_undef()
+                if op_s == "??=" || op_s == "||=" || op_s == "&&=" {
+                    $do_a := false
+                    if op_s == "??=" { do_a = cur.kind == JS_NULL || cur.kind == JS_UNDEF }
+                    else if op_s == "||=" { do_a = !js_to_bool(&cur) }
+                    else { do_a = js_to_bool(&cur) }
+                    if do_a {
+                        nv = jv_clone(&rv)
+                        js_set_prop(vm, jv_clone(&obj), pkey, jv_clone(&nv))
+                    } else {
+                        nv = jv_clone(&cur)
+                    }
+                } else {
+                    nv = js_apply_compound(vm, &cur, &op_s, &rv)
+                    if vm.sig == JS_SIG_NONE { js_set_prop(vm, jv_clone(&obj), pkey, jv_clone(&nv)) }
+                }
+                if vm.sig == JS_SIG_NONE {
+                    js_frame_push(vm, fi, nv)
+                    vm.frames[fi].pc = pc + 1
+                    ->
+                }
+            }
+            ev := jv_clone(&vm.sig_val)
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                vm.cur_class_id = prev_cid
+                << js_frame_complete(vm, fi, true, ev)
+            }
+            ->
+        }
+        if op_code == OP_BIN {
+            if op_s == "#in" {
+                rv_p := js_frame_pop(vm, fi)
+                lhs_id := vm.asts[ast_idx].nodes[op_a].kids[0]
+                if vm.cur_class_id <= 0 {
+                    ev := js_make_error(vm, "SyntaxError", "Private field '" + js_priv_display(&vm.asts[ast_idx].nodes[lhs_id].text) + "' must be declared in an enclosing class")
+                    if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, true, ev)
+                    }
+                    ->
+                }
+                pkey := js_priv_key(vm, &vm.asts[ast_idx].nodes[lhs_id].text)
+                $has_p := false
+                if rv_p.kind == JS_OBJ && rv_p.id >= 0 && rv_p.id < vm.objs.len {
+                    has_p = js_obj_has(vm, rv_p.id, &pkey)
+                }
+                js_frame_push(vm, fi, jv_bool(has_p))
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            rv := js_frame_pop(vm, fi)
+            lv := js_frame_pop(vm, fi)
+            res := js_eval_bin_vals(vm, &op_s, lv, rv)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, res)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_UNARY {
+            if op_s == "delete" {
+                if op_a == 2 {
+                    if js_env_is_strict(vm, cur_env) {
+                        ev := js_make_error(vm, "SyntaxError", "Delete of an unqualified identifier in strict mode.")
+                        if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                            vm.cur_class_id = prev_cid
+                            << js_frame_complete(vm, fi, true, ev)
+                        }
+                        ->
+                    }
+                    js_frame_push(vm, fi, jv_bool(true))
+                    vm.frames[fi].pc = pc + 1
+                    ->
+                }
+                kv := js_frame_pop(vm, fi)
+                obj := js_frame_pop(vm, fi)
+                pk := js_prop_key(vm, &kv)
+                if obj.kind == JS_NULL || obj.kind == JS_UNDEF {
+                    _ := js_throw_error(vm, "TypeError", "Cannot convert undefined or null to object")
+                }
+                $ok := false
+                if vm.sig == JS_SIG_NONE {
+                    ok = js_delete_prop(vm, jv_clone(&obj), &pk)
+                    if !ok && vm.sig == JS_SIG_NONE && js_env_is_strict(vm, cur_env) {
+                        _ := js_throw_error(vm, "TypeError", "Cannot delete property '" + pk + "' of object")
+                    }
+                }
+                if vm.sig == JS_SIG_THROW {
+                    ev := jv_clone(&vm.sig_val)
+                    vm.sig = JS_SIG_NONE
+                    vm.sig_val = jv_undef()
+                    if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, true, ev)
+                    }
+                    ->
+                }
+                js_frame_push(vm, fi, jv_bool(ok))
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            v := js_frame_pop(vm, fi)
+            res := js_eval_unary_val(vm, &op_s, &v)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, res)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_INCDEC {
+            $old_v := jv_undef()
+            $new_v := jv_undef()
+            $has_mem := false
+            $m_obj := jv_undef()
+            $m_key := ""
+            if op_a >= 0 && op_a < vm.asts[ast_idx].nodes.len && vm.asts[ast_idx].nodes[op_a].kind == JSN_MEMBER {
+                has_mem = true
+                kv := js_frame_pop(vm, fi)
+                m_obj = js_frame_pop(vm, fi)
+                m_key = js_prop_key(vm, &kv)
+                old_v = js_get_prop(vm, jv_clone(&m_obj), &m_key)
+            } else {
+                vname := vm.asts[ast_idx].nodes[op_a].text + ""
+                $with_oid := -1
+                old_v = js_env_get_checked(vm, cur_env, &vname, true, $&with_oid)
+                if with_oid >= 0 { old_v = js_get_prop(vm, jv_obj(with_oid), &vname) }
+            }
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            if old_v.kind == JS_BIGINT {
+                one := "1"
+                new_bs := hcore.aq_sel_s(op_s == "++", js_bi_add(&old_v.s, &one), js_bi_sub(&old_v.s, &one))
+                new_v = jv_bigint(new_bs)
+            } else if old_v.kind == JS_SYMBOL {
+                ev := js_make_error(vm, "TypeError", "Cannot convert a Symbol value to a number")
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            } else {
+                n_old := js_to_num(&old_v)
+                old_v = jv_num(n_old)
+                new_v = jv_num(hcore.aq_sel_f(op_s == "++", n_old + 1.0, n_old - 1.0))
+            }
+            if has_mem {
+                js_set_prop(vm, jv_clone(&m_obj), m_key + "", jv_clone(&new_v))
+            } else {
+                vname := vm.asts[ast_idx].nodes[op_a].text + ""
+                js_env_set(vm, cur_env, vname, jv_clone(&new_v))
+            }
+            if op_b != 0 { js_frame_push(vm, fi, jv_clone(&old_v)) } else { js_frame_push(vm, fi, jv_clone(&new_v)) }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_ARR_INIT {
+            js_frame_push(vm, fi, jv_arr(js_new_arr(vm, []JsVal{})))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_ARR_PUSH {
+            el := js_frame_pop(vm, fi)
+            n := vm.frames[fi].val_stk.len
+            if n > 0 {
+                top_i := n - 1
+                ak := vm.frames[fi].val_stk[top_i].kind
+                aid := vm.frames[fi].val_stk[top_i].id
+                if ak == JS_ARR && aid >= 0 && aid < vm.arrs.len {
+                    vm.arrs[aid].items.push(jv_clone(&el))
+                }
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_ARR_SPREAD {
+            sv := js_frame_pop(vm, fi)
+            n := vm.frames[fi].val_stk.len
+            $sp_items := js_collect_iterable(vm, sv)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            if n > 0 {
+                top_i := n - 1
+                ak := vm.frames[fi].val_stk[top_i].kind
+                aid := vm.frames[fi].val_stk[top_i].id
+                if ak == JS_ARR && aid >= 0 && aid < vm.arrs.len {
+                    for si in 0:sp_items.len { vm.arrs[aid].items.push(jv_clone(&sp_items[si])) }
+                }
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_OBJ_INIT {
+            js_frame_push(vm, fi, jv_obj(js_new_obj(vm, -1)))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_OBJ_SET {
+            vv := js_frame_pop(vm, fi)
+            kv := js_frame_pop(vm, fi)
+            n := vm.frames[fi].val_stk.len
+            if n > 0 {
+                top_i := n - 1
+                ok := vm.frames[fi].val_stk[top_i].kind
+                oid := vm.frames[fi].val_stk[top_i].id
+                if ok == JS_OBJ {
+                    pk := js_prop_key(vm, &kv)
+                    if (op_a & 2) != 0 {
+                        js_obj_set_accessor(vm, oid, pk, true, jv_clone(&vv), true)
+                    } else if (op_a & 4) != 0 {
+                        js_obj_set_accessor(vm, oid, pk, false, jv_clone(&vv), true)
+                    } else if pk == "__proto__" && op_a == 0 && (vv.kind == JS_OBJ || vv.kind == JS_NULL) {
+                        if oid >= 0 && oid < vm.objs.len {
+                            if vv.kind == JS_OBJ && vv.id >= 0 && vv.id < vm.objs.len { vm.objs[vv.id].is_proto = true }
+                            vm.objs[oid].proto = hcore.aq_sel_i(vv.kind == JS_NULL, -2, vv.id)
+                            js_obj_deopt_shape(vm, oid)
+                        }
+                    } else {
+                        js_obj_set(vm, oid, pk, jv_clone(&vv))
+                    }
+                }
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_OBJ_SPREAD {
+            sv := js_frame_pop(vm, fi)
+            n := vm.frames[fi].val_stk.len
+            if n > 0 {
+                top_i := n - 1
+                ok := vm.frames[fi].val_stk[top_i].kind
+                oid := vm.frames[fi].val_stk[top_i].id
+                if ok == JS_OBJ && js_proxy_id(vm, &sv) >= 0 {
+                    pks := js_proxy_own_keys(vm, &sv)
+                    for si in 0:pks.len {
+                        sk := js_prop_key(vm, &pks[si])
+                        js_obj_set(vm, oid, sk + "", js_get_prop(vm, jv_clone(&sv), &sk))
+                    }
+                } else if ok == JS_OBJ && sv.kind == JS_OBJ && sv.id >= 0 && sv.id < vm.objs.len {
+                    soid := sv.id
+                    js_obj_ensure_pflags(vm, soid)
+                    $copy_ks := []string{}
+                    for si in 0:vm.objs[soid].keys.len {
+                        sk := vm.objs[soid].keys[si] + ""
+                        if !js_is_internal_non_sym_key(&sk) && (vm.objs[soid].pflags[si] & JS_PF_ENUM) != 0 {
+                            copy_ks.push(sk)
+                        }
+                    }
+                    for si in 0:copy_ks.len {
+                        sk := copy_ks[si] + ""
+                        sk_k := sk + ""
+                        js_obj_set(vm, oid, sk_k, js_get_prop(vm, jv_clone(&sv), &sk))
+                    }
+                }
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_CALL {
+            args_v := js_frame_pop(vm, fi)
+            callee := js_frame_pop(vm, fi)
+            this_v := js_frame_pop(vm, fi)
+            $call_res := jv_undef()
+            if (op_b & 2) != 0 && (callee.kind == JS_NULL || callee.kind == JS_UNDEF) {
+                js_frame_push(vm, fi, jv_undef())
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            $cargs := []JsVal{}
+            if args_v.kind == JS_ARR && args_v.id >= 0 && args_v.id < vm.arrs.len {
+                ca := args_v.id
+                for ai in 0:vm.arrs[ca].items.len { cargs.push(jv_clone(&vm.arrs[ca].items[ai])) }
+            }
+            if op_a != 0 && callee.kind == JS_NATIVE && callee.s == "eval" {
+                if cargs.len == 0 { call_res = jv_undef() }
+                else if cargs[0].kind != JS_STR {
+                    $tt_ev := ""
+                    if cargs[0].kind == JS_OBJ && js_obj_get(vm, cargs[0].id, &"__ctor").s == "TrustedScript" {
+                        if js_tt_enforce_sink(vm, "TrustedScript", "eval", &cargs[0], $&tt_ev) {
+                            call_res = js_eval_nested_in_env(vm, &tt_ev, cur_env)
+                        }
+                    } else {
+                        call_res = jv_clone(&cargs[0])
+                    }
+                } else {
+                    $tt_ev := ""
+                    if js_tt_enforce_sink(vm, "TrustedScript", "eval", &cargs[0], $&tt_ev) {
+                        call_res = js_eval_nested_in_env(vm, &tt_ev, cur_env)
+                    }
+                }
+            } else if (op_b & 1) != 0 && callee.kind == JS_NATIVE && (callee.s == "Symbol" || callee.s == "BigInt") {
+                _ := js_throw_error(vm, "TypeError", callee.s + " is not a constructor")
+            } else if (op_b & 1) != 0 && js_proxy_id(vm, &callee) >= 0 {
+                $rc := []JsVal{}
+                for ai in 0:cargs.len { rc.push(jv_clone(&cargs[ai])) }
+                call_res = js_call_native(vm, &jv_native("Reflect.construct", 0), jv_undef(), &[jv_clone(&callee), jv_arr(js_new_arr(vm, rc)), jv_clone(&callee)])
+            } else if (op_b & 1) != 0 && callee.kind == JS_FUNC {
+                if callee.id >= 0 && callee.id < vm.funcs.len && vm.funcs[callee.id].is_arrow {
+                    _ := js_throw_error(vm, "TypeError", "Arrow function is not a constructor")
+                } else {
+                    $p_id := -1
+                    if callee.id >= 0 && callee.id < vm.funcs.len { p_id = vm.funcs[callee.id].proto_obj }
+                    inst := js_new_obj(vm, p_id)
+                    prev_nt := jv_clone(&vm.new_target)
+                    vm.new_target = jv_clone(&callee)
+                    rv := js_call_val(vm, jv_clone(&callee), jv_obj(inst), &cargs)
+                    vm.new_target = prev_nt
+                    if rv.kind == JS_OBJ || rv.kind == JS_ARR || rv.kind == JS_FUNC { call_res = jv_clone(&rv) }
+                    else { call_res = jv_obj(inst) }
+                }
+            } else if (op_b & 1) != 0 {
+                prev_nt := jv_clone(&vm.new_target)
+                vm.new_target = jv_clone(&callee)
+                if callee.kind != JS_FUNC && callee.kind != JS_NATIVE && js_proxy_id(vm, &callee) < 0 {
+                    _ := js_throw_error(vm, "TypeError", js_to_str(vm, &callee) + " is not a constructor")
+                } else {
+                    call_res = js_call_val(vm, jv_clone(&callee), jv_clone(&this_v), &cargs)
+                }
+                vm.new_target = prev_nt
+            } else {
+                prev_nt := jv_clone(&vm.new_target)
+                vm.new_target = jv_undef()
+                if callee.kind == JS_FUNC && callee.id >= 0 && callee.id < vm.funcs.len && vm.funcs[callee.id].is_class_ctor {
+                    _ := js_throw_error(vm, "TypeError", "Class constructor " + vm.funcs[callee.id].name + " cannot be invoked without 'new'")
+                } else {
+                    call_res = js_call_val(vm, jv_clone(&callee), jv_clone(&this_v), &cargs)
+                }
+                vm.new_target = prev_nt
+            }
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, call_res)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_CALL_TAGGED {
+            sub_v := js_frame_pop(vm, fi)
+            tag_fn := js_frame_pop(vm, fi)
+            this_v := js_frame_pop(vm, fi)
+            seg_cnt := vm.asts[ast_idx].nodes[op_a].flag
+            $c_items := []JsVal{}
+            $r_items := []JsVal{}
+            for si in 0:seg_cnt {
+                c_items.push(jv_str(vm.asts[ast_idx].nodes[op_a].names[si] + ""))
+                if seg_cnt + si < vm.asts[ast_idx].nodes[op_a].names.len {
+                    r_items.push(jv_str(vm.asts[ast_idx].nodes[op_a].names[seg_cnt + si] + ""))
+                } else {
+                    r_items.push(jv_str(vm.asts[ast_idx].nodes[op_a].names[si] + ""))
+                }
+            }
+            cooked_aid := js_new_arr(vm, c_items)
+            raw_aid := js_new_arr(vm, r_items)
+            poid := js_new_obj(vm, -1)
+            js_obj_set(vm, poid, "raw", jv_arr(raw_aid))
+            vm.arrs[cooked_aid].props_obj = poid
+            $targs := [jv_arr(cooked_aid)]
+            if sub_v.kind == JS_ARR && sub_v.id >= 0 && sub_v.id < vm.arrs.len {
+                sa := sub_v.id
+                for si in 0:vm.arrs[sa].items.len { targs.push(jv_clone(&vm.arrs[sa].items[si])) }
+            }
+            tres := js_call_val(vm, tag_fn, this_v, &targs)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, tres)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_SUPER_CALL {
+            args_v := js_frame_pop(vm, fi)
+            $sargs := []JsVal{}
+            if args_v.kind == JS_ARR && args_v.id >= 0 && args_v.id < vm.arrs.len {
+                sa := args_v.id
+                for si in 0:vm.arrs[sa].items.len { sargs.push(jv_clone(&vm.arrs[sa].items[si])) }
+            }
+            sctor := js_env_get(vm, cur_env, &"__super_ctor")
+            $th := js_env_get(vm, cur_env, &"this")
+            if sctor.kind == JS_FUNC {
+                _ := js_call_val(vm, jv_clone(&sctor), jv_clone(&th), &sargs)
+                if vm.sig == JS_SIG_THROW {
+                    ev := jv_clone(&vm.sig_val)
+                    vm.sig = JS_SIG_NONE
+                    vm.sig_val = jv_undef()
+                    if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, true, ev)
+                    }
+                    ->
+                }
+            } else if sctor.kind == JS_NATIVE {
+                cf_v := js_env_get(vm, cur_env, &"__ctor_fid")
+                $cf_nm := ""
+                if cf_v.kind == JS_NUM {
+                    ci := int(cf_v.n)
+                    if ci >= 0 && ci < vm.funcs.len { cf_nm = vm.funcs[ci].name + "" }
+                }
+                th = js_apply_native_super(vm, &sctor.s, &cf_nm, th, &sargs, cur_env)
+            }
+            cfid_v := js_env_get(vm, cur_env, &"__ctor_fid")
+            if cfid_v.kind == JS_NUM { js_init_inst_fields(vm, int(cfid_v.n), cur_env, &th) }
+            js_frame_push(vm, fi, th)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_SUPER_GET {
+            kv := js_frame_pop(vm, fi)
+            sp := js_env_get(vm, cur_env, &"__super_proto")
+            pk := js_prop_key(vm, &kv)
+            js_frame_push(vm, fi, js_get_prop(vm, sp, &pk))
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_OF_INIT {
+            iv := js_frame_pop(vm, fi)
+            if op_a != 0 {
+                it_o := js_get_iterator(vm, jv_clone(&iv))
+                if vm.sig == JS_SIG_THROW {
+                    ev := jv_clone(&vm.sig_val)
+                    vm.sig = JS_SIG_NONE
+                    vm.sig_val = jv_undef()
+                    if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                        vm.cur_class_id = prev_cid
+                        << js_frame_complete(vm, fi, true, ev)
+                    }
+                    ->
+                }
+                vm.frames[fi].iter_stk.push(it_o)
+            } else {
+                $kitems := []JsVal{}
+                if iv.kind == JS_ARR && iv.id >= 0 && iv.id < vm.arrs.len {
+                    ia := iv.id
+                    for i in 0:vm.arrs[ia].items.len { kitems.push(jv_str(str(i))) }
+                } else if js_proxy_id(vm, &iv) >= 0 {
+                    pks := js_proxy_own_keys(vm, &iv)
+                    for i in 0:pks.len {
+                        if pks[i].kind == JS_STR { kitems.push(jv_clone(&pks[i])) }
+                    }
+                } else if iv.kind == JS_OBJ && iv.id >= 0 && iv.id < vm.objs.len {
+                    $seen := []string{}
+                    $cur := iv.id
+                    for g in 0:16 {
+                        if cur < 0 || cur >= vm.objs.len || cur == vm.obj_proto_obj { <- }
+                        js_obj_ensure_pflags(vm, cur)
+                        for i in 0:vm.objs[cur].keys.len {
+                            k := vm.objs[cur].keys[i] + ""
+                            if !js_is_internal_key(&k) && (vm.objs[cur].pflags[i] & JS_PF_ENUM) != 0 {
+                                $dup := false
+                                for si in 0:seen.len {
+                                    if seen[si] == k { dup = true
+                                        <- }
+                                }
+                                if !dup {
+                                    seen.push(k)
+                                    kitems.push(jv_str(k))
+                                }
+                            }
+                        }
+                        cur = vm.objs[cur].proto
+                    }
+                }
+                arr_iter := js_make_arr_iter(vm, kitems)
+                vm.frames[fi].iter_stk.push(arr_iter)
+            }
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_OF_NEXT {
+            il := vm.frames[fi].iter_stk.len
+            if il == 0 {
+                vm.frames[fi].pc = op_a
+                ->
+            }
+            top_i := il - 1
+            it_o := jv_clone(&vm.frames[fi].iter_stk[top_i])
+            $dn := false
+            elem := js_iter_next(vm, it_o, false, jv_undef(), $&dn)
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            if dn {
+                il2 := vm.frames[fi].iter_stk.len
+                if il2 > 0 { js_frame_iter_trunc(vm, fi, il2 - 1) }
+                vm.frames[fi].pc = op_a
+                ->
+            }
+            js_frame_push(vm, fi, elem)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_AWAIT_INIT {
+            iv := js_frame_pop(vm, fi)
+            asym_k := js_sym_key(JS_SYM_ASYNC_ITER)
+            $m := js_get_prop(vm, jv_clone(&iv), &asym_k)
+            if vm.sig == JS_SIG_NONE && m.kind != JS_FUNC && m.kind != JS_NATIVE {
+                sym_it := js_sym_key(JS_SYM_ITERATOR)
+                m = js_get_prop(vm, jv_clone(&iv), &sym_it)
+            }
+            $it_o := jv_undef()
+            if vm.sig == JS_SIG_NONE {
+                if m.kind != JS_FUNC && m.kind != JS_NATIVE {
+                    _ := js_throw_error(vm, "TypeError", "Value is not async iterable")
+                } else {
+                    it_o = js_call_val(vm, jv_clone(&m), jv_clone(&iv), &[]JsVal{})
+                }
+            }
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            vm.frames[fi].iter_stk.push(it_o)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_AWAIT_CALL {
+            il := vm.frames[fi].iter_stk.len
+            if il == 0 {
+                js_frame_push(vm, fi, js_make_iter_result(vm, jv_undef(), true))
+                vm.frames[fi].pc = pc + 1
+                ->
+            }
+            top_i := il - 1
+            it_o := jv_clone(&vm.frames[fi].iter_stk[top_i])
+            nxt := js_get_prop(vm, jv_clone(&it_o), &"next")
+            $nres := jv_undef()
+            if vm.sig == JS_SIG_NONE {
+                if nxt.kind != JS_FUNC && nxt.kind != JS_NATIVE {
+                    _ := js_throw_error(vm, "TypeError", "Async iterator has no next() method")
+                } else {
+                    nres = js_call_val(vm, jv_clone(&nxt), jv_clone(&it_o), &[]JsVal{})
+                }
+            }
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            js_frame_push(vm, fi, nres)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        if op_code == OP_FOR_AWAIT_CHECK {
+            res_o := js_frame_pop(vm, fi)
+            dv := js_get_prop(vm, jv_clone(&res_o), &"done")
+            vv := js_get_prop(vm, res_o, &"value")
+            if vm.sig == JS_SIG_THROW {
+                ev := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                if !js_frame_unwind(vm, fi, CORO_PEND_THROW, jv_clone(&ev), -1, 0, 0, 0) {
+                    vm.cur_class_id = prev_cid
+                    << js_frame_complete(vm, fi, true, ev)
+                }
+                ->
+            }
+            if js_to_bool(&dv) {
+                il2 := vm.frames[fi].iter_stk.len
+                if il2 > 0 { js_frame_iter_trunc(vm, fi, il2 - 1) }
+                vm.frames[fi].pc = op_a
+                ->
+            }
+            js_frame_push(vm, fi, vv)
+            vm.frames[fi].pc = pc + 1
+            ->
+        }
+        vm.frames[fi].pc = pc + 1
+    }
+    vm.cur_class_id = prev_cid
+    << js_frame_complete(vm, fi, false, jv_undef())
+}

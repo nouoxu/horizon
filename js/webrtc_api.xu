@@ -1,0 +1,1772 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hmedia #"github.com/xulang-org/horizon/media"
+#media/wav
+#media/xumbridge
+#strings
+#time
+
+// === 8. W3C WebRTC & Media Capture JS Runtime + Event Loop ===
+
+fn js_rtc_fire_ev(vm $&JsVm, oid int, ev_type string, k1 string, v1 JsVal, k2 string, v2 JsVal) {
+    if oid < 0 || oid >= vm.objs.len { << }
+    ev := js_new_obj(vm, -1)
+    js_obj_set(vm, ev, "type", jv_str(ev_type + ""))
+    js_obj_set(vm, ev, "target", jv_obj(oid))
+    js_obj_set(vm, ev, "currentTarget", jv_obj(oid))
+    js_obj_set(vm, ev, "bubbles", jv_bool(false))
+    js_obj_set(vm, ev, "cancelable", jv_bool(false))
+    js_obj_set(vm, ev, "defaultPrevented", jv_bool(false))
+    js_obj_set(vm, ev, "preventDefault", jv_native("ev.preventDefault", ev))
+    js_obj_set(vm, ev, "stopPropagation", jv_native("ev.stopPropagation", 0))
+    js_obj_set(vm, ev, "stopImmediatePropagation", jv_native("ev.stopImmediatePropagation", 0))
+    if k1.len > 0 { js_obj_set(vm, ev, k1 + "", jv_clone(&v1)) }
+    if k2.len > 0 { js_obj_set(vm, ev, k2 + "", jv_clone(&v2)) }
+    onh := js_obj_get(vm, oid, &("on" + ev_type))
+    if onh.kind == JS_FUNC || onh.kind == JS_NATIVE {
+        js_invoke_ev_listener(vm, jv_clone(&onh), jv_obj(oid), jv_obj(ev))
+    }
+    _ := js_et_dispatch(vm, oid, jv_obj(ev))
+}
+
+fn js_rtc_make_track_obj(vm $&JsVm, tid int) int {
+    t_id := vm.media_tracks[tid].id + ""
+    t_kind := vm.media_tracks[tid].kind + ""
+    t_lbl := vm.media_tracks[tid].label + ""
+    t_en := vm.media_tracks[tid].enabled
+    t_mu := vm.media_tracks[tid].muted
+    t_rs := vm.media_tracks[tid].ready_state + ""
+    o := js_new_obj(vm, -1)
+    js_et_init(vm, o)
+    js_obj_set(vm, o, "__ctor", jv_str("MediaStreamTrack"))
+    js_obj_set(vm, o, "__tid", jv_num(f64(tid)))
+    js_obj_set(vm, o, "id", jv_str(t_id))
+    js_obj_set(vm, o, "kind", jv_str(t_kind))
+    js_obj_set(vm, o, "label", jv_str(t_lbl))
+    js_obj_set(vm, o, "enabled", jv_bool(t_en))
+    js_obj_set(vm, o, "muted", jv_bool(t_mu))
+    js_obj_set(vm, o, "readyState", jv_str(t_rs))
+    js_obj_set(vm, o, "onended", jv_null())
+    js_obj_set(vm, o, "onmute", jv_null())
+    js_obj_set(vm, o, "onunmute", jv_null())
+    js_obj_set(vm, o, "stop", jv_native("mtrack.stop", tid))
+    js_obj_set(vm, o, "clone", jv_native("mtrack.clone", tid))
+    js_obj_set(vm, o, "getSettings", jv_native("mtrack.getSettings", tid))
+    js_obj_set(vm, o, "getCapabilities", jv_native("mtrack.getCapabilities", tid))
+    js_obj_set(vm, o, "getConstraints", jv_native("mtrack.getConstraints", tid))
+    js_obj_set(vm, o, "applyConstraints", jv_native("mtrack.applyConstraints", tid))
+    js_obj_set(vm, o, "addEventListener", jv_native("et.add", o))
+    js_obj_set(vm, o, "removeEventListener", jv_native("et.remove", o))
+    js_obj_set(vm, o, "dispatchEvent", jv_native("et.dispatch", o))
+    vm.media_tracks[tid].js_oid = o
+    << o
+}
+
+fn js_rtc_make_stream_obj(vm $&JsVm, sid int) int {
+    s_id := vm.media_streams[sid].id + ""
+    o := js_new_obj(vm, -1)
+    js_et_init(vm, o)
+    js_obj_set(vm, o, "__ctor", jv_str("MediaStream"))
+    js_obj_set(vm, o, "__sid", jv_num(f64(sid)))
+    js_obj_set(vm, o, "id", jv_str(s_id))
+    js_obj_set(vm, o, "active", jv_bool(true))
+    js_obj_set(vm, o, "getTracks", jv_native("mstream.getTracks", sid))
+    js_obj_set(vm, o, "getAudioTracks", jv_native("mstream.getAudioTracks", sid))
+    js_obj_set(vm, o, "getVideoTracks", jv_native("mstream.getVideoTracks", sid))
+    js_obj_set(vm, o, "getTrackById", jv_native("mstream.getTrackById", sid))
+    js_obj_set(vm, o, "addTrack", jv_native("mstream.addTrack", sid))
+    js_obj_set(vm, o, "removeTrack", jv_native("mstream.removeTrack", sid))
+    js_obj_set(vm, o, "clone", jv_native("mstream.clone", sid))
+    js_obj_set(vm, o, "addEventListener", jv_native("et.add", o))
+    js_obj_set(vm, o, "removeEventListener", jv_native("et.remove", o))
+    js_obj_set(vm, o, "dispatchEvent", jv_native("et.dispatch", o))
+    vm.media_streams[sid].js_oid = o
+    << o
+}
+
+fn js_rtc_make_dc_obj(vm $&JsVm, pid int, dci int) int {
+    dc_id := dci
+    sid_v := vm.rtc_peers[pid].channels[dc_id].sid
+    lbl := vm.rtc_peers[pid].channels[dc_id].label + ""
+    proto := vm.rtc_peers[pid].channels[dc_id].protocol + ""
+    ord := vm.rtc_peers[pid].channels[dc_id].ordered
+    rst := vm.rtc_peers[pid].channels[dc_id].ready_state + ""
+    btype := vm.rtc_peers[pid].channels[dc_id].binary_type + ""
+    neg := vm.rtc_peers[pid].channels[dc_id].negotiated
+
+    o := js_new_obj(vm, -1)
+    js_et_init(vm, o)
+    js_obj_set(vm, o, "__ctor", jv_str("RTCDataChannel"))
+    js_obj_set(vm, o, "__pid", jv_num(f64(pid)))
+    js_obj_set(vm, o, "__dci", jv_num(f64(dc_id)))
+    js_obj_set(vm, o, "id", jv_num(f64(sid_v)))
+    js_obj_set(vm, o, "label", jv_str(lbl))
+    js_obj_set(vm, o, "protocol", jv_str(proto))
+    js_obj_set(vm, o, "ordered", jv_bool(ord))
+    js_obj_set(vm, o, "negotiated", jv_bool(neg))
+    js_obj_set(vm, o, "readyState", jv_str(rst))
+    js_obj_set(vm, o, "binaryType", jv_str(btype))
+    js_obj_set(vm, o, "bufferedAmount", jv_num(0.0))
+    js_obj_set(vm, o, "bufferedAmountLowThreshold", jv_num(0.0))
+    js_obj_set(vm, o, "onopen", jv_null())
+    js_obj_set(vm, o, "onmessage", jv_null())
+    js_obj_set(vm, o, "onclose", jv_null())
+    js_obj_set(vm, o, "onerror", jv_null())
+    js_obj_set(vm, o, "send", jv_native("rtcdc.send", o))
+    js_obj_set(vm, o, "close", jv_native("rtcdc.close", o))
+    js_obj_set(vm, o, "addEventListener", jv_native("et.add", o))
+    js_obj_set(vm, o, "removeEventListener", jv_native("et.remove", o))
+    js_obj_set(vm, o, "dispatchEvent", jv_native("et.dispatch", o))
+    vm.rtc_peers[pid].channels[dc_id].js_oid = o
+    << o
+}
+
+fn js_rtc_make_transceiver_objs(vm $&JsVm, pid int, tri int) {
+    mid_s := vm.rtc_peers[pid].transceivers[tri].mid + ""
+    kind_s := vm.rtc_peers[pid].transceivers[tri].kind + ""
+    dir_s := vm.rtc_peers[pid].transceivers[tri].direction + ""
+    strk := vm.rtc_peers[pid].transceivers[tri].sender_track_id
+    rtrk := vm.rtc_peers[pid].transceivers[tri].receiver_track_id
+
+    snd := js_new_obj(vm, -1)
+    js_obj_set(vm, snd, "__ctor", jv_str("RTCRtpSender"))
+    js_obj_set(vm, snd, "__pid", jv_num(f64(pid)))
+    js_obj_set(vm, snd, "__tri", jv_num(f64(tri)))
+    if strk >= 0 && strk < vm.media_tracks.len {
+        js_obj_set(vm, snd, "track", jv_obj(vm.media_tracks[strk].js_oid))
+    } else {
+        js_obj_set(vm, snd, "track", jv_null())
+    }
+    js_obj_set(vm, snd, "replaceTrack", jv_native("rtcsend.replaceTrack", snd))
+    js_obj_set(vm, snd, "setParameters", jv_native("Promise.resolve", snd))
+    js_obj_set(vm, snd, "getParameters", jv_native("rtcsend.getParams", snd))
+
+    rcv := js_new_obj(vm, -1)
+    js_obj_set(vm, rcv, "__ctor", jv_str("RTCRtpReceiver"))
+    js_obj_set(vm, rcv, "__pid", jv_num(f64(pid)))
+    js_obj_set(vm, rcv, "__tri", jv_num(f64(tri)))
+    if rtrk >= 0 && rtrk < vm.media_tracks.len {
+        js_obj_set(vm, rcv, "track", jv_obj(vm.media_tracks[rtrk].js_oid))
+    } else {
+        js_obj_set(vm, rcv, "track", jv_null())
+    }
+
+    tr_o := js_new_obj(vm, -1)
+    js_obj_set(vm, tr_o, "__ctor", jv_str("RTCRtpTransceiver"))
+    js_obj_set(vm, tr_o, "__pid", jv_num(f64(pid)))
+    js_obj_set(vm, tr_o, "__tri", jv_num(f64(tri)))
+    js_obj_set(vm, tr_o, "mid", jv_str(mid_s))
+    js_obj_set(vm, tr_o, "kind", jv_str(kind_s))
+    js_obj_set(vm, tr_o, "direction", jv_str(dir_s + ""))
+    js_obj_set(vm, tr_o, "currentDirection", jv_str(dir_s + ""))
+    js_obj_set(vm, tr_o, "stopped", jv_bool(false))
+    js_obj_set(vm, tr_o, "sender", jv_obj(snd))
+    js_obj_set(vm, tr_o, "receiver", jv_obj(rcv))
+    js_obj_set(vm, tr_o, "stop", jv_native("rtctr.stop", tr_o))
+
+    vm.rtc_peers[pid].transceivers[tri].sender_oid = snd
+    vm.rtc_peers[pid].transceivers[tri].receiver_oid = rcv
+    vm.rtc_peers[pid].transceivers[tri].js_oid = tr_o
+}
+
+fn js_rtc_make_sdp_obj(vm $&JsVm, typ &string, sdp &string) int {
+    o := js_new_obj(vm, -1)
+    js_obj_set(vm, o, "__ctor", jv_str("RTCSessionDescription"))
+    js_obj_set(vm, o, "type", jv_str(*typ + ""))
+    js_obj_set(vm, o, "sdp", jv_str(*sdp + ""))
+    js_obj_set(vm, o, "toJSON", jv_native("rtcsdp.toJSON", o))
+    << o
+}
+
+fn js_rtc_make_cand_obj(vm $&JsVm, cand_s &string, mid &string, mline int, ufrag &string) int {
+    o := js_new_obj(vm, -1)
+    js_obj_set(vm, o, "__ctor", jv_str("RTCIceCandidate"))
+    js_obj_set(vm, o, "candidate", jv_str(*cand_s + ""))
+    js_obj_set(vm, o, "sdpMid", jv_str(*mid + ""))
+    js_obj_set(vm, o, "sdpMLineIndex", jv_num(f64(mline)))
+    js_obj_set(vm, o, "usernameFragment", jv_str(*ufrag + ""))
+    js_obj_set(vm, o, "toJSON", jv_native("rtccand.toJSON", o))
+    << o
+}
+
+fn js_rtc_sync_pc_props(vm $&JsVm, pid int) {
+    oid := vm.rtc_peers[pid].js_oid
+    if oid < 0 || oid >= vm.objs.len { << }
+    js_obj_set(vm, oid, "signalingState", jv_str(vm.rtc_peers[pid].signaling_state + ""))
+    js_obj_set(vm, oid, "iceGatheringState", jv_str(vm.rtc_peers[pid].ice_gathering_state + ""))
+    js_obj_set(vm, oid, "iceConnectionState", jv_str(vm.rtc_peers[pid].ice_connection_state + ""))
+    js_obj_set(vm, oid, "connectionState", jv_str(vm.rtc_peers[pid].connection_state + ""))
+}
+
+fn js_rtc_sync_stream_to_players(vm $&JsVm, st_idx int) {
+    if st_idx < 0 || st_idx >= vm.media_streams.len { << }
+    for mi in 0:vm.media_players.len {
+        if vm.media_players[mi].stream_id != st_idx { -> }
+        n_tids := vm.media_streams[st_idx].track_ids.len
+        for ti in 0:n_tids {
+            tid := vm.media_streams[st_idx].track_ids[ti]
+            if tid < 0 || tid >= vm.media_tracks.len { -> }
+            if vm.media_tracks[tid].kind == "video" && vm.media_tracks[tid].frame_w > 0 && vm.media_tracks[tid].frame_pixels.len >= vm.media_tracks[tid].frame_w * vm.media_tracks[tid].frame_h {
+                $px := []u32{}
+                for pi in 0:vm.media_tracks[tid].frame_pixels.len { px.push(vm.media_tracks[tid].frame_pixels[pi]) }
+                fw := vm.media_tracks[tid].frame_w
+                fh := vm.media_tracks[tid].frame_h
+                hmedia.br_media_push_live_video_frame($&vm.media_players[mi], px, fw, fh)
+            } else if vm.media_tracks[tid].kind == "audio" && vm.media_tracks[tid].pcm48k.len > 0 {
+                $pcm := []i16{}
+                for ai in 0:vm.media_tracks[tid].pcm48k.len { pcm.push(vm.media_tracks[tid].pcm48k[ai]) }
+                vm.media_tracks[tid].pcm48k = []i16{}
+                hmedia.br_media_push_live_audio_pcm($&vm.media_players[mi], &pcm)
+            }
+        }
+    }
+}
+
+pub fn js_rtc_bind_src_object(vm $&JsVm, nid int, val &JsVal) bool {
+    if nid < 0 || nid >= vm.dom.nodes.len { << false }
+    tag := vm.dom.nodes[nid].tag + ""
+    if tag != "video" && tag != "audio" { << false }
+    midx := js_media_ensure(vm, nid)
+    if midx < 0 { << false }
+    if val.kind == JS_NULL || val.kind == JS_UNDEF {
+        vm.media_players[midx].stream_id = -1
+        vm.media_players[midx].is_live_stream = false
+        << true
+    }
+    if val.kind != JS_OBJ || val.id < 0 || val.id >= vm.objs.len { << false }
+    sid_v := js_obj_get(vm, val.id, &"__sid")
+    if sid_v.kind != JS_NUM { << false }
+    sid := int(sid_v.n)
+    if sid < 0 || sid >= vm.media_streams.len { << false }
+    vm.media_players[midx].stream_id = sid
+    vm.media_players[midx].is_live_stream = true
+    vm.media_players[midx].ready_state = 4
+    vm.media_players[midx].network_state = 1
+    vm.media_players[midx].paused = false
+    vm.media_players[midx].ended = false
+    vm.media_players[midx].dirty = true
+    js_rtc_sync_stream_to_players(vm, sid)
+    _ := js_dispatch_event(vm, nid, "loadedmetadata", "")
+    _ := js_dispatch_event(vm, nid, "loadeddata", "")
+    _ := js_dispatch_event(vm, nid, "canplay", "")
+    _ := js_dispatch_event(vm, nid, "playing", "")
+    vm.dom.dirty = true
+    << true
+}
+
+pub fn js_rtc_get_src_object(vm &JsVm, nid int) JsVal {
+    midx := js_media_find(vm, nid)
+    if midx >= 0 && vm.media_players[midx].stream_id >= 0 && vm.media_players[midx].stream_id < vm.media_streams.len {
+        << jv_obj(vm.media_streams[vm.media_players[midx].stream_id].js_oid)
+    }
+    << jv_null()
+}
+
+fn js_rtc_send_dtls_pkts(vm $&JsVm, pid int, pkts &[]string) {
+    fd := vm.rtc_peers[pid].udp_fd
+    ip := vm.rtc_peers[pid].selected_ip + ""
+    port := vm.rtc_peers[pid].selected_port
+    for i in 0:pkts.len {
+        if rtc_udp_send(fd, &ip, port, &pkts[i]) {
+            vm.rtc_peers[pid].pkts_sent += 1
+            vm.rtc_peers[pid].bytes_sent += pkts[i].len
+        }
+    }
+}
+
+fn js_rtc_send_sctp_pkts(vm $&JsVm, pid int, sctp_pkts &[]string) {
+    $dtls_pkts := []string{}
+    for i in 0:sctp_pkts.len {
+        rtc_dtls_send_appdata($&vm.rtc_peers[pid].dtls, &sctp_pkts[i], $&dtls_pkts)
+    }
+    js_rtc_send_dtls_pkts(vm, pid, &dtls_pkts)
+}
+
+fn js_rtc_maybe_start_dtls(vm $&JsVm, pid int) {
+    if vm.rtc_peers[pid].closed || !vm.rtc_peers[pid].ice_connected || vm.rtc_peers[pid].dtls_started { << }
+    if vm.rtc_peers[pid].local_desc_sdp.len == 0 || vm.rtc_peers[pid].remote_desc_sdp.len == 0 { << }
+    is_client := vm.rtc_peers[pid].local_setup != "passive"
+    priv := vm.rtc_peers[pid].local_priv + ""
+    der := vm.rtc_peers[pid].local_cert_der + ""
+    lfp := vm.rtc_peers[pid].local_fp + ""
+    rfp := vm.rtc_peers[pid].remote_fp + ""
+    vm.rtc_peers[pid].dtls = rtc_dtls_new(is_client, &priv, &der, &lfp, &rfp)
+    vm.rtc_peers[pid].dtls_started = true
+    vm.rtc_peers[pid].connection_state = "connecting"
+    js_rtc_sync_pc_props(vm, pid)
+    oid := vm.rtc_peers[pid].js_oid
+    js_rtc_fire_ev(vm, oid, "connectionstatechange", "", jv_undef(), "", jv_undef())
+    if is_client {
+        $pkts := []string{}
+        rtc_dtls_start($&vm.rtc_peers[pid].dtls, $&pkts)
+        js_rtc_send_dtls_pkts(vm, pid, &pkts)
+    }
+}
+
+fn js_rtc_on_dtls_connected(vm $&JsVm, pid int) {
+    is_cli := vm.rtc_peers[pid].dtls.is_client
+    prof := vm.rtc_peers[pid].dtls.srtp_profile
+    ck := vm.rtc_peers[pid].dtls.srtp_c_key + ""
+    sk := vm.rtc_peers[pid].dtls.srtp_s_key + ""
+    cs := vm.rtc_peers[pid].dtls.srtp_c_salt + ""
+    ss := vm.rtc_peers[pid].dtls.srtp_s_salt + ""
+    if is_cli {
+        rtc_srtp_init_dir($&vm.rtc_peers[pid].srtp_tx, prof, &ck, &cs)
+        rtc_srtp_init_dir($&vm.rtc_peers[pid].srtp_rx, prof, &sk, &ss)
+    } else {
+        rtc_srtp_init_dir($&vm.rtc_peers[pid].srtp_tx, prof, &sk, &ss)
+        rtc_srtp_init_dir($&vm.rtc_peers[pid].srtp_rx, prof, &ck, &cs)
+    }
+    vm.rtc_peers[pid].connection_state = "connected"
+    js_rtc_sync_pc_props(vm, pid)
+    oid := vm.rtc_peers[pid].js_oid
+    js_rtc_fire_ev(vm, oid, "connectionstatechange", "", jv_undef(), "", jv_undef())
+
+    if is_cli && !vm.rtc_peers[pid].sctp_started && (vm.rtc_peers[pid].has_datachannel_m || vm.rtc_peers[pid].channels.len > 0) {
+        vm.rtc_peers[pid].sctp_started = true
+        $spkts := []string{}
+        rtc_sctp_start($&vm.rtc_peers[pid].sctp, $&spkts)
+        js_rtc_send_sctp_pkts(vm, pid, &spkts)
+    }
+}
+
+fn js_rtc_open_pending_dcs(vm $&JsVm, pid int) {
+    if vm.rtc_peers[pid].sctp.state != RTC_SCTP_ESTABLISHED { << }
+    n := vm.rtc_peers[pid].channels.len
+    for dci in 0:n {
+        rs := vm.rtc_peers[pid].channels[dci].ready_state + ""
+        neg := vm.rtc_peers[pid].channels[dci].negotiated
+        ds := vm.rtc_peers[pid].channels[dci].dcep_sent
+        if rs == "connecting" && neg {
+            vm.rtc_peers[pid].channels[dci].ready_state = "open"
+            dco := vm.rtc_peers[pid].channels[dci].js_oid
+            js_obj_set(vm, dco, "readyState", jv_str("open"))
+            js_rtc_fire_ev(vm, dco, "open", "", jv_undef(), "", jv_undef())
+        } else if rs == "connecting" && !ds && !vm.rtc_peers[pid].channels[dci].remote_initiated {
+            lbl := vm.rtc_peers[pid].channels[dci].label + ""
+            pro := vm.rtc_peers[pid].channels[dci].protocol + ""
+            ord := vm.rtc_peers[pid].channels[dci].ordered
+            mr := vm.rtc_peers[pid].channels[dci].max_retransmits
+            ml := vm.rtc_peers[pid].channels[dci].max_packet_lifetime
+            sid_v := vm.rtc_peers[pid].channels[dci].sid
+            open_msg := rtc_dcep_build_open(&lbl, &pro, ord, mr, ml)
+            vm.rtc_peers[pid].channels[dci].dcep_sent = true
+            $spkts := []string{}
+            rtc_sctp_send_data($&vm.rtc_peers[pid].sctp, sid_v, RTC_PPID_DCEP, false, &open_msg, $&spkts)
+            js_rtc_send_sctp_pkts(vm, pid, &spkts)
+        }
+    }
+}
+
+fn js_rtc_send_stun_check(vm $&JsVm, pid int, ci int, use_cand bool) {
+    if vm.rtc_peers[pid].udp_fd < 0 || vm.rtc_peers[pid].remote_ufrag.len == 0 || vm.rtc_peers[pid].remote_pwd.len == 0 { << }
+    uname := vm.rtc_peers[pid].remote_ufrag + ":" + vm.rtc_peers[pid].local_ufrag
+    rpwd := vm.rtc_peers[pid].remote_pwd + ""
+    ctrl := vm.rtc_peers[pid].is_controlling
+    tb := vm.rtc_peers[pid].tie_breaker
+    ip := vm.rtc_peers[pid].remote_cands[ci].ip + ""
+    port := vm.rtc_peers[pid].remote_cands[ci].port
+    txid := rtc_rand_bytes(12)
+    vm.rtc_peers[pid].remote_cands[ci].last_txid = txid + ""
+    vm.rtc_peers[pid].remote_cands[ci].checks_sent += 1
+    req := rtc_stun_build_binding_req(&txid, &uname, &rpwd, 1862270975, ctrl, tb, use_cand)
+    fd := vm.rtc_peers[pid].udp_fd
+    if rtc_udp_send(fd, &ip, port, &req) {
+        vm.rtc_peers[pid].stun_reqs_sent += 1
+        vm.rtc_peers[pid].pkts_sent += 1
+        vm.rtc_peers[pid].bytes_sent += req.len
+    }
+}
+
+fn js_rtc_decode_xum_video_frame(vm $&JsVm, pid int, codec_id int, frame_raw &string) {
+    if !xumbridge.available() || frame_raw.len == 0 { << }
+    $raw_u8 := []u8{}
+    for i in 0:frame_raw.len { raw_u8.push(u8((*frame_raw)[i] & 255)) }
+    empty_u8 := []u8{}
+    offs := [0]
+    szs := [raw_u8.len]
+    pts := [0]
+    frames := xumbridge.decode_video_packets_u32(codec_id, 320, 240, 320, 240, &empty_u8, &raw_u8, &offs, &szs, &pts, &pts, 1)
+    if frames.len == 0 { << }
+    fw := frames[0].width
+    fh := frames[0].height
+    if fw <= 0 || fh <= 0 || frames[0].pixels.len < fw * fh { << }
+    vm.rtc_peers[pid].frames_dec += 1
+    for tri in 0:vm.rtc_peers[pid].transceivers.len {
+        if vm.rtc_peers[pid].transceivers[tri].kind == "video" {
+            rtid := vm.rtc_peers[pid].transceivers[tri].receiver_track_id
+            rsid := vm.rtc_peers[pid].transceivers[tri].receiver_stream_id
+            if rtid >= 0 && rtid < vm.media_tracks.len {
+                vm.media_tracks[rtid].frame_pixels = []u32{}
+                for pi in 0:frames[0].pixels.len { vm.media_tracks[rtid].frame_pixels.push(frames[0].pixels[pi]) }
+                vm.media_tracks[rtid].frame_w = fw
+                vm.media_tracks[rtid].frame_h = fh
+                js_rtc_sync_stream_to_players(vm, rsid)
+            }
+        }
+    }
+}
+
+fn js_rtc_handle_udp_packet(vm $&JsVm, pid int, peer_ip &string, peer_port int, pkt &string) {
+    if pkt.len < 4 { << }
+    b0 := (*pkt)[0] & 255
+    vm.rtc_peers[pid].pkts_recv += 1
+    vm.rtc_peers[pid].bytes_recv += pkt.len
+
+    // RFC 7983 Demultiplexing: [0..3]=STUN, [20..63]=DTLS, [128..191]=RTP/RTCP
+    if b0 <= 3 {
+        $sm := rtc_stun_empty()
+        if !rtc_stun_parse(pkt, $&sm) { << }
+        if sm.msg_type == 0x0001 {
+            lpwd := vm.rtc_peers[pid].local_pwd + ""
+            if sm.has_mi && lpwd.len > 0 && !rtc_stun_verify_integrity(pkt, &sm, &lpwd) { << }
+            resp := rtc_stun_build_binding_resp(&sm.txid, peer_ip, peer_port, &lpwd)
+            fd := vm.rtc_peers[pid].udp_fd
+            if rtc_udp_send(fd, peer_ip, peer_port, &resp) {
+                vm.rtc_peers[pid].pkts_sent += 1
+                vm.rtc_peers[pid].bytes_sent += resp.len
+            }
+            if sm.username.len > 0 {
+                if !vm.rtc_peers[pid].ice_connected || sm.use_candidate {
+                    vm.rtc_peers[pid].selected_ip = *peer_ip + ""
+                    vm.rtc_peers[pid].selected_port = peer_port
+                }
+                if !vm.rtc_peers[pid].ice_connected {
+                    vm.rtc_peers[pid].ice_connected = true
+                    vm.rtc_peers[pid].ice_connection_state = "connected"
+                    js_rtc_sync_pc_props(vm, pid)
+                    oid := vm.rtc_peers[pid].js_oid
+                    js_rtc_fire_ev(vm, oid, "iceconnectionstatechange", "", jv_undef(), "", jv_undef())
+                    js_rtc_maybe_start_dtls(vm, pid)
+                }
+            }
+            <<
+        }
+        if sm.msg_type == 0x0101 {
+            vm.rtc_peers[pid].stun_resps_recv += 1
+            if vm.rtc_peers[pid].srflx_txid.len == 12 && rtc_ct_eq(&sm.txid, &vm.rtc_peers[pid].srflx_txid) && sm.has_xor_mapped {
+                ufr := vm.rtc_peers[pid].local_ufrag + ""
+                cstr := rtc_format_candidate(&"2", 1, 1686052607, &sm.mapped_ip, sm.mapped_port, &"srflx", &vm.rtc_peers[pid].local_ip, vm.rtc_peers[pid].local_port, &ufr)
+                co := js_rtc_make_cand_obj(vm, &cstr, &"0", 0, &ufr)
+                oid := vm.rtc_peers[pid].js_oid
+                js_rtc_fire_ev(vm, oid, "icecandidate", "candidate", jv_obj(co), "", jv_undef())
+                <<
+            }
+            rpwd := vm.rtc_peers[pid].remote_pwd + ""
+            if sm.has_mi && rpwd.len > 0 && !rtc_stun_verify_integrity(pkt, &sm, &rpwd) { << }
+            vm.rtc_peers[pid].selected_ip = *peer_ip + ""
+            vm.rtc_peers[pid].selected_port = peer_port
+            if !vm.rtc_peers[pid].ice_connected {
+                vm.rtc_peers[pid].ice_connected = true
+                vm.rtc_peers[pid].ice_connection_state = "connected"
+                js_rtc_sync_pc_props(vm, pid)
+                oid := vm.rtc_peers[pid].js_oid
+                js_rtc_fire_ev(vm, oid, "iceconnectionstatechange", "", jv_undef(), "", jv_undef())
+                js_rtc_maybe_start_dtls(vm, pid)
+            }
+        }
+        <<
+    }
+
+    if b0 >= 20 && b0 <= 63 {
+        if !vm.rtc_peers[pid].dtls_started {
+            priv := vm.rtc_peers[pid].local_priv + ""
+            der := vm.rtc_peers[pid].local_cert_der + ""
+            lfp := vm.rtc_peers[pid].local_fp + ""
+            rfp := vm.rtc_peers[pid].remote_fp + ""
+            vm.rtc_peers[pid].dtls = rtc_dtls_new(false, &priv, &der, &lfp, &rfp)
+            vm.rtc_peers[pid].dtls_started = true
+        }
+        prev_state := vm.rtc_peers[pid].dtls.state
+        $out_pkts := []string{}
+        $app_msgs := []string{}
+        rtc_dtls_feed_datagram($&vm.rtc_peers[pid].dtls, pkt, $&out_pkts, $&app_msgs)
+        if vm.rtc_peers[pid].selected_port == 0 && peer_port > 0 {
+            vm.rtc_peers[pid].selected_ip = *peer_ip + ""
+            vm.rtc_peers[pid].selected_port = peer_port
+        }
+        js_rtc_send_dtls_pkts(vm, pid, &out_pkts)
+        if prev_state != RTC_DTLS_CONNECTED && vm.rtc_peers[pid].dtls.state == RTC_DTLS_CONNECTED {
+            js_rtc_on_dtls_connected(vm, pid)
+        } else if vm.rtc_peers[pid].dtls.state == RTC_DTLS_FAILED && vm.rtc_peers[pid].connection_state != "failed" {
+            vm.rtc_peers[pid].connection_state = "failed"
+            js_rtc_sync_pc_props(vm, pid)
+            js_rtc_fire_ev(vm, vm.rtc_peers[pid].js_oid, "connectionstatechange", "", jv_undef(), "", jv_undef())
+        }
+        for ai in 0:app_msgs.len {
+            prev_sctp := vm.rtc_peers[pid].sctp.state
+            $spkts := []string{}
+            $sids := []int{}
+            $ppids := []int{}
+            $dmsgs := []string{}
+            rtc_sctp_feed_packet($&vm.rtc_peers[pid].sctp, &app_msgs[ai], $&spkts, $&sids, $&ppids, $&dmsgs)
+            js_rtc_send_sctp_pkts(vm, pid, &spkts)
+            if prev_sctp != RTC_SCTP_ESTABLISHED && vm.rtc_peers[pid].sctp.state == RTC_SCTP_ESTABLISHED {
+                js_rtc_open_pending_dcs(vm, pid)
+            }
+            for mi in 0:dmsgs.len {
+                msid := sids[mi]
+                mppid := ppids[mi]
+                mdata := dmsgs[mi] + ""
+                if mppid == RTC_PPID_DCEP && mdata.len >= 1 {
+                    mt := mdata[0] & 255
+                    if mt == 0x03 {
+                        $lbl := ""
+                        $pro := ""
+                        $ord := true
+                        $mr := -1
+                        $ml := -1
+                        if rtc_dcep_parse_open(&mdata, $&lbl, $&pro, $&ord, $&mr, $&ml) {
+                            ack := rtc_dcep_build_ack()
+                            $apkt := []string{}
+                            rtc_sctp_send_data($&vm.rtc_peers[pid].sctp, msid, RTC_PPID_DCEP, false, &ack, $&apkt)
+                            js_rtc_send_sctp_pkts(vm, pid, &apkt)
+                            vm.rtc_peers[pid].channels.push(RtcDataChannelState{
+                                js_oid: -1, sid: msid, label: lbl, protocol: pro,
+                                ordered: ord, max_retransmits: mr, max_packet_lifetime: ml,
+                                negotiated: false, ready_state: "open", binary_type: "arraybuffer",
+                                buffered_amount: 0, buffered_low_thresh: 0, dcep_sent: true, remote_initiated: true
+                            })
+                            new_dci := vm.rtc_peers[pid].channels.len - 1
+                            dco := js_rtc_make_dc_obj(vm, pid, new_dci)
+                            pco := vm.rtc_peers[pid].js_oid
+                            js_rtc_fire_ev(vm, pco, "datachannel", "channel", jv_obj(dco), "", jv_undef())
+                            js_rtc_fire_ev(vm, dco, "open", "", jv_undef(), "", jv_undef())
+                        }
+                    } else if mt == 0x02 {
+                        for dci in 0:vm.rtc_peers[pid].channels.len {
+                            if vm.rtc_peers[pid].channels[dci].sid == msid && vm.rtc_peers[pid].channels[dci].ready_state == "connecting" {
+                                vm.rtc_peers[pid].channels[dci].ready_state = "open"
+                                dco := vm.rtc_peers[pid].channels[dci].js_oid
+                                js_obj_set(vm, dco, "readyState", jv_str("open"))
+                                js_rtc_fire_ev(vm, dco, "open", "", jv_undef(), "", jv_undef())
+                            }
+                        }
+                    }
+                } else {
+                    $target_dci := -1
+                    for dci in 0:vm.rtc_peers[pid].channels.len {
+                        if vm.rtc_peers[pid].channels[dci].sid == msid {
+                            target_dci = dci
+                            <-
+                        }
+                    }
+                    if target_dci >= 0 {
+                        dco := vm.rtc_peers[pid].channels[target_dci].js_oid
+                        btype := vm.rtc_peers[pid].channels[target_dci].binary_type + ""
+                        $payload_val := jv_str("")
+                        if mppid == RTC_PPID_STRING {
+                            payload_val = jv_str(mdata)
+                        } else if mppid == RTC_PPID_STRING_EMPTY {
+                            payload_val = jv_str("")
+                        } else {
+                            raw_b := hcore.aq_sel_s(mppid == RTC_PPID_BINARY_EMPTY, "", mdata)
+                            if btype == "blob" {
+                                bid_b := js_new_blob_slot(vm, raw_b, "")
+                                bo := js_new_obj(vm, -1)
+                                js_obj_set(vm, bo, "__ctor", jv_str("Blob"))
+                                js_obj_set(vm, bo, "__bid", jv_num(f64(bid_b)))
+                                js_obj_set(vm, bo, "size", jv_num(f64(raw_b.len)))
+                                js_obj_set(vm, bo, "type", jv_str(""))
+                                js_obj_set(vm, bo, "text", jv_native("blob.text", bid_b))
+                                js_obj_set(vm, bo, "arrayBuffer", jv_native("blob.ab", bid_b))
+                                js_obj_set(vm, bo, "slice", jv_native("blob.slice", bid_b))
+                                payload_val = jv_obj(bo)
+                            } else {
+                                payload_val = js_make_ab_obj_bytes(vm, js_raw_str_to_bytes(&raw_b))
+                            }
+                        }
+                        js_rtc_fire_ev(vm, dco, "message", "data", payload_val, "", jv_undef())
+                    }
+                }
+            }
+        }
+        <<
+    }
+
+    if b0 >= 128 && b0 <= 191 && vm.rtc_peers[pid].srtp_rx.ready {
+        pt_byte := ((*pkt)[1] & 255) & 127
+        if pt_byte >= 64 && pt_byte <= 95 {
+            _ := rtc_srtcp_unprotect(&vm.rtc_peers[pid].srtp_rx, pkt)
+            <<
+        }
+        rtp := rtc_srtp_unprotect($&vm.rtc_peers[pid].srtp_rx, pkt)
+        if rtp.len < 12 { << }
+        hl := rtc_rtp_hdr_len(&rtp)
+        if hl < 12 { << }
+        pt := (rtp[1] & 255) & 127
+        marker := ((rtp[1] & 255) & 128) != 0
+        ts := rtc_be32(&rtp, 4)
+        pay := rtp[hl : rtp.len]
+
+        if pt == 0 || pt == 8 {
+            // Audio PCMU (0) / PCMA (8)
+            pcm := rtc_pcmu_to_pcm48k(&pay)
+            for tri in 0:vm.rtc_peers[pid].transceivers.len {
+                if vm.rtc_peers[pid].transceivers[tri].kind == "audio" {
+                    rtid := vm.rtc_peers[pid].transceivers[tri].receiver_track_id
+                    rsid := vm.rtc_peers[pid].transceivers[tri].receiver_stream_id
+                    if rtid >= 0 && rtid < vm.media_tracks.len {
+                        for ai in 0:pcm.len { vm.media_tracks[rtid].pcm48k.push(pcm[ai]) }
+                        js_rtc_sync_stream_to_players(vm, rsid)
+                    }
+                }
+            }
+        } else if pt == 26 && pay.len > 8 {
+            // RFC 2435 JPEG-over-RTP
+            if !vm.rtc_peers[pid].rx_jpeg_has || vm.rtc_peers[pid].rx_jpeg_ts != ts {
+                vm.rtc_peers[pid].rx_jpeg_buf = ""
+                vm.rtc_peers[pid].rx_jpeg_ts = ts
+                vm.rtc_peers[pid].rx_jpeg_has = true
+            }
+            vm.rtc_peers[pid].rx_jpeg_buf = vm.rtc_peers[pid].rx_jpeg_buf + pay[8 : pay.len]
+            if marker {
+                jpg := vm.rtc_peers[pid].rx_jpeg_buf + ""
+                vm.rtc_peers[pid].rx_jpeg_buf = ""
+                vm.rtc_peers[pid].rx_jpeg_has = false
+                $dw := 0
+                $dh := 0
+                pix := rtc_jpeg_to_rgba_u32(&jpg, $&dw, $&dh)
+                if dw > 0 && dh > 0 && pix.len >= dw * dh {
+                    vm.rtc_peers[pid].frames_dec += 1
+                    for tri in 0:vm.rtc_peers[pid].transceivers.len {
+                        if vm.rtc_peers[pid].transceivers[tri].kind == "video" {
+                            rtid := vm.rtc_peers[pid].transceivers[tri].receiver_track_id
+                            rsid := vm.rtc_peers[pid].transceivers[tri].receiver_stream_id
+                            if rtid >= 0 && rtid < vm.media_tracks.len {
+                                vm.media_tracks[rtid].frame_pixels = []u32{}
+                                for pi in 0:pix.len { vm.media_tracks[rtid].frame_pixels.push(pix[pi]) }
+                                vm.media_tracks[rtid].frame_w = dw
+                                vm.media_tracks[rtid].frame_h = dh
+                                vm.media_tracks[rtid].width = dw
+                                vm.media_tracks[rtid].height = dh
+                                vm.media_tracks[rtid].frame_seq += 1
+                                js_rtc_sync_stream_to_players(vm, rsid)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if pt == 96 {
+            $frag := ""
+            if rtc_rtp_depacketize_vp8(&pay, $&frag) {
+                vm.rtc_peers[pid].rx_vp8_buf = vm.rtc_peers[pid].rx_vp8_buf + frag
+                if marker {
+                    frame_raw := vm.rtc_peers[pid].rx_vp8_buf + ""
+                    vm.rtc_peers[pid].rx_vp8_buf = ""
+                    js_rtc_decode_xum_video_frame(vm, pid, 5, &frame_raw)
+                }
+            }
+        } else if pt == 102 {
+            $annexb := ""
+            if rtc_rtp_depacketize_h264(&pay, $&annexb) {
+                vm.rtc_peers[pid].rx_h264_buf = vm.rtc_peers[pid].rx_h264_buf + annexb
+                if marker {
+                    frame_raw := vm.rtc_peers[pid].rx_h264_buf + ""
+                    vm.rtc_peers[pid].rx_h264_buf = ""
+                    js_rtc_decode_xum_video_frame(vm, pid, 1, &frame_raw)
+                }
+            }
+        }
+    }
+}
+
+fn js_rtc_pump_outbound_media(vm $&JsVm, pid int, dt_ms int) {
+    if !vm.rtc_peers[pid].srtp_tx.ready || vm.rtc_peers[pid].selected_port <= 0 { << }
+    vm.rtc_peers[pid].media_accum_ms += dt_ms
+    if vm.rtc_peers[pid].media_accum_ms < 60 { << }
+    vm.rtc_peers[pid].media_accum_ms = 0
+
+    for tri in 0:vm.rtc_peers[pid].transceivers.len {
+        if vm.rtc_peers[pid].transceivers[tri].stopped { -> }
+        dir_s := vm.rtc_peers[pid].transceivers[tri].direction + ""
+        if dir_s == "recvonly" || dir_s == "inactive" { -> }
+        tid := vm.rtc_peers[pid].transceivers[tri].sender_track_id
+        if tid < 0 || tid >= vm.media_tracks.len { -> }
+        if !vm.media_tracks[tid].enabled || vm.media_tracks[tid].ready_state != "live" { -> }
+
+        kind_s := vm.media_tracks[tid].kind + ""
+        ssrc := vm.rtc_peers[pid].transceivers[tri].local_ssrc
+        fd := vm.rtc_peers[pid].udp_fd
+        rip := vm.rtc_peers[pid].selected_ip + ""
+        rport := vm.rtc_peers[pid].selected_port
+
+        if kind_s == "video" {
+            $pix := []u32{}
+            $vw := vm.media_tracks[tid].width
+            $vh := vm.media_tracks[tid].height
+            if vm.media_tracks[tid].source_kind == RTC_TRK_SRC_CANVAS {
+                cnid := vm.media_tracks[tid].canvas_nid
+                for ci in 0:vm.canvases.len {
+                    if vm.canvases[ci].dom_nid == cnid {
+                        vw = vm.canvases[ci].w
+                        vh = vm.canvases[ci].h
+                        for pi in 0:vm.canvases[ci].pixels.len { pix.push(vm.canvases[ci].pixels[pi]) }
+                        <-
+                    }
+                }
+            } else {
+                ph := vm.media_tracks[tid].phase
+                vm.media_tracks[tid].phase = ph + 1
+                pix = rtc_synth_cam_frame(vw, vh, ph)
+            }
+            if vw > 0 && vh > 0 && pix.len >= vw * vh {
+                jpg := rtc_rgba_u32_to_jpeg(&pix, vw, vh)
+                vm.media_tracks[tid].frame_pixels = []u32{}
+                for pi in 0:pix.len { vm.media_tracks[tid].frame_pixels.push(pix[pi]) }
+                vm.media_tracks[tid].frame_w = vw
+                vm.media_tracks[tid].frame_h = vh
+                vm.media_tracks[tid].frame_seq += 1
+                if jpg.len > 0 {
+                    $seq := vm.rtc_peers[pid].transceivers[tri].tx_seq
+                    ts := vm.rtc_peers[pid].transceivers[tri].tx_ts
+                    pkts := rtc_rtp_packetize_jpeg(&jpg, vw, vh, ssrc, ts, $&seq)
+                    vm.rtc_peers[pid].transceivers[tri].tx_seq = seq
+                    vm.rtc_peers[pid].transceivers[tri].tx_ts = ts + 6000
+                    vm.rtc_peers[pid].frames_enc += 1
+                    for ki in 0:pkts.len {
+                        spkt := rtc_srtp_protect($&vm.rtc_peers[pid].srtp_tx, &pkts[ki])
+                        if spkt.len > 0 && rtc_udp_send(fd, &rip, rport, &spkt) {
+                            vm.rtc_peers[pid].pkts_sent += 1
+                            vm.rtc_peers[pid].bytes_sent += spkt.len
+                        }
+                    }
+                }
+            }
+        } else if kind_s == "audio" {
+            // Send 3 x 20ms PCMU packets covering ~60ms
+            $ph := vm.media_tracks[tid].phase
+            $pcm_chunk := wav.synth_tone_pcm16(440.0, 20, 48000, 0.2)
+            $seq := vm.rtc_peers[pid].transceivers[tri].tx_seq
+            $ts := vm.rtc_peers[pid].transceivers[tri].tx_ts
+            for pk in 0:3 {
+                _ := pk
+                ulaw := rtc_pcm48k_to_pcmu_160(&pcm_chunk, 0)
+                rtp := rtc_build_rtp(0, ph == 0, seq, ts, ssrc, &ulaw)
+                seq = (seq + 1) & 65535
+                ts += 160
+                ph += 1
+                spkt := rtc_srtp_protect($&vm.rtc_peers[pid].srtp_tx, &rtp)
+                if spkt.len > 0 && rtc_udp_send(fd, &rip, rport, &spkt) {
+                    vm.rtc_peers[pid].pkts_sent += 1
+                    vm.rtc_peers[pid].bytes_sent += spkt.len
+                }
+            }
+            vm.media_tracks[tid].phase = ph
+            vm.rtc_peers[pid].transceivers[tri].tx_seq = seq
+            vm.rtc_peers[pid].transceivers[tri].tx_ts = ts
+        }
+    }
+
+    vm.rtc_peers[pid].rtcp_accum_ms += 60
+    if vm.rtc_peers[pid].rtcp_accum_ms >= 960 && vm.rtc_peers[pid].transceivers.len > 0 {
+        vm.rtc_peers[pid].rtcp_accum_ms = 0
+        sr := rtc_build_rtcp_sr_rr(true, vm.rtc_peers[pid].transceivers[0].local_ssrc, vm.rtc_peers[pid].pkts_sent, vm.rtc_peers[pid].bytes_sent, 0, 0, 0)
+        ssr := rtc_srtcp_protect($&vm.rtc_peers[pid].srtp_tx, &sr)
+        if ssr.len > 0 {
+            _ := rtc_udp_send(vm.rtc_peers[pid].udp_fd, &vm.rtc_peers[pid].selected_ip, vm.rtc_peers[pid].selected_port, &ssr)
+        }
+    }
+}
+
+pub fn js_rtc_tick(vm $&JsVm, dt_ms int) bool {
+    $dirty := false
+    step_ms := hcore.aq_clamp_i(dt_ms, 1, 50)
+
+    // 1. Update local canvas/synth tracks attached directly to <video>.srcObject
+    for si in 0:vm.media_streams.len {
+        n_t := vm.media_streams[si].track_ids.len
+        for ti in 0:n_t {
+            tid := vm.media_streams[si].track_ids[ti]
+            if tid < 0 || tid >= vm.media_tracks.len { -> }
+            if vm.media_tracks[tid].kind == "video" && vm.media_tracks[tid].ready_state == "live" && vm.media_tracks[tid].source_kind == RTC_TRK_SRC_CANVAS {
+                cnid := vm.media_tracks[tid].canvas_nid
+                for ci in 0:vm.canvases.len {
+                    if vm.canvases[ci].dom_nid == cnid && vm.canvases[ci].pixels.len > 0 {
+                        $px := []u32{}
+                        for pi in 0:vm.canvases[ci].pixels.len { px.push(vm.canvases[ci].pixels[pi]) }
+                        vm.media_tracks[tid].frame_pixels = px
+                        vm.media_tracks[tid].frame_w = vm.canvases[ci].w
+                        vm.media_tracks[tid].frame_h = vm.canvases[ci].h
+                        js_rtc_sync_stream_to_players(vm, si)
+                        dirty = true
+                        <-
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Drain UDP + drive ICE, DTLS, SCTP, and SRTP on every live peer
+    n_peers := vm.rtc_peers.len
+    for pid in 0:n_peers {
+        if vm.rtc_peers[pid].closed || vm.rtc_peers[pid].udp_fd < 0 { -> }
+        fd := vm.rtc_peers[pid].udp_fd
+        for di in 0:32 {
+            _ := di
+            $rip := ""
+            $rport := 0
+            $pkt := ""
+            if !rtc_udp_poll_recv(fd, $&rip, $&rport, $&pkt) { <- }
+            js_rtc_handle_udp_packet(vm, pid, &rip, rport, &pkt)
+            dirty = true
+        }
+        if !vm.rtc_peers[pid].ice_connected && vm.rtc_peers[pid].remote_ufrag.len > 0 {
+            nc := vm.rtc_peers[pid].remote_cands.len
+            for ci in 0:nc {
+                if vm.rtc_peers[pid].remote_cands[ci].checks_sent < 5 {
+                    js_rtc_send_stun_check(vm, pid, ci, vm.rtc_peers[pid].is_controlling)
+                }
+            }
+        }
+        if vm.rtc_peers[pid].dtls_started && vm.rtc_peers[pid].dtls.state != RTC_DTLS_CONNECTED && vm.rtc_peers[pid].dtls.state != RTC_DTLS_FAILED {
+            vm.rtc_peers[pid].dtls.retransmit_ms += step_ms
+            if vm.rtc_peers[pid].dtls.retransmit_ms >= 250 && vm.rtc_peers[pid].dtls.last_flight_pkts.len > 0 {
+                vm.rtc_peers[pid].dtls.retransmit_ms = 0
+                $cp := []string{}
+                for fi in 0:vm.rtc_peers[pid].dtls.last_flight_pkts.len {
+                    cp.push(vm.rtc_peers[pid].dtls.last_flight_pkts[fi] + "")
+                }
+                js_rtc_send_dtls_pkts(vm, pid, &cp)
+            }
+        }
+        if vm.rtc_peers[pid].sctp.state == RTC_SCTP_ESTABLISHED {
+            js_rtc_open_pending_dcs(vm, pid)
+        }
+        js_rtc_pump_outbound_media(vm, pid, step_ms)
+        if vm.rtc_peers[pid].frames_dec > 0 || vm.rtc_peers[pid].frames_enc > 0 { dirty = true }
+    }
+    << dirty
+}
+
+pub fn js_rtc_close_all(vm $&JsVm) {
+    for i in 0:vm.rtc_peers.len {
+        if vm.rtc_peers[i].udp_fd >= 0 {
+            rtc_udp_close(vm.rtc_peers[i].udp_fd)
+            vm.rtc_peers[i].udp_fd = -1
+        }
+        vm.rtc_peers[i].closed = true
+    }
+    vm.rtc_peers = []JsRtcPeer{}
+    vm.media_streams = []JsMediaStream{}
+    vm.media_tracks = []JsMediaTrack{}
+}
+
+fn js_rtc_gather_candidates(vm $&JsVm, pid int) {
+    if vm.rtc_peers[pid].closed { << }
+    vm.rtc_peers[pid].ice_gathering_state = "gathering"
+    js_rtc_sync_pc_props(vm, pid)
+    oid := vm.rtc_peers[pid].js_oid
+    js_rtc_fire_ev(vm, oid, "icegatheringstatechange", "", jv_undef(), "", jv_undef())
+
+    if !vm.rtc_peers[pid].host_cands_emitted && vm.rtc_peers[pid].local_port > 0 {
+        vm.rtc_peers[pid].host_cands_emitted = true
+        lip := vm.rtc_peers[pid].local_ip + ""
+        lport := vm.rtc_peers[pid].local_port
+        ufr := vm.rtc_peers[pid].local_ufrag + ""
+        cstr := rtc_format_candidate(&"1", 1, 2122260223, &lip, lport, &"host", &"", 0, &ufr)
+        co := js_rtc_make_cand_obj(vm, &cstr, &"0", 0, &ufr)
+        js_rtc_fire_ev(vm, oid, "icecandidate", "candidate", jv_obj(co), "", jv_undef())
+    }
+
+    // Optional real STUN server-reflexive probe (if host/port numeric or resolvable)
+    if !vm.rtc_peers[pid].srflx_queried && vm.rtc_peers[pid].ice_servers.len > 0 && vm.rtc_peers[pid].udp_fd >= 0 {
+        vm.rtc_peers[pid].srflx_queried = true
+        $u0 := vm.rtc_peers[pid].ice_servers[0] + ""
+        if hcore.aq_starts_with(&u0, "stun:") {
+            hp := u0[5 : u0.len]
+            col := hcore.br_index_of(&hp, ":", 0)
+            $sip := hp + ""
+            $sport := 3478
+            if col > 0 {
+                sip = hp[0:col]
+                sport = hcore.aq_parse_int(&hp[col + 1 : hp.len])
+            }
+            $a := 0
+                $b := 0
+                $c := 0
+                $d := 0
+            if rtc_parse_ipv4_parts(&sip, $&a, $&b, $&c, $&d) && sport > 0 {
+                tx := rtc_rand_bytes(12)
+                vm.rtc_peers[pid].srflx_txid = tx + ""
+                req := rtc_stun_build_binding_req(&tx, &"", &"", 0, false, u64(0), false)
+                _ := rtc_udp_send(vm.rtc_peers[pid].udp_fd, &sip, sport, &req)
+            }
+        }
+    }
+
+    vm.rtc_peers[pid].ice_gathering_state = "complete"
+    js_rtc_sync_pc_props(vm, pid)
+    js_rtc_fire_ev(vm, oid, "icegatheringstatechange", "", jv_undef(), "", jv_undef())
+    js_rtc_fire_ev(vm, oid, "icecandidate", "candidate", jv_null(), "", jv_undef())
+}
+
+fn js_rtc_add_track_internal(vm $&JsVm, kind &string, label &string, src_kind int, cnid int, w int, h int, fps int) int {
+    tid := vm.media_tracks.len
+    $pix := []u32{}
+    $fw := 0
+    $fh := 0
+    if src_kind == RTC_TRK_SRC_CAM {
+        pix = rtc_synth_cam_frame(w, h, 0)
+        fw = w
+        fh = h
+    } else if src_kind == RTC_TRK_SRC_CANVAS {
+        for ci in 0:vm.canvases.len {
+            if vm.canvases[ci].dom_nid == cnid {
+                fw = vm.canvases[ci].w
+                fh = vm.canvases[ci].h
+                for pi in 0:vm.canvases[ci].pixels.len { pix.push(vm.canvases[ci].pixels[pi]) }
+                <-
+            }
+        }
+    }
+    vm.media_tracks.push(JsMediaTrack{
+        id: "trk-" + str(tid) + "-" + rtc_rand_token(6),
+        kind: *kind + "", label: *label + "", enabled: true, muted: false, ready_state: "live",
+        source_kind: src_kind, canvas_nid: cnid, width: w, height: h, fps: fps, phase: 0,
+        frame_pixels: pix, frame_w: fw, frame_h: fh, frame_seq: 0,
+        pcm48k: []i16{}, js_oid: -1
+    })
+    _ := js_rtc_make_track_obj(vm, tid)
+    << tid
+}
+
+pub fn js_rtc_make_canvas_stream(vm $&JsVm, dom_nid int, fps int) JsVal {
+    cid := js_canvas_ensure(vm, dom_nid)
+    $cw := 320
+    $ch := 240
+    if cid >= 0 && cid < vm.canvases.len {
+        cw = vm.canvases[cid].w
+        ch = vm.canvases[cid].h
+    }
+    tid := js_rtc_add_track_internal(vm, &"video", &"Canvas Capture", RTC_TRK_SRC_CANVAS, dom_nid, cw, ch, hcore.aq_clamp_i(fps, 1, 60))
+    sid := vm.media_streams.len
+    $tids := []int{}
+    tids.push(tid)
+    vm.media_streams.push(JsMediaStream{id: "stream-" + str(sid) + "-" + rtc_rand_token(6), track_ids: tids, js_oid: -1})
+    so := js_rtc_make_stream_obj(vm, sid)
+    << jv_obj(so)
+}
+
+fn rtc_ret_val(dst $&JsVal, src JsVal) {
+    dst.kind = src.kind
+    dst.b = src.b
+    dst.n = src.n
+    dst.s = src.s + ""
+    dst.extra = src.extra + ""
+    dst.id = src.id
+    dst.aux = src.aux
+}
+
+pub fn js_rtc_handle_native(vm $&JsVm, nm &string, aux int, args &[]JsVal, out $&JsVal) bool {
+    if *nm == "MediaStreamTrack" {
+        $k := "video"
+        if args.len >= 1 { k = js_to_str(vm, &args[0]) }
+        tid := js_rtc_add_track_internal(vm, &k, &"Track", RTC_TRK_SRC_REMOTE, -1, 320, 240, 15)
+        rtc_ret_val(out, jv_obj(vm.media_tracks[tid].js_oid))
+        << true
+    }
+    if *nm == "MediaStream" {
+        sid := vm.media_streams.len
+        $tids := []int{}
+        if args.len >= 1 && args[0].kind == JS_ARR && args[0].id >= 0 && args[0].id < vm.arrs.len {
+            ai_id := args[0].id
+            for i in 0:vm.arrs[ai_id].items.len {
+                if vm.arrs[ai_id].items[i].kind == JS_OBJ {
+                    tv_id := vm.arrs[ai_id].items[i].id
+                    tk_v := js_obj_get(vm, tv_id, &"__tid")
+                    if tk_v.kind == JS_NUM { tids.push(int(tk_v.n)) }
+                }
+            }
+        } else if args.len >= 1 && args[0].kind == JS_OBJ {
+            osid := js_obj_get(vm, args[0].id, &"__sid")
+            if osid.kind == JS_NUM {
+                src_s := int(osid.n)
+                if src_s >= 0 && src_s < vm.media_streams.len {
+                    for i in 0:vm.media_streams[src_s].track_ids.len { tids.push(vm.media_streams[src_s].track_ids[i]) }
+                }
+            }
+        }
+        vm.media_streams.push(JsMediaStream{id: "stream-" + str(sid) + "-" + rtc_rand_token(6), track_ids: tids, js_oid: -1})
+        rtc_ret_val(out, jv_obj(js_rtc_make_stream_obj(vm, sid)))
+        << true
+    }
+    if *nm == "mdevices.getUserMedia" || *nm == "mdevices.getDisplayMedia" {
+        $want_a := true
+        $want_v := true
+        if args.len >= 1 && args[0].kind == JS_OBJ {
+            va := js_obj_get(vm, args[0].id, &"audio")
+            vv := js_obj_get(vm, args[0].id, &"video")
+            if va.kind == JS_BOOL { want_a = va.b } else if va.kind == JS_UNDEF { want_a = false }
+            if vv.kind == JS_BOOL { want_v = vv.b } else if vv.kind == JS_UNDEF { want_v = false }
+            if !want_a && !want_v && va.kind == JS_UNDEF && vv.kind == JS_UNDEF { want_v = true }
+        }
+        $tids := []int{}
+        if want_a { tids.push(js_rtc_add_track_internal(vm, &"audio", &"Xu Virtual Microphone", RTC_TRK_SRC_MIC, -1, 0, 0, 0)) }
+        if want_v {
+            src_k := hcore.aq_sel_i(*nm == "mdevices.getDisplayMedia", RTC_TRK_SRC_CAM, RTC_TRK_SRC_CAM)
+            lbl := hcore.aq_sel_s(*nm == "mdevices.getDisplayMedia", "Xu Screen Share", "Xu Virtual Camera")
+            tids.push(js_rtc_add_track_internal(vm, &"video", &lbl, src_k, -1, 160, 120, 15))
+        }
+        sid := vm.media_streams.len
+        vm.media_streams.push(JsMediaStream{id: "stream-" + str(sid) + "-" + rtc_rand_token(6), track_ids: tids, js_oid: -1})
+        so := js_rtc_make_stream_obj(vm, sid)
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_obj(so))
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "mdevices.enumerate" {
+        $devs := []JsVal{}
+        d1 := js_new_obj(vm, -1)
+        js_obj_set(vm, d1, "deviceId", jv_str("xu-mic-0"))
+        js_obj_set(vm, d1, "kind", jv_str("audioinput"))
+        js_obj_set(vm, d1, "label", jv_str("Xu Virtual Microphone"))
+        js_obj_set(vm, d1, "groupId", jv_str("xu-grp-0"))
+        devs.push(jv_obj(d1))
+        d2 := js_new_obj(vm, -1)
+        js_obj_set(vm, d2, "deviceId", jv_str("xu-cam-0"))
+        js_obj_set(vm, d2, "kind", jv_str("videoinput"))
+        js_obj_set(vm, d2, "label", jv_str("Xu Virtual Camera"))
+        js_obj_set(vm, d2, "groupId", jv_str("xu-grp-0"))
+        devs.push(jv_obj(d2))
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_arr(js_new_arr(vm, devs)))
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "mstream.getTracks" || *nm == "mstream.getAudioTracks" || *nm == "mstream.getVideoTracks" {
+        $items := []JsVal{}
+        if aux >= 0 && aux < vm.media_streams.len {
+            tids := &vm.media_streams[aux].track_ids
+            for i in 0:tids.len {
+                tid := tids[i]
+                if tid >= 0 && tid < vm.media_tracks.len {
+                    k := vm.media_tracks[tid].kind + ""
+                    if *nm == "mstream.getTracks" || (*nm == "mstream.getAudioTracks" && k == "audio") || (*nm == "mstream.getVideoTracks" && k == "video") {
+                        items.push(jv_obj(vm.media_tracks[tid].js_oid))
+                    }
+                }
+            }
+        }
+        rtc_ret_val(out, jv_arr(js_new_arr(vm, items)))
+        << true
+    }
+    if *nm == "mstream.getTrackById" && args.len >= 1 {
+        want_id := js_to_str(vm, &args[0])
+        if aux >= 0 && aux < vm.media_streams.len {
+            for i in 0:vm.media_streams[aux].track_ids.len {
+                tid := vm.media_streams[aux].track_ids[i]
+                if tid >= 0 && tid < vm.media_tracks.len && vm.media_tracks[tid].id == want_id {
+                    rtc_ret_val(out, jv_obj(vm.media_tracks[tid].js_oid))
+                    << true
+                }
+            }
+        }
+        rtc_ret_val(out, jv_null())
+        << true
+    }
+    if *nm == "mstream.addTrack" && args.len >= 1 && args[0].kind == JS_OBJ {
+        tv := js_obj_get(vm, args[0].id, &"__tid")
+        if tv.kind == JS_NUM && aux >= 0 && aux < vm.media_streams.len {
+            vm.media_streams[aux].track_ids.push(int(tv.n))
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "mstream.removeTrack" && args.len >= 1 && args[0].kind == JS_OBJ {
+        tv := js_obj_get(vm, args[0].id, &"__tid")
+        if tv.kind == JS_NUM && aux >= 0 && aux < vm.media_streams.len {
+            rm := int(tv.n)
+            $kept := []int{}
+            for i in 0:vm.media_streams[aux].track_ids.len {
+                if vm.media_streams[aux].track_ids[i] != rm { kept.push(vm.media_streams[aux].track_ids[i]) }
+            }
+            vm.media_streams[aux].track_ids = kept
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "mstream.clone" {
+        $tids := []int{}
+        if aux >= 0 && aux < vm.media_streams.len {
+            for i in 0:vm.media_streams[aux].track_ids.len { tids.push(vm.media_streams[aux].track_ids[i]) }
+        }
+        ns := vm.media_streams.len
+        vm.media_streams.push(JsMediaStream{id: "stream-" + str(ns) + "-" + rtc_rand_token(6), track_ids: tids, js_oid: -1})
+        rtc_ret_val(out, jv_obj(js_rtc_make_stream_obj(vm, ns)))
+        << true
+    }
+    if *nm == "mtrack.stop" {
+        if aux >= 0 && aux < vm.media_tracks.len {
+            vm.media_tracks[aux].ready_state = "ended"
+            o := vm.media_tracks[aux].js_oid
+            js_obj_set(vm, o, "readyState", jv_str("ended"))
+            js_rtc_fire_ev(vm, o, "ended", "", jv_undef(), "", jv_undef())
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "mtrack.clone" {
+        if aux >= 0 && aux < vm.media_tracks.len {
+            nt := rtc_media_track_clone(&vm.media_tracks[aux])
+            ntid := vm.media_tracks.len
+            vm.media_tracks.push(nt)
+            vm.media_tracks[ntid].id = "trk-" + str(ntid) + "-" + rtc_rand_token(6)
+            rtc_ret_val(out, jv_obj(js_rtc_make_track_obj(vm, ntid)))
+            << true
+        }
+        rtc_ret_val(out, jv_null())
+        << true
+    }
+    if *nm == "mtrack.getSettings" || *nm == "mtrack.getCapabilities" || *nm == "mtrack.getConstraints" {
+        s := js_new_obj(vm, -1)
+        if aux >= 0 && aux < vm.media_tracks.len {
+            if vm.media_tracks[aux].kind == "video" {
+                js_obj_set(vm, s, "width", jv_num(f64(vm.media_tracks[aux].width)))
+                js_obj_set(vm, s, "height", jv_num(f64(vm.media_tracks[aux].height)))
+                js_obj_set(vm, s, "frameRate", jv_num(f64(vm.media_tracks[aux].fps)))
+            } else {
+                js_obj_set(vm, s, "sampleRate", jv_num(48000.0))
+                js_obj_set(vm, s, "channelCount", jv_num(2.0))
+            }
+            js_obj_set(vm, s, "deviceId", jv_str(vm.media_tracks[aux].id + ""))
+        }
+        rtc_ret_val(out, jv_obj(s))
+        << true
+    }
+    if *nm == "mtrack.applyConstraints" {
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_undef())
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "RTCSessionDescription" {
+        $typ := ""
+        $sdp := ""
+        if args.len >= 1 && args[0].kind == JS_OBJ {
+            typ = js_to_str(vm, &js_obj_get(vm, args[0].id, &"type"))
+            sdp = js_to_str(vm, &js_obj_get(vm, args[0].id, &"sdp"))
+        }
+        rtc_ret_val(out, jv_obj(js_rtc_make_sdp_obj(vm, &typ, &sdp)))
+        << true
+    }
+    if *nm == "RTCIceCandidate" {
+        $c := ""
+        $m := "0"
+        $ml := 0
+        $uf := ""
+        if args.len >= 1 && args[0].kind == JS_OBJ {
+            c = js_to_str(vm, &js_obj_get(vm, args[0].id, &"candidate"))
+            mv := js_obj_get(vm, args[0].id, &"sdpMid")
+            if mv.kind == JS_STR { m = mv.s + "" }
+            mlv := js_obj_get(vm, args[0].id, &"sdpMLineIndex")
+            if mlv.kind == JS_NUM { ml = int(mlv.n) }
+            uv := js_obj_get(vm, args[0].id, &"usernameFragment")
+            if uv.kind == JS_STR { uf = uv.s + "" }
+        }
+        rtc_ret_val(out, jv_obj(js_rtc_make_cand_obj(vm, &c, &m, ml, &uf)))
+        << true
+    }
+    if *nm == "rtcsdp.toJSON" {
+        o := js_new_obj(vm, -1)
+        if aux >= 0 && aux < vm.objs.len {
+            js_obj_set(vm, o, "type", jv_clone(&js_obj_get(vm, aux, &"type")))
+            js_obj_set(vm, o, "sdp", jv_clone(&js_obj_get(vm, aux, &"sdp")))
+        }
+        rtc_ret_val(out, jv_obj(o))
+        << true
+    }
+    if *nm == "rtccand.toJSON" {
+        o := js_new_obj(vm, -1)
+        if aux >= 0 && aux < vm.objs.len {
+            js_obj_set(vm, o, "candidate", jv_clone(&js_obj_get(vm, aux, &"candidate")))
+            js_obj_set(vm, o, "sdpMid", jv_clone(&js_obj_get(vm, aux, &"sdpMid")))
+            js_obj_set(vm, o, "sdpMLineIndex", jv_clone(&js_obj_get(vm, aux, &"sdpMLineIndex")))
+        }
+        rtc_ret_val(out, jv_obj(o))
+        << true
+    }
+    if *nm == "RTCPeerConnection.generateCertificate" {
+        $priv := ""
+            $der := ""
+            $fp := ""
+        _ := rtc_gen_identity_cert($&priv, $&der, $&fp)
+        co := js_new_obj(vm, -1)
+        fpa := js_new_obj(vm, -1)
+        js_obj_set(vm, fpa, "algorithm", jv_str("sha-256"))
+        js_obj_set(vm, fpa, "value", jv_str(strings.to_lower(&fp)))
+        fps := js_new_arr(vm, [jv_obj(fpa)])
+        js_obj_set(vm, co, "expires", jv_num(f64(time.now() / 1000000) + 2592000000.0))
+        js_obj_set(vm, co, "getFingerprints", jv_native("rtccert.fps", fps))
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_obj(co))
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtccert.fps" {
+        rtc_ret_val(out, jv_arr(aux))
+        << true
+    }
+    if *nm == "RTCPeerConnection" {
+        $active_pcs := 0
+        for rpi in 0:vm.rtc_peers.len {
+            if !vm.rtc_peers[rpi].closed { active_pcs += 1 }
+        }
+        if active_pcs >= 16 {
+            rtc_ret_val(out, js_throw_dom_exc(vm, "QuotaExceededError", 22, "Failed to construct 'RTCPeerConnection': Too many active peer connections."))
+            << true
+        }
+        $ice_urls := []string{}
+        if args.len >= 1 && args[0].kind == JS_OBJ {
+            isv := js_obj_get(vm, args[0].id, &"iceServers")
+            if isv.kind == JS_ARR && isv.id >= 0 && isv.id < vm.arrs.len {
+                is_arr_id := isv.id
+                n_srv := vm.arrs[is_arr_id].items.len
+                for si in 0:n_srv {
+                    if vm.arrs[is_arr_id].items[si].kind == JS_OBJ {
+                        it_id := vm.arrs[is_arr_id].items[si].id
+                        $uv := js_obj_get(vm, it_id, &"urls")
+                        if uv.kind == JS_UNDEF { uv = js_obj_get(vm, it_id, &"url") }
+                        if uv.kind == JS_STR { ice_urls.push(uv.s + "") }
+                        else if uv.kind == JS_ARR && uv.id >= 0 && uv.id < vm.arrs.len {
+                            u_arr_id := uv.id
+                            for ui in 0:vm.arrs[u_arr_id].items.len {
+                                ice_urls.push(js_to_str(vm, &vm.arrs[u_arr_id].items[ui]))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        pid := vm.rtc_peers.len
+        pc := js_new_obj(vm, -1)
+        js_et_init(vm, pc)
+        vm.rtc_peers.push(rtc_peer_new(pc, ice_urls))
+        sctp_o := js_new_obj(vm, -1)
+        dtls_o := js_new_obj(vm, -1)
+        ice_o := js_new_obj(vm, -1)
+        js_obj_set(vm, ice_o, "state", jv_str("new"))
+        js_obj_set(vm, dtls_o, "state", jv_str("new"))
+        js_obj_set(vm, dtls_o, "iceTransport", jv_obj(ice_o))
+        js_obj_set(vm, sctp_o, "state", jv_str("connecting"))
+        js_obj_set(vm, sctp_o, "transport", jv_obj(dtls_o))
+        js_obj_set(vm, sctp_o, "maxMessageSize", jv_num(262144.0))
+
+        js_obj_set(vm, pc, "__ctor", jv_str("RTCPeerConnection"))
+        js_obj_set(vm, pc, "__pid", jv_num(f64(pid)))
+        js_obj_set(vm, pc, "sctp", jv_obj(sctp_o))
+        js_obj_set(vm, pc, "localDescription", jv_null())
+        js_obj_set(vm, pc, "remoteDescription", jv_null())
+        js_obj_set(vm, pc, "currentLocalDescription", jv_null())
+        js_obj_set(vm, pc, "currentRemoteDescription", jv_null())
+        js_obj_set(vm, pc, "onicecandidate", jv_null())
+        js_obj_set(vm, pc, "ondatachannel", jv_null())
+        js_obj_set(vm, pc, "ontrack", jv_null())
+        js_obj_set(vm, pc, "oniceconnectionstatechange", jv_null())
+        js_obj_set(vm, pc, "onconnectionstatechange", jv_null())
+        js_obj_set(vm, pc, "onsignalingstatechange", jv_null())
+        js_obj_set(vm, pc, "onicegatheringstatechange", jv_null())
+        js_obj_set(vm, pc, "onnegotiationneeded", jv_null())
+        js_obj_set(vm, pc, "createOffer", jv_native("rtcpc.createOffer", pid))
+        js_obj_set(vm, pc, "createAnswer", jv_native("rtcpc.createAnswer", pid))
+        js_obj_set(vm, pc, "setLocalDescription", jv_native("rtcpc.setLocalDescription", pid))
+        js_obj_set(vm, pc, "setRemoteDescription", jv_native("rtcpc.setRemoteDescription", pid))
+        js_obj_set(vm, pc, "addIceCandidate", jv_native("rtcpc.addIceCandidate", pid))
+        js_obj_set(vm, pc, "createDataChannel", jv_native("rtcpc.createDataChannel", pid))
+        js_obj_set(vm, pc, "addTrack", jv_native("rtcpc.addTrack", pid))
+        js_obj_set(vm, pc, "removeTrack", jv_native("rtcpc.removeTrack", pid))
+        js_obj_set(vm, pc, "addTransceiver", jv_native("rtcpc.addTransceiver", pid))
+        js_obj_set(vm, pc, "getSenders", jv_native("rtcpc.getSenders", pid))
+        js_obj_set(vm, pc, "getReceivers", jv_native("rtcpc.getReceivers", pid))
+        js_obj_set(vm, pc, "getTransceivers", jv_native("rtcpc.getTransceivers", pid))
+        js_obj_set(vm, pc, "getStats", jv_native("rtcpc.getStats", pid))
+        js_obj_set(vm, pc, "getConfiguration", jv_native("rtcpc.getConfiguration", pid))
+        js_obj_set(vm, pc, "setConfiguration", jv_native("noop", pid))
+        js_obj_set(vm, pc, "restartIce", jv_native("noop", pid))
+        js_obj_set(vm, pc, "close", jv_native("rtcpc.close", pid))
+        js_obj_set(vm, pc, "addEventListener", jv_native("et.add", pc))
+        js_obj_set(vm, pc, "removeEventListener", jv_native("et.remove", pc))
+        js_obj_set(vm, pc, "dispatchEvent", jv_native("et.dispatch", pc))
+        js_rtc_sync_pc_props(vm, pid)
+        rtc_ret_val(out, jv_obj(pc))
+        << true
+    }
+    if *nm == "rtcpc.createOffer" || *nm == "rtcpc.createAnswer" {
+        pid := aux
+        typ := hcore.aq_sel_s(*nm == "rtcpc.createOffer", "offer", "answer")
+        $sdp := ""
+        if pid >= 0 && pid < vm.rtc_peers.len {
+            sdp = rtc_sdp_generate(&vm.rtc_peers[pid], typ)
+        }
+        sdpo := js_rtc_make_sdp_obj(vm, &typ, &sdp)
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_obj(sdpo))
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtcpc.setLocalDescription" {
+        pid := aux
+        p := js_make_promise(vm)
+        if pid >= 0 && pid < vm.rtc_peers.len {
+            $typ := hcore.aq_sel_s(vm.rtc_peers[pid].remote_desc_type == "offer", "answer", "offer")
+            $sdp := ""
+            if args.len >= 1 && args[0].kind == JS_OBJ {
+                tv := js_obj_get(vm, args[0].id, &"type")
+                sv := js_obj_get(vm, args[0].id, &"sdp")
+                if tv.kind == JS_STR { typ = tv.s + "" }
+                if sv.kind == JS_STR { sdp = sv.s + "" }
+            }
+            if sdp.len == 0 { sdp = rtc_sdp_generate(&vm.rtc_peers[pid], typ) }
+            vm.rtc_peers[pid].local_desc_type = typ + ""
+            vm.rtc_peers[pid].local_desc_sdp = sdp + ""
+            vm.rtc_peers[pid].signaling_state = hcore.aq_sel_s(typ == "offer", "have-local-offer", "stable")
+            if typ == "offer" && vm.rtc_peers[pid].local_setup.len == 0 { vm.rtc_peers[pid].local_setup = "actpass" }
+            sdpo := js_rtc_make_sdp_obj(vm, &typ, &sdp)
+            oid := vm.rtc_peers[pid].js_oid
+            js_obj_set(vm, oid, "localDescription", jv_obj(sdpo))
+            js_obj_set(vm, oid, "currentLocalDescription", jv_obj(sdpo))
+            js_rtc_sync_pc_props(vm, pid)
+            js_rtc_fire_ev(vm, oid, "signalingstatechange", "", jv_undef(), "", jv_undef())
+            js_rtc_gather_candidates(vm, pid)
+            js_rtc_maybe_start_dtls(vm, pid)
+        }
+        js_promise_settle(vm, p, false, jv_undef())
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtcpc.setRemoteDescription" {
+        pid := aux
+        p := js_make_promise(vm)
+        if pid >= 0 && pid < vm.rtc_peers.len && args.len >= 1 && args[0].kind == JS_OBJ {
+            typ := js_to_str(vm, &js_obj_get(vm, args[0].id, &"type"))
+            sdp := js_to_str(vm, &js_obj_get(vm, args[0].id, &"sdp"))
+            parsed := rtc_sdp_parse(&sdp)
+            vm.rtc_peers[pid].remote_desc_type = typ + ""
+            vm.rtc_peers[pid].remote_desc_sdp = sdp + ""
+            vm.rtc_peers[pid].remote_ufrag = parsed.ice_ufrag + ""
+            vm.rtc_peers[pid].remote_pwd = parsed.ice_pwd + ""
+            vm.rtc_peers[pid].remote_fp = parsed.fp + ""
+            vm.rtc_peers[pid].remote_setup = parsed.setup + ""
+            if parsed.setup == "actpass" || parsed.setup == "passive" {
+                vm.rtc_peers[pid].local_setup = "active"
+            } else {
+                vm.rtc_peers[pid].local_setup = "passive"
+            }
+            if typ == "offer" {
+                vm.rtc_peers[pid].is_controlling = false
+            } else if typ == "answer" {
+                vm.rtc_peers[pid].is_controlling = true
+                if parsed.setup == "active" { vm.rtc_peers[pid].local_setup = "passive" } else { vm.rtc_peers[pid].local_setup = "active" }
+            }
+            vm.rtc_peers[pid].signaling_state = hcore.aq_sel_s(typ == "offer", "have-remote-offer", "stable")
+            sdpo := js_rtc_make_sdp_obj(vm, &typ, &sdp)
+            oid := vm.rtc_peers[pid].js_oid
+            js_obj_set(vm, oid, "remoteDescription", jv_obj(sdpo))
+            js_obj_set(vm, oid, "currentRemoteDescription", jv_obj(sdpo))
+            js_rtc_sync_pc_props(vm, pid)
+            js_rtc_fire_ev(vm, oid, "signalingstatechange", "", jv_undef(), "", jv_undef())
+
+            // Reconcile media sections & fire ontrack for remote media sections
+            $rx_stream_id := -1
+            $rx_tids := []int{}
+            $rx_tri_list := []int{}
+            for mi in 0:parsed.medias.len {
+                m := &parsed.medias[mi]
+                if m.kind == "application" {
+                    vm.rtc_peers[pid].has_datachannel_m = true
+                    ->
+                }
+                if m.kind != "audio" && m.kind != "video" { -> }
+                // Bind to matching existing transceiver or create a new one
+                $matched_tri := -1
+                for ti in 0:vm.rtc_peers[pid].transceivers.len {
+                    if vm.rtc_peers[pid].transceivers[ti].mid == m.mid || (vm.rtc_peers[pid].transceivers[ti].kind == m.kind && vm.rtc_peers[pid].transceivers[ti].remote_ssrc == 0) {
+                        matched_tri = ti
+                        <-
+                    }
+                }
+                if matched_tri < 0 {
+                    vm.rtc_peers[pid].transceivers.push(JsRtcTransceiver{
+                        mid: m.mid + "", kind: m.kind + "", direction: "recvonly", current_direction: "recvonly", stopped: false,
+                        sender_track_id: -1, sender_stream_id: -1, receiver_track_id: -1, receiver_stream_id: -1,
+                        local_ssrc: (rtc_rand_u32() & 0x7FFFFFFF) | 1, remote_ssrc: m.ssrc,
+                        payload_type: hcore.aq_sel_i(m.kind == "audio", 0, 26),
+                        tx_seq: 1, tx_ts: 0, js_oid: -1, sender_oid: -1, receiver_oid: -1
+                    })
+                    matched_tri = vm.rtc_peers[pid].transceivers.len - 1
+                    js_rtc_make_transceiver_objs(vm, pid, matched_tri)
+                } else {
+                    if m.ssrc != 0 { vm.rtc_peers[pid].transceivers[matched_tri].remote_ssrc = m.ssrc }
+                }
+                if (m.direction == "sendrecv" || m.direction == "sendonly") && vm.rtc_peers[pid].transceivers[matched_tri].receiver_track_id < 0 {
+                    rtid := js_rtc_add_track_internal(vm, &m.kind, &("Remote " + m.kind), RTC_TRK_SRC_REMOTE, -1, 160, 120, 15)
+                    vm.rtc_peers[pid].transceivers[matched_tri].receiver_track_id = rtid
+                    rx_tids.push(rtid)
+                    rx_tri_list.push(matched_tri)
+                    rcvo := vm.rtc_peers[pid].transceivers[matched_tri].receiver_oid
+                    if rcvo >= 0 { js_obj_set(vm, rcvo, "track", jv_obj(vm.media_tracks[rtid].js_oid)) }
+                }
+            }
+            if rx_tids.len > 0 {
+                rx_stream_id = vm.media_streams.len
+                $st_tids := []int{}
+                for rxi in 0:rx_tids.len { st_tids.push(rx_tids[rxi]) }
+                vm.media_streams.push(JsMediaStream{id: "remote-stream-" + str(rx_stream_id), track_ids: st_tids, js_oid: -1})
+                rso := js_rtc_make_stream_obj(vm, rx_stream_id)
+                for ri in 0:rx_tri_list.len {
+                    tri := rx_tri_list[ri]
+                    vm.rtc_peers[pid].transceivers[tri].receiver_stream_id = rx_stream_id
+                    rtid := vm.rtc_peers[pid].transceivers[tri].receiver_track_id
+                    ev := js_new_obj(vm, -1)
+                    js_obj_set(vm, ev, "type", jv_str("track"))
+                    js_obj_set(vm, ev, "target", jv_obj(oid))
+                    js_obj_set(vm, ev, "currentTarget", jv_obj(oid))
+                    js_obj_set(vm, ev, "track", jv_obj(vm.media_tracks[rtid].js_oid))
+                    js_obj_set(vm, ev, "receiver", jv_obj(vm.rtc_peers[pid].transceivers[tri].receiver_oid))
+                    js_obj_set(vm, ev, "transceiver", jv_obj(vm.rtc_peers[pid].transceivers[tri].js_oid))
+                    js_obj_set(vm, ev, "streams", jv_arr(js_new_arr(vm, [jv_obj(rso)])))
+                    onh := js_obj_get(vm, oid, &"ontrack")
+                    if onh.kind == JS_FUNC || onh.kind == JS_NATIVE {
+                        js_invoke_ev_listener(vm, jv_clone(&onh), jv_obj(oid), jv_obj(ev))
+                    }
+                    _ := js_et_dispatch(vm, oid, jv_obj(ev))
+                }
+            }
+            for ci in 0:parsed.candidates.len {
+                vm.rtc_peers[pid].remote_cands.push(parsed.candidates[ci])
+                cidx := vm.rtc_peers[pid].remote_cands.len - 1
+                js_rtc_send_stun_check(vm, pid, cidx, vm.rtc_peers[pid].is_controlling)
+            }
+            js_rtc_maybe_start_dtls(vm, pid)
+        }
+        js_promise_settle(vm, p, false, jv_undef())
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtcpc.addIceCandidate" {
+        pid := aux
+        p := js_make_promise(vm)
+        if pid >= 0 && pid < vm.rtc_peers.len && args.len >= 1 && args[0].kind == JS_OBJ {
+            cstr := js_to_str(vm, &js_obj_get(vm, args[0].id, &"candidate"))
+            if cstr.len > 0 {
+                $cand := RtcIceCandidate{foundation: "", component: 1, protocol: "udp", priority: 0, ip: "", port: 0, typ: "host", raddr: "", rport: 0, ufrag: "", raw: "", verified: false, nominated: false, checks_sent: 0, last_txid: ""}
+                if rtc_parse_candidate(&cstr, $&cand) {
+                    page_host := hcore.br_host_from_url(&vm.url)
+                    cand_ip_l := hcore.br_to_lower_ascii(&cand.ip)
+                    is_meta_cand := hcore.aq_starts_with(&cand_ip_l, "169.254.") || hcore.aq_starts_with(&cand_ip_l, "fe80:")
+                    if is_meta_cand && hcore.br_is_remote_url(&vm.url) && !hcore.br_is_private_or_loopback_host(&page_host) {
+                        js_promise_settle(vm, p, true, js_make_error(vm, "SecurityError", "ICE candidate address blocked."))
+                        rtc_ret_val(out, jv_obj(p))
+                        << true
+                    }
+                    vm.rtc_peers[pid].remote_cands.push(rtc_cand_clone(&cand))
+                    cidx := vm.rtc_peers[pid].remote_cands.len - 1
+                    js_rtc_send_stun_check(vm, pid, cidx, vm.rtc_peers[pid].is_controlling)
+                }
+            }
+        }
+        js_promise_settle(vm, p, false, jv_undef())
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtcpc.createDataChannel" {
+        pid := aux
+        if pid < 0 || pid >= vm.rtc_peers.len { rtc_ret_val(out, jv_null())
+            << true }
+        $lbl := ""
+        if args.len >= 1 { lbl = js_to_str(vm, &args[0]) }
+        $pro := ""
+        $ord := true
+        $mr := -1
+        $ml := -1
+        $neg := false
+        $sid_v := -1
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            pv := js_obj_get(vm, args[1].id, &"protocol")
+            if pv.kind == JS_STR { pro = pv.s + "" }
+            ov := js_obj_get(vm, args[1].id, &"ordered")
+            if ov.kind == JS_BOOL { ord = ov.b }
+            mrv := js_obj_get(vm, args[1].id, &"maxRetransmits")
+            if mrv.kind == JS_NUM { mr = int(mrv.n) }
+            mlv := js_obj_get(vm, args[1].id, &"maxPacketLifeTime")
+            if mlv.kind == JS_NUM { ml = int(mlv.n) }
+            nv := js_obj_get(vm, args[1].id, &"negotiated")
+            if nv.kind == JS_BOOL { neg = nv.b }
+            idv := js_obj_get(vm, args[1].id, &"id")
+            if idv.kind == JS_NUM { sid_v = int(idv.n) }
+        }
+        if sid_v < 0 {
+            sid_v = vm.rtc_peers[pid].channels.len * 2
+        }
+        vm.rtc_peers[pid].has_datachannel_m = true
+        vm.rtc_peers[pid].channels.push(RtcDataChannelState{
+            js_oid: -1, sid: sid_v, label: lbl, protocol: pro, ordered: ord,
+            max_retransmits: mr, max_packet_lifetime: ml, negotiated: neg,
+            ready_state: "connecting", binary_type: "arraybuffer",
+            buffered_amount: 0, buffered_low_thresh: 0, dcep_sent: false, remote_initiated: false
+        })
+        dci := vm.rtc_peers[pid].channels.len - 1
+        dco := js_rtc_make_dc_obj(vm, pid, dci)
+        js_rtc_open_pending_dcs(vm, pid)
+        if vm.rtc_peers[pid].signaling_state == "stable" {
+            js_rtc_fire_ev(vm, vm.rtc_peers[pid].js_oid, "negotiationneeded", "", jv_undef(), "", jv_undef())
+        }
+        rtc_ret_val(out, jv_obj(dco))
+        << true
+    }
+    if *nm == "rtcpc.addTrack" {
+        pid := aux
+        if pid < 0 || pid >= vm.rtc_peers.len || args.len < 1 || args[0].kind != JS_OBJ {
+            rtc_ret_val(out, jv_null())
+            << true
+        }
+        tv := js_obj_get(vm, args[0].id, &"__tid")
+        if tv.kind != JS_NUM { rtc_ret_val(out, jv_null())
+            << true }
+        tid := int(tv.n)
+        if tid < 0 || tid >= vm.media_tracks.len { rtc_ret_val(out, jv_null())
+            << true }
+        $sid := 0
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            sv := js_obj_get(vm, args[1].id, &"__sid")
+            if sv.kind == JS_NUM { sid = int(sv.n) }
+        }
+        tkind := vm.media_tracks[tid].kind + ""
+        mid_s := str(vm.rtc_peers[pid].transceivers.len)
+        vm.rtc_peers[pid].transceivers.push(JsRtcTransceiver{
+            mid: mid_s, kind: tkind + "", direction: "sendrecv", current_direction: "sendrecv", stopped: false,
+            sender_track_id: tid, sender_stream_id: sid, receiver_track_id: -1, receiver_stream_id: -1,
+            local_ssrc: (rtc_rand_u32() & 0x7FFFFFFF) | 1, remote_ssrc: 0,
+            payload_type: hcore.aq_sel_i(tkind == "audio", 0, 26),
+            tx_seq: 1, tx_ts: 0, js_oid: -1, sender_oid: -1, receiver_oid: -1
+        })
+        tri := vm.rtc_peers[pid].transceivers.len - 1
+        js_rtc_make_transceiver_objs(vm, pid, tri)
+        snd_o := vm.rtc_peers[pid].transceivers[tri].sender_oid
+        if vm.rtc_peers[pid].signaling_state == "stable" {
+            js_rtc_fire_ev(vm, vm.rtc_peers[pid].js_oid, "negotiationneeded", "", jv_undef(), "", jv_undef())
+        }
+        rtc_ret_val(out, jv_obj(snd_o))
+        << true
+    }
+    if *nm == "rtcpc.addTransceiver" {
+        pid := aux
+        if pid < 0 || pid >= vm.rtc_peers.len { rtc_ret_val(out, jv_null())
+            << true }
+        $tkind := "video"
+        $tid := -1
+        if args.len >= 1 && args[0].kind == JS_STR {
+            tkind = js_to_str(vm, &args[0])
+        } else if args.len >= 1 && args[0].kind == JS_OBJ {
+            tv := js_obj_get(vm, args[0].id, &"__tid")
+            if tv.kind == JS_NUM {
+                tid = int(tv.n)
+                if tid >= 0 && tid < vm.media_tracks.len { tkind = vm.media_tracks[tid].kind + "" }
+            }
+        }
+        $dir := "sendrecv"
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            dv := js_obj_get(vm, args[1].id, &"direction")
+            if dv.kind == JS_STR { dir = dv.s + "" }
+        }
+        mid_s := str(vm.rtc_peers[pid].transceivers.len)
+        vm.rtc_peers[pid].transceivers.push(JsRtcTransceiver{
+            mid: mid_s, kind: tkind + "", direction: dir + "", current_direction: dir + "", stopped: false,
+            sender_track_id: tid, sender_stream_id: 0, receiver_track_id: -1, receiver_stream_id: -1,
+            local_ssrc: (rtc_rand_u32() & 0x7FFFFFFF) | 1, remote_ssrc: 0,
+            payload_type: hcore.aq_sel_i(tkind == "audio", 0, 26),
+            tx_seq: 1, tx_ts: 0, js_oid: -1, sender_oid: -1, receiver_oid: -1
+        })
+        tri := vm.rtc_peers[pid].transceivers.len - 1
+        js_rtc_make_transceiver_objs(vm, pid, tri)
+        rtc_ret_val(out, jv_obj(vm.rtc_peers[pid].transceivers[tri].js_oid))
+        << true
+    }
+    if *nm == "rtcpc.removeTrack" && args.len >= 1 && args[0].kind == JS_OBJ {
+        pid := aux
+        if pid >= 0 && pid < vm.rtc_peers.len {
+            tri_v := js_obj_get(vm, args[0].id, &"__tri")
+            if tri_v.kind == JS_NUM {
+                tri := int(tri_v.n)
+                if tri >= 0 && tri < vm.rtc_peers[pid].transceivers.len {
+                    vm.rtc_peers[pid].transceivers[tri].sender_track_id = -1
+                    vm.rtc_peers[pid].transceivers[tri].direction = "recvonly"
+                    js_obj_set(vm, args[0].id, "track", jv_null())
+                }
+            }
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "rtcpc.getSenders" || *nm == "rtcpc.getReceivers" || *nm == "rtcpc.getTransceivers" {
+        $items := []JsVal{}
+        pid := aux
+        if pid >= 0 && pid < vm.rtc_peers.len {
+            for i in 0:vm.rtc_peers[pid].transceivers.len {
+                if *nm == "rtcpc.getSenders" { items.push(jv_obj(vm.rtc_peers[pid].transceivers[i].sender_oid)) }
+                else if *nm == "rtcpc.getReceivers" { items.push(jv_obj(vm.rtc_peers[pid].transceivers[i].receiver_oid)) }
+                else { items.push(jv_obj(vm.rtc_peers[pid].transceivers[i].js_oid)) }
+            }
+        }
+        rtc_ret_val(out, jv_arr(js_new_arr(vm, items)))
+        << true
+    }
+    if *nm == "rtcpc.getConfiguration" {
+        cfg := js_new_obj(vm, -1)
+        $isv := []JsVal{}
+        if aux >= 0 && aux < vm.rtc_peers.len {
+            for i in 0:vm.rtc_peers[aux].ice_servers.len {
+                io := js_new_obj(vm, -1)
+                js_obj_set(vm, io, "urls", jv_str(vm.rtc_peers[aux].ice_servers[i] + ""))
+                isv.push(jv_obj(io))
+            }
+        }
+        js_obj_set(vm, cfg, "iceServers", jv_arr(js_new_arr(vm, isv)))
+        rtc_ret_val(out, jv_obj(cfg))
+        << true
+    }
+    if *nm == "rtcpc.getStats" {
+        pid := aux
+        mp := js_make_map_or_set(vm, false)
+        if pid >= 0 && pid < vm.rtc_peers.len {
+            st_t := js_new_obj(vm, -1)
+            js_obj_set(vm, st_t, "id", jv_str("transport-0"))
+            js_obj_set(vm, st_t, "type", jv_str("transport"))
+            js_obj_set(vm, st_t, "dtlsState", jv_str(hcore.aq_sel_s(vm.rtc_peers[pid].dtls.state == RTC_DTLS_CONNECTED, "connected", "connecting")))
+            js_obj_set(vm, st_t, "iceState", jv_str(vm.rtc_peers[pid].ice_connection_state + ""))
+            js_obj_set(vm, st_t, "packetsSent", jv_num(f64(vm.rtc_peers[pid].pkts_sent)))
+            js_obj_set(vm, st_t, "bytesSent", jv_num(f64(vm.rtc_peers[pid].bytes_sent)))
+            js_obj_set(vm, st_t, "packetsReceived", jv_num(f64(vm.rtc_peers[pid].pkts_recv)))
+            js_obj_set(vm, st_t, "bytesReceived", jv_num(f64(vm.rtc_peers[pid].bytes_recv)))
+            js_map_set_entry(vm, mp, jv_str("transport-0"), jv_obj(st_t))
+
+            st_v := js_new_obj(vm, -1)
+            js_obj_set(vm, st_v, "id", jv_str("outbound-rtp-0"))
+            js_obj_set(vm, st_v, "type", jv_str("outbound-rtp"))
+            js_obj_set(vm, st_v, "framesEncoded", jv_num(f64(vm.rtc_peers[pid].frames_enc)))
+            js_obj_set(vm, st_v, "packetsSent", jv_num(f64(vm.rtc_peers[pid].pkts_sent)))
+            js_map_set_entry(vm, mp, jv_str("outbound-rtp-0"), jv_obj(st_v))
+
+            st_iv := js_new_obj(vm, -1)
+            js_obj_set(vm, st_iv, "id", jv_str("inbound-rtp-0"))
+            js_obj_set(vm, st_iv, "type", jv_str("inbound-rtp"))
+            js_obj_set(vm, st_iv, "framesDecoded", jv_num(f64(vm.rtc_peers[pid].frames_dec)))
+            js_obj_set(vm, st_iv, "packetsReceived", jv_num(f64(vm.rtc_peers[pid].pkts_recv)))
+            js_map_set_entry(vm, mp, jv_str("inbound-rtp-0"), jv_obj(st_iv))
+        }
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_obj(mp))
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtcpc.close" {
+        pid := aux
+        if pid >= 0 && pid < vm.rtc_peers.len {
+            if vm.rtc_peers[pid].udp_fd >= 0 {
+                rtc_udp_close(vm.rtc_peers[pid].udp_fd)
+                vm.rtc_peers[pid].udp_fd = -1
+            }
+            vm.rtc_peers[pid].closed = true
+            vm.rtc_peers[pid].signaling_state = "closed"
+            vm.rtc_peers[pid].ice_connection_state = "closed"
+            vm.rtc_peers[pid].connection_state = "closed"
+            js_rtc_sync_pc_props(vm, pid)
+            for dci in 0:vm.rtc_peers[pid].channels.len {
+                if vm.rtc_peers[pid].channels[dci].ready_state != "closed" {
+                    vm.rtc_peers[pid].channels[dci].ready_state = "closed"
+                    dco := vm.rtc_peers[pid].channels[dci].js_oid
+                    js_obj_set(vm, dco, "readyState", jv_str("closed"))
+                    js_rtc_fire_ev(vm, dco, "close", "", jv_undef(), "", jv_undef())
+                }
+            }
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "rtcdc.send" && args.len >= 1 {
+        dco := aux
+        if dco >= 0 && dco < vm.objs.len {
+            pid := int(js_obj_get(vm, dco, &"__pid").n)
+            dci := int(js_obj_get(vm, dco, &"__dci").n)
+            btv := js_obj_get(vm, dco, &"binaryType")
+            if btv.kind == JS_STR && pid >= 0 && pid < vm.rtc_peers.len && dci >= 0 && dci < vm.rtc_peers[pid].channels.len {
+                vm.rtc_peers[pid].channels[dci].binary_type = btv.s + ""
+            }
+            if pid >= 0 && pid < vm.rtc_peers.len && dci >= 0 && dci < vm.rtc_peers[pid].channels.len {
+                if vm.rtc_peers[pid].channels[dci].ready_state == "open" && vm.rtc_peers[pid].sctp.state == RTC_SCTP_ESTABLISHED {
+                    sid_v := vm.rtc_peers[pid].channels[dci].sid
+                    unord := !vm.rtc_peers[pid].channels[dci].ordered
+                    $ppid := RTC_PPID_STRING
+                    $raw := ""
+                    if args[0].kind == JS_STR {
+                        raw = args[0].s + ""
+                        if raw.len == 0 { ppid = RTC_PPID_STRING_EMPTY }
+                    } else {
+                        raw = js_val_to_raw_bytes_str(vm, &args[0])
+                        ppid = hcore.aq_sel_i(raw.len == 0, RTC_PPID_BINARY_EMPTY, RTC_PPID_BINARY)
+                    }
+                    $spkts := []string{}
+                    rtc_sctp_send_data($&vm.rtc_peers[pid].sctp, sid_v, ppid, unord, &raw, $&spkts)
+                    js_rtc_send_sctp_pkts(vm, pid, &spkts)
+                }
+            }
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "rtcdc.close" {
+        dco := aux
+        if dco >= 0 && dco < vm.objs.len {
+            pid := int(js_obj_get(vm, dco, &"__pid").n)
+            dci := int(js_obj_get(vm, dco, &"__dci").n)
+            if pid >= 0 && pid < vm.rtc_peers.len && dci >= 0 && dci < vm.rtc_peers[pid].channels.len {
+                vm.rtc_peers[pid].channels[dci].ready_state = "closed"
+                js_obj_set(vm, dco, "readyState", jv_str("closed"))
+                js_rtc_fire_ev(vm, dco, "close", "", jv_undef(), "", jv_undef())
+            }
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    if *nm == "rtcsend.replaceTrack" {
+        if aux >= 0 && aux < vm.objs.len {
+            pid := int(js_obj_get(vm, aux, &"__pid").n)
+            tri := int(js_obj_get(vm, aux, &"__tri").n)
+            if pid >= 0 && pid < vm.rtc_peers.len && tri >= 0 && tri < vm.rtc_peers[pid].transceivers.len {
+                if args.len >= 1 && args[0].kind == JS_OBJ {
+                    tid := int(js_obj_get(vm, args[0].id, &"__tid").n)
+                    vm.rtc_peers[pid].transceivers[tri].sender_track_id = tid
+                    js_obj_set(vm, aux, "track", jv_clone(&args[0]))
+                } else {
+                    vm.rtc_peers[pid].transceivers[tri].sender_track_id = -1
+                    js_obj_set(vm, aux, "track", jv_null())
+                }
+            }
+        }
+        p := js_make_promise(vm)
+        js_promise_settle(vm, p, false, jv_undef())
+        rtc_ret_val(out, jv_obj(p))
+        << true
+    }
+    if *nm == "rtcsend.getParams" {
+        o := js_new_obj(vm, -1)
+        js_obj_set(vm, o, "encodings", jv_arr(js_new_arr(vm, []JsVal{})))
+        rtc_ret_val(out, jv_obj(o))
+        << true
+    }
+    if *nm == "rtctr.stop" {
+        if aux >= 0 && aux < vm.objs.len {
+            pid := int(js_obj_get(vm, aux, &"__pid").n)
+            tri := int(js_obj_get(vm, aux, &"__tri").n)
+            if pid >= 0 && pid < vm.rtc_peers.len && tri >= 0 && tri < vm.rtc_peers[pid].transceivers.len {
+                vm.rtc_peers[pid].transceivers[tri].stopped = true
+            }
+            js_obj_set(vm, aux, "stopped", jv_bool(true))
+        }
+        rtc_ret_val(out, jv_undef())
+        << true
+    }
+    << false
+}

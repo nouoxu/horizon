@@ -219,22 +219,8 @@ fn eng_sync_mod_routes(v $&WebView) {
 
 pub fn (v $&WebView) register_route(prefix string, mime string, body string) {
     if prefix.len == 0 { << }
-    for i in 0:v.routes.len {
-        if v.routes[i].prefix == prefix {
-            v.routes[i].mime = mime + ""
-            v.routes[i].body = body + ""
-            himg.br_cache_store_raw($&v.img_cache, "raw:" + prefix, body + "")
-            eng_sync_mod_routes(v)
-            <<
-        }
-    }
-    v.routes.push(EngineRouteRule{prefix: prefix + "", mime: mime + "", body: body + "", owner: ""})
-    himg.br_cache_store_raw($&v.img_cache, "raw:" + prefix, body + "")
+    eng_route_register($&v.routes, true, $&v.img_cache, prefix, mime, body)
     eng_sync_mod_routes(v)
-}
-
-pub fn (v $&WebView) register_route_with_cache(prefix string, mime string, body string) {
-    v.register_route(prefix, mime, body)
 }
 
 pub fn (v $&WebView) clear_routes() {
@@ -260,32 +246,7 @@ pub fn (v $&WebView) set_cookie(
     secure bool,
     http_only bool
 ) {
-    if domain.len == 0 || name.len == 0 { << }
-    $pth := path + ""
-    if pth.len == 0 { pth = "/" }
-    dom_l := hcore.br_to_lower_ascii(&domain)
-    for i in 0:v.cookies.len {
-        c := $&v.cookies[i]
-        if c.domain == dom_l && c.path == pth && c.name == name {
-            c.val = val + ""
-            c.secure = secure
-            c.http_only = http_only
-            <<
-        }
-    }
-    if v.cookies.len < 256 {
-        v.cookies.push(hcore.AqHttpCookie{
-            domain: dom_l,
-            path: pth,
-            name: name + "",
-            val: val + "",
-            secure: secure,
-            http_only: http_only,
-            host_only: true,
-            expires_ms: i64(0),
-            same_site: 0
-        })
-    }
+    eng_cookie_set($&v.cookies, domain, path, name, val, secure, http_only)
 }
 
 pub fn (v &WebView) cookie_count() int {
@@ -297,14 +258,7 @@ pub fn (v $&WebView) clear_cookies() {
 }
 
 pub fn (v $&WebView) add_net_policy(pattern string, action int, hdr_name string, hdr_val string) {
-    if pattern.len == 0 { << }
-    v.net_rules.push(EngineNetPolicyRule{
-        pattern: pattern + "",
-        action: action,
-        hdr_name: hdr_name + "",
-        hdr_val: hdr_val + "",
-        owner: ""
-    })
+    eng_policy_add_rule($&v.net_rules, pattern, action, hdr_name, hdr_val)
 }
 
 pub fn (v $&WebView) clear_net_policies() {
@@ -312,13 +266,7 @@ pub fn (v $&WebView) clear_net_policies() {
 }
 
 pub fn (v $&WebView) add_user_script(pattern string, code string, run_at int) {
-    if pattern.len == 0 || code.len == 0 { << }
-    v.user_scripts.push(EngineUserScript{
-        pattern: pattern + "",
-        code: code + "",
-        run_at: run_at,
-        owner: ""
-    })
+    eng_policy_add_script($&v.user_scripts, pattern, code, run_at)
 }
 
 pub fn (v $&WebView) clear_user_scripts() {
@@ -326,12 +274,7 @@ pub fn (v $&WebView) clear_user_scripts() {
 }
 
 pub fn (v $&WebView) add_user_style(pattern string, css string) {
-    if pattern.len == 0 || css.len == 0 { << }
-    v.user_styles.push(EngineUserStyle{
-        pattern: pattern + "",
-        css: css + "",
-        owner: ""
-    })
+    eng_policy_add_style($&v.user_styles, pattern, css)
 }
 
 pub fn (v $&WebView) clear_user_styles() {
@@ -1026,7 +969,6 @@ fn eng_navigate_internal(v $&WebView, raw_url string, push_hist bool, check_from
         $total_sc := 0
         $used_auth := false
         $max_hops := hcore.aq_clamp_i(v.cfg.max_nav_redirects, 1, 12)
-        if max_hops < 10 { max_hops = 10 }
         for hop in 0:max_hops {
             $policy_hdrs := ""
             if !eng_eval_net_policy(&v.net_rules, &cur_u, $&policy_hdrs) {
@@ -1327,42 +1269,67 @@ pub fn (v &WebView) diagnostics() EngineDiagSnapshot {
     }
 }
 
+pub fn (v $&WebView) inject_css(css string) bool {
+    if css.len == 0 { << false }
+    v.add_user_style("*", css + "")
+    $parent := v.js_vm.dom.head_id
+    if parent < 0 { parent = v.js_vm.dom.body_id }
+    if parent < 0 { parent = v.js_vm.dom.html_id }
+    if parent >= 0 {
+        st_id := hdom.js_dom_create_elem($&v.js_vm.dom, "style")
+        tx_id := hdom.js_dom_create_text($&v.js_vm.dom, css + "")
+        _ := hdom.js_dom_append_child($&v.js_vm.dom, st_id, tx_id)
+        _ := hdom.js_dom_append_child($&v.js_vm.dom, parent, st_id)
+        v.js_vm.dom.dirty = true
+        v.layout_dirty = true
+        v.layout()
+    }
+    << true
+}
+
+pub fn (v $&WebView) hit_test(vx int, vy int) EngHitResult {
+    v.layout()
+    if vx < 0 || vy < 0 || vx >= v.cfg.viewport_w || vy >= v.cfg.viewport_h {
+        << EngHitResult{hit: false, kind: 0, idx: -1, dom_nid: -1, href: "", cursor_kind: 0, eff_x: vx, eff_y: vy + v.scroll_y}
+    }
+    << eng_hit_test_compiled_display_list(&v.display_list, &v.boxes, &v.bars, &v.imgs, &v.lines, &v.motion_frames, v.scroll_y, vx, vy + v.scroll_y, false)
+}
+
 pub fn (v &WebView) diagnostics_json() string {
-    u_q := eng_json_escape(&v.url)
-    t_q := eng_json_escape(&v.title)
-    ip_q := eng_json_escape(&v.remote_ip)
-    err_q := eng_json_escape(&v.last_err)
+    d := v.diagnostics()
+    u_q := eng_json_escape(&d.url)
+    t_q := eng_json_escape(&d.title)
+    ip_q := eng_json_escape(&d.remote_ip)
+    err_q := eng_json_escape(&d.last_err)
     h_name := engine_health_name(v.health_st.status)
-    tv_s := hcore.aq_sel_s(v.tls_verified, "true", "false")
+    tv_s := hcore.aq_sel_s(d.tls_verified, "true", "false")
     ff_s := engine_form_factor_name(v.cfg.form_factor)
     tc_s := hcore.aq_sel_s(v.cfg.touch_enabled, "true", "false")
-    soft_errs := v.health_st.soft_errors + hcore.aq_sel_i(v.css_cache.soft_truncated, 1, 0)
-    soft_tr := hcore.aq_sel_s(v.health_st.soft_truncated || v.js_vm.dom.soft_truncated || v.css_cache.soft_truncated, "true", "false")
-    disp_cnt := hcore.aq_sel_i(v.display_list.items.len > 0, v.display_list.items.len, v.boxes.len + v.bars.len + v.imgs.len + v.lines.len)
+    soft_tr := hcore.aq_sel_s(d.soft_truncated, "true", "false")
     << "{\"url\":\"" + u_q + "\"," +
         "\"title\":\"" + t_q + "\"," +
-        "\"status_code\":" + str(v.status_code) + "," +
+        "\"status_code\":" + str(d.status_code) + "," +
         "\"remote_ip\":\"" + ip_q + "\"," +
         "\"tls_verified\":" + tv_s + "," +
         "\"form_factor\":\"" + ff_s + "\"," +
         "\"touch_enabled\":" + tc_s + "," +
-        "\"dom_nodes\":" + str(v.js_vm.dom.nodes.len) + "," +
-        "\"scripts_ran\":" + str(v.js_vm.scripts_ran) + "," +
-        "\"boxes\":" + str(v.boxes.len) + "," +
-        "\"lines\":" + str(v.lines.len) + "," +
-        "\"imgs\":" + str(v.imgs.len) + "," +
-        "\"content_h\":" + str(v.content_h) + "," +
+        "\"dom_nodes\":" + str(d.dom_nodes) + "," +
+        "\"scripts_ran\":" + str(d.scripts_ran) + "," +
+        "\"boxes\":" + str(d.boxes) + "," +
+        "\"lines\":" + str(d.lines) + "," +
+        "\"imgs\":" + str(d.imgs) + "," +
+        "\"content_h\":" + str(d.content_h) + "," +
         "\"health\":\"" + h_name + "\"," +
         "\"consecutive_errors\":" + str(v.health_st.consecutive_errors) + "," +
         "\"total_errors\":" + str(v.health_st.total_errors) + "," +
         "\"trip_count\":" + str(v.health_st.trip_count) + "," +
-        "\"soft_errors\":" + str(soft_errs) + "," +
+        "\"soft_errors\":" + str(d.soft_errors) + "," +
         "\"soft_truncated\":" + soft_tr + "," +
-        "\"preloaded_assets\":" + str(v.preloaded_assets) + "," +
-        "\"bridge_batched_ops\":" + str(v.js_vm.bridge_batched_ops) + "," +
-        "\"display_items\":" + str(disp_cnt) + "," +
-        "\"dirty_tiles_painted\":" + str(v.dirty_tiles_painted) + "," +
-        "\"batch2d_draws\":" + str(v.batch2d_draws) + "," +
+        "\"preloaded_assets\":" + str(d.preloaded_assets) + "," +
+        "\"bridge_batched_ops\":" + str(d.bridge_batched_ops) + "," +
+        "\"display_items\":" + str(d.display_items) + "," +
+        "\"dirty_tiles_painted\":" + str(d.dirty_tiles_painted) + "," +
+        "\"batch2d_draws\":" + str(d.batch2d_draws) + "," +
         "\"cache_hits\":" + str(v.http_cache.hits) + "," +
         "\"cache_misses\":" + str(v.http_cache.misses) + "," +
         "\"cache_revals\":" + str(v.http_cache.revals) + "," +
@@ -1730,10 +1697,7 @@ pub fn (v $&WebView) send_key_up(key string, mods int) bool {
     << res
 }
 
-pub fn (v $&WebView) ime_start() bool {
-    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
-    if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
-    ok := hjs.js_ime_start($&v.js_vm)
+fn eng_ime_finish(v $&WebView, ok bool) bool {
     hjs.js_drain_microtasks($&v.js_vm)
     eng_collect_host_messages(v)
     if ok {
@@ -1741,44 +1705,29 @@ pub fn (v $&WebView) ime_start() bool {
         v.layout_dirty = true
     }
     << ok
+}
+
+pub fn (v $&WebView) ime_start() bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
+    << eng_ime_finish(v, hjs.js_ime_start($&v.js_vm))
 }
 
 pub fn (v $&WebView) ime_update(text string) bool {
     if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
     if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
-    ok := hjs.js_ime_update($&v.js_vm, text)
-    hjs.js_drain_microtasks($&v.js_vm)
-    eng_collect_host_messages(v)
-    if ok {
-        v.dom_html_dirty = true
-        v.layout_dirty = true
-    }
-    << ok
+    << eng_ime_finish(v, hjs.js_ime_update($&v.js_vm, text))
 }
 
 pub fn (v $&WebView) ime_commit(text string) bool {
     if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
     if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
-    ok := hjs.js_ime_commit($&v.js_vm, text)
-    hjs.js_drain_microtasks($&v.js_vm)
-    eng_collect_host_messages(v)
-    if ok {
-        v.dom_html_dirty = true
-        v.layout_dirty = true
-    }
-    << ok
+    << eng_ime_finish(v, hjs.js_ime_commit($&v.js_vm, text))
 }
 
 pub fn (v $&WebView) ime_cancel() bool {
     if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
-    ok := hjs.js_ime_cancel($&v.js_vm)
-    hjs.js_drain_microtasks($&v.js_vm)
-    eng_collect_host_messages(v)
-    if ok {
-        v.dom_html_dirty = true
-        v.layout_dirty = true
-    }
-    << ok
+    << eng_ime_finish(v, hjs.js_ime_cancel($&v.js_vm))
 }
 
 pub fn (v $&WebView) tick(dt_ms int) bool {
@@ -1801,27 +1750,8 @@ pub fn (v $&WebView) tick(dt_ms int) bool {
             _ := eng_health_record_error($&v.health_st, &v.last_err, v.cfg.max_consecutive_errors)
         }
     }
-    $media_active := false
-    $m_nids := []int{}
-    $m_masks := []int{}
-    for mi in 0:v.js_vm.media_players.len {
-        ev := hmedia.br_media_tick($&v.js_vm.media_players[mi], step_ms)
-        if !v.js_vm.media_players[mi].paused && !v.js_vm.media_players[mi].ended {
-            media_active = true
-        }
-        if ev != 0 {
-            changed = true
-            m_nids.push(v.js_vm.media_players[mi].nid)
-            m_masks.push(ev)
-        }
-    }
-    for mk in 0:m_nids.len {
-        nid_m := m_nids[mk]
-        mask_m := m_masks[mk]
-        if (mask_m & 1) != 0 { _ := hjs.js_dispatch_event($&v.js_vm, nid_m, "timeupdate", "") }
-        if (mask_m & 2) != 0 { _ := hjs.js_dispatch_event($&v.js_vm, nid_m, "ended", "") }
-    }
-    if media_active || m_nids.len > 0 {
+    if eng_tick_vm_media($&v.js_vm, step_ms, false) {
+        changed = true
         if eng_sync_vm_media($&v.js_vm, $&v.img_cache, false, !v.cfg.enable_net, v.anim_ms, &v.net_rules, &v.routes) {
             v.layout_dirty = true
         }
@@ -1951,10 +1881,7 @@ pub fn (v &WebView) hit_test_href(vx int, vy int) string {
 }
 
 pub fn (v $&WebView) hit_test_nid(vx int, vy int) int {
-    v.layout()
-    if vx < 0 || vy < 0 || vx >= v.cfg.viewport_w || vy >= v.cfg.viewport_h { << -1 }
-    res := eng_hit_test_compiled_display_list(&v.display_list, &v.boxes, &v.bars, &v.imgs, &v.lines, &v.motion_frames, v.scroll_y, vx, vy + v.scroll_y, false)
-    << res.dom_nid
+    << v.hit_test(vx, vy).dom_nid
 }
 
 fn eng_resolve_label_target(v $&WebView, raw_nid int) int {
@@ -1983,10 +1910,42 @@ fn eng_resolve_label_target(v $&WebView, raw_nid int) int {
     << nid
 }
 
+fn eng_toggle_builtin_elem(v $&WebView, nid int, mark_js_dirty bool) {
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len { << }
+    ctag := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[nid].tag)
+    if ctag == "summary" || ctag == "details" {
+        $det_id := nid
+        if ctag == "summary" { det_id = v.js_vm.dom.nodes[nid].parent }
+        if det_id >= 0 && det_id < v.js_vm.dom.nodes.len && hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[det_id].tag) == "details" {
+            if hdom.js_dom_has_attr(&v.js_vm.dom, det_id, "open") {
+                hdom.js_dom_remove_attr($&v.js_vm.dom, det_id, "open")
+            } else {
+                hdom.js_dom_set_attr($&v.js_vm.dom, det_id, "open", "")
+            }
+            if mark_js_dirty { v.js_vm.dom.dirty = true } else { v.layout_dirty = true }
+        }
+    } else if ctag == "video" || ctag == "audio" {
+        for mi in 0:v.js_vm.media_players.len {
+            if v.js_vm.media_players[mi].nid == nid {
+                if v.js_vm.media_players[mi].paused {
+                    v.js_vm.media_players[mi].paused = false
+                    v.js_vm.media_players[mi].ended = false
+                } else {
+                    v.js_vm.media_players[mi].paused = true
+                }
+                v.js_vm.media_players[mi].dirty = true
+                _ := eng_sync_vm_media($&v.js_vm, $&v.img_cache, false, !v.cfg.enable_net, v.anim_ms, &v.net_rules, &v.routes)
+                v.layout_dirty = true
+                <-
+            }
+        }
+    }
+}
+
 pub fn (v $&WebView) click(vx int, vy int) bool {
-    v.layout()
-    raw_nid := v.hit_test_nid(vx, vy)
-    href := v.hit_test_href(vx, vy)
+    hr := v.hit_test(vx, vy)
+    raw_nid := hr.dom_nid
+    href := hr.href + ""
     $nid := eng_resolve_label_target(v, raw_nid)
     if v.cfg.enable_js && nid >= 0 && nid < v.js_vm.dom.nodes.len && hdom.js_dom_is_editable(&v.js_vm.dom, nid) {
         v.focused_nid = nid
@@ -1997,35 +1956,8 @@ pub fn (v $&WebView) click(vx int, vy int) bool {
     $prevented := false
     if v.cfg.enable_js && nid >= 0 {
         prevented = hjs.js_dispatch_click_at_page($&v.js_vm, nid, f64(vx), f64(vy), f64(vx + v.scroll_x), f64(vy + v.scroll_y), 0, 1)
-        if !prevented && nid < v.js_vm.dom.nodes.len {
-            ctag := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[nid].tag)
-            if ctag == "summary" || ctag == "details" {
-                $det_id := nid
-                if ctag == "summary" { det_id = v.js_vm.dom.nodes[nid].parent }
-                if det_id >= 0 && det_id < v.js_vm.dom.nodes.len && hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[det_id].tag) == "details" {
-                    if hdom.js_dom_has_attr(&v.js_vm.dom, det_id, "open") {
-                        hdom.js_dom_remove_attr($&v.js_vm.dom, det_id, "open")
-                    } else {
-                        hdom.js_dom_set_attr($&v.js_vm.dom, det_id, "open", "")
-                    }
-                    v.js_vm.dom.dirty = true
-                }
-            } else if ctag == "video" || ctag == "audio" {
-                for mi in 0:v.js_vm.media_players.len {
-                    if v.js_vm.media_players[mi].nid == nid {
-                        if v.js_vm.media_players[mi].paused {
-                            v.js_vm.media_players[mi].paused = false
-                            v.js_vm.media_players[mi].ended = false
-                        } else {
-                            v.js_vm.media_players[mi].paused = true
-                        }
-                        v.js_vm.media_players[mi].dirty = true
-                        _ := eng_sync_vm_media($&v.js_vm, $&v.img_cache, false, !v.cfg.enable_net, v.anim_ms, &v.net_rules, &v.routes)
-                        v.layout_dirty = true
-                        <-
-                    }
-                }
-            }
+        if !prevented {
+            eng_toggle_builtin_elem(v, nid, true)
         }
         if v.js_vm.dom.dirty {
             v.dom_html_dirty = true
@@ -2057,32 +1989,8 @@ pub fn (v $&WebView) click(vx int, vy int) bool {
                 hdom.js_dom_set_checked($&v.js_vm.dom, nid, is_chk)
                 v.layout_dirty = true
             }
-        } else if ctag == "summary" || ctag == "details" {
-            $det_id := nid
-            if ctag == "summary" { det_id = v.js_vm.dom.nodes[nid].parent }
-            if det_id >= 0 && det_id < v.js_vm.dom.nodes.len && hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[det_id].tag) == "details" {
-                if hdom.js_dom_has_attr(&v.js_vm.dom, det_id, "open") {
-                    hdom.js_dom_remove_attr($&v.js_vm.dom, det_id, "open")
-                } else {
-                    hdom.js_dom_set_attr($&v.js_vm.dom, det_id, "open", "")
-                }
-                v.layout_dirty = true
-            }
-        } else if ctag == "video" || ctag == "audio" {
-            for mi in 0:v.js_vm.media_players.len {
-                if v.js_vm.media_players[mi].nid == nid {
-                    if v.js_vm.media_players[mi].paused {
-                        v.js_vm.media_players[mi].paused = false
-                        v.js_vm.media_players[mi].ended = false
-                    } else {
-                        v.js_vm.media_players[mi].paused = true
-                    }
-                    v.js_vm.media_players[mi].dirty = true
-                    _ := eng_sync_vm_media($&v.js_vm, $&v.img_cache, false, !v.cfg.enable_net, v.anim_ms, &v.net_rules, &v.routes)
-                    v.layout_dirty = true
-                    <-
-                }
-            }
+        } else {
+            eng_toggle_builtin_elem(v, nid, false)
         }
     }
     if !prevented && href.len > 0 && !hcore.aq_starts_with(&href, "xjs-") {
@@ -2176,10 +2084,10 @@ pub fn (v $&WebView) wait_for_selector(sel &string, max_ticks int, step_ms int) 
     << false
 }
 
-pub fn (v &WebView) export_har_json() string {
+pub fn eng_format_har_json(net_log &[]hcore.AqNetLogEntry) string {
     $entries := ""
-    for i in 0:v.net_log.len {
-        e := &v.net_log[i]
+    for i in 0:net_log.len {
+        e := &net_log[i]
         if i > 0 { entries.push_str(",") }
         entries = entries + "{\"request\":{\"method\":\"" + eng_json_escape(&e.method) + "\"," +
             "\"url\":\"" + eng_json_escape(&e.url) + "\"}," +
@@ -2193,6 +2101,10 @@ pub fn (v &WebView) export_har_json() string {
     << "{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"Horizon\",\"version\":\"0.20.0\"},\"entries\":[" + entries + "]}}"
 }
 
+pub fn (v &WebView) export_har_json() string {
+    << eng_format_har_json(&v.net_log)
+}
+
 pub fn (v $&WebView) reload() bool {
     if v.url.len == 0 { << false }
     << eng_navigate_internal(v, v.url + "", false, false)
@@ -2201,31 +2113,17 @@ pub fn (v $&WebView) reload() bool {
 pub fn (v $&WebView) set_form_factor(preset &string) bool {
     p_trim := strings.trim_space(preset)
     p_low := hcore.br_to_lower_ascii(&p_trim)
-    if p_low == "desktop" {
-        v.cfg.form_factor = ENG_FORM_DESKTOP
-        v.cfg.touch_enabled = false
-        v.resize(1280, 800, 1)
-        << true
-    }
-    if p_low == "mobile" {
-        v.cfg.form_factor = ENG_FORM_MOBILE
-        v.cfg.touch_enabled = true
-        v.resize(390, 844, 2)
-        << true
-    }
-    if p_low == "tablet" {
-        v.cfg.form_factor = ENG_FORM_TABLET
-        v.cfg.touch_enabled = true
-        v.resize(820, 1180, 2)
-        << true
-    }
-    if p_low == "headless" || p_low == "embedded" {
-        v.cfg.form_factor = ENG_FORM_EMBEDDED
-        v.cfg.touch_enabled = false
-        v.resize(1280, 800, 1)
-        << true
-    }
-    << false
+    $ff := -1
+    if p_low == "desktop" { ff = ENG_FORM_DESKTOP }
+    else if p_low == "mobile" { ff = ENG_FORM_MOBILE }
+    else if p_low == "tablet" { ff = ENG_FORM_TABLET }
+    else if p_low == "headless" || p_low == "embedded" { ff = ENG_FORM_EMBEDDED }
+    if ff < 0 { << false }
+    fc := engine_config_for_form_factor(ff)
+    v.cfg.form_factor = fc.form_factor
+    v.cfg.touch_enabled = fc.touch_enabled
+    v.resize(fc.viewport_w, fc.viewport_h, fc.dpr)
+    << true
 }
 
 pub fn (v $&WebView) click_selector(sel &string) bool {
@@ -2408,7 +2306,7 @@ pub fn (v &WebView) console_logs_json(limit int) string {
     $filtered := []string{}
     for i in 0:v.js_vm.console_logs.len {
         ln := &v.js_vm.console_logs[i]
-        if hcore.aq_starts_with(ln, "__HORIZON_BRIDGE__:") { -> }
+        if hcore.aq_starts_with(ln, "__HORIZON_HOST__:") || hcore.aq_starts_with(ln, "__HORIZON_BRIDGE__:") { -> }
         filtered.push(*ln + "")
     }
     start := hcore.aq_max_i(0, filtered.len - cap)
@@ -2514,193 +2412,28 @@ pub fn (v $&WebView) wait_for_js(expr &string, max_ticks int, step_ms int) bool 
     << false
 }
 
-pub fn eng_strip_routes_by_owner(
-    routes &[]EngineRouteRule,
-    img_cache $&[]himg.AqImgCacheEntry,
-    owner &string
-) []EngineRouteRule {
-    $out := []EngineRouteRule{}
-    for i in 0:routes.len {
-        rt := &routes[i]
-        if owner.len > 0 && rt.owner == *owner {
-            rkey := "raw:" + rt.prefix
-            hit := himg.br_cache_find(img_cache, &rkey)
-            if hit >= 0 {
-                img_cache[hit].key = ""
-                img_cache[hit].w = 0
-                img_cache[hit].h = 0
-                img_cache[hit].ok = false
-                img_cache[hit].is_opaque = false
-                img_cache[hit].pixels = []u32{}
-                img_cache[hit].raw_body = ""
-            }
-        } else {
-            out.push(EngineRouteRule{
-                prefix: rt.prefix + "",
-                mime: rt.mime + "",
-                body: rt.body + "",
-                owner: rt.owner + ""
-            })
-        }
-    }
-    << out
-}
-
-fn eng_strip_ext_owned_from_webview(v $&WebView, name &string) {
-    if name.len == 0 { << }
-    v.net_rules = eng_strip_net_rules_by_owner(&v.net_rules, name)
-    v.user_scripts = eng_strip_user_scripts_by_owner(&v.user_scripts, name)
-    v.user_styles = eng_strip_user_styles_by_owner(&v.user_styles, name)
-    v.routes = eng_strip_routes_by_owner(&v.routes, $&v.img_cache, name)
-    eng_sync_mod_routes(v)
-}
-
-fn eng_apply_bundle_to_webview(v $&WebView, bundle &EngineExtensionBundle) {
-    owner := bundle.info.name + ""
-    for ri in 0:bundle.net_rules.len {
-        r := &bundle.net_rules[ri]
-        v.net_rules.push(EngineNetPolicyRule{
-            pattern: r.pattern + "",
-            action: r.action,
-            hdr_name: r.hdr_name + "",
-            hdr_val: r.hdr_val + "",
-            owner: owner + ""
-        })
-    }
-    for si in 0:bundle.user_scripts.len {
-        s := &bundle.user_scripts[si]
-        v.user_scripts.push(EngineUserScript{
-            pattern: s.pattern + "",
-            code: s.code + "",
-            run_at: s.run_at,
-            owner: owner + ""
-        })
-    }
-    for ui in 0:bundle.user_styles.len {
-        u := &bundle.user_styles[ui]
-        v.user_styles.push(EngineUserStyle{
-            pattern: u.pattern + "",
-            css: u.css + "",
-            owner: owner + ""
-        })
-    }
-    for rti in 0:bundle.routes.len {
-        rt := &bundle.routes[rti]
-        if rt.prefix.len == 0 { -> }
-        v.routes.push(EngineRouteRule{
-            prefix: rt.prefix + "",
-            mime: rt.mime + "",
-            body: rt.body + "",
-            owner: owner + ""
-        })
-        himg.br_cache_store_raw($&v.img_cache, "raw:" + rt.prefix, rt.body + "")
-    }
-    eng_sync_mod_routes(v)
-}
-
 pub fn (v $&WebView) load_extension_dir(dir string, out_err $&string) bool {
-    $ok := false
-    bundle := eng_load_extension_bundle(dir + "", $&ok, out_err)
-    if !ok { << false }
-    eng_strip_ext_owned_from_webview(v, &bundle.info.name)
-    eng_apply_bundle_to_webview(v, &bundle)
-    $replaced := false
-    for i in 0:v.extensions.len {
-        if v.extensions[i].name == bundle.info.name {
-            v.extensions[i] = eng_clone_ext_info(&bundle.info)
-            replaced = true
-            <-
-        }
-    }
-    if !replaced {
-        v.extensions.push(eng_clone_ext_info(&bundle.info))
-    }
-    << true
+    ok := eng_ext_load_dir($&v.extensions, $&v.net_rules, $&v.user_scripts, $&v.user_styles, $&v.routes, true, $&v.img_cache, dir, out_err)
+    if ok { eng_sync_mod_routes(v) }
+    << ok
 }
 
 pub fn (v $&WebView) unload_extension(name string) bool {
-    if name.len == 0 { << false }
-    $idx := -1
-    for i in 0:v.extensions.len {
-        if v.extensions[i].name == name {
-            idx = i
-            <-
-        }
-    }
-    if idx < 0 { << false }
-    eng_strip_ext_owned_from_webview(v, &name)
-    $next := []EngineExtensionInfo{}
-    for i in 0:v.extensions.len {
-        if i != idx {
-            next.push(eng_clone_ext_info(&v.extensions[i]))
-        }
-    }
-    v.extensions = next
-    << true
+    ok := eng_ext_unload($&v.extensions, $&v.net_rules, $&v.user_scripts, $&v.user_styles, $&v.routes, true, $&v.img_cache, name)
+    if ok { eng_sync_mod_routes(v) }
+    << ok
 }
 
 pub fn (v $&WebView) set_extension_enabled(name string, enabled bool, out_err $&string) bool {
-    *out_err = ""
-    if name.len == 0 {
-        *out_err = "missing extension name"
-        << false
-    }
-    $idx := -1
-    for i in 0:v.extensions.len {
-        if v.extensions[i].name == name {
-            idx = i
-            <-
-        }
-    }
-    if idx < 0 {
-        *out_err = "extension not found"
-        << false
-    }
-    if !enabled {
-        eng_strip_ext_owned_from_webview(v, &name)
-        v.extensions[idx].enabled = false
-        << true
-    }
-    $ok := false
-    rdir := v.extensions[idx].root_dir + ""
-    bundle := eng_load_extension_bundle(rdir, $&ok, out_err)
-    if !ok { << false }
-    eng_strip_ext_owned_from_webview(v, &name)
-    eng_apply_bundle_to_webview(v, &bundle)
-    v.extensions[idx] = eng_clone_ext_info(&bundle.info)
-    v.extensions[idx].enabled = true
-    << true
+    ok := eng_ext_set_enabled($&v.extensions, $&v.net_rules, $&v.user_scripts, $&v.user_styles, $&v.routes, true, $&v.img_cache, name, enabled, out_err)
+    if ok { eng_sync_mod_routes(v) }
+    << ok
 }
 
 pub fn (v $&WebView) reload_extension(name string, out_err $&string) bool {
-    *out_err = ""
-    if name.len == 0 {
-        *out_err = "missing extension name"
-        << false
-    }
-    $idx := -1
-    for i in 0:v.extensions.len {
-        if v.extensions[i].name == name {
-            idx = i
-            <-
-        }
-    }
-    if idx < 0 {
-        *out_err = "extension not found"
-        << false
-    }
-    was_enabled := v.extensions[idx].enabled
-    rdir := v.extensions[idx].root_dir + ""
-    $ok := false
-    bundle := eng_load_extension_bundle(rdir, $&ok, out_err)
-    if !ok { << false }
-    eng_strip_ext_owned_from_webview(v, &name)
-    if was_enabled {
-        eng_apply_bundle_to_webview(v, &bundle)
-    }
-    v.extensions[idx] = eng_clone_ext_info(&bundle.info)
-    v.extensions[idx].enabled = was_enabled
-    << true
+    ok := eng_ext_reload($&v.extensions, $&v.net_rules, $&v.user_scripts, $&v.user_styles, $&v.routes, true, $&v.img_cache, name, out_err)
+    if ok { eng_sync_mod_routes(v) }
+    << ok
 }
 
 pub fn (v &WebView) extensions_json() string {
@@ -2720,15 +2453,7 @@ pub fn (v $&WebView) set_input_files(selector string, names &[]string, mimes &[]
     if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
     nid := hdom.js_dom_query_one(&v.js_vm.dom, 0, &selector)
     if nid < 0 { << false }
-    ok := hjs.js_set_file_input_files($&v.js_vm, nid, names, mimes, datas)
-    hjs.js_drain_microtasks($&v.js_vm)
-    if v.js_vm.dom.dirty {
-        v.dom_html_dirty = true
-        v.js_vm.dom.dirty = false
-        v.layout_dirty = true
-        eng_sync_title(v)
-    }
-    << ok
+    << v.set_input_files_nid(nid, names, mimes, datas)
 }
 
 pub fn (v $&WebView) set_input_files_nid(nid int, names &[]string, mimes &[]string, datas &[]string) bool {
@@ -2877,14 +2602,3 @@ pub fn (v &WebView) query_ax_tree_json(root_nid int, role_filter &string, name_f
     << "[" + out + "]"
 }
 
-pub fn eng_ax_role_to_hz_role(role &string) int {
-    if *role == "button" { << HZ_ROLE_BUTTON }
-    if *role == "link" { << HZ_ROLE_LINK }
-    if *role == "textbox" || *role == "searchbox" || *role == "checkbox" ||
-       *role == "radio" || *role == "combobox" || *role == "slider" || *role == "spinbutton" {
-        << HZ_ROLE_INPUT
-    }
-    if *role == "text" { << HZ_ROLE_TEXT }
-    if *role == "RootWebArea" || *role == "document" { << HZ_ROLE_DOCUMENT }
-    << HZ_ROLE_CONTAINER
-}

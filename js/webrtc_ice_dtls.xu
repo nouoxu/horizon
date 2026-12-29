@@ -1,0 +1,1173 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#crypto/aes
+#crypto/cipher
+#crypto/ecdh
+#crypto/ecdsa
+#crypto/sha256
+#crypto/x509
+#hash/crc32
+#os
+#strings
+
+// === 2. UDP Transport + STUN (RFC 5389) + ICE (RFC 8445) ===
+
+fn rtc_parse_ipv4_parts(ip &string, oa $&int, ob $&int, oc $&int, od $&int) bool {
+    $parts := []int{}
+    $cur := 0
+    $digits := 0
+    $i := 0
+    while i <= ip.len {
+        $ch := 46
+        if i < ip.len { ch = (*ip)[i] & 255 }
+        if ch == 46 {
+            if digits == 0 || cur < 0 || cur > 255 { << false }
+            parts.push(cur)
+            cur = 0
+            digits = 0
+        } else if ch >= 48 && ch <= 57 {
+            cur = cur * 10 + (ch - 48)
+            digits += 1
+            if digits > 3 { << false }
+        } else {
+            << false
+        }
+        i += 1
+    }
+    if parts.len != 4 { << false }
+    *oa = parts[0]
+    *ob = parts[1]
+    *oc = parts[2]
+    *od = parts[3]
+    << true
+}
+
+fn rtc_pack_ipv4(ip &string, port int) string {
+    $a := 0
+    $b := 0
+    $c := 0
+    $d := 0
+    if !rtc_parse_ipv4_parts(ip, $&a, $&b, $&c, $&d) { << "" }
+    $out := ""
+    out.push_byte(4)
+    rtc_push_be16($&out, port & 65535)
+    out.push_byte(a)
+    out.push_byte(b)
+    out.push_byte(c)
+    out.push_byte(d)
+    << out
+}
+
+fn rtc_unpack_ipv4(packed &string, out_ip $&string, out_port $&int) bool {
+    if packed.len >= 7 && ((*packed)[0] & 255) == 4 {
+        *out_port = rtc_be16(packed, 1)
+        *out_ip = str((*packed)[3] & 255) + "." + str((*packed)[4] & 255) + "." + str((*packed)[5] & 255) + "." + str((*packed)[6] & 255)
+        << true
+    }
+    << false
+}
+
+fn rtc_try_sock_close(fd int) {
+    _ := os.socket_close(fd) >>> (err) {
+        _ := err
+        <<
+    }
+}
+
+fn rtc_try_getsockname(fd int) string {
+    << os.getsockname(fd) >>> (err) {
+        _ := err
+        << ""
+    }
+}
+
+fn rtc_try_sendto(fd int, addr string, data string) int {
+    << os.sendto(fd, addr, data) >>> (err) {
+        _ := err
+        << -1
+    }
+}
+
+fn rtc_try_sock_poll_read(fd int) int {
+    << os.socket_poll(fd, 1) >>> (err) {
+        _ := err
+        << 0
+    }
+}
+
+fn rtc_try_recvfrom(fd int, max int) string {
+    << os.recvfrom(fd, max) >>> (err) {
+        _ := err
+        << ""
+    }
+}
+
+fn rtc_try_bind4_any(fd int) bool {
+    rc := os.bind4(fd, 0, 0, 0, 0, 0) >>> (err) {
+        _ := err
+        << false
+    }
+    << rc >= 0
+}
+
+pub fn rtc_udp_open(out_port $&int) int {
+    fd := os.socket(2, 2, 0) >>> (err) {
+        _ := err
+        << -1
+    }
+    if fd < 0 { << -1 }
+    if !rtc_try_bind4_any(fd) {
+        rtc_try_sock_close(fd)
+        << -1
+    }
+    sn := rtc_try_getsockname(fd)
+    $lip := ""
+    $lport := 0
+    if rtc_unpack_ipv4(&sn, $&lip, $&lport) && lport > 0 {
+        *out_port = lport
+    } else {
+        *out_port = 0
+    }
+    << fd
+}
+
+pub fn rtc_udp_send(fd int, ip &string, port int, data &string) bool {
+    if fd < 0 || port <= 0 || data.len == 0 { << false }
+    addr := rtc_pack_ipv4(ip, port)
+    if addr.len != 7 { << false }
+    n := rtc_try_sendto(fd, addr, *data + "")
+    << n >= 0
+}
+
+pub fn rtc_udp_poll_recv(fd int, out_ip $&string, out_port $&int, out_data $&string) bool {
+    if fd < 0 { << false }
+    ready := rtc_try_sock_poll_read(fd)
+    if ready != 1 { << false }
+    raw := rtc_try_recvfrom(fd, 2048)
+    if raw.len < 7 { << false }
+    if !rtc_unpack_ipv4(&raw, out_ip, out_port) { << false }
+    if raw.len > 7 {
+        *out_data = raw[7 : raw.len]
+    } else {
+        *out_data = ""
+    }
+    << true
+}
+
+pub fn rtc_udp_close(fd int) {
+    if fd >= 0 {
+        rtc_try_sock_close(fd)
+    }
+}
+
+pub fn rtc_stun_empty() RtcStunMsg {
+    << RtcStunMsg{
+        msg_type: 0, txid: "", username: "", has_xor_mapped: false,
+        mapped_ip: "", mapped_port: 0, priority: 0, use_candidate: false,
+        has_ice_controlling: false, has_ice_controlled: false,
+        has_mi: false, mi_off: 0, mi_val: "", fp_ok: false
+    }
+}
+
+fn rtc_stun_push_attr(out $&string, atype int, aval &string) {
+    rtc_push_be16(out, atype)
+    rtc_push_be16(out, aval.len)
+    out.push_str(*aval)
+    while (out.len % 4) != 0 { out.push_byte(0) }
+}
+
+fn rtc_stun_patch_len(pkt $&string, total_body_len int) {
+    $hdr := ""
+    rtc_push_be16($&hdr, total_body_len)
+    *pkt = (*pkt)[0:2] + hdr + (*pkt)[4 : pkt.len]
+}
+
+fn rtc_stun_append_mi_fp(pkt $&string, pwd &string, with_mi bool) {
+    if with_mi && pwd.len > 0 {
+        mi_body_len := (pkt.len - 20) + 24
+        rtc_stun_patch_len(pkt, mi_body_len)
+        hmac_input := (*pkt)[0 : pkt.len]
+        mi := rtc_hmac_sha1(pwd, &hmac_input)
+        rtc_stun_push_attr(pkt, 0x0008, &mi)
+    }
+    fp_body_len := (pkt.len - 20) + 8
+    rtc_stun_patch_len(pkt, fp_body_len)
+    crc := int(crc32.checksum_ieee(pkt)) ^ 0x5354554E
+    $fp_val := ""
+    rtc_push_be32($&fp_val, crc)
+    rtc_stun_push_attr(pkt, 0x8028, &fp_val)
+}
+
+pub fn rtc_stun_build_binding_req(txid &string, username &string, pwd &string, priority int, controlling bool, tie_breaker u64, use_cand bool) string {
+    $out := ""
+    rtc_push_be16($&out, 0x0001)
+    rtc_push_be16($&out, 0)
+    rtc_push_be32($&out, 0x2112A442)
+    $t := txid + ""
+    while t.len < 12 { t.push_byte(0) }
+    out.push_str(t[0:12])
+    if username.len > 0 {
+        rtc_stun_push_attr($&out, 0x0006, username)
+        $pr := ""
+        rtc_push_be32($&pr, priority)
+        rtc_stun_push_attr($&out, 0x0024, &pr)
+        $tb := ""
+        tb_hi := int(tie_breaker >> u64(32))
+        tb_lo := int(tie_breaker & u64(0xFFFFFFFF))
+        rtc_push_be32($&tb, tb_hi)
+        rtc_push_be32($&tb, tb_lo)
+        rtc_stun_push_attr($&out, hcore.aq_sel_i(controlling, 0x802A, 0x8029), &tb)
+        if use_cand {
+            empty_u := ""
+            rtc_stun_push_attr($&out, 0x0025, &empty_u)
+        }
+        rtc_stun_append_mi_fp($&out, pwd, true)
+    } else {
+        rtc_stun_append_mi_fp($&out, pwd, false)
+    }
+    << out
+}
+
+pub fn rtc_stun_build_binding_resp(txid &string, mapped_ip &string, mapped_port int, pwd &string) string {
+    $a := 127
+    $b := 0
+    $c := 0
+    $d := 1
+    _ := rtc_parse_ipv4_parts(mapped_ip, $&a, $&b, $&c, $&d)
+    $out := ""
+    rtc_push_be16($&out, 0x0101)
+    rtc_push_be16($&out, 0)
+    rtc_push_be32($&out, 0x2112A442)
+    $t := txid + ""
+    while t.len < 12 { t.push_byte(0) }
+    out.push_str(t[0:12])
+    $xma := ""
+    xma.push_byte(0)
+    xma.push_byte(1)
+    rtc_push_be16($&xma, (mapped_port & 65535) ^ 0x2112)
+    xma.push_byte(a ^ 0x21)
+    xma.push_byte(b ^ 0x12)
+    xma.push_byte(c ^ 0xA4)
+    xma.push_byte(d ^ 0x42)
+    rtc_stun_push_attr($&out, 0x0020, &xma)
+    rtc_stun_append_mi_fp($&out, pwd, pwd.len > 0)
+    << out
+}
+
+pub fn rtc_stun_parse(pkt &string, out $&RtcStunMsg) bool {
+    out.msg_type = 0
+    out.txid = ""
+    out.username = ""
+    out.has_xor_mapped = false
+    out.mapped_ip = ""
+    out.mapped_port = 0
+    out.priority = 0
+    out.use_candidate = false
+    out.has_ice_controlling = false
+    out.has_ice_controlled = false
+    out.has_mi = false
+    out.mi_off = 0
+    out.mi_val = ""
+    out.fp_ok = false
+    if pkt.len < 20 { << false }
+    if (((*pkt)[0] & 255) & 0xC0) != 0 { << false }
+    if rtc_be32(pkt, 4) != 0x2112A442 { << false }
+    mlen := rtc_be16(pkt, 2)
+    if (mlen % 4) != 0 || 20 + mlen > pkt.len { << false }
+    out.msg_type = rtc_be16(pkt, 0)
+    out.txid = (*pkt)[8:20]
+    $pos := 20
+    end_off := 20 + mlen
+    $saw_fp := false
+    while pos + 4 <= end_off {
+        at := rtc_be16(pkt, pos)
+        al := rtc_be16(pkt, pos + 2)
+        v_off := pos + 4
+        if v_off + al > end_off { << false }
+        aval := (*pkt)[v_off : v_off + al]
+        if at == 0x0006 {
+            out.username = aval
+        } else if at == 0x0024 && al == 4 {
+            out.priority = rtc_be32(&aval, 0)
+        } else if at == 0x0025 {
+            out.use_candidate = true
+        } else if at == 0x802A {
+            out.has_ice_controlling = true
+        } else if at == 0x8029 {
+            out.has_ice_controlled = true
+        } else if at == 0x0020 && al >= 8 && (aval[1] & 255) == 1 {
+            xp := rtc_be16(&aval, 2) ^ 0x2112
+            ip0 := (aval[4] & 255) ^ 0x21
+            ip1 := (aval[5] & 255) ^ 0x12
+            ip2 := (aval[6] & 255) ^ 0xA4
+            ip3 := (aval[7] & 255) ^ 0x42
+            out.has_xor_mapped = true
+            out.mapped_port = xp
+            out.mapped_ip = str(ip0) + "." + str(ip1) + "." + str(ip2) + "." + str(ip3)
+        } else if at == 0x0001 && !out.has_xor_mapped && al >= 8 && (aval[1] & 255) == 1 {
+            out.mapped_port = rtc_be16(&aval, 2)
+            out.mapped_ip = str(aval[4] & 255) + "." + str(aval[5] & 255) + "." + str(aval[6] & 255) + "." + str(aval[7] & 255)
+        } else if at == 0x0008 && al == 20 {
+            out.has_mi = true
+            out.mi_off = pos
+            out.mi_val = aval
+        } else if at == 0x8028 && al == 4 {
+            saw_fp = true
+            pre := (*pkt)[0:pos]
+            want := int(crc32.checksum_ieee(&pre)) ^ 0x5354554E
+            got := rtc_be32(&aval, 0)
+            if want == got { out.fp_ok = true } else { << false }
+        }
+        padded := ((al + 3) / 4) * 4
+        pos = v_off + padded
+    }
+    if !saw_fp { out.fp_ok = true }
+    << true
+}
+
+pub fn rtc_stun_verify_integrity(pkt &string, msg &RtcStunMsg, pwd &string) bool {
+    if !msg.has_mi || pwd.len == 0 || msg.mi_off < 20 || msg.mi_off + 24 > pkt.len { << false }
+    $copy := (*pkt)[0 : msg.mi_off]
+    new_body_len := (msg.mi_off - 20) + 24
+    rtc_stun_patch_len($&copy, new_body_len)
+    calc := rtc_hmac_sha1(pwd, &copy)
+    << rtc_ct_eq(&calc, &msg.mi_val)
+}
+
+pub fn rtc_format_candidate(foundation &string, comp int, prio int, ip &string, port int, typ &string, raddr &string, rport int, ufrag &string) string {
+    $s := "candidate:" + *foundation + " " + str(comp) + " udp " + str(prio) + " " + *ip + " " + str(port) + " typ " + *typ
+    if raddr.len > 0 && rport > 0 {
+        s = s + " raddr " + *raddr + " rport " + str(rport)
+    }
+    if ufrag.len > 0 {
+        s = s + " ufrag " + *ufrag
+    }
+    s = s + " generation 0"
+    << s
+}
+
+pub fn rtc_parse_candidate(cand_line &string, out $&RtcIceCandidate) bool {
+    $s := strings.trim_space(cand_line)
+    if hcore.aq_starts_with(&s, "a=") { s = strings.trim_space(&s[2 : s.len]) }
+    if hcore.aq_starts_with(&s, "candidate:") { s = s[10 : s.len] }
+    $toks := []string{}
+    $start := 0
+    $i := 0
+    while i <= s.len {
+        $ch := 32
+        if i < s.len { ch = s[i] & 255 }
+        if ch == 32 || ch == 9 {
+            if i > start { toks.push(s[start:i]) }
+            start = i + 1
+        }
+        i += 1
+    }
+    if toks.len < 8 { << false }
+    proto := strings.to_lower(&toks[2])
+    if proto != "udp" { << false }
+    comp := hcore.aq_parse_int(&toks[1])
+    prio := hcore.aq_parse_int(&toks[3])
+    ip := toks[4]
+    port := hcore.aq_parse_int(&toks[5])
+    if comp <= 0 || port <= 0 || port > 65535 { << false }
+    $typ := "host"
+    $raddr := ""
+    $rport := 0
+    $ufrag := ""
+    $ti := 6
+    while ti + 1 < toks.len {
+        k := strings.to_lower(&toks[ti])
+        v := toks[ti + 1]
+        if k == "typ" { typ = v
+            ti += 2 }
+        else if k == "raddr" { raddr = v
+            ti += 2 }
+        else if k == "rport" { rport = hcore.aq_parse_int(&v)
+            ti += 2 }
+        else if k == "ufrag" { ufrag = v
+            ti += 2 }
+        else { ti += 1 }
+    }
+    out.foundation = toks[0] + ""
+    out.component = comp
+    out.protocol = "udp"
+    out.priority = prio
+    out.ip = ip + ""
+    out.port = port
+    out.typ = typ + ""
+    out.raddr = raddr + ""
+    out.rport = rport
+    out.ufrag = ufrag + ""
+    out.raw = "candidate:" + s
+    out.verified = false
+    out.nominated = false
+    out.checks_sent = 0
+    out.last_txid = ""
+    << true
+}
+
+pub fn rtc_dtls_new(is_client bool, priv &string, cert_der &string, fp &string, remote_fp &string) RtcDtlsState {
+    << RtcDtlsState{
+        is_client: is_client, state: RTC_DTLS_INIT,
+        local_priv: *priv + "", local_cert_der: *cert_der + "", local_fp: *fp + "",
+        remote_fp_expected: strings.to_upper(remote_fp),
+        peer_cert_der: "", peer_pub_key: "", peer_cert_verified: false,
+        client_random: "", server_random: "", cookie: "",
+        named_curve: 0x0017, ecdhe_priv: "", ecdhe_pub: "", peer_ecdhe_pub: "",
+        use_ems: true, srtp_profile: RTC_SRTP_AEAD_AES_128_GCM,
+        master_secret: "", hs_transcript: "",
+        tx_msg_seq: 0, rx_expected_seq: 0, tx_epoch: 0, tx_seq_0: 0, tx_seq_1: 0, rx_epoch: 0,
+        c_key: "", s_key: "", c_iv: "", s_iv: "",
+        srtp_keys_ready: false, srtp_c_key: "", srtp_s_key: "", srtp_c_salt: "", srtp_s_salt: "",
+        last_flight_pkts: []string{}, retransmit_ms: 0,
+        reasm_seq: -1, reasm_type: 0, reasm_len: 0, reasm_bytes: []int{}, reasm_got: 0,
+        peer_cert_seen: false, peer_kex_seen: false, peer_cv_seen: false, peer_ccs_seen: false,
+        peer_kex_sig: "", peer_cv_sig: "", cv_transcript: ""
+    }
+}
+
+pub fn rtc_dtls_wrap_record(ctype int, epoch int, seq int, payload &string) string {
+    $out := ""
+    out.push_byte(ctype & 255)
+    rtc_push_be16($&out, 0xFEFD)
+    rtc_push_be16($&out, epoch & 65535)
+    rtc_push_be48($&out, seq)
+    rtc_push_be16($&out, payload.len)
+    out.push_str(*payload)
+    << out
+}
+
+fn rtc_dtls_wrap_hs_msg(mtype int, mseq int, body &string) string {
+    $out := ""
+    out.push_byte(mtype & 255)
+    rtc_push_be24($&out, body.len)
+    rtc_push_be16($&out, mseq & 65535)
+    rtc_push_be24($&out, 0)
+    rtc_push_be24($&out, body.len)
+    out.push_str(*body)
+    << out
+}
+
+fn rtc_dtls_emit_plain(d $&RtcDtlsState, ctype int, payload &string, flight $&[]string) {
+    seq := d.tx_seq_0
+    d.tx_seq_0 += 1
+    flight.push(rtc_dtls_wrap_record(ctype, 0, seq, payload))
+}
+
+fn rtc_dtls_encrypt_record(d $&RtcDtlsState, ctype int, plaintext &string) string {
+    seq := d.tx_seq_1
+    d.tx_seq_1 += 1
+    wk := hcore.aq_sel_s(d.is_client, d.c_key, d.s_key)
+    wiv := hcore.aq_sel_s(d.is_client, d.c_iv, d.s_iv)
+    explicit_nonce := rtc_rand_bytes(8)
+    $nonce := wiv[0:4]
+    nonce.push_str(explicit_nonce)
+    $aad := ""
+    rtc_push_be16($&aad, 1)
+    rtc_push_be48($&aad, seq)
+    aad.push_byte(ctype & 255)
+    rtc_push_be16($&aad, 0xFEFD)
+    rtc_push_be16($&aad, plaintext.len)
+    cph := aes.new_cipher(&wk) >>> (err) { _ := err
+        << "" }
+    gcm := cipher.new_gcm(cph) >>> (err) { _ := err
+        << "" }
+    ct := gcm.seal(&nonce, plaintext, &aad) >>> (err) { _ := err
+        << "" }
+    $body := explicit_nonce + ""
+    body.push_str(ct)
+    << rtc_dtls_wrap_record(ctype, 1, seq, &body)
+}
+
+fn rtc_dtls_decrypt_record(d &RtcDtlsState, ctype int, epoch int, seq int, body &string, out_pt $&string) bool {
+    if epoch != 1 || body.len < 24 { << false }
+    rk := hcore.aq_sel_s(d.is_client, d.s_key, d.c_key)
+    riv := hcore.aq_sel_s(d.is_client, d.s_iv, d.c_iv)
+    if rk.len != 16 || riv.len != 4 { << false }
+    $nonce := riv[0:4]
+    nonce.push_str((*body)[0:8])
+    ct := (*body)[8 : body.len]
+    pt_len := ct.len - 16
+    if pt_len < 0 { << false }
+    $aad := ""
+    rtc_push_be16($&aad, epoch & 65535)
+    rtc_push_be48($&aad, seq)
+    aad.push_byte(ctype & 255)
+    rtc_push_be16($&aad, 0xFEFD)
+    rtc_push_be16($&aad, pt_len)
+    cph := aes.new_cipher(&rk) >>> (err) { _ := err
+        << false }
+    gcm := cipher.new_gcm(cph) >>> (err) { _ := err
+        << false }
+    pt := gcm.open(&nonce, &ct, &aad) >>> (err) { _ := err
+        << false }
+    *out_pt = pt
+    << true
+}
+
+fn rtc_dtls_gen_ephemeral_ecdhe(named_curve int, out_priv $&string, out_pub $&string) bool {
+    if named_curve == 0x001D {
+        c := ecdh.x25519()
+        kp := ecdh.generate_key(c) >>> (err) { _ := err
+            << false }
+        pk := kp.public_key()
+        *out_priv = kp.bytes()
+        *out_pub = pk.bytes()
+        << out_pub.len == 32
+    }
+    priv := ecdsa.generate_key(ecdsa.P256) >>> (err) { _ := err
+        << false }
+    pub_raw := ecdsa.public(&priv) >>> (err) { _ := err
+        << false }
+    *out_priv = priv
+    *out_pub = pub_raw
+    << out_pub.len == 65
+}
+
+fn rtc_dtls_compute_ecdh_pms(named_curve int, priv &string, peer_pub &string) string {
+    if named_curve == 0x001D {
+        lp := ecdh.new_private_key(ecdh.x25519(), priv) >>> (err) { _ := err
+            << "" }
+        rp := ecdh.new_public_key(ecdh.x25519(), peer_pub) >>> (err) { _ := err
+            << "" }
+        << lp.ecdh(&rp) >>> (err) { _ := err
+            << "" }
+    }
+    << ecdsa.ecdh(priv, peer_pub) >>> (err) { _ := err
+        << "" }
+}
+
+fn rtc_dtls_derive_keys(d $&RtcDtlsState) bool {
+    pms := rtc_dtls_compute_ecdh_pms(d.named_curve, &d.ecdhe_priv, &d.peer_ecdhe_pub)
+    if pms.len != 32 { << false }
+    if d.use_ems {
+        sh := sha256.sum256_bytes(d.hs_transcript + "")
+        lab := "extended master secret"
+        d.master_secret = rtc_tls12_prf_sha256(&pms, &lab, &sh, 48)
+    } else {
+        $seed := d.client_random + ""
+        seed.push_str(d.server_random)
+        lab := "master secret"
+        d.master_secret = rtc_tls12_prf_sha256(&pms, &lab, &seed, 48)
+    }
+    $kseed := d.server_random + ""
+    kseed.push_str(d.client_random)
+    klab := "key expansion"
+    kb := rtc_tls12_prf_sha256(&d.master_secret, &klab, &kseed, 40)
+    d.c_key = kb[0:16]
+    d.s_key = kb[16:32]
+    d.c_iv = kb[32:36]
+    d.s_iv = kb[36:40]
+
+    $sseed := d.client_random + ""
+    sseed.push_str(d.server_random)
+    slab := "EXTRACTOR-dtls_srtp"
+    $klen := 16
+    $slen := hcore.aq_sel_i(d.srtp_profile == RTC_SRTP_AEAD_AES_128_GCM, 12, 14)
+    eb := rtc_tls12_prf_sha256(&d.master_secret, &slab, &sseed, 2 * (klen + slen))
+    d.srtp_c_key = eb[0:16]
+    d.srtp_s_key = eb[16:32]
+    d.srtp_c_salt = eb[32 : 32 + slen]
+    d.srtp_s_salt = eb[32 + slen : 32 + 2 * slen]
+    d.srtp_keys_ready = true
+    << true
+}
+
+fn rtc_dtls_build_client_hello(d &RtcDtlsState) string {
+    $body := ""
+    rtc_push_be16($&body, 0xFEFD)
+    body.push_str(d.client_random[0:32])
+    body.push_byte(0)
+    body.push_byte(d.cookie.len & 255)
+    if d.cookie.len > 0 { body.push_str(d.cookie) }
+    // Cipher suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 (0xC02B)
+    rtc_push_be16($&body, 2)
+    rtc_push_be16($&body, 0xC02B)
+    // Compression methods: null
+    body.push_byte(1)
+    body.push_byte(0)
+    // Extensions
+    $exts := ""
+    // renegotiation_info (0xFF01)
+    rtc_push_be16($&exts, 0xFF01)
+    rtc_push_be16($&exts, 1)
+    exts.push_byte(0)
+    // supported_groups (0x000A): P-256 (0x0017), X25519 (0x001D)
+    rtc_push_be16($&exts, 0x000A)
+    rtc_push_be16($&exts, 6)
+    rtc_push_be16($&exts, 4)
+    rtc_push_be16($&exts, 0x0017)
+    rtc_push_be16($&exts, 0x001D)
+    // ec_point_formats (0x000B): uncompressed (0)
+    rtc_push_be16($&exts, 0x000B)
+    rtc_push_be16($&exts, 2)
+    exts.push_byte(1)
+    exts.push_byte(0)
+    // signature_algorithms (0x000D): ecdsa_secp256r1_sha256 (0x0403)
+    rtc_push_be16($&exts, 0x000D)
+    rtc_push_be16($&exts, 4)
+    rtc_push_be16($&exts, 2)
+    rtc_push_be16($&exts, 0x0403)
+    // use_srtp (0x000E): AEAD_AES_128_GCM (0x0007), AES128_CM_HMAC_SHA1_80 (0x0001)
+    rtc_push_be16($&exts, 0x000E)
+    rtc_push_be16($&exts, 7)
+    rtc_push_be16($&exts, 4)
+    rtc_push_be16($&exts, RTC_SRTP_AEAD_AES_128_GCM)
+    rtc_push_be16($&exts, RTC_SRTP_AES128_CM_HMAC_SHA1_80)
+    exts.push_byte(0)
+    // extended_master_secret (0x0017)
+    rtc_push_be16($&exts, 0x0017)
+    rtc_push_be16($&exts, 0)
+
+    rtc_push_be16($&body, exts.len)
+    body.push_str(exts)
+    << body
+}
+
+fn rtc_dtls_verify_peer_cert(d $&RtcDtlsState, cert_list_body &string) bool {
+    if cert_list_body.len < 6 { << false }
+    tot_len := rtc_be24(cert_list_body, 0)
+    if 3 + tot_len > cert_list_body.len || tot_len < 3 { << false }
+    c0_len := rtc_be24(cert_list_body, 3)
+    if 6 + c0_len > cert_list_body.len || c0_len <= 0 { << false }
+    der := (*cert_list_body)[6 : 6 + c0_len]
+    got_fp := rtc_sha256_fingerprint_str(&der)
+    if d.remote_fp_expected.len > 0 && got_fp != d.remote_fp_expected {
+        << false
+    }
+    parsed := x509.parse_certificate(der + "") >>> (err) {
+        _ := err
+        << false
+    }
+    if parsed.public_key_algorithm != x509.ECDSA || parsed.public_key.len != 65 { << false }
+    d.peer_cert_der = der
+    d.peer_pub_key = parsed.public_key
+    d.peer_cert_verified = true
+    << true
+}
+
+pub fn rtc_dtls_start(d $&RtcDtlsState, out_pkts $&[]string) {
+    if !d.is_client || d.state != RTC_DTLS_INIT { << }
+    d.client_random = rtc_rand_bytes(32)
+    ch := rtc_dtls_build_client_hello(d)
+    hs := rtc_dtls_wrap_hs_msg(1, d.tx_msg_seq, &ch)
+    d.tx_msg_seq += 1
+    d.hs_transcript = hs + ""
+    d.last_flight_pkts = []string{}
+    $lf := []string{}
+    rtc_dtls_emit_plain(d, 22, &hs, $&lf)
+    d.last_flight_pkts = lf
+    for i in 0:d.last_flight_pkts.len { out_pkts.push(d.last_flight_pkts[i] + "") }
+    d.state = RTC_DTLS_HELLO_SENT
+    d.retransmit_ms = 0
+}
+
+fn rtc_dtls_send_server_flight(d $&RtcDtlsState, out_pkts $&[]string) bool {
+    d.server_random = rtc_rand_bytes(32)
+    if !rtc_dtls_gen_ephemeral_ecdhe(d.named_curve, $&d.ecdhe_priv, $&d.ecdhe_pub) {
+        d.state = RTC_DTLS_FAILED
+        << false
+    }
+    $flight := []string{}
+
+    // 1. ServerHello (type=2)
+    $sh := ""
+    rtc_push_be16($&sh, 0xFEFD)
+    sh.push_str(d.server_random[0:32])
+    sh.push_byte(0)
+    rtc_push_be16($&sh, 0xC02B)
+    sh.push_byte(0)
+    $exts := ""
+    rtc_push_be16($&exts, 0xFF01)
+    rtc_push_be16($&exts, 1)
+    exts.push_byte(0)
+    rtc_push_be16($&exts, 0x000E)
+    rtc_push_be16($&exts, 5)
+    rtc_push_be16($&exts, 2)
+    rtc_push_be16($&exts, d.srtp_profile)
+    exts.push_byte(0)
+    if d.use_ems {
+        rtc_push_be16($&exts, 0x0017)
+        rtc_push_be16($&exts, 0)
+    }
+    rtc_push_be16($&sh, exts.len)
+    sh.push_str(exts)
+    hs_sh := rtc_dtls_wrap_hs_msg(2, d.tx_msg_seq, &sh)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_sh
+    rtc_dtls_emit_plain(d, 22, &hs_sh, $&flight)
+
+    // 2. Certificate (type=11)
+    $cert_b := ""
+    rtc_push_be24($&cert_b, 3 + d.local_cert_der.len)
+    rtc_push_be24($&cert_b, d.local_cert_der.len)
+    cert_b.push_str(d.local_cert_der)
+    hs_cert := rtc_dtls_wrap_hs_msg(11, d.tx_msg_seq, &cert_b)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_cert
+    rtc_dtls_emit_plain(d, 22, &hs_cert, $&flight)
+
+    // 3. ServerKeyExchange (type=12): ServerECDHParams + ECDSA-SHA256 sig
+    $ecdh_p := ""
+    ecdh_p.push_byte(3)
+    rtc_push_be16($&ecdh_p, d.named_curve)
+    ecdh_p.push_byte(d.ecdhe_pub.len & 255)
+    ecdh_p.push_str(d.ecdhe_pub)
+    $sig_in := d.client_random + ""
+    sig_in.push_str(d.server_random)
+    sig_in.push_str(ecdh_p)
+    h_sig := sha256.sum256_bytes(sig_in)
+    sig := ecdsa.sign_asn1(&d.local_priv, &h_sig) >>> (err) { _ := err
+        << false }
+    $ske := ecdh_p + ""
+    rtc_push_be16($&ske, 0x0403)
+    rtc_push_be16($&ske, sig.len)
+    ske.push_str(sig)
+    hs_ske := rtc_dtls_wrap_hs_msg(12, d.tx_msg_seq, &ske)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_ske
+    rtc_dtls_emit_plain(d, 22, &hs_ske, $&flight)
+
+    // 4. CertificateRequest (type=13)
+    $crq := ""
+    crq.push_byte(1)
+    crq.push_byte(64) // ecdsa_sign
+    rtc_push_be16($&crq, 2)
+    rtc_push_be16($&crq, 0x0403)
+    rtc_push_be16($&crq, 0)
+    hs_crq := rtc_dtls_wrap_hs_msg(13, d.tx_msg_seq, &crq)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_crq
+    rtc_dtls_emit_plain(d, 22, &hs_crq, $&flight)
+
+    // 5. ServerHelloDone (type=14)
+    empty_shd := ""
+    hs_shd := rtc_dtls_wrap_hs_msg(14, d.tx_msg_seq, &empty_shd)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_shd
+    rtc_dtls_emit_plain(d, 22, &hs_shd, $&flight)
+
+    d.last_flight_pkts = flight
+    for i in 0:d.last_flight_pkts.len { out_pkts.push(d.last_flight_pkts[i] + "") }
+    d.state = RTC_DTLS_SERVER_FLIGHT
+    d.retransmit_ms = 0
+    << true
+}
+
+fn rtc_dtls_send_client_flight(d $&RtcDtlsState, out_pkts $&[]string) bool {
+    if !rtc_dtls_gen_ephemeral_ecdhe(d.named_curve, $&d.ecdhe_priv, $&d.ecdhe_pub) {
+        d.state = RTC_DTLS_FAILED
+        << false
+    }
+    $flight := []string{}
+
+    // 1. Certificate (type=11)
+    $cert_b := ""
+    rtc_push_be24($&cert_b, 3 + d.local_cert_der.len)
+    rtc_push_be24($&cert_b, d.local_cert_der.len)
+    cert_b.push_str(d.local_cert_der)
+    hs_cert := rtc_dtls_wrap_hs_msg(11, d.tx_msg_seq, &cert_b)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_cert
+    rtc_dtls_emit_plain(d, 22, &hs_cert, $&flight)
+
+    // 2. ClientKeyExchange (type=16)
+    $cke := ""
+    cke.push_byte(d.ecdhe_pub.len & 255)
+    cke.push_str(d.ecdhe_pub)
+    hs_cke := rtc_dtls_wrap_hs_msg(16, d.tx_msg_seq, &cke)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_cke
+    rtc_dtls_emit_plain(d, 22, &hs_cke, $&flight)
+
+    // Derive master_secret + keys using transcript up to CKE (including CKE for EMS)
+    if !rtc_dtls_derive_keys(d) {
+        d.state = RTC_DTLS_FAILED
+        << false
+    }
+
+    // 3. CertificateVerify (type=15) over hs_transcript up to CKE
+    cv_hash := sha256.sum256_bytes(d.hs_transcript + "")
+    cv_sig := ecdsa.sign_asn1(&d.local_priv, &cv_hash) >>> (err) { _ := err
+        << false }
+    $cv := ""
+    rtc_push_be16($&cv, 0x0403)
+    rtc_push_be16($&cv, cv_sig.len)
+    cv.push_str(cv_sig)
+    hs_cv := rtc_dtls_wrap_hs_msg(15, d.tx_msg_seq, &cv)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_cv
+    rtc_dtls_emit_plain(d, 22, &hs_cv, $&flight)
+
+    // 4. ChangeCipherSpec (ctype=20)
+    $ccs := ""
+    ccs.push_byte(1)
+    rtc_dtls_emit_plain(d, 20, &ccs, $&flight)
+    d.tx_epoch = 1
+
+    // 5. Encrypted Finished (type=20)
+    fin_hash := sha256.sum256_bytes(d.hs_transcript + "")
+    fin_lab := "client finished"
+    vd := rtc_tls12_prf_sha256(&d.master_secret, &fin_lab, &fin_hash, 12)
+    hs_fin := rtc_dtls_wrap_hs_msg(20, d.tx_msg_seq, &vd)
+    d.tx_msg_seq += 1
+    d.hs_transcript = d.hs_transcript + hs_fin
+    flight.push(rtc_dtls_encrypt_record(d, 22, &hs_fin))
+
+    d.last_flight_pkts = flight
+    for i in 0:d.last_flight_pkts.len { out_pkts.push(d.last_flight_pkts[i] + "") }
+    d.state = RTC_DTLS_CLIENT_FLIGHT
+    d.retransmit_ms = 0
+    << true
+}
+
+fn rtc_dtls_handle_handshake_msg(d $&RtcDtlsState, mtype int, mseq int, hs_bytes &string, body &string, out_pkts $&[]string) bool {
+    if mtype == 3 && d.is_client {
+        // HelloVerifyRequest: reset transcript and send ClientHello with cookie
+        if body.len < 3 { << false }
+        clen := (*body)[2] & 255
+        if 3 + clen > body.len { << false }
+        d.cookie = (*body)[3 : 3 + clen]
+        d.rx_expected_seq = mseq + 1
+        ch := rtc_dtls_build_client_hello(d)
+        hs := rtc_dtls_wrap_hs_msg(1, d.tx_msg_seq, &ch)
+        d.tx_msg_seq += 1
+        d.hs_transcript = hs + ""
+        d.last_flight_pkts = []string{}
+        $lf_h := []string{}
+        rtc_dtls_emit_plain(d, 22, &hs, $&lf_h)
+        d.last_flight_pkts = lf_h
+        for i in 0:d.last_flight_pkts.len { out_pkts.push(d.last_flight_pkts[i] + "") }
+        d.state = RTC_DTLS_HELLO_SENT
+        d.retransmit_ms = 0
+        << true
+    }
+
+    if mtype == 1 && !d.is_client {
+        if body.len < 36 { << false }
+        d.client_random = (*body)[2:34]
+        sid_len := (*body)[34] & 255
+        $p := 35 + sid_len
+        if p >= body.len { << false }
+        ck_len := (*body)[p] & 255
+        p += 1
+        if p + ck_len > body.len { << false }
+        got_cookie := (*body)[p : p + ck_len]
+        p += ck_len
+        if d.cookie.len == 0 || !rtc_ct_eq(&got_cookie, &d.cookie) {
+            if d.cookie.len == 0 { d.cookie = rtc_rand_bytes(16) }
+            d.rx_expected_seq = mseq + 1
+            $hvr := ""
+            rtc_push_be16($&hvr, 0xFEFD)
+            hvr.push_byte(d.cookie.len & 255)
+            hvr.push_str(d.cookie)
+            hs_hvr := rtc_dtls_wrap_hs_msg(3, d.tx_msg_seq, &hvr)
+            d.tx_msg_seq += 1
+            d.last_flight_pkts = []string{}
+            $lf_v := []string{}
+            rtc_dtls_emit_plain(d, 22, &hs_hvr, $&lf_v)
+            d.last_flight_pkts = lf_v
+            for i in 0:d.last_flight_pkts.len { out_pkts.push(d.last_flight_pkts[i] + "") }
+            d.state = RTC_DTLS_HVR_SENT
+            << true
+        }
+        // Parse cipher suites & extensions
+        if p + 2 > body.len { << false }
+        cs_len := rtc_be16(body, p)
+        p += 2 + cs_len
+        if p + 1 > body.len { << false }
+        cm_len := (*body)[p] & 255
+        p += 1 + cm_len
+        $has_p256 := false
+        $has_x25519 := false
+        $wants_ems := false
+        $chosen_srtp := 0
+        if p + 2 <= body.len {
+            ext_tot := rtc_be16(body, p)
+            p += 2
+            ext_end := hcore.aq_min_i(body.len, p + ext_tot)
+            while p + 4 <= ext_end {
+                et := rtc_be16(body, p)
+                el := rtc_be16(body, p + 2)
+                ep := p + 4
+                if ep + el > ext_end { <- }
+                if et == 0x000A && el >= 4 {
+                    gl := rtc_be16(body, ep)
+                    $gi := ep + 2
+                    while gi + 2 <= ep + 2 + gl && gi + 2 <= ep + el {
+                        cg := rtc_be16(body, gi)
+                        if cg == 0x0017 { has_p256 = true }
+                        if cg == 0x001D { has_x25519 = true }
+                        gi += 2
+                    }
+                } else if et == 0x000E && el >= 4 {
+                    pl := rtc_be16(body, ep)
+                    $pi := ep + 2
+                    while pi + 2 <= ep + 2 + pl && pi + 2 <= ep + el {
+                        sp := rtc_be16(body, pi)
+                        if sp == RTC_SRTP_AEAD_AES_128_GCM {
+                            chosen_srtp = RTC_SRTP_AEAD_AES_128_GCM
+                        } else if sp == RTC_SRTP_AES128_CM_HMAC_SHA1_80 && chosen_srtp == 0 {
+                            chosen_srtp = RTC_SRTP_AES128_CM_HMAC_SHA1_80
+                        }
+                        pi += 2
+                    }
+                } else if et == 0x0017 {
+                    wants_ems = true
+                }
+                p = ep + el
+            }
+        }
+        if has_p256 { d.named_curve = 0x0017 }
+        else if has_x25519 { d.named_curve = 0x001D }
+        d.use_ems = wants_ems
+        if chosen_srtp != 0 { d.srtp_profile = chosen_srtp }
+        d.rx_expected_seq = mseq + 1
+        d.hs_transcript = *hs_bytes + ""
+        << rtc_dtls_send_server_flight(d, out_pkts)
+    }
+
+    if mseq != d.rx_expected_seq { << true }
+    d.rx_expected_seq += 1
+
+    if d.is_client {
+        if mtype == 2 {
+            // ServerHello
+            if body.len < 38 { d.state = RTC_DTLS_FAILED
+                << false }
+            d.server_random = (*body)[2:34]
+            sid_len := (*body)[34] & 255
+            $p := 35 + sid_len + 3
+            d.use_ems = false
+            if p + 2 <= body.len {
+                ext_tot := rtc_be16(body, p)
+                p += 2
+                ext_end := hcore.aq_min_i(body.len, p + ext_tot)
+                while p + 4 <= ext_end {
+                    et := rtc_be16(body, p)
+                    el := rtc_be16(body, p + 2)
+                    ep := p + 4
+                    if ep + el > ext_end { <- }
+                    if et == 0x000E && el >= 4 {
+                        d.srtp_profile = rtc_be16(body, ep + 2)
+                    } else if et == 0x0017 {
+                        d.use_ems = true
+                    }
+                    p = ep + el
+                }
+            }
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            << true
+        }
+        if mtype == 11 {
+            if !rtc_dtls_verify_peer_cert(d, body) { d.state = RTC_DTLS_FAILED
+                << false }
+            d.peer_cert_seen = true
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            << true
+        }
+        if mtype == 12 {
+            if body.len < 8 || !d.peer_cert_seen { d.state = RTC_DTLS_FAILED
+                << false }
+            if ((*body)[0] & 255) != 3 { d.state = RTC_DTLS_FAILED
+                << false }
+            d.named_curve = rtc_be16(body, 1)
+            plen := (*body)[3] & 255
+            if 4 + plen + 4 > body.len { d.state = RTC_DTLS_FAILED
+                << false }
+            d.peer_ecdhe_pub = (*body)[4 : 4 + plen]
+            ecdh_params := (*body)[0 : 4 + plen]
+            sig_len := rtc_be16(body, 4 + plen + 2)
+            if 4 + plen + 4 + sig_len > body.len { d.state = RTC_DTLS_FAILED
+                << false }
+            sig := (*body)[4 + plen + 4 : 4 + plen + 4 + sig_len]
+            $sig_in := d.client_random + ""
+            sig_in.push_str(d.server_random)
+            sig_in.push_str(ecdh_params)
+            h_sig := sha256.sum256_bytes(sig_in)
+            if !ecdsa.verify_asn1(&d.peer_pub_key, &h_sig, &sig) {
+                d.state = RTC_DTLS_FAILED
+                << false
+            }
+            d.peer_kex_seen = true
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            << true
+        }
+        if mtype == 13 {
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            << true
+        }
+        if mtype == 14 {
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            if !d.peer_cert_seen || !d.peer_kex_seen { d.state = RTC_DTLS_FAILED
+                << false }
+            << rtc_dtls_send_client_flight(d, out_pkts)
+        }
+        if mtype == 20 {
+            if !d.peer_ccs_seen || body.len != 12 { d.state = RTC_DTLS_FAILED
+                << false }
+            fin_hash := sha256.sum256_bytes(d.hs_transcript + "")
+            slab := "server finished"
+            want := rtc_tls12_prf_sha256(&d.master_secret, &slab, &fin_hash, 12)
+            if !rtc_ct_eq(&want, body) { d.state = RTC_DTLS_FAILED
+                << false }
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            d.last_flight_pkts = []string{}
+            d.state = RTC_DTLS_CONNECTED
+            << true
+        }
+    } else {
+        if mtype == 11 {
+            if !rtc_dtls_verify_peer_cert(d, body) { d.state = RTC_DTLS_FAILED
+                << false }
+            d.peer_cert_seen = true
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            << true
+        }
+        if mtype == 16 {
+            if body.len < 2 { d.state = RTC_DTLS_FAILED
+                << false }
+            plen := (*body)[0] & 255
+            if 1 + plen > body.len { d.state = RTC_DTLS_FAILED
+                << false }
+            d.peer_ecdhe_pub = (*body)[1 : 1 + plen]
+            d.peer_kex_seen = true
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            d.cv_transcript = d.hs_transcript + ""
+            if !rtc_dtls_derive_keys(d) { d.state = RTC_DTLS_FAILED
+                << false }
+            << true
+        }
+        if mtype == 15 {
+            if body.len < 6 || !d.peer_cert_seen || !d.peer_kex_seen { d.state = RTC_DTLS_FAILED
+                << false }
+            slen := rtc_be16(body, 2)
+            if 4 + slen > body.len { d.state = RTC_DTLS_FAILED
+                << false }
+            sig := (*body)[4 : 4 + slen]
+            cvh := sha256.sum256_bytes(d.cv_transcript + "")
+            if !ecdsa.verify_asn1(&d.peer_pub_key, &cvh, &sig) {
+                d.state = RTC_DTLS_FAILED
+                << false
+            }
+            d.peer_cv_seen = true
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+            << true
+        }
+        if mtype == 20 {
+            if !d.peer_ccs_seen || !d.peer_cert_seen || !d.peer_cv_seen || body.len != 12 {
+                d.state = RTC_DTLS_FAILED
+                << false
+            }
+            fin_hash := sha256.sum256_bytes(d.hs_transcript + "")
+            clab := "client finished"
+            want := rtc_tls12_prf_sha256(&d.master_secret, &clab, &fin_hash, 12)
+            if !rtc_ct_eq(&want, body) { d.state = RTC_DTLS_FAILED
+                << false }
+            d.hs_transcript = d.hs_transcript + *hs_bytes
+
+            $sflight := []string{}
+            $ccs := ""
+            ccs.push_byte(1)
+            rtc_dtls_emit_plain(d, 20, &ccs, $&sflight)
+            d.tx_epoch = 1
+            sfin_hash := sha256.sum256_bytes(d.hs_transcript + "")
+            slab := "server finished"
+            svd := rtc_tls12_prf_sha256(&d.master_secret, &slab, &sfin_hash, 12)
+            hs_sfin := rtc_dtls_wrap_hs_msg(20, d.tx_msg_seq, &svd)
+            d.tx_msg_seq += 1
+            d.hs_transcript = d.hs_transcript + hs_sfin
+            sflight.push(rtc_dtls_encrypt_record(d, 22, &hs_sfin))
+            d.last_flight_pkts = sflight
+            for i in 0:d.last_flight_pkts.len { out_pkts.push(d.last_flight_pkts[i] + "") }
+            d.state = RTC_DTLS_CONNECTED
+            << true
+        }
+    }
+    << true
+}
+
+pub fn rtc_dtls_feed_datagram(d $&RtcDtlsState, dgram &string, out_pkts $&[]string, out_appdata $&[]string) {
+    $pos := 0
+    while pos + 13 <= dgram.len {
+        ctype := (*dgram)[pos] & 255
+        if ctype < 20 || ctype > 23 { <- }
+        ver := rtc_be16(dgram, pos + 1)
+        if ver != 0xFEFD && ver != 0xFEFF { <- }
+        epoch := rtc_be16(dgram, pos + 3)
+        seq := rtc_be48(dgram, pos + 5)
+        rlen := rtc_be16(dgram, pos + 11)
+        if pos + 13 + rlen > dgram.len { <- }
+        $body := (*dgram)[pos + 13 : pos + 13 + rlen]
+        pos += 13 + rlen
+
+        if epoch > 0 {
+            $pt := ""
+            if !rtc_dtls_decrypt_record(d, ctype, epoch, seq, &body, $&pt) { -> }
+            body = pt
+        } else if d.rx_epoch > 0 && ctype != 20 && ctype != 22 {
+            ->
+        }
+
+        if ctype == 20 {
+            d.peer_ccs_seen = true
+            d.rx_epoch = 1
+        } else if ctype == 23 {
+            if d.state == RTC_DTLS_CONNECTED && body.len > 0 {
+                out_appdata.push(body)
+            }
+        } else if ctype == 21 {
+            if body.len >= 2 && (body[1] & 255) == 0 {
+                d.state = RTC_DTLS_CLOSED
+            }
+        } else if ctype == 22 {
+            $hpos := 0
+            while hpos + 12 <= body.len {
+                mt := body[hpos] & 255
+                mlen := rtc_be24(&body, hpos + 1)
+                mseq := rtc_be16(&body, hpos + 4)
+                foff := rtc_be24(&body, hpos + 6)
+                flen := rtc_be24(&body, hpos + 9)
+                if mlen < 0 || mlen > 65536 || foff < 0 || flen < 0 || foff + flen > mlen { <- }
+                if hpos + 12 + flen > body.len { <- }
+                frag := body[hpos + 12 : hpos + 12 + flen]
+                hpos += 12 + flen
+                if foff == 0 && flen == mlen {
+                    whole := rtc_dtls_wrap_hs_msg(mt, mseq, &frag)
+                    _ := rtc_dtls_handle_handshake_msg(d, mt, mseq, &whole, &frag, out_pkts)
+                } else {
+                    if d.reasm_seq != mseq || d.reasm_len != mlen {
+                        d.reasm_seq = mseq
+                        d.reasm_type = mt
+                        d.reasm_len = mlen
+                        d.reasm_bytes = []int{}
+                        d.reasm_bytes.reserve(mlen)
+                        for zi in 0:mlen {
+                            _ := zi
+                            d.reasm_bytes.push(0)
+                        }
+                        d.reasm_got = 0
+                    }
+                    if foff + flen <= mlen && d.reasm_bytes.len >= mlen {
+                        for k in 0:flen { d.reasm_bytes[foff + k] = frag[k] & 255 }
+                        if foff + flen > d.reasm_got { d.reasm_got = foff + flen }
+                        if d.reasm_got == mlen {
+                            $full_b := ""
+                            for bi in 0:mlen { full_b.push_byte(d.reasm_bytes[bi] & 255) }
+                            whole_r := rtc_dtls_wrap_hs_msg(d.reasm_type, d.reasm_seq, &full_b)
+                            d.reasm_seq = -1
+                            _ := rtc_dtls_handle_handshake_msg(d, mt, mseq, &whole_r, &full_b, out_pkts)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn rtc_dtls_send_appdata(d $&RtcDtlsState, appdata &string, out_pkts $&[]string) {
+    if d.state != RTC_DTLS_CONNECTED || appdata.len == 0 { << }
+    rec := rtc_dtls_encrypt_record(d, 23, appdata)
+    if rec.len > 0 { out_pkts.push(rec) }
+}

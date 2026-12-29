@@ -1,0 +1,1954 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+hmedia #"github.com/xulang-org/horizon/media"
+hwasm #"github.com/xulang-org/horizon/wasm"
+hnet #"github.com/xulang-org/horizon/net"
+himg #"github.com/xulang-org/horizon/img"
+#math
+#strings
+
+fn js_call_native_web_ctors(vm $&JsVm, fn_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    nm := &fn_v.s
+    aux := fn_v.aux
+    if *nm == "Event" || *nm == "CommandEvent" || *nm == "CompositionEvent" || *nm == "DOMParser" || *nm == "XMLSerializer" || *nm == "CSSStyleSheet" || *nm == "DOMException" ||
+       *nm == "XMLHttpRequest" || *nm == "FormData" || *nm == "Blob" || *nm == "File" || *nm == "FileReader" || *nm == "AbortController" {
+        eo := js_new_obj(vm, -1)
+        js_obj_set(vm, eo, "__ctor", jv_str(*nm + ""))
+        if *nm == "Event" || *nm == "CommandEvent" || *nm == "CompositionEvent" {
+            is_cmd := *nm == "CommandEvent"
+            is_comp := *nm == "CompositionEvent"
+            ev_cname := hcore.aq_sel_s(is_comp, "CompositionEvent", hcore.aq_sel_s(is_cmd, "CommandEvent", hcore.aq_sel_s(aux == 1, "CustomEvent", hcore.aq_sel_s(aux == 2, "MouseEvent", hcore.aq_sel_s(aux == 3, "KeyboardEvent", hcore.aq_sel_s(aux == 4, "PointerEvent", "Event"))))))
+            js_obj_set(vm, eo, "__ctor", jv_str(ev_cname))
+            js_obj_set(vm, eo, "type", jv_str(js_arg_str(vm, args, 0, "")))
+            $bub := false
+            $canc := false
+            $comp := aux >= 2
+            $det := jv_null()
+            $init_id := -1
+            if args.len >= 2 && args[1].kind == JS_OBJ {
+                init_id = args[1].id
+                bv := js_obj_get(vm, init_id, &"bubbles")
+                if bv.kind != JS_UNDEF { bub = js_to_bool(&bv) }
+                cv := js_obj_get(vm, init_id, &"cancelable")
+                if cv.kind != JS_UNDEF { canc = js_to_bool(&cv) }
+                cmv := js_obj_get(vm, init_id, &"composed")
+                if cmv.kind != JS_UNDEF { comp = js_to_bool(&cmv) }
+                dv := js_obj_get(vm, init_id, &"detail")
+                if dv.kind != JS_UNDEF { det = jv_clone(&dv) }
+            }
+            js_obj_set(vm, eo, "bubbles", jv_bool(bub))
+            js_obj_set(vm, eo, "cancelable", jv_bool(canc))
+            js_obj_set(vm, eo, "composed", jv_bool(comp))
+            js_obj_set(vm, eo, "defaultPrevented", jv_bool(false))
+            js_obj_set(vm, eo, "eventPhase", jv_num(0.0))
+            js_obj_set(vm, eo, "isTrusted", jv_bool(false))
+            js_obj_set(vm, eo, "target", jv_null())
+            js_obj_set(vm, eo, "currentTarget", jv_null())
+            js_obj_set(vm, eo, "NONE", jv_num(0.0))
+            js_obj_set(vm, eo, "CAPTURING_PHASE", jv_num(1.0))
+            js_obj_set(vm, eo, "AT_TARGET", jv_num(2.0))
+            js_obj_set(vm, eo, "BUBBLING_PHASE", jv_num(3.0))
+            js_obj_set(vm, eo, "detail", det)
+            js_obj_set(vm, eo, "preventDefault", jv_native("ev.preventDefault", eo))
+            js_obj_set(vm, eo, "stopPropagation", jv_native("ev.stopPropagation", 0))
+            js_obj_set(vm, eo, "stopImmediatePropagation", jv_native("ev.stopImmediatePropagation", 0))
+            js_obj_set(vm, eo, "composedPath", jv_native("ev.composedPath", eo))
+            if is_cmd {
+                $cmd_src := jv_null()
+                $cmd_val := ""
+                if init_id >= 0 {
+                    sv := js_obj_get(vm, init_id, &"source")
+                    if sv.kind == JS_DOM { cmd_src = jv_clone(&sv) }
+                    cv_s := js_obj_get(vm, init_id, &"command")
+                    if cv_s.kind != JS_UNDEF { cmd_val = js_to_str(vm, &cv_s) }
+                }
+                js_obj_set(vm, eo, "source", cmd_src)
+                js_obj_set(vm, eo, "command", jv_str(cmd_val))
+            } else if is_comp {
+                $comp_data := ""
+                $comp_loc := ""
+                if init_id >= 0 {
+                    cdv := js_obj_get(vm, init_id, &"data")
+                    if cdv.kind != JS_UNDEF && cdv.kind != JS_NULL { comp_data = js_to_str(vm, &cdv) }
+                    clv := js_obj_get(vm, init_id, &"locale")
+                    if clv.kind == JS_STR { comp_loc = clv.s + "" }
+                }
+                js_obj_set(vm, eo, "data", jv_str(comp_data))
+                js_obj_set(vm, eo, "locale", jv_str(comp_loc))
+            } else if aux == 2 || aux == 4 {
+                $cx := 0.0
+                $cy := 0.0
+                $px := 0.0
+                $py := 0.0
+                $btn := 0.0
+                $btns := 0.0
+                $ck := false
+                $sk := false
+                $ak := false
+                $mk := false
+                $rt := jv_null()
+                if init_id >= 0 {
+                    v_cx := js_obj_get(vm, init_id, &"clientX")
+                    if v_cx.kind != JS_UNDEF {
+                        cx = js_to_num(&v_cx)
+                        px = cx
+                    }
+                    v_cy := js_obj_get(vm, init_id, &"clientY")
+                    if v_cy.kind != JS_UNDEF {
+                        cy = js_to_num(&v_cy)
+                        py = cy
+                    }
+                    v_px := js_obj_get(vm, init_id, &"pageX")
+                    if v_px.kind != JS_UNDEF { px = js_to_num(&v_px) }
+                    v_py := js_obj_get(vm, init_id, &"pageY")
+                    if v_py.kind != JS_UNDEF { py = js_to_num(&v_py) }
+                    v_btn := js_obj_get(vm, init_id, &"button")
+                    if v_btn.kind != JS_UNDEF { btn = js_to_num(&v_btn) }
+                    v_btns := js_obj_get(vm, init_id, &"buttons")
+                    if v_btns.kind != JS_UNDEF { btns = js_to_num(&v_btns) }
+                    ck = js_to_bool(&js_obj_get(vm, init_id, &"ctrlKey"))
+                    sk = js_to_bool(&js_obj_get(vm, init_id, &"shiftKey"))
+                    ak = js_to_bool(&js_obj_get(vm, init_id, &"altKey"))
+                    mk = js_to_bool(&js_obj_get(vm, init_id, &"metaKey"))
+                    v_rt := js_obj_get(vm, init_id, &"relatedTarget")
+                    if v_rt.kind != JS_UNDEF { rt = jv_clone(&v_rt) }
+                }
+                js_obj_set(vm, eo, "clientX", jv_num(cx))
+                js_obj_set(vm, eo, "clientY", jv_num(cy))
+                js_obj_set(vm, eo, "pageX", jv_num(px))
+                js_obj_set(vm, eo, "pageY", jv_num(py))
+                js_obj_set(vm, eo, "button", jv_num(btn))
+                js_obj_set(vm, eo, "buttons", jv_num(btns))
+                js_obj_set(vm, eo, "ctrlKey", jv_bool(ck))
+                js_obj_set(vm, eo, "shiftKey", jv_bool(sk))
+                js_obj_set(vm, eo, "altKey", jv_bool(ak))
+                js_obj_set(vm, eo, "metaKey", jv_bool(mk))
+                js_obj_set(vm, eo, "relatedTarget", rt)
+                if aux == 4 {
+                    $p_id := 1.0
+                    $pw := 1.0
+                    $ph := 1.0
+                    $ppr := 0.0
+                    $ptx := 0.0
+                    $pty := 0.0
+                    $ptp := "mouse"
+                    $pprim := true
+                    if init_id >= 0 {
+                        v_pid := js_obj_get(vm, init_id, &"pointerId")
+                        if v_pid.kind != JS_UNDEF { p_id = js_to_num(&v_pid) }
+                        v_pw := js_obj_get(vm, init_id, &"width")
+                        if v_pw.kind != JS_UNDEF { pw = js_to_num(&v_pw) }
+                        v_ph := js_obj_get(vm, init_id, &"height")
+                        if v_ph.kind != JS_UNDEF { ph = js_to_num(&v_ph) }
+                        v_ppr := js_obj_get(vm, init_id, &"pressure")
+                        if v_ppr.kind != JS_UNDEF { ppr = js_to_num(&v_ppr) }
+                        v_ptx := js_obj_get(vm, init_id, &"tiltX")
+                        if v_ptx.kind != JS_UNDEF { ptx = js_to_num(&v_ptx) }
+                        v_pty := js_obj_get(vm, init_id, &"tiltY")
+                        if v_pty.kind != JS_UNDEF { pty = js_to_num(&v_pty) }
+                        v_ptp := js_obj_get(vm, init_id, &"pointerType")
+                        if v_ptp.kind != JS_UNDEF { ptp = js_to_str(vm, &v_ptp) }
+                        v_pp := js_obj_get(vm, init_id, &"isPrimary")
+                        if v_pp.kind != JS_UNDEF { pprim = js_to_bool(&v_pp) }
+                    }
+                    js_obj_set(vm, eo, "pointerId", jv_num(p_id))
+                    js_obj_set(vm, eo, "width", jv_num(pw))
+                    js_obj_set(vm, eo, "height", jv_num(ph))
+                    js_obj_set(vm, eo, "pressure", jv_num(ppr))
+                    js_obj_set(vm, eo, "tiltX", jv_num(ptx))
+                    js_obj_set(vm, eo, "tiltY", jv_num(pty))
+                    js_obj_set(vm, eo, "pointerType", jv_str(ptp))
+                    js_obj_set(vm, eo, "isPrimary", jv_bool(pprim))
+                }
+            } else if aux == 3 {
+                $k_s := ""
+                $c_s := ""
+                $kc := 0.0
+                $wh := 0.0
+                $rep := false
+                $ck := false
+                $sk := false
+                $ak := false
+                $mk := false
+                if init_id >= 0 {
+                    v_k := js_obj_get(vm, init_id, &"key")
+                    if v_k.kind != JS_UNDEF { k_s = js_to_str(vm, &v_k) }
+                    v_c := js_obj_get(vm, init_id, &"code")
+                    if v_c.kind != JS_UNDEF { c_s = js_to_str(vm, &v_c) }
+                    v_kc := js_obj_get(vm, init_id, &"keyCode")
+                    if v_kc.kind != JS_UNDEF {
+                        kc = js_to_num(&v_kc)
+                        wh = kc
+                    }
+                    v_wh := js_obj_get(vm, init_id, &"which")
+                    if v_wh.kind != JS_UNDEF { wh = js_to_num(&v_wh) }
+                    rep = js_to_bool(&js_obj_get(vm, init_id, &"repeat"))
+                    ck = js_to_bool(&js_obj_get(vm, init_id, &"ctrlKey"))
+                    sk = js_to_bool(&js_obj_get(vm, init_id, &"shiftKey"))
+                    ak = js_to_bool(&js_obj_get(vm, init_id, &"altKey"))
+                    mk = js_to_bool(&js_obj_get(vm, init_id, &"metaKey"))
+                }
+                js_obj_set(vm, eo, "key", jv_str(k_s))
+                js_obj_set(vm, eo, "code", jv_str(c_s))
+                js_obj_set(vm, eo, "keyCode", jv_num(kc))
+                js_obj_set(vm, eo, "which", jv_num(wh))
+                js_obj_set(vm, eo, "repeat", jv_bool(rep))
+                js_obj_set(vm, eo, "ctrlKey", jv_bool(ck))
+                js_obj_set(vm, eo, "shiftKey", jv_bool(sk))
+                js_obj_set(vm, eo, "altKey", jv_bool(ak))
+                js_obj_set(vm, eo, "metaKey", jv_bool(mk))
+            }
+        }
+        if *nm == "DOMParser" {
+            js_obj_set(vm, eo, "parseFromString", jv_native("dp.parseFromString", 0))
+        }
+        if *nm == "XMLSerializer" {
+            js_obj_set(vm, eo, "serializeToString", jv_native("xmls.serialize", 0))
+        }
+        if *nm == "CSSStyleSheet" {
+            js_init_css_stylesheet_obj(vm, eo, []JsVal{}, jv_null())
+        }
+        if *nm == "DOMException" {
+            msg_s := js_arg_str(vm, args, 0, "")
+            nam_s := js_arg_str(vm, args, 1, "Error")
+            js_obj_set(vm, eo, "message", jv_str(msg_s))
+            js_obj_set(vm, eo, "name", jv_str(nam_s))
+            js_obj_set(vm, eo, "code", jv_num(0.0))
+        }
+        if *nm == "FormData" {
+            ks_a := js_new_arr(vm, []JsVal{})
+            vs_a := js_new_arr(vm, []JsVal{})
+            js_obj_set(vm, eo, "__keys", jv_arr(ks_a))
+            js_obj_set(vm, eo, "__vals", jv_arr(vs_a))
+            if args.len >= 1 && args[0].kind == JS_DOM {
+                $sub_id := -1
+                if args.len >= 2 && args[1].kind == JS_DOM { sub_id = args[1].id }
+                $eks := []string{}
+                $evs := []string{}
+                js_collect_form_entries(&vm.dom, args[0].id, sub_id, $&eks, $&evs)
+                for fi in 0:eks.len {
+                    vm.arrs[ks_a].items.push(jv_str(eks[fi]))
+                    vm.arrs[vs_a].items.push(jv_str(evs[fi]))
+                }
+            }
+            js_obj_set(vm, eo, "append", jv_native("fd.append", eo))
+            js_obj_set(vm, eo, "set", jv_native("fd.set", eo))
+            js_obj_set(vm, eo, "get", jv_native("fd.get", eo))
+            js_obj_set(vm, eo, "getAll", jv_native("fd.getAll", eo))
+            js_obj_set(vm, eo, "has", jv_native("fd.has", eo))
+            js_obj_set(vm, eo, "delete", jv_native("fd.delete", eo))
+            js_obj_set(vm, eo, "keys", jv_native("map.keys", eo))
+            js_obj_set(vm, eo, "values", jv_native("map.values", eo))
+            js_obj_set(vm, eo, "entries", jv_native("map.entries", eo))
+            js_obj_set(vm, eo, "forEach", jv_native("map.forEach", eo))
+            js_obj_set(vm, eo, js_sym_key(JS_SYM_ITERATOR), jv_native("map.entries", eo))
+        }
+        if *nm == "Blob" || *nm == "File" {
+            is_file := *nm == "File"
+            $raw_b := ""
+            if args.len >= 1 && args[0].kind == JS_ARR && args[0].id >= 0 && args[0].id < vm.arrs.len {
+                pa := args[0].id
+                for pi in 0:vm.arrs[pa].items.len {
+                    it := jv_clone(&vm.arrs[pa].items[pi])
+                    if it.kind == JS_OBJ && js_obj_get(vm, it.id, &"__bid").kind == JS_NUM {
+                        bid_sub := int(js_obj_get(vm, it.id, &"__bid").n)
+                        if bid_sub >= 0 && bid_sub < vm.blobs.len { raw_b = raw_b + vm.blobs[bid_sub] }
+                    } else if it.kind == JS_TYPED_ARR || (it.kind == JS_OBJ && it.id >= 0 && js_obj_get(vm, it.id, &"__buf_id").kind == JS_NUM) {
+                        raw_b = raw_b + js_extract_wasm_bytes(vm, &it, 0)
+                    } else {
+                        raw_b = raw_b + js_to_str(vm, &it)
+                    }
+                }
+            } else if args.len >= 1 {
+                raw_b = js_to_str(vm, &args[0])
+            }
+            $fname := ""
+            $opt_idx := 1
+            if is_file {
+                if args.len >= 2 { fname = js_to_str(vm, &args[1]) }
+                opt_idx = 2
+            }
+            $btype := ""
+            if args.len > opt_idx && args[opt_idx].kind == JS_OBJ {
+                tv := js_obj_get(vm, args[opt_idx].id, &"type")
+                if tv.kind == JS_STR { btype = tv.s + "" }
+            }
+            bsize := raw_b.len
+            bid := js_new_blob_slot(vm, raw_b, btype + "")
+            js_obj_set(vm, eo, "__bid", jv_num(f64(bid)))
+            js_obj_set(vm, eo, "size", jv_num(f64(bsize)))
+            js_obj_set(vm, eo, "type", jv_str(btype))
+            if is_file { js_obj_set(vm, eo, "name", jv_str(fname)) }
+            js_obj_set(vm, eo, "text", jv_native("blob.text", bid))
+            js_obj_set(vm, eo, "arrayBuffer", jv_native("blob.ab", bid))
+            js_obj_set(vm, eo, "slice", jv_native("blob.slice", bid))
+            js_obj_set(vm, eo, "stream", jv_native("blob.stream", bid))
+        }
+        if *nm == "FileReader" {
+            js_obj_set(vm, eo, "readyState", jv_num(0.0))
+            js_obj_set(vm, eo, "result", jv_null())
+            js_obj_set(vm, eo, "readAsDataURL", jv_native("fr.readAsDataURL", eo))
+            js_obj_set(vm, eo, "readAsArrayBuffer", jv_native("fr.readAsAB", eo))
+            js_obj_set(vm, eo, "readAsText", jv_native("fr.readAsText", eo))
+            js_obj_set(vm, eo, "readAsBinaryString", jv_native("fr.readAsText", eo))
+        }
+        if *nm == "AbortController" {
+            sig_o := js_new_obj(vm, -1)
+            js_et_init(vm, sig_o)
+            js_obj_set(vm, sig_o, "__ctor", jv_str("AbortSignal"))
+            js_obj_set(vm, sig_o, "aborted", jv_bool(false))
+            js_obj_set(vm, sig_o, "reason", jv_undef())
+            js_obj_set(vm, sig_o, "onabort", jv_null())
+            js_obj_set(vm, sig_o, "addEventListener", jv_native("et.add", sig_o))
+            js_obj_set(vm, sig_o, "removeEventListener", jv_native("et.remove", sig_o))
+            js_obj_set(vm, sig_o, "dispatchEvent", jv_native("et.dispatch", sig_o))
+            js_obj_set(vm, sig_o, "throwIfAborted", jv_native("asig.throwIfAborted", sig_o))
+            js_obj_set(vm, eo, "__sig", jv_obj(sig_o))
+            js_obj_set(vm, eo, "signal", jv_obj(sig_o))
+            js_obj_set(vm, eo, "abort", jv_native("abort_ctrl.abort", sig_o))
+        }
+        if *nm == "XMLHttpRequest" {
+            js_et_init(vm, eo)
+            js_obj_set(vm, eo, "addEventListener", jv_native("et.add", eo))
+            js_obj_set(vm, eo, "removeEventListener", jv_native("et.remove", eo))
+            js_obj_set(vm, eo, "dispatchEvent", jv_native("et.dispatch", eo))
+            js_obj_set(vm, eo, "readyState", jv_num(0.0))
+            js_obj_set(vm, eo, "status", jv_num(0.0))
+            js_obj_set(vm, eo, "responseType", jv_str(""))
+            js_obj_set(vm, eo, "responseText", jv_str(""))
+            js_obj_set(vm, eo, "response", jv_null())
+            js_obj_set(vm, eo, "responseXML", jv_null())
+            js_obj_set(vm, eo, "__req_hdrs", jv_str(""))
+            js_obj_set(vm, eo, "__resp_hdrs", jv_str(""))
+            js_obj_set(vm, eo, "open", jv_native("xhr.open", eo))
+            js_obj_set(vm, eo, "send", jv_native("xhr.send", eo))
+            js_obj_set(vm, eo, "setRequestHeader", jv_native("xhr.setRequestHeader", eo))
+            js_obj_set(vm, eo, "getResponseHeader", jv_native("xhr.getResponseHeader", eo))
+            js_obj_set(vm, eo, "getAllResponseHeaders", jv_native("xhr.getAllResponseHeaders", eo))
+            js_obj_set(vm, eo, "abort", jv_native("xhr.abort", eo))
+            js_obj_set(vm, eo, "withCredentials", jv_bool(false))
+            js_obj_set(vm, eo, "__async", jv_bool(true))
+            js_obj_set(vm, eo, "upload", jv_obj(js_new_obj(vm, -1)))
+        }
+        << jv_obj(eo)
+    }
+    if *nm == "dp.parseFromString" {
+        hs := js_arg_str(vm, args, 0, "")
+        root := hdom.js_dom_create_elem($&vm.dom, "#document")
+        hdom.js_dom_parse_fragment($&vm.dom, root, &hs, false)
+        << jv_dom(root)
+    }
+    if *nm == "xmls.serialize" {
+        if args.len >= 1 && args[0].kind == JS_DOM {
+            << jv_str(hdom.js_dom_outer_html(&vm.dom, args[0].id))
+        }
+        << jv_str("")
+    }
+    if hcore.aq_starts_with(nm, "fd.") {
+        meth := (*nm)[3:nm.len]
+        ks := js_obj_get(vm, aux, &"__keys")
+        vs := js_obj_get(vm, aux, &"__vals")
+        if ks.kind != JS_ARR || vs.kind != JS_ARR || ks.id < 0 || ks.id >= vm.arrs.len || vs.id < 0 || vs.id >= vm.arrs.len {
+            << jv_undef()
+        }
+        ka := ks.id
+        va := vs.id
+        if meth == "append" && args.len >= 2 {
+            ks_s := js_to_str(vm, &args[0])
+            vm.arrs[ka].items.push(jv_str(ks_s))
+            vm.arrs[va].items.push(jv_clone(&args[1]))
+            << jv_undef()
+        }
+        if meth == "set" && args.len >= 2 {
+            k := js_to_str(vm, &args[0])
+            $nk := []JsVal{}
+            $nv := []JsVal{}
+            $replaced := false
+            for i in 0:vm.arrs[ka].items.len {
+                if vm.arrs[ka].items[i].s == k {
+                    if !replaced {
+                        nk.push(jv_str(k + ""))
+                        nv.push(jv_clone(&args[1]))
+                        replaced = true
+                    }
+                } else {
+                    nk.push(jv_clone(&vm.arrs[ka].items[i]))
+                    if i < vm.arrs[va].items.len { nv.push(jv_clone(&vm.arrs[va].items[i])) }
+                }
+            }
+            if !replaced {
+                nk.push(jv_str(k))
+                nv.push(jv_clone(&args[1]))
+            }
+            vm.arrs[ka].items = nk
+            vm.arrs[va].items = nv
+            << jv_undef()
+        }
+        if meth == "get" && args.len >= 1 {
+            k := js_to_str(vm, &args[0])
+            for i in 0:vm.arrs[ka].items.len {
+                if vm.arrs[ka].items[i].s == k && i < vm.arrs[va].items.len {
+                    << jv_clone(&vm.arrs[va].items[i])
+                }
+            }
+            << jv_null()
+        }
+        if meth == "getAll" && args.len >= 1 {
+            k := js_to_str(vm, &args[0])
+            $out := []JsVal{}
+            for i in 0:vm.arrs[ka].items.len {
+                if vm.arrs[ka].items[i].s == k && i < vm.arrs[va].items.len {
+                    out.push(jv_clone(&vm.arrs[va].items[i]))
+                }
+            }
+            << jv_arr(js_new_arr(vm, out))
+        }
+        if meth == "has" && args.len >= 1 {
+            k := js_to_str(vm, &args[0])
+            for i in 0:vm.arrs[ka].items.len {
+                if vm.arrs[ka].items[i].s == k { << jv_bool(true) }
+            }
+            << jv_bool(false)
+        }
+        if meth == "delete" && args.len >= 1 {
+            k := js_to_str(vm, &args[0])
+            $nk := []JsVal{}
+            $nv := []JsVal{}
+            for i in 0:vm.arrs[ka].items.len {
+                if vm.arrs[ka].items[i].s != k {
+                    nk.push(jv_clone(&vm.arrs[ka].items[i]))
+                    if i < vm.arrs[va].items.len { nv.push(jv_clone(&vm.arrs[va].items[i])) }
+                }
+            }
+            vm.arrs[ka].items = nk
+            vm.arrs[va].items = nv
+            << jv_undef()
+        }
+        << jv_undef()
+    }
+    if *nm == "blob.text" || *nm == "blob.ab" || *nm == "blob.slice" || *nm == "blob.stream" {
+        $raw := ""
+        $btype := ""
+        if aux >= 0 && aux < vm.blobs.len {
+            raw = vm.blobs[aux] + ""
+            btype = vm.blob_types[aux] + ""
+        }
+        if *nm == "blob.stream" {
+            << js_streams_make_from_bytes(vm, &raw)
+        }
+        if *nm == "blob.slice" {
+            n := raw.len
+            $s0 := js_arg_int(args, 0, 0)
+            $s1 := js_arg_int(args, 1, n)
+            if s0 < 0 { s0 = hcore.aq_max_i(0, n + s0) }
+            if s1 < 0 { s1 = hcore.aq_max_i(0, n + s1) }
+            s0 = hcore.aq_clamp_i(s0, 0, n)
+            s1 = hcore.aq_clamp_i(s1, s0, n)
+            sub_s := raw[s0:s1]
+            ct_s := js_arg_str(vm, args, 2, btype)
+            nbid := js_new_blob_slot(vm, sub_s + "", ct_s + "")
+            bo := js_new_obj(vm, -1)
+            js_obj_set(vm, bo, "__ctor", jv_str("Blob"))
+            js_obj_set(vm, bo, "__bid", jv_num(f64(nbid)))
+            js_obj_set(vm, bo, "size", jv_num(f64(sub_s.len)))
+            js_obj_set(vm, bo, "type", jv_str(ct_s))
+            js_obj_set(vm, bo, "text", jv_native("blob.text", nbid))
+            js_obj_set(vm, bo, "arrayBuffer", jv_native("blob.ab", nbid))
+            js_obj_set(vm, bo, "slice", jv_native("blob.slice", nbid))
+            js_obj_set(vm, bo, "stream", jv_native("blob.stream", nbid))
+            << jv_obj(bo)
+        }
+        p := js_make_promise(vm)
+        if *nm == "blob.ab" {
+            $data := []u8{}
+            data.reserve(raw.len)
+            for bi in 0:raw.len { data.push(u8(raw[bi] & 255)) }
+            js_promise_settle(vm, p, false, js_make_ab_obj_bytes(vm, data))
+        } else {
+            js_promise_settle(vm, p, false, jv_str(raw))
+        }
+        << jv_obj(p)
+    }
+    if *nm == "fr.readAsText" || *nm == "fr.readAsDataURL" || *nm == "fr.readAsAB" {
+        $raw := ""
+        $btype := "application/octet-stream"
+        if args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            bid_v := js_obj_get(vm, args[0].id, &"__bid")
+            if bid_v.kind == JS_NUM {
+                bid := int(bid_v.n)
+                if bid >= 0 && bid < vm.blobs.len {
+                    raw = vm.blobs[bid] + ""
+                    if vm.blob_types[bid].len > 0 { btype = vm.blob_types[bid] + "" }
+                }
+            }
+        }
+        $res_v := jv_str(raw + "")
+        if *nm == "fr.readAsDataURL" {
+            res_v = jv_str("data:" + btype + ";base64," + hcore.js_btoa(&raw))
+        } else if *nm == "fr.readAsAB" {
+            $data := []u8{}
+            data.reserve(raw.len)
+            for bi in 0:raw.len { data.push(u8(raw[bi] & 255)) }
+            res_v = js_make_ab_obj_bytes(vm, data)
+        }
+        js_obj_set(vm, aux, "readyState", jv_num(2.0))
+        js_obj_set(vm, aux, "result", res_v)
+        ol := js_obj_get(vm, aux, &"onload")
+        if ol.kind == JS_FUNC || ol.kind == JS_NATIVE {
+            ev := js_new_obj(vm, -1)
+            js_obj_set(vm, ev, "target", jv_obj(aux))
+            _ := js_call_val(vm, jv_clone(&ol), jv_obj(aux), &[jv_obj(ev)])
+        }
+        << jv_undef()
+    }
+    if *nm == "xhr.setRequestHeader" {
+        if args.len >= 2 {
+            hk_raw := js_to_str(vm, &args[0])
+            hv_raw := js_to_str(vm, &args[1])
+            hks := hcore.br_sanitize_hdr_part(&hk_raw)
+            hks_low := hcore.br_to_lower_ascii(&hks)
+            hvs := hcore.br_sanitize_hdr_part(&hv_raw)
+            if hks.len > 0 && !js_is_forbidden_req_header(&hks_low) {
+                cur_rh := js_obj_get(vm, aux, &"__req_hdrs")
+                cur_s := hcore.aq_sel_s(cur_rh.kind == JS_STR, cur_rh.s + "", "")
+                if cur_s.len < 2048 {
+                    js_obj_set(vm, aux, "__req_hdrs", jv_str(cur_s + hks + ": " + hvs + "\r\n"))
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "xhr.getResponseHeader" {
+        if args.len < 1 { << jv_null() }
+        hn := js_to_str(vm, &args[0])
+        rh_v := js_obj_get(vm, aux, &"__resp_hdrs")
+        rh_s := hcore.aq_sel_s(rh_v.kind == JS_STR, rh_v.s + "", "")
+        $found_h := false
+        hv := hnet.br_http_hdr_lookup(&rh_s, &hn, $&found_h)
+        if !found_h { << jv_null() }
+        << jv_str(hv)
+    }
+    if *nm == "xhr.getAllResponseHeaders" {
+        rh_v := js_obj_get(vm, aux, &"__resp_hdrs")
+        rh_s := hcore.aq_sel_s(rh_v.kind == JS_STR, rh_v.s + "", "")
+        << jv_str(rh_s)
+    }
+    if *nm == "xhr.open" {
+        $xhr_meth := "GET"
+        $xhr_url := ""
+        if args.len >= 1 {
+            raw_m := strings.trim_space(&js_to_str(vm, &args[0]))
+            if raw_m.len > 0 {
+                $up_m := ""
+                for mi in 0:raw_m.len {
+                    mc := raw_m[mi] & 255
+                    if mc >= 97 && mc <= 122 { up_m.push_byte(mc - 32) } else { up_m.push_byte(mc) }
+                }
+                xhr_meth = up_m
+            }
+        }
+        if args.len >= 2 { xhr_url = js_to_str(vm, &args[1]) }
+        $is_async := true
+        if args.len >= 3 { is_async = js_to_bool(&args[2]) }
+        js_obj_set(vm, aux, "__method", jv_str(xhr_meth))
+        js_obj_set(vm, aux, "__url", jv_str(xhr_url))
+        js_obj_set(vm, aux, "__async", jv_bool(is_async))
+        js_obj_set(vm, aux, "__req_hdrs", jv_str(""))
+        js_obj_set(vm, aux, "__resp_hdrs", jv_str(""))
+        js_obj_set(vm, aux, "readyState", jv_num(1.0))
+        << jv_undef()
+    }
+    if *nm == "xhr.abort" {
+        js_async_net_abort_xhr(vm, aux)
+        << jv_undef()
+    }
+    if *nm == "xhr.send" {
+        xm_v := js_obj_get(vm, aux, &"__method")
+        xu_v := js_obj_get(vm, aux, &"__url")
+        xh_v := js_obj_get(vm, aux, &"__req_hdrs")
+        xa_v := js_obj_get(vm, aux, &"__async")
+        xm_s := hcore.aq_sel_s(xm_v.kind == JS_STR && xm_v.s.len > 0, xm_v.s + "", "GET")
+        xu_s := hcore.aq_sel_s(xu_v.kind == JS_STR, xu_v.s + "", "")
+        xh_s := hcore.aq_sel_s(xh_v.kind == JS_STR, xh_v.s + "", "")
+        is_async := hcore.aq_sel_i(xa_v.kind == JS_BOOL, hcore.aq_sel_i(xa_v.b, 1, 0), 1) == 1
+        $xbody := ""
+        if args.len >= 1 && args[0].kind != JS_UNDEF && args[0].kind != JS_NULL {
+            xbody = js_to_str(vm, &args[0])
+        }
+        js_async_net_start_xhr(vm, aux, xm_s, xu_s, xbody, xh_s, is_async)
+        << jv_undef()
+    }
+    if *nm == "MessageChannel" {
+        mc := js_new_obj(vm, -1)
+        js_obj_set(vm, mc, "__ctor", jv_str("MessageChannel"))
+        $p1 := -1
+        $p2 := -1
+        js_create_message_channel_pair(vm, $&p1, $&p2)
+        js_obj_set(vm, mc, "port1", jv_obj(p1))
+        js_obj_set(vm, mc, "port2", jv_obj(p2))
+        << jv_obj(mc)
+    }
+    if *nm == "mp.start" {
+        js_mp_flush_queue(vm, aux)
+        << jv_undef()
+    }
+    if *nm == "mp.close" {
+        if aux >= 0 && aux < vm.objs.len { js_obj_set(vm, aux, "__closed", jv_bool(true)) }
+        << jv_undef()
+    }
+    if *nm == "mp.postMessage" {
+        if aux < 0 || aux >= vm.objs.len { << jv_undef() }
+        if js_obj_get(vm, aux, &"__closed").b { << jv_undef() }
+        $msg_d := jv_undef()
+        if args.len >= 1 { msg_d = js_structured_clone(vm, &args[0], 0) }
+        $xfer_aid := -1
+        if args.len >= 2 {
+            if args[1].kind == JS_ARR { xfer_aid = args[1].id }
+            else if args[1].kind == JS_OBJ && args[1].id >= 0 && args[1].id < vm.objs.len {
+                tv := js_obj_get(vm, args[1].id, &"transfer")
+                if tv.kind == JS_ARR { xfer_aid = tv.id }
+            }
+        }
+        $ports_p := []JsVal{}
+        if xfer_aid >= 0 && xfer_aid < vm.arrs.len {
+            for xi in 0:vm.arrs[xfer_aid].items.len {
+                x_k := vm.arrs[xfer_aid].items[xi].kind
+                x_id := vm.arrs[xfer_aid].items[xi].id
+                if x_k == JS_OBJ && x_id >= 0 && x_id < vm.objs.len && js_obj_get(vm, x_id, &"__ctor").s == "MessagePort" {
+                    ports_p.push(jv_obj(x_id))
+                }
+            }
+        }
+        me := js_new_obj(vm, -1)
+        js_obj_set(vm, me, "__ctor", jv_str("MessageEvent"))
+        js_obj_set(vm, me, "type", jv_str("message"))
+        js_obj_set(vm, me, "data", msg_d)
+        $orig_s := ""
+        if vm.loc_obj >= 0 { orig_s = js_obj_get(vm, vm.loc_obj, &"origin").s + "" }
+        js_obj_set(vm, me, "origin", jv_str(orig_s))
+        js_obj_set(vm, me, "ports", jv_arr(js_new_arr(vm, ports_p)))
+        slot := js_new_obj(vm, -1)
+        js_obj_set(vm, slot, "__peer", jv_num(f64(aux)))
+        js_obj_set(vm, slot, "__ev", jv_obj(me))
+        js_enqueue_microtask(vm, JsMicrotask{kind: 0, np: -1, cb: jv_native("mp.deliver", slot), arg: jv_undef(), arg2: jv_undef(), is_rej: false, is_fin: false})
+        << jv_undef()
+    }
+    if *nm == "mp.deliver" {
+        if aux < 0 || aux >= vm.objs.len { << jv_undef() }
+        peer := int(js_obj_get(vm, aux, &"__peer").n)
+        ev_v := js_obj_get(vm, aux, &"__ev")
+        if peer >= 0 && peer < vm.objs.len && !js_obj_get(vm, peer, &"__closed").b && ev_v.kind == JS_OBJ {
+            started := js_obj_get(vm, peer, &"__started").b
+            om := js_obj_get(vm, peer, &"onmessage")
+            if !started && !js_is_callable_vm(vm, &om) {
+                qv := js_obj_get(vm, peer, &"__queue")
+                if qv.kind == JS_ARR && qv.id >= 0 && qv.id < vm.arrs.len {
+                    vm.arrs[qv.id].items.push(jv_clone(&ev_v))
+                }
+                << jv_undef()
+            }
+            js_obj_set(vm, ev_v.id, "target", jv_obj(peer))
+            js_obj_set(vm, ev_v.id, "currentTarget", jv_obj(peer))
+            if js_is_callable_vm(vm, &om) {
+                _ := js_call_val(vm, jv_clone(&om), jv_obj(peer), &[jv_clone(&ev_v)])
+            }
+            _ := js_et_dispatch(vm, peer, jv_clone(&ev_v))
+        }
+        << jv_undef()
+    }
+
+    // WebAssembly JS API
+    if *nm == "wasm.export" || *nm == "wasm.func" {
+        iid := aux
+        if iid < 0 || iid >= vm.wasm_insts.len || iid >= vm.wasm_inst_mods.len {
+            vm.sig = JS_SIG_THROW
+            vm.sig_val = js_make_error(vm, "RuntimeError", "WebAssembly: invalid instance")
+            << jv_undef()
+        }
+        mid := vm.wasm_inst_mods[iid]
+        $fidx := -1
+        $ename := ""
+        if *nm == "wasm.func" {
+            fidx = fn_v.id
+        } else {
+            ename = fn_v.extra + ""
+            for ei in 0:vm.wasm_mods[mid].exports.len {
+                if vm.wasm_mods[mid].exports[ei].kind == 0 && vm.wasm_mods[mid].exports[ei].name == ename {
+                    fidx = vm.wasm_mods[mid].exports[ei].idx
+                    <-
+                }
+            }
+        }
+        if fidx < 0 {
+            vm.sig = JS_SIG_THROW
+            vm.sig_val = js_make_error(vm, "RuntimeError", "WebAssembly: export not found: " + ename)
+            << jv_undef()
+        }
+        ft_idx := hwasm.wasm_func_type_idx(&vm.wasm_mods[mid], fidx)
+        $wargs := []hwasm.WasmVal{}
+        if ft_idx >= 0 && ft_idx < vm.wasm_mods[mid].types.len {
+            np := vm.wasm_mods[mid].types[ft_idx].params.len
+            for pi in 0:np {
+                pt := vm.wasm_mods[mid].types[ft_idx].params[pi]
+                $av := jv_undef()
+                if pi < args.len { av = jv_clone(&args[pi]) }
+                $ok_a := true
+                wv := js_wasm_val_from_js(vm, pt, &av, $&ok_a)
+                if !ok_a { << jv_undef() }
+                wargs.push(wv)
+            }
+        } else {
+            for ai in 0:args.len {
+                wargs.push(hwasm.WasmVal{kind: hwasm.WASM_T_I32, iv: js_to_i32(&args[ai]), fv: 0.0, hi: i64(0)})
+            }
+        }
+        << js_wasm_run_trampoline(vm, mid, iid, fidx, &wargs, *nm == "wasm.export", &ename)
+    }
+    if *nm == "wasm.mem.grow" {
+        if args.len < 1 { << js_throw_error(vm, "TypeError", "Memory.grow requires delta argument") }
+        delta := js_to_num(&args[0])
+        if delta != delta || delta < 0.0 || delta > 65536.0 {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Memory.grow: invalid delta")
+        }
+        old_p := js_wasm_mem_grow_idx(vm, aux, int(delta))
+        if old_p < 0 {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Memory.grow: failed to grow memory")
+        }
+        << jv_num(f64(old_p))
+    }
+    if *nm == "wasm.tbl.get" {
+        if aux < 0 || aux >= vm.wasm_tables.len { << jv_undef() }
+        if args.len < 1 { << js_throw_error(vm, "RangeError", "WebAssembly.Table.get: missing index") }
+        idx := int(js_to_num(&args[0]))
+        if idx < 0 || idx >= vm.wasm_tables[aux].entries.len {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Table.get: index out of range")
+        }
+        << jv_clone(&vm.wasm_tables[aux].entries[idx])
+    }
+    if *nm == "wasm.tbl.set" {
+        if aux < 0 || aux >= vm.wasm_tables.len { << jv_undef() }
+        if args.len < 1 { << js_throw_error(vm, "TypeError", "WebAssembly.Table.set: missing index") }
+        idx := int(js_to_num(&args[0]))
+        if idx < 0 || idx >= vm.wasm_tables[aux].entries.len {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Table.set: index out of range")
+        }
+        vt := js_wasm_valtype_from_str(&vm.wasm_tables[aux].elem)
+        $sv := jv_undef()
+        if args.len >= 2 { sv = jv_clone(&args[1]) }
+        else if vt == hwasm.WASM_T_FUNCREF { sv = jv_null() }
+        $ok_t := true
+        wv := js_wasm_val_from_js(vm, vt, &sv, $&ok_t)
+        if !ok_t { << jv_undef() }
+        $norm_sv := js_wasm_val_to_js(vm, &wv)
+        if vt == hwasm.WASM_T_FUNCREF && sv.kind == JS_NATIVE { norm_sv = jv_clone(&sv) }
+        vm.wasm_tables[aux].entries[idx] = jv_clone(&norm_sv)
+        $fn_iid := -1
+        if sv.kind == JS_NATIVE && (sv.s == "wasm.export" || sv.s == "wasm.func") { fn_iid = sv.aux }
+        for li in 0:vm.wasm_tables[aux].inst_ids.len {
+            tiid := vm.wasm_tables[aux].inst_ids[li]
+            tidx := vm.wasm_tables[aux].inst_tidxs[li]
+            if tiid >= 0 && tiid < vm.wasm_insts.len {
+                $raw_v := wv.iv
+                if vt == hwasm.WASM_T_FUNCREF && wv.iv > i64(0) && fn_iid != tiid {
+                    raw_v = i64(0)
+                }
+                if tidx >= 0 && tidx < vm.wasm_insts[tiid].tables.len && idx < vm.wasm_insts[tiid].tables[tidx].entries.len {
+                    vm.wasm_insts[tiid].tables[tidx].entries[idx] = raw_v
+                }
+                if tidx == 0 && vt == hwasm.WASM_T_FUNCREF && idx < vm.wasm_insts[tiid].table.len {
+                    vm.wasm_insts[tiid].table[idx] = hcore.aq_sel_i(raw_v > i64(0), int(raw_v - i64(1)), -1)
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "wasm.tbl.grow" {
+        if aux < 0 || aux >= vm.wasm_tables.len { << jv_num(-1.0) }
+        if args.len < 1 { << js_throw_error(vm, "TypeError", "WebAssembly.Table.grow: missing delta") }
+        delta := int(js_to_num(&args[0]))
+        old_len := vm.wasm_tables[aux].entries.len
+        new_len := old_len + delta
+        eff_max := hcore.aq_sel_i(vm.wasm_tables[aux].max_len >= 0, hcore.aq_min_i(65536, vm.wasm_tables[aux].max_len), 65536)
+        if delta < 0 || new_len > eff_max {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Table.grow: failed to grow table")
+        }
+        vt := js_wasm_valtype_from_str(&vm.wasm_tables[aux].elem)
+        $fill_v := jv_undef()
+        if args.len >= 2 { fill_v = jv_clone(&args[1]) }
+        else if vt == hwasm.WASM_T_FUNCREF { fill_v = jv_null() }
+        $ok_g := true
+        fwv := js_wasm_val_from_js(vm, vt, &fill_v, $&ok_g)
+        if !ok_g { << jv_undef() }
+        $norm_fill := js_wasm_val_to_js(vm, &fwv)
+        if vt == hwasm.WASM_T_FUNCREF && fill_v.kind == JS_NATIVE { norm_fill = jv_clone(&fill_v) }
+        for _ in 0:delta {
+            vm.wasm_tables[aux].entries.push(jv_clone(&norm_fill))
+        }
+        $fn_iid := -1
+        if fill_v.kind == JS_NATIVE && (fill_v.s == "wasm.export" || fill_v.s == "wasm.func") { fn_iid = fill_v.aux }
+        for li in 0:vm.wasm_tables[aux].inst_ids.len {
+            tiid := vm.wasm_tables[aux].inst_ids[li]
+            tidx := vm.wasm_tables[aux].inst_tidxs[li]
+            if tiid >= 0 && tiid < vm.wasm_insts.len {
+                $raw_v := fwv.iv
+                if vt == hwasm.WASM_T_FUNCREF && fwv.iv > i64(0) && fn_iid != tiid { raw_v = i64(0) }
+                if tidx >= 0 && tidx < vm.wasm_insts[tiid].tables.len {
+                    for _ in 0:delta { vm.wasm_insts[tiid].tables[tidx].entries.push(raw_v) }
+                }
+                if tidx == 0 && vt == hwasm.WASM_T_FUNCREF {
+                    legacy_v := hcore.aq_sel_i(raw_v > i64(0), int(raw_v - i64(1)), -1)
+                    for _ in 0:delta { vm.wasm_insts[tiid].table.push(legacy_v) }
+                }
+            }
+        }
+        << jv_num(f64(old_len))
+    }
+    if *nm == "wasm.glob.valueOf" {
+        << js_wasm_global_get_val(vm, aux)
+    }
+    if *nm == "WebAssembly.Module.exports" {
+        if args.len < 1 || args[0].kind != JS_OBJ || js_obj_get(vm, args[0].id, &"__ctor").s != "WebAssembly.Module" {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Module.exports requires a WebAssembly.Module")
+        }
+        mid := int(js_obj_get(vm, args[0].id, &"__mid").n)
+        if mid < 0 || mid >= vm.wasm_mods.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+        $items := []JsVal{}
+        for ei in 0:vm.wasm_mods[mid].exports.len {
+            ex_name := vm.wasm_mods[mid].exports[ei].name + ""
+            ex_kind := vm.wasm_mods[mid].exports[ei].kind
+            eo := js_new_obj(vm, -1)
+            js_obj_set(vm, eo, "name", jv_str(ex_name))
+            $kstr := "function"
+            if ex_kind == 1 { kstr = "table" }
+            else if ex_kind == 2 { kstr = "memory" }
+            else if ex_kind == 3 { kstr = "global" }
+            js_obj_set(vm, eo, "kind", jv_str(kstr))
+            items.push(jv_obj(eo))
+        }
+        << jv_arr(js_new_arr(vm, items))
+    }
+    if *nm == "WebAssembly.Module.imports" {
+        if args.len < 1 || args[0].kind != JS_OBJ || js_obj_get(vm, args[0].id, &"__ctor").s != "WebAssembly.Module" {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Module.imports requires a WebAssembly.Module")
+        }
+        mid := int(js_obj_get(vm, args[0].id, &"__mid").n)
+        if mid < 0 || mid >= vm.wasm_mods.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+        $items := []JsVal{}
+        for ii in 0:vm.wasm_mods[mid].imports.len {
+            im_mod := vm.wasm_mods[mid].imports[ii].mod_name + ""
+            im_fld := vm.wasm_mods[mid].imports[ii].field_name + ""
+            im_kind := vm.wasm_mods[mid].imports[ii].kind
+            io := js_new_obj(vm, -1)
+            js_obj_set(vm, io, "module", jv_str(im_mod))
+            js_obj_set(vm, io, "name", jv_str(im_fld))
+            $kstr := "function"
+            if im_kind == 1 { kstr = "table" }
+            else if im_kind == 2 { kstr = "memory" }
+            else if im_kind == 3 { kstr = "global" }
+            js_obj_set(vm, io, "kind", jv_str(kstr))
+            items.push(jv_obj(io))
+        }
+        << jv_arr(js_new_arr(vm, items))
+    }
+    if *nm == "WebAssembly.Module.customSections" {
+        if args.len < 2 || args[0].kind != JS_OBJ || js_obj_get(vm, args[0].id, &"__ctor").s != "WebAssembly.Module" {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Module.customSections requires a WebAssembly.Module")
+        }
+        mid := int(js_obj_get(vm, args[0].id, &"__mid").n)
+        sname := js_to_str(vm, &args[1])
+        if mid < 0 || mid >= vm.wasm_mods.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+        $items := []JsVal{}
+        for ci in 0:vm.wasm_mods[mid].custom_names.len {
+            if vm.wasm_mods[mid].custom_names[ci] == sname && ci < vm.wasm_mods[mid].custom_starts.len && ci < vm.wasm_mods[mid].custom_lens.len {
+                st := vm.wasm_mods[mid].custom_starts[ci]
+                cl := vm.wasm_mods[mid].custom_lens[ci]
+                $bs := []u8{}
+                if st >= 0 && cl >= 0 && st + cl <= vm.wasm_mods[mid].raw.len {
+                    bs.reserve(cl)
+                    for bi in 0:cl { bs.push(u8(vm.wasm_mods[mid].raw[st + bi] & 255)) }
+                }
+                items.push(js_make_ab_obj_bytes(vm, bs))
+            }
+        }
+        << jv_arr(js_new_arr(vm, items))
+    }
+    if *nm == "WebAssembly.validate" {
+        if args.len < 1 { << jv_bool(false) }
+        raw := js_extract_wasm_bytes(vm, &args[0], 0)
+        if !hwasm.wasm_is_binary(&raw) { << jv_bool(false) }
+        m := hwasm.wasm_decode_module(&raw)
+        << jv_bool(m.ok)
+    }
+    if *nm == "wstream.rej_cont" {
+        if aux >= 0 && aux < vm.objs.len {
+            opid := int(js_obj_get(vm, aux, &"__out_p").n)
+            $rval := jv_undef()
+            if args.len >= 1 { rval = jv_clone(&args[0]) }
+            js_promise_settle(vm, opid, true, rval)
+        }
+        << jv_undef()
+    }
+    if *nm == "wstream.resp_ok" {
+        if aux >= 0 && aux < vm.objs.len {
+            opid := int(js_obj_get(vm, aux, &"__out_p").n)
+            is_inst := js_obj_get(vm, aux, &"__is_inst").b
+            has_imp := js_obj_get(vm, aux, &"__has_imp").b
+            imp_v := js_obj_get(vm, aux, &"__imp")
+            $src_v := jv_undef()
+            if args.len >= 1 { src_v = jv_clone(&args[0]) }
+            $raw := ""
+            $lazy_cs := ""
+            $bad_status := false
+            $st_code := 200
+            if src_v.kind == JS_OBJ && src_v.id >= 0 && src_v.id < vm.objs.len {
+                ok_v := js_obj_get(vm, src_v.id, &"ok")
+                st_v := js_obj_get(vm, src_v.id, &"status")
+                if ok_v.kind == JS_BOOL && !ok_v.b {
+                    bad_status = true
+                    if st_v.kind == JS_NUM { st_code = int(st_v.n) }
+                } else if st_v.kind == JS_NUM && (int(st_v.n) < 200 || int(st_v.n) >= 300) {
+                    bad_status = true
+                    st_code = int(st_v.n)
+                }
+                lw_cs := js_obj_get(vm, src_v.id, &"__lazy_wasm_url")
+                if lw_cs.kind == JS_STR && lw_cs.s.len > 0 { lazy_cs = lw_cs.s + "" }
+                bv := js_obj_get(vm, src_v.id, &"__body")
+                if bv.kind == JS_STR { raw = bv.s + "" }
+                else { raw = js_extract_wasm_bytes(vm, &src_v, 0) }
+            } else {
+                raw = js_extract_wasm_bytes(vm, &src_v, 0)
+            }
+            if bad_status {
+                js_promise_settle(vm, opid, true, js_make_error(vm, "TypeError", "WebAssembly streaming: HTTP error status " + str(st_code)))
+                << jv_undef()
+            }
+            if raw.len == 0 && lazy_cs.len > 0 && !is_inst {
+                mo_l := js_new_obj(vm, -1)
+                js_obj_set(vm, mo_l, "__ctor", jv_str("WebAssembly.Module"))
+                js_obj_set(vm, mo_l, "__mid", jv_num(-1.0))
+                js_obj_set(vm, mo_l, "__lazy_wasm_url", jv_str(lazy_cs))
+                js_promise_settle(vm, opid, false, jv_obj(mo_l))
+                << jv_undef()
+            }
+            $merr := ""
+            if raw.len == 0 && lazy_cs.len > 0 {
+                lmid := js_wasm_fetch_and_wrap_url(vm, &lazy_cs, $&merr)
+                if lmid < 0 {
+                    js_promise_settle(vm, opid, true, js_make_error(vm, "CompileError", merr))
+                    << jv_undef()
+                }
+                mo_lf := js_new_obj(vm, -1)
+                js_obj_set(vm, mo_lf, "__ctor", jv_str("WebAssembly.Module"))
+                js_obj_set(vm, mo_lf, "__mid", jv_num(f64(lmid)))
+                $ek := ""
+                $ierr := ""
+                io := js_wasm_wrap_instance_ex(vm, lmid, has_imp, &imp_v, $&ek, $&ierr)
+                if io < 0 {
+                    js_promise_settle(vm, opid, true, js_make_error(vm, ek, ierr))
+                    << jv_undef()
+                }
+                pair := js_new_obj(vm, -1)
+                js_obj_set(vm, pair, "module", jv_obj(mo_lf))
+                js_obj_set(vm, pair, "instance", jv_obj(io))
+                js_promise_settle(vm, opid, false, jv_obj(pair))
+                << jv_undef()
+            }
+            mo := js_wasm_wrap_module(vm, &raw, $&merr)
+            if mo < 0 {
+                js_promise_settle(vm, opid, true, js_make_error(vm, "CompileError", merr))
+                << jv_undef()
+            }
+            if !is_inst {
+                js_promise_settle(vm, opid, false, jv_obj(mo))
+                << jv_undef()
+            }
+            mid := int(js_obj_get(vm, mo, &"__mid").n)
+            $ek := ""
+            $ierr := ""
+            io := js_wasm_wrap_instance_ex(vm, mid, has_imp, &imp_v, $&ek, $&ierr)
+            if io < 0 {
+                js_promise_settle(vm, opid, true, js_make_error(vm, ek, ierr))
+                << jv_undef()
+            }
+            pair := js_new_obj(vm, -1)
+            js_obj_set(vm, pair, "module", jv_obj(mo))
+            js_obj_set(vm, pair, "instance", jv_obj(io))
+            js_promise_settle(vm, opid, false, jv_obj(pair))
+        }
+        << jv_undef()
+    }
+    if *nm == "WebAssembly.compileStreaming" || *nm == "WebAssembly.instantiateStreaming" {
+        is_inst := *nm == "WebAssembly.instantiateStreaming"
+        p := js_make_promise(vm)
+        if args.len < 1 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", *nm + ": missing response"))
+            << jv_obj(p)
+        }
+        ctx_o := js_new_obj(vm, -1)
+        js_obj_set(vm, ctx_o, "__out_p", jv_num(f64(p)))
+        js_obj_set(vm, ctx_o, "__is_inst", jv_bool(is_inst))
+        has_imp := is_inst && args.len >= 2 && args[1].kind != JS_UNDEF
+        js_obj_set(vm, ctx_o, "__has_imp", jv_bool(has_imp))
+        if has_imp { js_obj_set(vm, ctx_o, "__imp", jv_clone(&args[1])) }
+        else { js_obj_set(vm, ctx_o, "__imp", jv_undef()) }
+
+        src_v := &args[0]
+        if src_v.kind == JS_OBJ && src_v.id >= 0 && js_obj_get(vm, src_v.id, &"__ctor").s == "Promise" {
+            pst := int(js_obj_get(vm, src_v.id, &"__state").n)
+            if pst == 1 {
+                rval := js_obj_get(vm, src_v.id, &"__val")
+                _ := js_call_val(vm, jv_native("wstream.resp_ok", ctx_o), jv_undef(), &[rval])
+                << jv_obj(p)
+            }
+            if pst == 2 {
+                eval := js_obj_get(vm, src_v.id, &"__err")
+                js_promise_settle(vm, p, true, eval)
+                << jv_obj(p)
+            }
+            _ := js_promise_then(vm, src_v.id, jv_native("wstream.resp_ok", ctx_o), jv_native("wstream.rej_cont", ctx_o))
+            << jv_obj(p)
+        }
+        _ := js_call_val(vm, jv_native("wstream.resp_ok", ctx_o), jv_undef(), &[jv_clone(src_v)])
+        << jv_obj(p)
+    }
+    if *nm == "WebAssembly.compile" {
+        p := js_make_promise(vm)
+        if args.len < 1 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "WebAssembly.compile: missing buffer"))
+            << jv_obj(p)
+        }
+        raw := js_extract_wasm_bytes(vm, &args[0], 0)
+        if raw.len == 0 && args[0].kind == JS_OBJ && args[0].id >= 0 {
+            lw_c := js_obj_get(vm, args[0].id, &"__lazy_wasm_url")
+            if lw_c.kind == JS_STR && lw_c.s.len > 0 {
+                mo_lc := js_new_obj(vm, -1)
+                js_obj_set(vm, mo_lc, "__ctor", jv_str("WebAssembly.Module"))
+                js_obj_set(vm, mo_lc, "__mid", jv_num(-1.0))
+                js_obj_set(vm, mo_lc, "__lazy_wasm_url", jv_str(lw_c.s + ""))
+                js_promise_settle(vm, p, false, jv_obj(mo_lc))
+                << jv_obj(p)
+            }
+        }
+        $werr := ""
+        mo := js_wasm_wrap_module(vm, &raw, $&werr)
+        if mo < 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "CompileError", werr))
+        } else {
+            js_promise_settle(vm, p, false, jv_obj(mo))
+        }
+        << jv_obj(p)
+    }
+    if *nm == "WebAssembly.instantiate" {
+        p := js_make_promise(vm)
+        if args.len < 1 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "WebAssembly.instantiate: missing argument"))
+            << jv_obj(p)
+        }
+        has_imp := args.len >= 2 && args[1].kind != JS_UNDEF
+        $imp_v := jv_undef()
+        if has_imp { imp_v = jv_clone(&args[1]) }
+        if args[0].kind == JS_OBJ && js_obj_get(vm, args[0].id, &"__ctor").s == "WebAssembly.Module" {
+            $mid := int(js_obj_get(vm, args[0].id, &"__mid").n)
+            $ierr := ""
+            $ek := "LinkError"
+            if mid < 0 && !vm.in_initial_load {
+                lw_i := js_obj_get(vm, args[0].id, &"__lazy_wasm_url")
+                if lw_i.kind == JS_STR && lw_i.s.len > 0 {
+                    mid = js_wasm_fetch_and_wrap_url(vm, &lw_i.s, $&ierr)
+                    if mid >= 0 { js_obj_set(vm, args[0].id, "__mid", jv_num(f64(mid))) }
+                    else { ek = "CompileError" }
+                }
+            }
+            if ierr.len > 0 && mid < 0 {
+                js_promise_settle(vm, p, true, js_make_error(vm, ek, ierr))
+            } else {
+                io := js_wasm_wrap_instance_ex(vm, mid, has_imp, &imp_v, $&ek, $&ierr)
+                if io < 0 {
+                    js_promise_settle(vm, p, true, js_make_error(vm, ek, ierr))
+                } else {
+                    js_promise_settle(vm, p, false, jv_obj(io))
+                }
+            }
+            << jv_obj(p)
+        }
+        raw := js_extract_wasm_bytes(vm, &args[0], 0)
+        $merr := ""
+        mo := js_wasm_wrap_module(vm, &raw, $&merr)
+        if mo < 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "CompileError", merr))
+            << jv_obj(p)
+        }
+        mid := int(js_obj_get(vm, mo, &"__mid").n)
+        $ek := "LinkError"
+        $ierr := ""
+        io := js_wasm_wrap_instance_ex(vm, mid, has_imp, &imp_v, $&ek, $&ierr)
+        if io < 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, ek, ierr))
+            << jv_obj(p)
+        }
+        pair := js_new_obj(vm, -1)
+        js_obj_set(vm, pair, "module", jv_obj(mo))
+        js_obj_set(vm, pair, "instance", jv_obj(io))
+        js_promise_settle(vm, p, false, jv_obj(pair))
+        << jv_obj(p)
+    }
+    if *nm == "WebAssembly.Module" {
+        if args.len < 1 {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Module: missing buffer argument")
+        }
+        raw := js_extract_wasm_bytes(vm, &args[0], 0)
+        $merr := ""
+        mo := js_wasm_wrap_module(vm, &raw, $&merr)
+        if mo < 0 {
+            vm.sig = JS_SIG_THROW
+            vm.sig_val = js_make_error(vm, "CompileError", merr)
+            << jv_undef()
+        }
+        << jv_obj(mo)
+    }
+    if *nm == "WebAssembly.Instance" {
+        if args.len < 1 || args[0].kind != JS_OBJ || js_obj_get(vm, args[0].id, &"__ctor").s != "WebAssembly.Module" {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Instance: first argument must be WebAssembly.Module")
+        }
+        mid := int(js_obj_get(vm, args[0].id, &"__mid").n)
+        has_imp := args.len >= 2 && args[1].kind != JS_UNDEF
+        $imp_v := jv_undef()
+        if has_imp { imp_v = jv_clone(&args[1]) }
+        $ek := "LinkError"
+        $ierr := ""
+        io := js_wasm_wrap_instance_ex(vm, mid, has_imp, &imp_v, $&ek, $&ierr)
+        if io < 0 {
+            vm.sig = JS_SIG_THROW
+            vm.sig_val = js_make_error(vm, ek, ierr)
+            << jv_undef()
+        }
+        << jv_obj(io)
+    }
+    if *nm == "WebAssembly.Memory" {
+        if args.len < 1 || args[0].kind != JS_OBJ {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Memory requires a descriptor object")
+        }
+        iv := js_obj_get(vm, args[0].id, &"initial")
+        if iv.kind != JS_NUM {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Memory descriptor requires initial")
+        }
+        init_p := int(iv.n)
+        cap_p := hcore.aq_sel_i(xu_target_os() == 6, hwasm.WASM_XUOS_MAX_PAGES, hwasm.WASM_MAX_PAGES)
+        $max_p := cap_p
+        mv := js_obj_get(vm, args[0].id, &"maximum")
+        if mv.kind == JS_NUM { max_p = int(mv.n) }
+        if init_p < 0 || max_p < 0 || init_p > max_p || max_p > 65536 || init_p > cap_p {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Memory: invalid initial/maximum pages")
+        }
+        wmid := js_wasm_make_mem_obj(vm, init_p, max_p, &[]u8{})
+        << jv_obj(vm.wasm_mems[wmid].mem_oid)
+    }
+    if *nm == "WebAssembly.Table" {
+        if args.len < 1 || args[0].kind != JS_OBJ {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Table requires a descriptor object")
+        }
+        el_s := js_to_str(vm, &js_obj_get(vm, args[0].id, &"element"))
+        if el_s != "anyfunc" && el_s != "funcref" && el_s != "externref" {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Table: invalid element type")
+        }
+        iv := js_obj_get(vm, args[0].id, &"initial")
+        if iv.kind != JS_NUM {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Table descriptor requires initial")
+        }
+        init_n := int(iv.n)
+        $max_n := -1
+        mv := js_obj_get(vm, args[0].id, &"maximum")
+        if mv.kind == JS_NUM { max_n = int(mv.n) }
+        if init_n < 0 || init_n > 65536 || (max_n >= 0 && init_n > max_n) {
+            << js_throw_error(vm, "RangeError", "WebAssembly.Table: invalid initial/maximum")
+        }
+        vt := js_wasm_valtype_from_str(&el_s)
+        $init_v := jv_undef()
+        if args.len >= 2 { init_v = jv_clone(&args[1]) }
+        else if vt == hwasm.WASM_T_FUNCREF { init_v = jv_null() }
+        $ok_t := true
+        wv := js_wasm_val_from_js(vm, vt, &init_v, $&ok_t)
+        if !ok_t { << jv_undef() }
+        $norm_init := js_wasm_val_to_js(vm, &wv)
+        if vt == hwasm.WASM_T_FUNCREF && init_v.kind == JS_NATIVE { norm_init = jv_clone(&init_v) }
+        wtid := js_wasm_make_table_obj(vm, el_s, init_n, max_n, norm_init)
+        << jv_obj(vm.wasm_tables[wtid].tbl_oid)
+    }
+    if *nm == "WebAssembly.Global" {
+        if args.len < 1 || args[0].kind != JS_OBJ {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Global requires a descriptor object")
+        }
+        vs := js_to_str(vm, &js_obj_get(vm, args[0].id, &"value"))
+        vt := js_wasm_valtype_from_str(&vs)
+        if vt < 0 || vt == hwasm.WASM_T_V128 {
+            << js_throw_error(vm, "TypeError", "WebAssembly.Global: invalid value type: " + vs)
+        }
+        mut_b := js_to_bool(&js_obj_get(vm, args[0].id, &"mutable"))
+        $raw_init := jv_num(0.0)
+        if vt == hwasm.WASM_T_I64 { raw_init = jv_bigint("0") }
+        else if vt == hwasm.WASM_T_FUNCREF { raw_init = jv_null() }
+        else if vt == hwasm.WASM_T_EXTERNREF { raw_init = jv_undef() }
+        if args.len >= 2 && (args[1].kind != JS_UNDEF || vt == hwasm.WASM_T_EXTERNREF) {
+            raw_init = jv_clone(&args[1])
+        }
+        $ok_g := true
+        wv := js_wasm_val_from_js(vm, vt, &raw_init, $&ok_g)
+        if !ok_g { << jv_undef() }
+        norm_init := js_wasm_val_to_js(vm, &wv)
+        << jv_obj(js_wasm_make_global_obj(vm, vt, mut_b, norm_init))
+    }
+    if *nm == "eval" && args.len >= 1 {
+        code := js_to_str(vm, &args[0])
+        << js_eval_nested(vm, &code)
+    }
+    if *nm == "Function" {
+        $body_s := ""
+        if args.len >= 1 {
+            last_ai := args.len - 1
+            body_s = js_to_str(vm, &args[last_ai])
+        }
+        $p_list := ""
+        for pi in 0:(hcore.aq_max_i(0, args.len - 1)) {
+            if pi > 0 { p_list = p_list + "," }
+            p_list = p_list + js_to_str(vm, &args[pi])
+        }
+        fn_src := "(function(" + p_list + "){" + body_s + "})"
+        << js_eval_nested(vm, &fn_src)
+    }
+    if *nm == "isFinite" {
+        if args.len == 0 { << jv_bool(false) }
+        n := js_to_num(&args[0])
+        << jv_bool(n == n && n < 1.0e300 && n > -1.0e300)
+    }
+    if *nm == "Number.isInteger" {
+        if args.len == 0 || args[0].kind != JS_NUM { << jv_bool(false) }
+        n := args[0].n
+        << jv_bool(n == n && f64(i64(n)) == n)
+    }
+    if *nm == "URL.createObjectURL" {
+        if args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            ctor := js_obj_get(vm, args[0].id, &"__ctor")
+            if ctor.kind == JS_STR && ctor.s == "MediaSource" {
+                << jv_str("blob:xumse:" + str(args[0].id))
+            }
+            bv := js_obj_get(vm, args[0].id, &"__bid")
+            if bv.kind == JS_NUM { << jv_str("blob:horizon://object/" + str(int(bv.n))) }
+        }
+        << jv_str("blob:horizon://object/1")
+    }
+    if *nm == "nav.sendBeacon" {
+        << jv_bool(true)
+    }
+    *handled = false
+    << jv_undef()
+}
+
+fn js_call_native_media_idb_et(vm $&JsVm, fn_v &JsVal, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    nm := &fn_v.s
+    aux := fn_v.aux
+    if *nm == "ctx.gradient" || *nm == "ctx.grad_rad" {
+        g := js_new_obj(vm, -1)
+        is_rad := *nm == "ctx.grad_rad"
+        js_obj_set(vm, g, "__grad", jv_bool(true))
+        js_obj_set(vm, g, "__grad_rad", jv_bool(is_rad))
+        js_obj_set(vm, g, "x0", jv_num(js_canvas_arg_f64(args, 0, 0.0)))
+        js_obj_set(vm, g, "y0", jv_num(js_canvas_arg_f64(args, 1, 0.0)))
+        if is_rad {
+            js_obj_set(vm, g, "r0", jv_num(js_canvas_arg_f64(args, 2, 0.0)))
+            js_obj_set(vm, g, "x1", jv_num(js_canvas_arg_f64(args, 3, 50.0)))
+            js_obj_set(vm, g, "y1", jv_num(js_canvas_arg_f64(args, 4, 50.0)))
+            js_obj_set(vm, g, "r1", jv_num(js_canvas_arg_f64(args, 5, 50.0)))
+        } else {
+            js_obj_set(vm, g, "x1", jv_num(js_canvas_arg_f64(args, 2, 100.0)))
+            js_obj_set(vm, g, "y1", jv_num(js_canvas_arg_f64(args, 3, 0.0)))
+            js_obj_set(vm, g, "r1", jv_num(0.0))
+        }
+        js_obj_set(vm, g, "c0", jv_num(0.0))
+        js_obj_set(vm, g, "c1", jv_num(0.0))
+        js_obj_set(vm, g, "a0", jv_num(255.0))
+        js_obj_set(vm, g, "a1", jv_num(255.0))
+        js_obj_set(vm, g, "has_c0", jv_bool(false))
+        js_obj_set(vm, g, "has_c1", jv_bool(false))
+        js_obj_set(vm, g, "__stop_offs", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, g, "__stop_rgbs", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, g, "__stop_as", jv_arr(js_new_arr(vm, []JsVal{})))
+        js_obj_set(vm, g, "addColorStop", jv_native("ctx.grad.addColorStop", g))
+        << jv_obj(g)
+    }
+    if *nm == "ctx.grad.addColorStop" {
+        if aux >= 0 && aux < vm.objs.len && args.len >= 2 {
+            off := js_canvas_arg_f64(args, 0, 0.0)
+            if off < 0.0 || off > 1.0 || off != off {
+                << js_throw_dom_exc(vm, "IndexSizeError", 1, "Gradient offset out of range")
+            }
+            cs := js_to_str(vm, &args[1])
+            $rgb := 0
+            $ca := 255
+            if js_canvas_parse_rgba(&cs, $&rgb, $&ca) {
+                offs_v := js_obj_get(vm, aux, &"__stop_offs")
+                rgbs_v := js_obj_get(vm, aux, &"__stop_rgbs")
+                as_v := js_obj_get(vm, aux, &"__stop_as")
+                if offs_v.kind == JS_ARR && rgbs_v.kind == JS_ARR && as_v.kind == JS_ARR {
+                    oaid := offs_v.id
+                    raid := rgbs_v.id
+                    aaid := as_v.id
+                    // Insert sorted by offset
+                    $ins := vm.arrs[oaid].items.len
+                    for si in 0:vm.arrs[oaid].items.len {
+                        if off < vm.arrs[oaid].items[si].n {
+                            ins = si
+                            <-
+                        }
+                    }
+                    vm.arrs[oaid].items.push(jv_num(off))
+                    vm.arrs[raid].items.push(jv_num(f64(rgb)))
+                    vm.arrs[aaid].items.push(jv_num(f64(ca)))
+                    $mi := vm.arrs[oaid].items.len - 1
+                    while mi > ins {
+                        vm.arrs[oaid].items[mi] = vm.arrs[oaid].items[mi - 1]
+                        vm.arrs[raid].items[mi] = vm.arrs[raid].items[mi - 1]
+                        vm.arrs[aaid].items[mi] = vm.arrs[aaid].items[mi - 1]
+                        mi -= 1
+                    }
+                    vm.arrs[oaid].items[ins] = jv_num(off)
+                    vm.arrs[raid].items[ins] = jv_num(f64(rgb))
+                    vm.arrs[aaid].items[ins] = jv_num(f64(ca))
+                }
+                if !js_obj_get(vm, aux, &"has_c0").b || off <= 0.01 {
+                    js_obj_set(vm, aux, "c0", jv_num(f64(rgb)))
+                    js_obj_set(vm, aux, "a0", jv_num(f64(ca)))
+                    js_obj_set(vm, aux, "has_c0", jv_bool(true))
+                    if !js_obj_get(vm, aux, &"has_c1").b {
+                        js_obj_set(vm, aux, "c1", jv_num(f64(rgb)))
+                        js_obj_set(vm, aux, "a1", jv_num(f64(ca)))
+                    }
+                } else {
+                    js_obj_set(vm, aux, "c1", jv_num(f64(rgb)))
+                    js_obj_set(vm, aux, "a1", jv_num(f64(ca)))
+                    js_obj_set(vm, aux, "has_c1", jv_bool(true))
+                }
+            }
+        }
+        << jv_undef()
+    }
+    if hcore.aq_starts_with(nm, "caches.") || hcore.aq_starts_with(nm, "cache.") {
+        << js_cache_dispatch(vm, nm, aux, args)
+    }
+    if hcore.aq_starts_with(nm, "idb.") || hcore.aq_starts_with(nm, "dsl.") {
+        << js_idb_dispatch(vm, nm, aux, args)
+    }
+    if *nm == "MediaSource" {
+        ms := js_new_obj(vm, -1)
+        js_et_init(vm, ms)
+        sb_arr := js_new_arr(vm, []JsVal{})
+        asb_arr := js_new_arr(vm, []JsVal{})
+        js_obj_set(vm, ms, "__ctor", jv_str("MediaSource"))
+        js_obj_set(vm, ms, "addEventListener", jv_native("et.add", ms))
+        js_obj_set(vm, ms, "removeEventListener", jv_native("et.remove", ms))
+        js_obj_set(vm, ms, "dispatchEvent", jv_native("et.dispatch", ms))
+        js_obj_set(vm, ms, "readyState", jv_str("closed"))
+        js_obj_set(vm, ms, "duration", jv_num(math.nan()))
+        js_obj_set(vm, ms, "sourceBuffers", jv_arr(sb_arr))
+        js_obj_set(vm, ms, "activeSourceBuffers", jv_arr(asb_arr))
+        js_obj_set(vm, ms, "__media_nid", jv_num(-1.0))
+        js_obj_set(vm, ms, "addSourceBuffer", jv_native("ms.addSourceBuffer", ms))
+        js_obj_set(vm, ms, "removeSourceBuffer", jv_native("ms.removeSourceBuffer", ms))
+        js_obj_set(vm, ms, "endOfStream", jv_native("ms.endOfStream", ms))
+        js_obj_set(vm, ms, "setLiveSeekableRange", jv_native("noop", 0))
+        js_obj_set(vm, ms, "clearLiveSeekableRange", jv_native("noop", 0))
+        << jv_obj(ms)
+    }
+    if *nm == "MediaSource.isTypeSupported" {
+        if args.len == 0 { << jv_bool(false) }
+        mt := js_to_str(vm, &args[0])
+        << jv_bool(hmedia.br_media_is_type_supported(&mt))
+    }
+    if *nm == "ms.addSourceBuffer" {
+        mime := hcore.aq_sel_s(args.len >= 1, js_to_str(vm, &args[0]), "")
+        bid := js_new_blob_slot(vm, "", mime + "")
+        sb := js_new_obj(vm, -1)
+        js_et_init(vm, sb)
+        js_obj_set(vm, sb, "__ctor", jv_str("SourceBuffer"))
+        js_obj_set(vm, sb, "addEventListener", jv_native("et.add", sb))
+        js_obj_set(vm, sb, "removeEventListener", jv_native("et.remove", sb))
+        js_obj_set(vm, sb, "dispatchEvent", jv_native("et.dispatch", sb))
+        js_obj_set(vm, sb, "__ms_oid", jv_num(f64(aux)))
+        js_obj_set(vm, sb, "__mime", jv_str(mime + ""))
+        js_obj_set(vm, sb, "__bid", jv_num(f64(bid)))
+        js_obj_set(vm, sb, "__loaded", jv_bool(false))
+        js_obj_set(vm, sb, "updating", jv_bool(false))
+        js_obj_set(vm, sb, "mode", jv_str("segments"))
+        js_obj_set(vm, sb, "timestampOffset", jv_num(0.0))
+        js_obj_set(vm, sb, "appendWindowStart", jv_num(0.0))
+        js_obj_set(vm, sb, "appendWindowEnd", jv_num(math.inf(1)))
+        js_obj_set(vm, sb, "buffered", js_make_time_ranges(vm, 0.0, 0.0))
+        js_obj_set(vm, sb, "appendBuffer", jv_native("sb.appendBuffer", sb))
+        js_obj_set(vm, sb, "remove", jv_native("sb.remove", sb))
+        js_obj_set(vm, sb, "abort", jv_native("noop", 0))
+        if aux >= 0 && aux < vm.objs.len {
+            sba := js_obj_get(vm, aux, &"sourceBuffers")
+            if sba.kind == JS_ARR && sba.id >= 0 && sba.id < vm.arrs.len {
+                vm.arrs[sba.id].items.push(jv_obj(sb))
+            }
+            asba := js_obj_get(vm, aux, &"activeSourceBuffers")
+            if asba.kind == JS_ARR && asba.id >= 0 && asba.id < vm.arrs.len {
+                vm.arrs[asba.id].items.push(jv_obj(sb))
+            }
+        }
+        << jv_obj(sb)
+    }
+    if *nm == "ms.removeSourceBuffer" && args.len >= 1 && args[0].kind == JS_OBJ {
+        rem_oid := args[0].id
+        if aux >= 0 && aux < vm.objs.len {
+            sba := js_obj_get(vm, aux, &"sourceBuffers")
+            if sba.kind == JS_ARR && sba.id >= 0 && sba.id < vm.arrs.len {
+                sba_id := sba.id
+                $kept := []JsVal{}
+                for ki in 0:vm.arrs[sba_id].items.len {
+                    it := &vm.arrs[sba_id].items[ki]
+                    if it.kind != JS_OBJ || it.id != rem_oid { kept.push(jv_clone(it)) }
+                }
+                vm.arrs[sba_id].items = kept
+            }
+            asba := js_obj_get(vm, aux, &"activeSourceBuffers")
+            if asba.kind == JS_ARR && asba.id >= 0 && asba.id < vm.arrs.len {
+                asba_id := asba.id
+                $kept2 := []JsVal{}
+                for ki2 in 0:vm.arrs[asba_id].items.len {
+                    it2 := &vm.arrs[asba_id].items[ki2]
+                    if it2.kind != JS_OBJ || it2.id != rem_oid { kept2.push(jv_clone(it2)) }
+                }
+                vm.arrs[asba_id].items = kept2
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "ms.endOfStream" {
+        if aux >= 0 && aux < vm.objs.len {
+            js_obj_set(vm, aux, "readyState", jv_str("ended"))
+            sba := js_obj_get(vm, aux, &"sourceBuffers")
+            if sba.kind == JS_ARR && sba.id >= 0 && sba.id < vm.arrs.len {
+                for si in 0:vm.arrs[sba.id].items.len {
+                    sbv := vm.arrs[sba.id].items[si]
+                    if sbv.kind == JS_OBJ {
+                        js_mse_try_load_sb(vm, aux, sbv.id)
+                    }
+                }
+            }
+            js_mse_dispatch(vm, aux, "sourceended")
+        }
+        << jv_undef()
+    }
+    if *nm == "sb.appendBuffer" {
+        if aux >= 0 && aux < vm.objs.len && args.len >= 1 {
+            bid := int(js_obj_get(vm, aux, &"__bid").n)
+            ms_oid := int(js_obj_get(vm, aux, &"__ms_oid").n)
+            chunk := js_val_to_raw_bytes_str(vm, &args[0])
+            if bid >= 0 && bid < vm.blobs.len && chunk.len > 0 {
+                vm.blobs[bid] = vm.blobs[bid] + chunk
+            }
+            js_obj_set(vm, aux, "updating", jv_bool(true))
+            js_mse_dispatch(vm, aux, "updatestart")
+            js_mse_try_load_sb(vm, ms_oid, aux)
+            js_obj_set(vm, aux, "updating", jv_bool(false))
+            js_mse_dispatch(vm, aux, "update")
+            js_mse_dispatch(vm, aux, "updateend")
+        }
+        << jv_undef()
+    }
+    if *nm == "sb.remove" {
+        if aux >= 0 && aux < vm.objs.len {
+            js_obj_set(vm, aux, "updating", jv_bool(true))
+            js_mse_dispatch(vm, aux, "updatestart")
+            js_obj_set(vm, aux, "updating", jv_bool(false))
+            js_mse_dispatch(vm, aux, "update")
+            js_mse_dispatch(vm, aux, "updateend")
+        }
+        << jv_undef()
+    }
+    if *nm == "tr.start" || *nm == "tr.end" {
+        if aux >= 0 && aux < vm.objs.len {
+            tr_len := int(js_obj_get(vm, aux, &"length").n)
+            idx := js_arg_int(args, 0, -1)
+            if args.len == 0 || idx < 0 || idx >= tr_len {
+                << js_throw_dom_exc(vm, "IndexSizeError", 1, "Failed to execute on 'TimeRanges': The index provided is greater than or equal to the maximum bound.")
+            }
+            if *nm == "tr.start" { << jv_num(js_obj_get(vm, aux, &"__start").n) }
+            << jv_num(js_obj_get(vm, aux, &"__end").n)
+        }
+        << js_throw_dom_exc(vm, "IndexSizeError", 1, "TimeRanges index out of range")
+    }
+    if *nm == "EventTarget" {
+        et := js_new_obj(vm, -1)
+        js_et_init(vm, et)
+        js_obj_set(vm, et, "__ctor", jv_str("EventTarget"))
+        js_obj_set(vm, et, "addEventListener", jv_native("et.add", et))
+        js_obj_set(vm, et, "removeEventListener", jv_native("et.remove", et))
+        js_obj_set(vm, et, "dispatchEvent", jv_native("et.dispatch", et))
+        << jv_obj(et)
+    }
+    if *nm == "et.add" && args.len >= 2 {
+        $cap := false
+        $once := false
+        $pas := false
+        $sig_oid := -1
+        js_parse_ev_opts(vm, args, 2, $&cap, $&once, $&pas, $&sig_oid)
+        flags := hcore.aq_sel_i(cap, 1, 0) + hcore.aq_sel_i(once, 2, 0) + hcore.aq_sel_i(pas, 4, 0)
+        js_et_add_ex(vm, aux, js_to_str(vm, &args[0]), jv_clone(&args[1]), flags, sig_oid)
+        << jv_undef()
+    }
+    if *nm == "et.remove" && args.len >= 2 {
+        $cap := false
+        $once := false
+        $pas := false
+        $sig_oid := -1
+        js_parse_ev_opts(vm, args, 2, $&cap, $&once, $&pas, $&sig_oid)
+        js_et_remove_ex(vm, aux, js_to_str(vm, &args[0]), jv_clone(&args[1]), hcore.aq_sel_i(cap, 1, 0))
+        << jv_undef()
+    }
+    if *nm == "abort_ctrl.abort" {
+        if aux >= 0 && aux < vm.objs.len && !js_obj_get(vm, aux, &"aborted").b {
+            $reason := jv_undef()
+            if args.len >= 1 && args[0].kind != JS_UNDEF { reason = jv_clone(&args[0]) }
+            else { reason = js_make_error(vm, "AbortError", "The operation was aborted.") }
+            js_obj_set(vm, aux, "aborted", jv_bool(true))
+            js_obj_set(vm, aux, "reason", jv_clone(&reason))
+            ad_v := js_obj_get(vm, aux, &"__abort_doms")
+            if ad_v.kind == JS_ARR && ad_v.id >= 0 && ad_v.id < vm.arrs.len {
+                for ri in 0:vm.arrs[ad_v.id].items.len {
+                    r_v := vm.arrs[ad_v.id].items[ri]
+                    if r_v.kind == JS_OBJ {
+                        r_nid := int(js_obj_get(vm, r_v.id, &"nid").n)
+                        r_ev := js_obj_get(vm, r_v.id, &"ev").s + ""
+                        r_fn := int(js_obj_get(vm, r_v.id, &"fn_idx").n)
+                        r_cap := int(js_obj_get(vm, r_v.id, &"cap").n)
+                        hdom.js_dom_remove_listener_ex($&vm.dom, r_nid, r_ev, r_fn, r_cap)
+                    }
+                }
+                vm.arrs[ad_v.id].items = []JsVal{}
+            }
+            ae_v := js_obj_get(vm, aux, &"__abort_ets")
+            if ae_v.kind == JS_ARR && ae_v.id >= 0 && ae_v.id < vm.arrs.len {
+                for ri in 0:vm.arrs[ae_v.id].items.len {
+                    r_v := vm.arrs[ae_v.id].items[ri]
+                    if r_v.kind == JS_OBJ {
+                        r_oid := int(js_obj_get(vm, r_v.id, &"oid").n)
+                        r_ev := js_obj_get(vm, r_v.id, &"ev").s + ""
+                        r_fn := js_obj_get(vm, r_v.id, &"fn")
+                        r_cap := int(js_obj_get(vm, r_v.id, &"cap").n)
+                        js_et_remove_ex(vm, r_oid, r_ev, r_fn, r_cap)
+                    }
+                }
+                vm.arrs[ae_v.id].items = []JsVal{}
+            }
+            ab_ev := js_new_obj(vm, -1)
+            js_obj_set(vm, ab_ev, "type", jv_str("abort"))
+            js_obj_set(vm, ab_ev, "defaultPrevented", jv_bool(false))
+            js_obj_set(vm, ab_ev, "preventDefault", jv_native("ev.preventDefault", ab_ev))
+            oa := js_obj_get(vm, aux, &"onabort")
+            if js_is_callable_vm(vm, &oa) {
+                _ := js_call_val(vm, jv_clone(&oa), jv_obj(aux), &[jv_obj(ab_ev)])
+            }
+            _ := js_et_dispatch(vm, aux, jv_obj(ab_ev))
+            js_async_net_abort_signal(vm, aux, jv_clone(&reason))
+        }
+        << jv_undef()
+    }
+    if *nm == "asig.throwIfAborted" {
+        if aux >= 0 && aux < vm.objs.len && js_obj_get(vm, aux, &"aborted").b {
+            vm.sig = JS_SIG_THROW
+            vm.sig_val = js_obj_get(vm, aux, &"reason")
+        }
+        << jv_undef()
+    }
+    if *nm == "Document.parseHTMLUnsafe" {
+        hs := js_arg_str(vm, args, 0, "")
+        dnid := hdom.js_dom_create_elem($&vm.dom, "#document")
+        hdom.js_dom_parse_fragment($&vm.dom, dnid, &hs, false)
+        << jv_dom(dnid)
+    }
+    if *nm == "ei.setFormValue" && aux >= 0 && aux < vm.dom.nodes.len {
+        if args.len == 0 || args[0].kind == JS_NULL || args[0].kind == JS_UNDEF {
+            hdom.js_dom_remove_attr($&vm.dom, aux, "__xjs_face_has_val")
+            hdom.js_dom_remove_attr($&vm.dom, aux, "__xjs_face_val")
+        } else {
+            fv_s := js_to_str(vm, &args[0])
+            hdom.js_dom_set_attr($&vm.dom, aux, "__xjs_face_has_val", "1")
+            hdom.js_dom_set_attr($&vm.dom, aux, "__xjs_face_val", fv_s)
+        }
+        << jv_undef()
+    }
+    if *nm == "ei.setValidity" && aux >= 0 && aux < vm.dom.nodes.len {
+        eoid_ei := js_dom_find_exp(vm, aux)
+        if eoid_ei >= 0 {
+            ei_v := js_obj_get(vm, eoid_ei, &"__xjs_internals")
+            if ei_v.kind == JS_OBJ && ei_v.id >= 0 && ei_v.id < vm.objs.len {
+                vs_v := js_obj_get(vm, ei_v.id, &"validity")
+                vkeys := ["valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"]
+                $any_err := false
+                for vi in 0:vkeys.len {
+                    $fv := false
+                    if args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 {
+                        fv = js_to_bool(&js_obj_get(vm, args[0].id, &vkeys[vi]))
+                    }
+                    if fv { any_err = true }
+                    if vs_v.kind == JS_OBJ && vs_v.id >= 0 { js_obj_set(vm, vs_v.id, vkeys[vi] + "", jv_bool(fv)) }
+                }
+                if vs_v.kind == JS_OBJ && vs_v.id >= 0 { js_obj_set(vm, vs_v.id, "valid", jv_bool(!any_err)) }
+                msg_v := hcore.aq_sel_s(any_err && args.len >= 2 && args[1].kind != JS_UNDEF, js_arg_str(vm, args, 1, ""), "")
+                js_obj_set(vm, ei_v.id, "validationMessage", jv_str(msg_v))
+                hdom.js_dom_set_attr($&vm.dom, aux, "__xjs_face_valid", hcore.aq_sel_s(any_err, "0", "1"))
+            }
+        }
+        << jv_undef()
+    }
+    if (*nm == "ei.checkValidity" || *nm == "ei.reportValidity") && aux >= 0 && aux < vm.dom.nodes.len {
+        $is_v := true
+        eoid_ei := js_dom_find_exp(vm, aux)
+        if eoid_ei >= 0 {
+            ei_v := js_obj_get(vm, eoid_ei, &"__xjs_internals")
+            if ei_v.kind == JS_OBJ && ei_v.id >= 0 {
+                vs_v := js_obj_get(vm, ei_v.id, &"validity")
+                if vs_v.kind == JS_OBJ && vs_v.id >= 0 {
+                    is_v = js_obj_get(vm, vs_v.id, &"valid").b
+                }
+            }
+        }
+        if !is_v { _ := js_dispatch_event(vm, aux, "invalid", "") }
+        << jv_bool(is_v)
+    }
+    if hcore.aq_starts_with(nm, "cst.") && aux >= 0 && aux < vm.dom.nodes.len {
+        $toks := js_cst_split(&hdom.js_dom_get_attr(&vm.dom, aux, "__xjs_custom_states"))
+        $cst_oid := -1
+        eoid_c := js_dom_find_exp(vm, aux)
+        if eoid_c >= 0 {
+            ei_v := js_obj_get(vm, eoid_c, &"__xjs_internals")
+            if ei_v.kind == JS_OBJ && ei_v.id >= 0 {
+                cv := js_obj_get(vm, ei_v.id, &"states")
+                if cv.kind == JS_OBJ { cst_oid = cv.id }
+            }
+        }
+        if *nm == "cst.has" && args.len >= 1 {
+            q := js_to_str(vm, &args[0])
+            for ti in 0:toks.len { if toks[ti] == q { << jv_bool(true) } }
+            << jv_bool(false)
+        }
+        if *nm == "cst.add" && args.len >= 1 {
+            v := js_to_str(vm, &args[0])
+            $seen := false
+            for ti in 0:toks.len { if toks[ti] == v { seen = true } }
+            if !seen && v.len > 0 { toks.push(v) }
+            if cst_oid >= 0 { js_cst_write(vm, cst_oid, aux, &toks) }
+            << jv_obj(cst_oid)
+        }
+        if *nm == "cst.delete" && args.len >= 1 {
+            v := js_to_str(vm, &args[0])
+            $kept := []string{}
+            $rem := false
+            for ti in 0:toks.len {
+                if toks[ti] == v { rem = true }
+                else { kept.push(toks[ti]) }
+            }
+            if rem && cst_oid >= 0 { js_cst_write(vm, cst_oid, aux, &kept) }
+            << jv_bool(rem)
+        }
+        if *nm == "cst.clear" {
+            if cst_oid >= 0 { js_cst_write(vm, cst_oid, aux, &[]string{}) }
+            << jv_undef()
+        }
+        if *nm == "cst.forEach" && args.len >= 1 && js_is_callable_vm(vm, &args[0]) {
+            $recv_v := jv_undef()
+            if cst_oid >= 0 { recv_v = jv_obj(cst_oid) }
+            for ti in 0:toks.len {
+                kv := jv_str(toks[ti] + "")
+                _ := js_call_val(vm, jv_clone(&args[0]), jv_clone(&recv_v), &[jv_clone(&kv), kv, jv_clone(&recv_v)])
+            }
+            << jv_undef()
+        }
+        if *nm == "cst.values" || *nm == "cst.keys" || *nm == "cst.entries" {
+            $arr_it := []JsVal{}
+            for ti in 0:toks.len {
+                if *nm == "cst.entries" {
+                    arr_it.push(jv_arr(js_new_arr(vm, [jv_str(toks[ti] + ""), jv_str(toks[ti] + "")])))
+                } else {
+                    arr_it.push(jv_str(toks[ti] + ""))
+                }
+            }
+            << js_make_arr_iter(vm, arr_it)
+        }
+        << jv_undef()
+    }
+    if *nm == "vt.runCb" && aux >= 0 && aux < vm.objs.len {
+        cb := js_obj_get(vm, aux, &"__cb")
+        empty_a := []JsVal{}
+        if !js_is_callable_vm(vm, &cb) {
+            ok_fn0 := jv_native("vt.onUpdateOk", aux)
+            << js_call_native(vm, ok_fn0, jv_undef(), &empty_a)
+        }
+        res := js_call_val(vm, jv_clone(&cb), jv_undef(), &empty_a)
+        if vm.sig == JS_SIG_THROW {
+            thrown := jv_clone(&vm.sig_val)
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            err_a := [thrown]
+            err_fn := jv_native("vt.onUpdateErr", aux)
+            << js_call_native(vm, err_fn, jv_undef(), &err_a)
+        }
+        if res.kind == JS_OBJ && res.id >= 0 && res.id < vm.objs.len && js_obj_get(vm, res.id, &"__ctor").s == "Promise" {
+            << js_promise_then(vm, res.id, jv_native("vt.onUpdateOk", aux), jv_native("vt.onUpdateErr", aux))
+        }
+        ok_a := [res]
+        ok_fn1 := jv_native("vt.onUpdateOk", aux)
+        << js_call_native(vm, ok_fn1, jv_undef(), &ok_a)
+    }
+    if *nm == "vt.onUpdateOk" && aux >= 0 && aux < vm.objs.len {
+        vm.dom.dirty = true
+        p_ucd := js_obj_get(vm, aux, &"updateCallbackDone")
+        p_ready := js_obj_get(vm, aux, &"ready")
+        p_fin := js_obj_get(vm, aux, &"finished")
+        if p_ucd.kind == JS_OBJ && p_ucd.id >= 0 { js_promise_settle(vm, p_ucd.id, false, jv_undef()) }
+        if !js_obj_get(vm, aux, &"__skipped").b && p_ready.kind == JS_OBJ && p_ready.id >= 0 {
+            if int(js_obj_get(vm, p_ready.id, &"__state").n) == 0 {
+                js_promise_settle(vm, p_ready.id, false, jv_undef())
+            }
+        }
+        if p_fin.kind == JS_OBJ && p_fin.id >= 0 { js_promise_settle(vm, p_fin.id, false, jv_undef()) }
+        << jv_undef()
+    }
+    if *nm == "vt.onUpdateErr" && aux >= 0 && aux < vm.objs.len {
+        $ev := jv_undef()
+        if args.len >= 1 { ev = jv_clone(&args[0]) }
+        else { ev = js_make_error(vm, "AbortError", "ViewTransition update failed") }
+        p_ucd := js_obj_get(vm, aux, &"updateCallbackDone")
+        p_ready := js_obj_get(vm, aux, &"ready")
+        p_fin := js_obj_get(vm, aux, &"finished")
+        if p_ucd.kind == JS_OBJ && p_ucd.id >= 0 { js_promise_settle(vm, p_ucd.id, true, jv_clone(&ev)) }
+        if p_ready.kind == JS_OBJ && p_ready.id >= 0 && int(js_obj_get(vm, p_ready.id, &"__state").n) == 0 {
+            js_promise_settle(vm, p_ready.id, true, jv_clone(&ev))
+        }
+        if p_fin.kind == JS_OBJ && p_fin.id >= 0 { js_promise_settle(vm, p_fin.id, true, jv_clone(&ev)) }
+        << jv_undef()
+    }
+    if *nm == "vt.skip" && aux >= 0 && aux < vm.objs.len {
+        js_obj_set(vm, aux, "__skipped", jv_bool(true))
+        p_ready := js_obj_get(vm, aux, &"ready")
+        if p_ready.kind == JS_OBJ && p_ready.id >= 0 && int(js_obj_get(vm, p_ready.id, &"__state").n) == 0 {
+            js_promise_settle(vm, p_ready.id, true, js_make_error(vm, "AbortError", "ViewTransition skipped"))
+        }
+        << jv_undef()
+    }
+    if *nm == "AbortSignal.abort" {
+        sig_o := js_new_obj(vm, -1)
+        js_et_init(vm, sig_o)
+        js_obj_set(vm, sig_o, "__ctor", jv_str("AbortSignal"))
+        js_obj_set(vm, sig_o, "aborted", jv_bool(true))
+        $reason := jv_undef()
+        if args.len >= 1 && args[0].kind != JS_UNDEF { reason = jv_clone(&args[0]) }
+        else { reason = js_make_error(vm, "AbortError", "The operation was aborted.") }
+        js_obj_set(vm, sig_o, "reason", jv_clone(&reason))
+        js_obj_set(vm, sig_o, "addEventListener", jv_native("et.add", sig_o))
+        js_obj_set(vm, sig_o, "removeEventListener", jv_native("et.remove", sig_o))
+        js_obj_set(vm, sig_o, "dispatchEvent", jv_native("et.dispatch", sig_o))
+        js_obj_set(vm, sig_o, "throwIfAborted", jv_native("asig.throwIfAborted", sig_o))
+        << jv_obj(sig_o)
+    }
+    if *nm == "AbortSignal.timeout" {
+        if args.len == 0 { << js_throw_error(vm, "TypeError", "AbortSignal.timeout requires milliseconds") }
+        ms := js_to_num(&args[0])
+        if ms < 0.0 || ms != ms { << js_throw_error(vm, "TypeError", "AbortSignal.timeout requires non-negative number") }
+        sig_o := js_new_obj(vm, -1)
+        js_et_init(vm, sig_o)
+        js_obj_set(vm, sig_o, "__ctor", jv_str("AbortSignal"))
+        js_obj_set(vm, sig_o, "aborted", jv_bool(false))
+        js_obj_set(vm, sig_o, "reason", jv_undef())
+        js_obj_set(vm, sig_o, "addEventListener", jv_native("et.add", sig_o))
+        js_obj_set(vm, sig_o, "removeEventListener", jv_native("et.remove", sig_o))
+        js_obj_set(vm, sig_o, "dispatchEvent", jv_native("et.dispatch", sig_o))
+        js_obj_set(vm, sig_o, "throwIfAborted", jv_native("asig.throwIfAborted", sig_o))
+        _ := js_push_timer_args(vm, jv_native("asig.fireTimeout", sig_o), vm.timer_now_ms + ms, 0.0, []JsVal{})
+        << jv_obj(sig_o)
+    }
+    if *nm == "asig.fireTimeout" && aux >= 0 && aux < vm.objs.len {
+        to_a := [js_make_error(vm, "TimeoutError", "signal timed out")]
+        ab_fn := jv_native("abort_ctrl.abort", aux)
+        << js_call_native(vm, ab_fn, jv_undef(), &to_a)
+    }
+    if *nm == "OffscreenCanvas" {
+        w := hcore.aq_clamp_i(js_arg_int(args, 0, 300), 1, js_canvas_max_w())
+        h := hcore.aq_clamp_i(js_arg_int(args, 1, 150), 1, js_canvas_max_h())
+        cid := js_canvas_create_offscreen(vm, w, h)
+        oc_o := js_new_obj(vm, -1)
+        js_obj_set(vm, oc_o, "__ctor", jv_str("OffscreenCanvas"))
+        js_obj_set(vm, oc_o, "__cid", jv_num(f64(cid)))
+        js_obj_set(vm, oc_o, "width", jv_num(f64(w)))
+        js_obj_set(vm, oc_o, "height", jv_num(f64(h)))
+        js_obj_set(vm, oc_o, "getContext", jv_native("oc.getContext", oc_o))
+        js_obj_set(vm, oc_o, "transferToImageBitmap", jv_native("oc.transferToImageBitmap", oc_o))
+        js_obj_set(vm, oc_o, "convertToBlob", jv_native("oc.convertToBlob", oc_o))
+        << jv_obj(oc_o)
+    }
+    if *nm == "oc.getContext" && aux >= 0 && aux < vm.objs.len {
+        cid := int(js_obj_get(vm, aux, &"__cid").n)
+        kind_s := hcore.br_to_lower_ascii(&js_arg_str(vm, args, 0, "2d"))
+        if kind_s == "2d" || kind_s == "bitmaprenderer" {
+            << js_canvas_create_2d_ctx_for_cid(vm, cid, jv_obj(aux), "OffscreenCanvasRenderingContext2D")
+        }
+        if kind_s == "webgl" || kind_s == "experimental-webgl" {
+            << js_webgl_create_context_for_cid(vm, cid, -1, jv_obj(aux), args)
+        }
+        if kind_s == "webgl2" {
+            << js_webgl2_create_context_for_cid(vm, cid, -1, jv_obj(aux), args)
+        }
+        if kind_s == "webgpu" {
+            << js_webgpu_create_canvas_ctx(vm, cid, -1, jv_obj(aux))
+        }
+        << jv_null()
+    }
+    if *nm == "oc.transferToImageBitmap" && aux >= 0 && aux < vm.objs.len {
+        cid := int(js_obj_get(vm, aux, &"__cid").n)
+        if cid < 0 || cid >= vm.canvases.len { << js_throw_error(vm, "InvalidStateError", "Invalid OffscreenCanvas") }
+        bw := vm.canvases[cid].w
+        bh := vm.canvases[cid].h
+        $snap := []u32{}
+        snap.reserve(bw * bh)
+        for pi in 0:vm.canvases[cid].pixels.len {
+            snap.push(vm.canvases[cid].pixels[pi])
+            vm.canvases[cid].pixels[pi] = u32(0)
+        }
+        vm.canvases[cid].dirty = true
+        << js_make_image_bitmap_obj(vm, bw, bh, snap)
+    }
+    if *nm == "oc.convertToBlob" && aux >= 0 && aux < vm.objs.len {
+        cid := int(js_obj_get(vm, aux, &"__cid").n)
+        p := js_make_promise(vm)
+        if cid < 0 || cid >= vm.canvases.len {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidStateError", "Invalid OffscreenCanvas"))
+            << jv_obj(p)
+        }
+        $mime := "image/png"
+        if args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 {
+            tv := js_obj_get(vm, args[0].id, &"type")
+            if tv.kind == JS_STR && tv.s.len > 0 { mime = hcore.br_to_lower_ascii(&tv.s) }
+        }
+        pw := vm.canvases[cid].w
+        ph := vm.canvases[cid].h
+        png_bytes := js_encode_png_bytes(&vm.canvases[cid].pixels, pw, ph)
+        bsize := png_bytes.len
+        bid := js_new_blob_slot(vm, png_bytes, mime + "")
+        bo := js_new_obj(vm, -1)
+        js_obj_set(vm, bo, "__ctor", jv_str("Blob"))
+        js_obj_set(vm, bo, "__bid", jv_num(f64(bid)))
+        js_obj_set(vm, bo, "size", jv_num(f64(bsize)))
+        js_obj_set(vm, bo, "type", jv_str(mime))
+        js_obj_set(vm, bo, "text", jv_native("blob.text", bid))
+        js_obj_set(vm, bo, "arrayBuffer", jv_native("blob.ab", bid))
+        js_obj_set(vm, bo, "slice", jv_native("blob.slice", bid))
+        js_obj_set(vm, bo, "stream", jv_native("blob.stream", bid))
+        js_promise_settle(vm, p, false, jv_obj(bo))
+        << jv_obj(p)
+    }
+    if *nm == "ImageBitmap" {
+        << js_throw_error(vm, "TypeError", "Illegal constructor")
+    }
+    if *nm == "ib.close" && aux >= 0 && aux < vm.objs.len {
+        bid := int(js_obj_get(vm, aux, &"__ib_id").n)
+        if bid >= 0 && bid < vm.img_bitmaps.len {
+            vm.img_bitmaps[bid].closed = true
+            vm.img_bitmaps[bid].w = 0
+            vm.img_bitmaps[bid].h = 0
+            vm.img_bitmaps[bid].pixels = []u32{}
+        }
+        js_obj_set(vm, aux, "width", jv_num(0.0))
+        js_obj_set(vm, aux, "height", jv_num(0.0))
+        << jv_undef()
+    }
+    if *nm == "createImageBitmap" {
+        p := js_make_promise(vm)
+        if args.len == 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "createImageBitmap requires a source"))
+            << jv_obj(p)
+        }
+        $sw := 0
+        $sh := 0
+        $spix := []u32{}
+        $ok_src := js_canvas_extract_source_pixels(vm, &args[0], $&sw, $&sh, $&spix)
+        if !ok_src && args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            sctor := js_obj_get(vm, args[0].id, &"__ctor").s + ""
+            if sctor == "Blob" {
+                bbid := int(js_obj_get(vm, args[0].id, &"__bid").n)
+                if bbid >= 0 && bbid < vm.blobs.len {
+                    raw_b := vm.blobs[bbid]
+                    lt_ch := hcore.aq_ascii_char(60)
+                    if hcore.br_index_of_ci(&raw_b, lt_ch + "svg", 0) >= 0 {
+                        spix = himg.br_rasterize_svg(&raw_b, 0, 0, 0x000000, $&sw, $&sh)
+                    } else {
+                        spix = himg.br_decode_raster_scaled(&raw_b, 0, 0, $&sw, $&sh)
+                    }
+                    ok_src = sw > 0 && sh > 0 && spix.len >= sw * sh
+                }
+            }
+        }
+        if !ok_src || sw <= 0 || sh <= 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidStateError", "Failed to decode image source"))
+            << jv_obj(p)
+        }
+        $cx := 0
+        $cy := 0
+        $cw := sw
+        $ch := sh
+        if args.len >= 5 {
+            cx = js_arg_int(args, 1, 0)
+            cy = js_arg_int(args, 2, 0)
+            cw = js_arg_int(args, 3, sw)
+            ch = js_arg_int(args, 4, sh)
+        }
+        if cw <= 0 || ch <= 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "RangeError", "createImageBitmap crop dimensions must be non-zero"))
+            << jv_obj(p)
+        }
+        $cropped := []u32{}
+        cropped.resize_zero(cw * ch)
+        for ry in 0:ch {
+            sy := cy + ry
+            if sy < 0 || sy >= sh { -> }
+            for rx in 0:cw {
+                sx := cx + rx
+                if sx >= 0 && sx < sw && sy * sw + sx < spix.len {
+                    cropped[ry * cw + rx] = spix[sy * sw + sx]
+                }
+            }
+        }
+        js_promise_settle(vm, p, false, js_make_image_bitmap_obj(vm, cw, ch, cropped))
+        << jv_obj(p)
+    }
+    if *nm == "AbortSignal.any" {
+        sig_o := js_new_obj(vm, -1)
+        js_et_init(vm, sig_o)
+        js_obj_set(vm, sig_o, "__ctor", jv_str("AbortSignal"))
+        $is_ab := false
+        $reason := jv_undef()
+        if args.len >= 1 {
+            sigs := js_collect_iterable(vm, jv_clone(&args[0]))
+            for si in 0:sigs.len {
+                if sigs[si].kind == JS_OBJ && js_obj_get(vm, sigs[si].id, &"aborted").b {
+                    is_ab = true
+                    reason = js_obj_get(vm, sigs[si].id, &"reason")
+                    <-
+                }
+            }
+        }
+        js_obj_set(vm, sig_o, "aborted", jv_bool(is_ab))
+        js_obj_set(vm, sig_o, "reason", jv_clone(&reason))
+        js_obj_set(vm, sig_o, "addEventListener", jv_native("et.add", sig_o))
+        js_obj_set(vm, sig_o, "removeEventListener", jv_native("et.remove", sig_o))
+        js_obj_set(vm, sig_o, "dispatchEvent", jv_native("et.dispatch", sig_o))
+        js_obj_set(vm, sig_o, "throwIfAborted", jv_native("asig.throwIfAborted", sig_o))
+        << jv_obj(sig_o)
+    }
+    *handled = false
+    << jv_undef()
+}

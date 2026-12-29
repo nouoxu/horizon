@@ -2,6 +2,7 @@
 
 hcore #"github.com/xulang-org/horizon/core"
 hplat #"github.com/xulang-org/horizon/platform"
+himg #"github.com/xulang-org/horizon/img"
 #encoding/json
 #strings
 
@@ -314,4 +315,427 @@ pub fn eng_load_extension_bundle(
     bundle.info.enabled = true
     *out_ok = true
     << bundle
+}
+
+pub fn eng_policy_add_rule(rules $&[]EngineNetPolicyRule, pattern string, action int, hdr_name string, hdr_val string) {
+    if pattern.len == 0 { << }
+    rules.push(EngineNetPolicyRule{
+        pattern: pattern + "",
+        action: action,
+        hdr_name: hdr_name + "",
+        hdr_val: hdr_val + "",
+        owner: ""
+    })
+}
+
+pub fn eng_policy_add_script(scripts $&[]EngineUserScript, pattern string, code string, run_at int) {
+    if pattern.len == 0 || code.len == 0 { << }
+    scripts.push(EngineUserScript{
+        pattern: pattern + "",
+        code: code + "",
+        run_at: run_at,
+        owner: ""
+    })
+}
+
+pub fn eng_policy_add_style(styles $&[]EngineUserStyle, pattern string, css string) {
+    if pattern.len == 0 || css.len == 0 { << }
+    styles.push(EngineUserStyle{
+        pattern: pattern + "",
+        css: css + "",
+        owner: ""
+    })
+}
+
+pub fn eng_clone_net_rules(rules &[]EngineNetPolicyRule) []EngineNetPolicyRule {
+    $out := []EngineNetPolicyRule{}
+    for i in 0:rules.len {
+        r := &rules[i]
+        out.push(EngineNetPolicyRule{
+            pattern: r.pattern + "",
+            action: r.action,
+            hdr_name: r.hdr_name + "",
+            hdr_val: r.hdr_val + "",
+            owner: r.owner + ""
+        })
+    }
+    << out
+}
+
+pub fn eng_clone_user_scripts(scripts &[]EngineUserScript) []EngineUserScript {
+    $out := []EngineUserScript{}
+    for i in 0:scripts.len {
+        s := &scripts[i]
+        out.push(EngineUserScript{
+            pattern: s.pattern + "",
+            code: s.code + "",
+            run_at: s.run_at,
+            owner: s.owner + ""
+        })
+    }
+    << out
+}
+
+pub fn eng_clone_user_styles(styles &[]EngineUserStyle) []EngineUserStyle {
+    $out := []EngineUserStyle{}
+    for i in 0:styles.len {
+        st := &styles[i]
+        out.push(EngineUserStyle{
+            pattern: st.pattern + "",
+            css: st.css + "",
+            owner: st.owner + ""
+        })
+    }
+    << out
+}
+
+pub fn eng_clone_routes(routes &[]EngineRouteRule) []EngineRouteRule {
+    $out := []EngineRouteRule{}
+    for i in 0:routes.len {
+        rt := &routes[i]
+        out.push(EngineRouteRule{
+            prefix: rt.prefix + "",
+            mime: rt.mime + "",
+            body: rt.body + "",
+            owner: rt.owner + ""
+        })
+    }
+    << out
+}
+
+pub fn eng_route_register(
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    prefix string,
+    mime string,
+    body string
+) {
+    if prefix.len == 0 { << }
+    $eff_mime := mime + ""
+    if eff_mime.len == 0 { eff_mime = "text/html" }
+    for i in 0:routes.len {
+        if routes[i].prefix == prefix {
+            routes[i].mime = eff_mime + ""
+            routes[i].body = body + ""
+            routes[i].owner = ""
+            if use_cache { himg.br_cache_store_raw(img_cache, "raw:" + prefix, body + "") }
+            <<
+        }
+    }
+    routes.push(EngineRouteRule{
+        prefix: prefix + "",
+        mime: eff_mime + "",
+        body: body + "",
+        owner: ""
+    })
+    if use_cache { himg.br_cache_store_raw(img_cache, "raw:" + prefix, body + "") }
+}
+
+pub fn eng_strip_routes_by_owner(
+    routes &[]EngineRouteRule,
+    img_cache $&[]himg.AqImgCacheEntry,
+    owner &string
+) []EngineRouteRule {
+    $out := []EngineRouteRule{}
+    for i in 0:routes.len {
+        rt := &routes[i]
+        if owner.len > 0 && rt.owner == *owner {
+            if img_cache.len > 0 {
+                rkey := "raw:" + rt.prefix
+                hit := himg.br_cache_find(img_cache, &rkey)
+                if hit >= 0 {
+                    img_cache[hit].key = ""
+                    img_cache[hit].w = 0
+                    img_cache[hit].h = 0
+                    img_cache[hit].ok = false
+                    img_cache[hit].is_opaque = false
+                    img_cache[hit].pixels = []u32{}
+                    img_cache[hit].raw_body = ""
+                }
+            }
+        } else {
+            out.push(EngineRouteRule{
+                prefix: rt.prefix + "",
+                mime: rt.mime + "",
+                body: rt.body + "",
+                owner: rt.owner + ""
+            })
+        }
+    }
+    << out
+}
+
+pub fn eng_ext_strip_owned(
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    img_cache $&[]himg.AqImgCacheEntry,
+    owner &string
+) {
+    if owner.len == 0 { << }
+    next_nr := eng_strip_net_rules_by_owner(net_rules, owner)
+    next_us := eng_strip_user_scripts_by_owner(user_scripts, owner)
+    next_cs := eng_strip_user_styles_by_owner(user_styles, owner)
+    next_rt := eng_strip_routes_by_owner(routes, img_cache, owner)
+    unsafe {
+        hcore.wasm_swap_desc(net_rules as *raw u64, (&next_nr) as *raw u64)
+        hcore.wasm_swap_desc(user_scripts as *raw u64, (&next_us) as *raw u64)
+        hcore.wasm_swap_desc(user_styles as *raw u64, (&next_cs) as *raw u64)
+        hcore.wasm_swap_desc(routes as *raw u64, (&next_rt) as *raw u64)
+    }
+}
+
+pub fn eng_ext_apply_bundle(
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    bundle &EngineExtensionBundle
+) {
+    owner := bundle.info.name + ""
+    for ri in 0:bundle.net_rules.len {
+        r := &bundle.net_rules[ri]
+        net_rules.push(EngineNetPolicyRule{
+            pattern: r.pattern + "",
+            action: r.action,
+            hdr_name: r.hdr_name + "",
+            hdr_val: r.hdr_val + "",
+            owner: owner + ""
+        })
+    }
+    for si in 0:bundle.user_scripts.len {
+        s := &bundle.user_scripts[si]
+        user_scripts.push(EngineUserScript{
+            pattern: s.pattern + "",
+            code: s.code + "",
+            run_at: s.run_at,
+            owner: owner + ""
+        })
+    }
+    for ui in 0:bundle.user_styles.len {
+        u := &bundle.user_styles[ui]
+        user_styles.push(EngineUserStyle{
+            pattern: u.pattern + "",
+            css: u.css + "",
+            owner: owner + ""
+        })
+    }
+    for rti in 0:bundle.routes.len {
+        rt := &bundle.routes[rti]
+        if rt.prefix.len == 0 { -> }
+        routes.push(EngineRouteRule{
+            prefix: rt.prefix + "",
+            mime: rt.mime + "",
+            body: rt.body + "",
+            owner: owner + ""
+        })
+        if use_cache { himg.br_cache_store_raw(img_cache, "raw:" + rt.prefix, rt.body + "") }
+    }
+}
+
+pub fn eng_ext_load_dir(
+    extensions $&[]EngineExtensionInfo,
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    dir string,
+    out_err $&string
+) bool {
+    $ok := false
+    bundle := eng_load_extension_bundle(dir + "", $&ok, out_err)
+    if !ok { << false }
+    eng_ext_strip_owned(net_rules, user_scripts, user_styles, routes, img_cache, &bundle.info.name)
+    eng_ext_apply_bundle(net_rules, user_scripts, user_styles, routes, use_cache, img_cache, &bundle)
+    $replaced := false
+    for i in 0:extensions.len {
+        if extensions[i].name == bundle.info.name {
+            extensions[i] = eng_clone_ext_info(&bundle.info)
+            replaced = true
+            <-
+        }
+    }
+    if !replaced {
+        extensions.push(eng_clone_ext_info(&bundle.info))
+    }
+    << true
+}
+
+pub fn eng_ext_unload(
+    extensions $&[]EngineExtensionInfo,
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    name string
+) bool {
+    _ := use_cache
+    if name.len == 0 { << false }
+    $idx := -1
+    for i in 0:extensions.len {
+        if extensions[i].name == name {
+            idx = i
+            <-
+        }
+    }
+    if idx < 0 { << false }
+    eng_ext_strip_owned(net_rules, user_scripts, user_styles, routes, img_cache, &name)
+    $next := []EngineExtensionInfo{}
+    for i in 0:extensions.len {
+        if i != idx {
+            next.push(eng_clone_ext_info(&extensions[i]))
+        }
+    }
+    unsafe {
+        hcore.wasm_swap_desc(extensions as *raw u64, (&next) as *raw u64)
+    }
+    << true
+}
+
+pub fn eng_ext_set_enabled(
+    extensions $&[]EngineExtensionInfo,
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    name string,
+    enabled bool,
+    out_err $&string
+) bool {
+    *out_err = ""
+    if name.len == 0 {
+        *out_err = "missing extension name"
+        << false
+    }
+    $idx := -1
+    for i in 0:extensions.len {
+        if extensions[i].name == name {
+            idx = i
+            <-
+        }
+    }
+    if idx < 0 {
+        *out_err = "extension not found"
+        << false
+    }
+    if !enabled {
+        eng_ext_strip_owned(net_rules, user_scripts, user_styles, routes, img_cache, &name)
+        extensions[idx].enabled = false
+        << true
+    }
+    $ok := false
+    rdir := extensions[idx].root_dir + ""
+    bundle := eng_load_extension_bundle(rdir, $&ok, out_err)
+    if !ok { << false }
+    eng_ext_strip_owned(net_rules, user_scripts, user_styles, routes, img_cache, &name)
+    eng_ext_apply_bundle(net_rules, user_scripts, user_styles, routes, use_cache, img_cache, &bundle)
+    extensions[idx] = eng_clone_ext_info(&bundle.info)
+    extensions[idx].enabled = true
+    << true
+}
+
+pub fn eng_ext_reload(
+    extensions $&[]EngineExtensionInfo,
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    name string,
+    out_err $&string
+) bool {
+    *out_err = ""
+    if name.len == 0 {
+        *out_err = "missing extension name"
+        << false
+    }
+    $idx := -1
+    for i in 0:extensions.len {
+        if extensions[i].name == name {
+            idx = i
+            <-
+        }
+    }
+    if idx < 0 {
+        *out_err = "extension not found"
+        << false
+    }
+    was_enabled := extensions[idx].enabled
+    rdir := extensions[idx].root_dir + ""
+    $ok := false
+    bundle := eng_load_extension_bundle(rdir, $&ok, out_err)
+    if !ok { << false }
+    eng_ext_strip_owned(net_rules, user_scripts, user_styles, routes, img_cache, &name)
+    if was_enabled {
+        eng_ext_apply_bundle(net_rules, user_scripts, user_styles, routes, use_cache, img_cache, &bundle)
+    }
+    extensions[idx] = eng_clone_ext_info(&bundle.info)
+    extensions[idx].enabled = was_enabled
+    << true
+}
+
+pub fn eng_ext_clear_all(
+    extensions $&[]EngineExtensionInfo,
+    net_rules $&[]EngineNetPolicyRule,
+    user_scripts $&[]EngineUserScript,
+    user_styles $&[]EngineUserStyle,
+    routes $&[]EngineRouteRule,
+    use_cache bool,
+    img_cache $&[]himg.AqImgCacheEntry
+) {
+    $kept_nr := []EngineNetPolicyRule{}
+    for i in 0:net_rules.len {
+        if net_rules[i].owner.len == 0 { kept_nr.push(net_rules[i]) }
+    }
+    $kept_us := []EngineUserScript{}
+    for i in 0:user_scripts.len {
+        if user_scripts[i].owner.len == 0 { kept_us.push(user_scripts[i]) }
+    }
+    $kept_cs := []EngineUserStyle{}
+    for i in 0:user_styles.len {
+        if user_styles[i].owner.len == 0 { kept_cs.push(user_styles[i]) }
+    }
+    $kept_rt := []EngineRouteRule{}
+    for i in 0:routes.len {
+        rt := &routes[i]
+        if rt.owner.len == 0 {
+            kept_rt.push(EngineRouteRule{
+                prefix: rt.prefix + "",
+                mime: rt.mime + "",
+                body: rt.body + "",
+                owner: ""
+            })
+        } else if use_cache && img_cache.len > 0 {
+            rkey := "raw:" + rt.prefix
+            hit := himg.br_cache_find(img_cache, &rkey)
+            if hit >= 0 {
+                img_cache[hit].key = ""
+                img_cache[hit].w = 0
+                img_cache[hit].h = 0
+                img_cache[hit].ok = false
+                img_cache[hit].is_opaque = false
+                img_cache[hit].pixels = []u32{}
+                img_cache[hit].raw_body = ""
+            }
+        }
+    }
+    $empty_ext := []EngineExtensionInfo{}
+    unsafe {
+        hcore.wasm_swap_desc(net_rules as *raw u64, (&kept_nr) as *raw u64)
+        hcore.wasm_swap_desc(user_scripts as *raw u64, (&kept_us) as *raw u64)
+        hcore.wasm_swap_desc(user_styles as *raw u64, (&kept_cs) as *raw u64)
+        hcore.wasm_swap_desc(routes as *raw u64, (&kept_rt) as *raw u64)
+        hcore.wasm_swap_desc(extensions as *raw u64, (&empty_ext) as *raw u64)
+    }
 }

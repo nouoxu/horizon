@@ -1,0 +1,1115 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+
+fn wasm_div_rem_u_pos(a i64, b_in i64, is_rem bool) i64 {
+    b := b_in
+    if b <= 0 { << i64(0) }
+    if a >= i64(0) {
+        if is_rem { << a % b }
+        << a / b
+    }
+    max_i := i64(9223372036854775807)
+    k := a & max_i
+    $q := (max_i / b) + (k / b)
+    $rem := (max_i % b) + 1
+    if rem == b {
+        q += i64(1)
+        rem = i64(0)
+    }
+    r1 := k % b
+    if r1 >= b - rem {
+        q += i64(1)
+        rem = r1 - (b - rem)
+    } else {
+        rem = rem + r1
+    }
+    if is_rem { << rem }
+    << q
+}
+
+fn wasm_u8(raw &string, pos int) int {
+    if pos < 0 || pos >= raw.len { << 0 }
+    << raw[pos] & 255
+}
+
+fn wasm_u32_le(raw &string, pos int) i64 {
+    b0 := i64(wasm_u8(raw, pos))
+    b1 := i64(wasm_u8(raw, pos + 1))
+    b2 := i64(wasm_u8(raw, pos + 2))
+    b3 := i64(wasm_u8(raw, pos + 3))
+    << b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+fn wasm_u64_le(raw &string, pos int) i64 {
+    lo := wasm_u32_le(raw, pos)
+    hi := wasm_u32_le(raw, pos + 4)
+    << lo | (hi << 32)
+}
+
+fn wasm_read_leb_u32(raw &string, pos $&int, lim int, ok $&bool) int {
+    $res := 0
+    $shift := 0
+    for i in 0:5 {
+        if *pos >= lim {
+            *ok = false
+            << 0
+        }
+        b := wasm_u8(raw, *pos)
+        *pos += 1
+        res = res | ((b & 0x7F) << shift)
+        if (b & 0x80) == 0 { << res }
+        shift += 7
+    }
+    *ok = false
+    << 0
+}
+
+fn wasm_read_leb_i32(raw &string, pos $&int, lim int, ok $&bool) i64 {
+    $res := i64(0)
+    $shift := 0
+    for i in 0:5 {
+        if *pos >= lim {
+            *ok = false
+            << i64(0)
+        }
+        b := wasm_u8(raw, *pos)
+        *pos += 1
+        res = res | (i64(b & 0x7F) << shift)
+        shift += 7
+        if (b & 0x80) == 0 {
+            if shift < 32 && (b & 0x40) != 0 {
+                res = res | (i64(-1) << shift)
+            }
+            << wasm_sext32(res)
+        }
+    }
+    *ok = false
+    << i64(0)
+}
+
+fn wasm_read_leb_i64(raw &string, pos $&int, lim int, ok $&bool) i64 {
+    $res := i64(0)
+    $shift := 0
+    for i in 0:10 {
+        if *pos >= lim {
+            *ok = false
+            << i64(0)
+        }
+        b := wasm_u8(raw, *pos)
+        *pos += 1
+        res = res | (i64(b & 0x7F) << shift)
+        shift += 7
+        if (b & 0x80) == 0 {
+            if shift < 64 && (b & 0x40) != 0 {
+                res = res | (i64(-1) << shift)
+            }
+            << res
+        }
+    }
+    *ok = false
+    << i64(0)
+}
+
+fn wasm_read_name(raw &string, pos $&int, lim int, ok $&bool) string {
+    n := wasm_read_leb_u32(raw, pos, lim, ok)
+    if !(*ok) || n < 0 || *pos + n > lim {
+        *ok = false
+        << ""
+    }
+    s := (*raw)[*pos : *pos + n]
+    *pos += n
+    << s
+}
+
+fn wasm_sext32(v i64) i64 {
+    u := v & i64(0xFFFFFFFF)
+    if (u & i64(0x80000000)) != 0 {
+        << u | i64(-4294967296)
+    }
+    << u
+}
+
+fn wasm_u32(v i64) i64 {
+    << v & i64(0xFFFFFFFF)
+}
+
+fn wasm_f32_from_bits(bits i64) f64 {
+    << math.float32_from_bits(int(bits & i64(0xFFFFFFFF)))
+}
+
+fn wasm_f64_from_bits(bits i64) f64 {
+    << math.float64_from_bits(int(bits))
+}
+
+fn wasm_f32_to_bits(v f64) i64 {
+    << i64(math.float32_bits(v)) & i64(0xFFFFFFFF)
+}
+
+fn wasm_f64_to_bits(v f64) i64 {
+    << i64(math.float64_bits(v))
+}
+
+fn wasm_f32_round(v f64) f64 {
+    << math.float32_from_bits(math.float32_bits(v))
+}
+
+fn wasm_nearest(a f64) f64 {
+    if math.is_nan(a) || math.is_inf(a) || a == 0.0 { << a }
+    fl := math.floor(a)
+    diff := a - fl
+    if diff < 0.5 { << fl }
+    if diff > 0.5 {
+        r := fl + 1.0
+        if r == 0.0 && a < 0.0 { << -0.0 }
+        << r
+    }
+    // Exact half: round to even
+    half := fl * 0.5
+    if half == math.floor(half) { << fl }
+    r2 := fl + 1.0
+    if r2 == 0.0 && a < 0.0 { << -0.0 }
+    << r2
+}
+
+fn wasm_eval_const_expr_ex(
+    raw &string,
+    pos $&int,
+    lim int,
+    ok $&bool,
+    out_iv $&i64,
+    out_fv $&f64,
+    out_hi $&i64,
+    out_type $&int,
+    out_gidx $&int
+) {
+    *out_iv = i64(0)
+    *out_fv = 0.0
+    *out_hi = i64(0)
+    *out_type = WASM_T_UNKNOWN
+    *out_gidx = -1
+    $got_val := false
+    for g in 0:64 {
+        if *pos >= lim {
+            *ok = false
+            <<
+        }
+        op := wasm_u8(raw, *pos)
+        *pos += 1
+        if op == 0x0B {
+            if !got_val { *ok = false }
+            <<
+        }
+        if got_val {
+            *ok = false
+            <<
+        }
+        got_val = true
+        if op == 0x41 {
+            *out_iv = wasm_read_leb_i32(raw, pos, lim, ok)
+            *out_type = WASM_T_I32
+        } else if op == 0x42 {
+            *out_iv = wasm_read_leb_i64(raw, pos, lim, ok)
+            *out_type = WASM_T_I64
+        } else if op == 0x43 {
+            if *pos + 4 > lim {
+                *ok = false
+                <<
+            }
+            *out_fv = wasm_f32_from_bits(wasm_u32_le(raw, *pos))
+            *out_type = WASM_T_F32
+            *pos += 4
+        } else if op == 0x44 {
+            if *pos + 8 > lim {
+                *ok = false
+                <<
+            }
+            *out_fv = wasm_f64_from_bits(wasm_u64_le(raw, *pos))
+            *out_type = WASM_T_F64
+            *pos += 8
+        } else if op == 0x23 {
+            gidx := wasm_read_leb_u32(raw, pos, lim, ok)
+            *out_gidx = gidx
+            *out_type = WASM_T_UNKNOWN
+        } else if op == 0xD0 {
+            if *pos >= lim {
+                *ok = false
+                <<
+            }
+            rt := wasm_u8(raw, *pos)
+            *pos += 1
+            if rt != WASM_T_FUNCREF && rt != WASM_T_EXTERNREF {
+                *ok = false
+                <<
+            }
+            *out_iv = i64(0)
+            *out_type = rt
+        } else if op == 0xD2 {
+            fidx := wasm_read_leb_u32(raw, pos, lim, ok)
+            *out_iv = i64(fidx + 1)
+            *out_type = WASM_T_FUNCREF
+        } else if op == 0xFD {
+            sub := wasm_read_leb_u32(raw, pos, lim, ok)
+            if !(*ok) || sub != 12 || *pos + 16 > lim {
+                *ok = false
+                <<
+            }
+            *out_iv = wasm_u64_le(raw, *pos)
+            *out_hi = wasm_u64_le(raw, *pos + 8)
+            *out_type = WASM_T_V128
+            *pos += 16
+        } else {
+            *ok = false
+            <<
+        }
+    }
+    *ok = false
+}
+
+fn wasm_eval_const_expr(raw &string, pos $&int, lim int, ok $&bool, out_iv $&i64, out_fv $&f64, out_type $&int, out_gidx $&int) {
+    $dummy_hi := i64(0)
+    wasm_eval_const_expr_ex(raw, pos, lim, ok, out_iv, out_fv, $&dummy_hi, out_type, out_gidx)
+}
+
+pub fn wasm_module_empty() WasmModule {
+    << WasmModule{
+        ok: false, err: "", raw: "", version: 0,
+        types: []WasmFuncType{}, imports: []WasmImport{},
+        func_types: []int{}, num_imported_funcs: 0,
+        mem_min_pages: 0, mem_max_pages: WASM_MAX_PAGES, has_mem: false,
+        has_table: false, table_min: 0, globals: []WasmGlobalDef{},
+        exports: []WasmExport{}, start_func: -1,
+        elems: []WasmElemSeg{}, codes: []WasmCodeBody{},
+        datas: []WasmDataSeg{}, custom_names: []string{},
+        import_host_ids: []int{}, import_type_idxs: []int{},
+        type_canon: []int{}, func_canon: []int{},
+        fn_np: []int{}, fn_nr: []int{}, fn_nlocals: []int{}, fn_total_locals: []int{},
+        fast_fn: []u64{}, jit_fn_addrs: []u64{},
+        has_jit: false,
+        num_imported_globals: 0,
+        mem_is_imported: false,
+        table_is_imported: false,
+        table_has_max: false,
+        table_max: 65536,
+        data_count: -1,
+        custom_starts: []int{},
+        custom_lens: []int{},
+        tables: []WasmTableDef{},
+        declared_funcs: []bool{},
+        global_slot_offs: []int{},
+        jit_disabled: false
+    }
+}
+
+pub fn wasm_is_binary(raw &string) bool {
+    if raw.len < 8 { << false }
+    << wasm_u8(raw, 0) == 0x00 && wasm_u8(raw, 1) == 0x61 &&
+       wasm_u8(raw, 2) == 0x73 && wasm_u8(raw, 3) == 0x6D
+}
+
+fn wasm_sec_order_rank(sec_id int) int {
+    if sec_id >= 1 && sec_id <= 9 { << sec_id }
+    if sec_id == 12 { << 10 }
+    if sec_id == 10 { << 11 }
+    if sec_id == 11 { << 12 }
+    << -1
+}
+
+pub fn wasm_decode_module(raw &string) WasmModule {
+    $m := wasm_module_empty()
+    m.raw = *raw + ""
+    if !wasm_is_binary(raw) {
+        m.err = "invalid wasm magic header (expected \\0asm)"
+        << m
+    }
+    m.version = int(wasm_u32_le(raw, 4))
+    if m.version != 1 {
+        m.err = "unsupported wasm version " + str(m.version)
+        << m
+    }
+
+    $pos := 8
+    n := raw.len
+    $last_rank := 0
+    for sec_guard in 0:128 {
+        if pos >= n { <- }
+        sec_id := wasm_u8(raw, pos)
+        pos += 1
+        if sec_id > 12 {
+            m.err = "unknown wasm section id " + str(sec_id)
+            << m
+        }
+        if sec_id != 0 {
+            rk := wasm_sec_order_rank(sec_id)
+            if rk <= last_rank {
+                m.err = "wasm section out of order or duplicate: " + str(sec_id)
+                << m
+            }
+            last_rank = rk
+        }
+        $ok := true
+        sec_len := wasm_read_leb_u32(raw, $&pos, n, $&ok)
+        if !ok || sec_len < 0 || pos + sec_len > n {
+            m.err = "truncated wasm section " + str(sec_id)
+            << m
+        }
+        sec_end := pos + sec_len
+
+        if sec_id == 0 {
+            cname := wasm_read_name(raw, $&pos, sec_end, $&ok)
+            if !ok {
+                m.err = "malformed custom section name"
+                << m
+            }
+            m.custom_names.push(cname)
+            m.custom_starts.push(pos)
+            m.custom_lens.push(sec_end - pos)
+        } else if sec_id == 1 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || cnt < 0 || cnt > 65536 {
+                m.err = "invalid type count"
+                << m
+            }
+            for ti in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated type section"
+                    << m
+                }
+                form := wasm_u8(raw, pos)
+                pos += 1
+                if form != 0x60 {
+                    m.err = "unexpected type form " + str(form)
+                    << m
+                }
+                np := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                if !ok || np < 0 || np > 1024 || pos + np > sec_end {
+                    m.err = "invalid type param count"
+                    << m
+                }
+                $ps := []int{}
+                for pi in 0:np {
+                    ps.push(wasm_u8(raw, pos))
+                    pos += 1
+                }
+                nr := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                if !ok || nr < 0 || nr > 1024 || pos + nr > sec_end {
+                    m.err = "invalid type result count"
+                    << m
+                }
+                $rs := []int{}
+                for ri in 0:nr {
+                    rs.push(wasm_u8(raw, pos))
+                    pos += 1
+                }
+                m.types.push(WasmFuncType{params: ps, results: rs})
+            }
+        } else if sec_id == 2 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || cnt < 0 || cnt > 65536 {
+                m.err = "invalid import count"
+                << m
+            }
+            for ii in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated import section"
+                    << m
+                }
+                mn := wasm_read_name(raw, $&pos, sec_end, $&ok)
+                fn_n := wasm_read_name(raw, $&pos, sec_end, $&ok)
+                if !ok || pos >= sec_end {
+                    m.err = "truncated import entry"
+                    << m
+                }
+                kind := wasm_u8(raw, pos)
+                pos += 1
+                if kind > 3 {
+                    m.err = "unknown import kind " + str(kind)
+                    << m
+                }
+                $tidx := 0
+                $im_mmin := 0
+                $im_mmax := 65536
+                $im_mhm := false
+                $im_telem := WASM_T_FUNCREF
+                $im_tmin := 0
+                $im_tmax := 65536
+                $im_thm := false
+                $im_gvt := WASM_T_I32
+                $im_gmut := false
+                if kind == 0 {
+                    tidx = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    m.num_imported_funcs += 1
+                } else if kind == 1 {
+                    if pos + 2 > sec_end {
+                        m.err = "truncated table import"
+                        << m
+                    }
+                    im_telem = wasm_u8(raw, pos)
+                    pos += 1
+                    fl := wasm_u8(raw, pos)
+                    pos += 1
+                    if im_telem != WASM_T_FUNCREF && im_telem != WASM_T_EXTERNREF {
+                        m.err = "invalid table element type"
+                        << m
+                    }
+                    if fl != 0 && fl != 1 {
+                        m.err = "invalid table limits flags"
+                        << m
+                    }
+                    im_tmin = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    if (fl & 1) != 0 {
+                        im_thm = true
+                        im_tmax = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                        if !ok || im_tmin < 0 || im_tmax < im_tmin {
+                            m.err = "invalid table limits"
+                            << m
+                        }
+                    } else if !ok || im_tmin < 0 {
+                        m.err = "invalid table limits"
+                        << m
+                    }
+                    m.tables.push(WasmTableDef{
+                        elem_type: im_telem, min_len: im_tmin,
+                        max_len: hcore.aq_sel_i(im_thm, im_tmax, 65536),
+                        has_max: im_thm, is_imported: true
+                    })
+                    if m.tables.len == 1 {
+                        m.has_table = true
+                        m.table_is_imported = true
+                        m.table_min = im_tmin
+                        m.table_has_max = im_thm
+                        if im_thm { m.table_max = im_tmax }
+                    }
+                } else if kind == 2 {
+                    if pos + 1 > sec_end {
+                        m.err = "truncated memory import"
+                        << m
+                    }
+                    fl := wasm_u8(raw, pos)
+                    pos += 1
+                    if fl != 0 && fl != 1 {
+                        m.err = "invalid memory limits flags"
+                        << m
+                    }
+                    im_mmin = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    if (fl & 1) != 0 {
+                        im_mhm = true
+                        im_mmax = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                        if !ok || im_mmin < 0 || im_mmax > 65536 || im_mmin > im_mmax {
+                            m.err = "invalid memory limits"
+                            << m
+                        }
+                    } else {
+                        if !ok || im_mmin < 0 || im_mmin > 65536 {
+                            m.err = "invalid memory limits"
+                            << m
+                        }
+                        im_mmax = WASM_MAX_PAGES
+                    }
+                    if m.has_mem {
+                        m.err = "multiple memories not supported"
+                        << m
+                    }
+                    m.has_mem = true
+                    m.mem_is_imported = true
+                    m.mem_min_pages = im_mmin
+                    m.mem_max_pages = im_mmax
+                } else if kind == 3 {
+                    if pos + 2 > sec_end {
+                        m.err = "truncated global import"
+                        << m
+                    }
+                    im_gvt = wasm_u8(raw, pos)
+                    mut_b := wasm_u8(raw, pos + 1)
+                    pos += 2
+                    if !wasm_validate_valtype(im_gvt) || (mut_b != 0 && mut_b != 1) {
+                        m.err = "invalid global import descriptor"
+                        << m
+                    }
+                    im_gmut = mut_b != 0
+                    m.globals.push(WasmGlobalDef{
+                        val_type: im_gvt, is_mut: im_gmut,
+                        init_iv: i64(0), init_fv: 0.0, init_hi: i64(0), init_global_idx: -1
+                    })
+                    m.num_imported_globals += 1
+                }
+                m.imports.push(WasmImport{
+                    mod_name: mn, field_name: fn_n, kind: kind, type_idx: tidx,
+                    mem_min: im_mmin, mem_max: im_mmax, mem_has_max: im_mhm,
+                    table_elem: im_telem, table_min: im_tmin, table_max: im_tmax, table_has_max: im_thm,
+                    global_type: im_gvt, global_mut: im_gmut
+                })
+            }
+        } else if sec_id == 3 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            for fi in 0:cnt {
+                if !ok || pos >= sec_end {
+                    ok = false
+                    <-
+                }
+                tidx := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                m.func_types.push(tidx)
+            }
+        } else if sec_id == 4 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || cnt < 0 || cnt > 1024 || m.tables.len + cnt > 1024 {
+                m.err = "invalid table count"
+                << m
+            }
+            for ti in 0:cnt {
+                if !ok || pos + 2 > sec_end {
+                    m.err = "truncated table section"
+                    << m
+                }
+                et := wasm_u8(raw, pos)
+                pos += 1
+                fl := wasm_u8(raw, pos)
+                pos += 1
+                if et != WASM_T_FUNCREF && et != WASM_T_EXTERNREF {
+                    m.err = "invalid table element type"
+                    << m
+                }
+                if fl != 0 && fl != 1 {
+                    m.err = "invalid table limits flags"
+                    << m
+                }
+                tmin := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                $tmax := 65536
+                thm := (fl & 1) != 0
+                if thm {
+                    tmax = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    if !ok || tmin < 0 || tmax < tmin {
+                        m.err = "invalid table limits"
+                        << m
+                    }
+                } else if !ok || tmin < 0 {
+                    m.err = "invalid table limits"
+                    << m
+                }
+                m.tables.push(WasmTableDef{
+                    elem_type: et, min_len: tmin, max_len: tmax,
+                    has_max: thm, is_imported: false
+                })
+                if m.tables.len == 1 {
+                    m.has_table = true
+                    m.table_min = tmin
+                    m.table_has_max = thm
+                    if thm { m.table_max = tmax }
+                }
+            }
+        } else if sec_id == 5 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || cnt < 0 || cnt > 1 || (cnt > 0 && m.has_mem) {
+                m.err = "multiple memories not supported"
+                << m
+            }
+            for mi in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated memory section"
+                    << m
+                }
+                fl := wasm_u8(raw, pos)
+                pos += 1
+                if fl != 0 && fl != 1 {
+                    m.err = "invalid memory limits flags"
+                    << m
+                }
+                min_p := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                $max_p := WASM_MAX_PAGES
+                if (fl & 1) != 0 {
+                    max_p = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    if !ok || min_p < 0 || max_p > 65536 || min_p > max_p {
+                        m.err = "invalid memory limits"
+                        << m
+                    }
+                } else if !ok || min_p < 0 || min_p > 65536 {
+                    m.err = "invalid memory limits"
+                    << m
+                }
+                m.has_mem = true
+                m.mem_min_pages = min_p
+                m.mem_max_pages = max_p
+            }
+        } else if sec_id == 6 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            for gi in 0:cnt {
+                if !ok || pos + 2 > sec_end {
+                    m.err = "truncated global section"
+                    << m
+                }
+                vt := wasm_u8(raw, pos)
+                mut_b := wasm_u8(raw, pos + 1)
+                pos += 2
+                if !wasm_validate_valtype(vt) || (mut_b != 0 && mut_b != 1) {
+                    m.err = "invalid global descriptor"
+                    << m
+                }
+                mut_f := mut_b != 0
+                $iv := i64(0)
+                $fv := 0.0
+                $ihi := i64(0)
+                $et := WASM_T_UNKNOWN
+                $eg := -1
+                wasm_eval_const_expr_ex(raw, $&pos, sec_end, $&ok, $&iv, $&fv, $&ihi, $&et, $&eg)
+                if !ok || (eg < 0 && et != vt) {
+                    m.err = "invalid global initializer expression"
+                    << m
+                }
+                m.globals.push(WasmGlobalDef{
+                    val_type: vt, is_mut: mut_f,
+                    init_iv: iv, init_fv: fv, init_hi: ihi, init_global_idx: eg
+                })
+            }
+        } else if sec_id == 7 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            for ei in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated export section"
+                    << m
+                }
+                en := wasm_read_name(raw, $&pos, sec_end, $&ok)
+                if !ok || pos >= sec_end {
+                    m.err = "truncated export entry"
+                    << m
+                }
+                ek := wasm_u8(raw, pos)
+                pos += 1
+                if ek > 3 {
+                    m.err = "unknown export kind " + str(ek)
+                    << m
+                }
+                eidx := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                for pex in 0:m.exports.len {
+                    if m.exports[pex].name == en {
+                        m.err = "duplicate export name: " + en
+                        << m
+                    }
+                }
+                m.exports.push(WasmExport{name: en, kind: ek, idx: eidx})
+            }
+        } else if sec_id == 8 {
+            m.start_func = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+        } else if sec_id == 9 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || cnt < 0 || cnt > 65536 {
+                m.err = "invalid elem section count"
+                << m
+            }
+            for ei in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated elem section"
+                    << m
+                }
+                flags := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                if !ok || flags < 0 || flags > 7 {
+                    m.err = "invalid elem segment flags"
+                    << m
+                }
+                $tidx := 0
+                $off_iv := i64(0)
+                $off_fv := 0.0
+                $off_et := WASM_T_UNKNOWN
+                $off_eg := -1
+                $el_et := WASM_T_FUNCREF
+                if flags == 0 || flags == 4 {
+                    wasm_eval_const_expr(raw, $&pos, sec_end, $&ok, $&off_iv, $&off_fv, $&off_et, $&off_eg)
+                    if !ok || (off_eg < 0 && off_et != WASM_T_I32) {
+                        m.err = "invalid elem offset expression"
+                        << m
+                    }
+                } else if flags == 2 || flags == 6 {
+                    tidx = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    wasm_eval_const_expr(raw, $&pos, sec_end, $&ok, $&off_iv, $&off_fv, $&off_et, $&off_eg)
+                    if !ok || (off_eg < 0 && off_et != WASM_T_I32) {
+                        m.err = "invalid elem offset expression"
+                        << m
+                    }
+                }
+                if flags == 1 || flags == 2 || flags == 3 {
+                    if pos >= sec_end {
+                        m.err = "truncated elemkind"
+                        << m
+                    }
+                    ek := wasm_u8(raw, pos)
+                    pos += 1
+                    if ek != 0x00 {
+                        m.err = "invalid elemkind"
+                        << m
+                    }
+                    el_et = WASM_T_FUNCREF
+                } else if flags >= 5 {
+                    if pos >= sec_end {
+                        m.err = "truncated elem reftype"
+                        << m
+                    }
+                    el_et = wasm_u8(raw, pos)
+                    pos += 1
+                    if el_et != WASM_T_FUNCREF && el_et != WASM_T_EXTERNREF {
+                        m.err = "invalid elem reftype"
+                        << m
+                    }
+                }
+                nf := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                if !ok || nf < 0 || nf > 65536 {
+                    m.err = "invalid elem item count"
+                    << m
+                }
+                $fidxs := []int{}
+                $irefs := []i64{}
+                $igidxs := []int{}
+                if flags <= 3 {
+                    for fi in 0:nf {
+                        if !ok || pos >= sec_end {
+                            m.err = "truncated elem indices"
+                            << m
+                        }
+                        fidx := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                        fidxs.push(fidx)
+                        irefs.push(i64(fidx + 1))
+                        igidxs.push(-1)
+                    }
+                } else {
+                    for fi in 0:nf {
+                        if !ok || pos >= sec_end {
+                            m.err = "truncated elem expression"
+                            << m
+                        }
+                        $it_iv := i64(0)
+                        $it_fv := 0.0
+                        $it_hi := i64(0)
+                        $it_et := WASM_T_UNKNOWN
+                        $it_eg := -1
+                        wasm_eval_const_expr_ex(raw, $&pos, sec_end, $&ok, $&it_iv, $&it_fv, $&it_hi, $&it_et, $&it_eg)
+                        if !ok {
+                            m.err = "invalid elem item expression"
+                            << m
+                        }
+                        if it_eg >= 0 {
+                            fidxs.push(-1)
+                            irefs.push(i64(0))
+                            igidxs.push(it_eg)
+                        } else {
+                            if it_et != el_et {
+                                m.err = "elem expression type mismatch"
+                                << m
+                            }
+                            if it_iv > i64(0) && el_et == WASM_T_FUNCREF {
+                                fidxs.push(int(it_iv - i64(1)))
+                            } else {
+                                fidxs.push(-1)
+                            }
+                            irefs.push(it_iv)
+                            igidxs.push(-1)
+                        }
+                    }
+                }
+                m.elems.push(WasmElemSeg{
+                    mode: flags, elem_type: el_et, table_idx: tidx,
+                    offset: int(off_iv), offset_global_idx: off_eg,
+                    func_idxs: fidxs, item_refs: irefs, item_gidxs: igidxs
+                })
+            }
+        } else if sec_id == 10 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || cnt < 0 || cnt > 65536 {
+                m.err = "invalid code section count"
+                << m
+            }
+            for ci in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated code section"
+                    << m
+                }
+                bsz := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                if !ok || bsz < 0 || pos + bsz > sec_end {
+                    m.err = "invalid code body size"
+                    << m
+                }
+                body_end := pos + bsz
+                n_decl := wasm_read_leb_u32(raw, $&pos, body_end, $&ok)
+                if !ok || n_decl < 0 || n_decl > 16384 {
+                    m.err = "invalid local decl count"
+                    << m
+                }
+                $ltypes := []int{}
+                for di in 0:n_decl {
+                    lcnt := wasm_read_leb_u32(raw, $&pos, body_end, $&ok)
+                    if !ok || lcnt < 0 || ltypes.len + lcnt > 65536 || pos >= body_end {
+                        m.err = "invalid local count"
+                        << m
+                    }
+                    lt := wasm_u8(raw, pos)
+                    pos += 1
+                    if !wasm_validate_valtype(lt) {
+                        m.err = "invalid local value type"
+                        << m
+                    }
+                    for li in 0:lcnt { ltypes.push(lt) }
+                }
+                m.codes.push(WasmCodeBody{
+                    local_types: ltypes, code_start: pos, code_end: body_end,
+                    jumps: []WasmJumpEntry{}, jumps_ready: false,
+                    ir: []WasmIr{}, bt_ips: []int{}, bt_drops: []int{}, bt_arities: []int{},
+                    max_sp: 0, ir_ready: false
+                })
+                pos = body_end
+            }
+        } else if sec_id == 11 {
+            cnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            for di in 0:cnt {
+                if !ok || pos >= sec_end {
+                    m.err = "truncated data section"
+                    << m
+                }
+                flags := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                $midx := 0
+                $off_iv := i64(-1)
+                $off_fv := 0.0
+                $off_et := WASM_T_UNKNOWN
+                $off_eg := -1
+                if flags == 0 {
+                    wasm_eval_const_expr(raw, $&pos, sec_end, $&ok, $&off_iv, $&off_fv, $&off_et, $&off_eg)
+                    if !ok || (off_eg < 0 && off_et != WASM_T_I32) {
+                        m.err = "invalid data offset expression"
+                        << m
+                    }
+                } else if flags == 2 {
+                    midx = wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                    wasm_eval_const_expr(raw, $&pos, sec_end, $&ok, $&off_iv, $&off_fv, $&off_et, $&off_eg)
+                    if !ok || (off_eg < 0 && off_et != WASM_T_I32) {
+                        m.err = "invalid data offset expression"
+                        << m
+                    }
+                } else if flags == 1 {
+                    midx = -1
+                } else {
+                    m.err = "invalid data segment flags"
+                    << m
+                }
+                dlen := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+                if !ok || dlen < 0 || pos + dlen > sec_end {
+                    m.err = "truncated data segment bytes"
+                    << m
+                }
+                m.datas.push(WasmDataSeg{
+                    mem_idx: midx, offset: int(off_iv),
+                    offset_global_idx: off_eg,
+                    data_start: pos, data_len: dlen
+                })
+                pos += dlen
+            }
+        } else if sec_id == 12 {
+            dcnt := wasm_read_leb_u32(raw, $&pos, sec_end, $&ok)
+            if !ok || dcnt < 0 {
+                m.err = "invalid data count section"
+                << m
+            }
+            m.data_count = dcnt
+        }
+        if !ok || (sec_id != 0 && pos != sec_end) {
+            m.err = "malformed wasm section " + str(sec_id)
+            << m
+        }
+        pos = sec_end
+    }
+    if m.data_count >= 0 && m.data_count != m.datas.len {
+        m.err = "data count section mismatch"
+        << m
+    }
+
+    if m.func_types.len != m.codes.len {
+        m.err = "function/code section count mismatch"
+        << m
+    }
+
+    // Precompute canonical type equivalence IDs for O(1) call_indirect signature checks
+    nt_all := m.types.len
+    $tcan := []int{}
+    tcan.reserve(nt_all)
+    for ti in 0:nt_all {
+        $cid := ti
+        pt := &m.types[ti]
+        for pj in 0:ti {
+            ot := &m.types[pj]
+            if ot.params.len == pt.params.len && ot.results.len == pt.results.len {
+                $eq := true
+                for k in 0:pt.params.len {
+                    if pt.params[k] != ot.params[k] {
+                        eq = false
+                        <-
+                    }
+                }
+                if eq {
+                    for k in 0:pt.results.len {
+                        if pt.results[k] != ot.results[k] {
+                            eq = false
+                            <-
+                        }
+                    }
+                }
+                if eq {
+                    cid = pj
+                    <-
+                }
+            }
+        }
+        tcan.push(cid)
+    }
+    m.type_canon = tcan
+
+    // Pre-resolve imported host function IDs & types + per-func arity tables
+    $ihids := []int{}
+    $itidxs := []int{}
+    $fcan := []int{}
+    for ii in 0:m.imports.len {
+        im := &m.imports[ii]
+        if im.kind == 0 {
+            itidx := im.type_idx
+            itidxs.push(itidx)
+            if itidx >= 0 && itidx < m.type_canon.len {
+                fcan.push(m.type_canon[itidx])
+            } else {
+                fcan.push(-1)
+            }
+            fn_n := &im.field_name
+            mn := &im.mod_name
+            $hid := WHOST_NONE
+            if *fn_n == "fd_write" { hid = WHOST_FD_WRITE }
+            else if *fn_n == "fd_read" { hid = WHOST_FD_READ }
+            else if *fn_n == "fd_seek" { hid = WHOST_FD_SEEK }
+            else if *fn_n == "fd_close" { hid = WHOST_FD_CLOSE }
+            else if *fn_n == "fd_prestat_get" { hid = WHOST_FD_PRESTAT_GET }
+            else if *fn_n == "fd_prestat_dir_name" { hid = WHOST_FD_PRESTAT_DIR_NAME }
+            else if *fn_n == "fd_fdstat_get" { hid = WHOST_FD_FDSTAT_GET }
+            else if *fn_n == "fd_filestat_get" { hid = WHOST_FD_FILESTAT_GET }
+            else if *fn_n == "path_filestat_get" { hid = WHOST_PATH_FILESTAT_GET }
+            else if *fn_n == "path_open" { hid = WHOST_PATH_OPEN }
+            else if *fn_n == "args_sizes_get" { hid = WHOST_ARGS_SIZES_GET }
+            else if *fn_n == "args_get" { hid = WHOST_ARGS_GET }
+            else if *fn_n == "environ_sizes_get" { hid = WHOST_ENVIRON_SIZES_GET }
+            else if *fn_n == "environ_get" { hid = WHOST_ENVIRON_GET }
+            else if *fn_n == "clock_time_get" { hid = WHOST_CLOCK_TIME_GET }
+            else if *fn_n == "random_get" { hid = WHOST_RANDOM_GET }
+            else if *fn_n == "sched_yield" { hid = WHOST_SCHED_YIELD }
+            else if *fn_n == "proc_exit" { hid = WHOST_PROC_EXIT }
+            else if *fn_n == "print_i32" || *fn_n == "log_i32" { hid = WHOST_PRINT_I32 }
+            else if *fn_n == "print_str" || *fn_n == "write_stdout" || *fn_n == "log" { hid = WHOST_PRINT_STR }
+            else if *mn == "wasi_snapshot_preview1" { hid = WHOST_WASI_STUB }
+            ihids.push(hid)
+        }
+    }
+    m.import_host_ids = ihids
+    m.import_type_idxs = itidxs
+
+    $gsoffs := []int{}
+    $gcur := 0
+    for gi in 0:m.globals.len {
+        gt := m.globals[gi].val_type
+        gsoffs.push(gcur)
+        gcur += wasm_val_slots(gt)
+        if gt == WASM_T_V128 || gt == WASM_T_FUNCREF || gt == WASM_T_EXTERNREF {
+            m.jit_disabled = true
+        }
+    }
+    m.global_slot_offs = gsoffs
+
+    if m.tables.len > 1 { m.jit_disabled = true }
+    for ti in 0:m.tables.len {
+        if m.tables[ti].elem_type != WASM_T_FUNCREF { m.jit_disabled = true }
+    }
+    for ti in 0:m.types.len {
+        for pi in 0:m.types[ti].params.len {
+            pt := m.types[ti].params[pi]
+            if pt == WASM_T_V128 || pt == WASM_T_FUNCREF || pt == WASM_T_EXTERNREF { m.jit_disabled = true }
+        }
+        for ri in 0:m.types[ti].results.len {
+            rt := m.types[ti].results[ri]
+            if rt == WASM_T_V128 || rt == WASM_T_FUNCREF || rt == WASM_T_EXTERNREF { m.jit_disabled = true }
+        }
+    }
+
+    total_all_funcs := m.num_imported_funcs + m.func_types.len
+    $dfuncs := []bool{}
+    for fi in 0:total_all_funcs { dfuncs.push(false) }
+    for gi in 0:m.globals.len {
+        g := &m.globals[gi]
+        if g.val_type == WASM_T_FUNCREF && g.init_global_idx < 0 && g.init_iv > i64(0) {
+            rf := int(g.init_iv - i64(1))
+            if rf >= 0 && rf < dfuncs.len { dfuncs[rf] = true }
+        }
+    }
+    for ei in 0:m.exports.len {
+        if m.exports[ei].kind == 0 {
+            xf := m.exports[ei].idx
+            if xf >= 0 && xf < dfuncs.len { dfuncs[xf] = true }
+        }
+    }
+    for eli in 0:m.elems.len {
+        for fi in 0:m.elems[eli].func_idxs.len {
+            ef := m.elems[eli].func_idxs[fi]
+            if ef >= 0 && ef < dfuncs.len { dfuncs[ef] = true }
+        }
+    }
+    m.declared_funcs = dfuncs
+
+    nf := m.func_types.len
+    $fnp := []int{}
+    $fnr := []int{}
+    $fnl := []int{}
+    $fntl := []int{}
+    fnp.reserve(nf)
+    fnr.reserve(nf)
+    fnl.reserve(nf)
+    fntl.reserve(nf)
+    $ffn := []u64{}
+    ffn.reserve(nf * 4)
+    $jfa := []u64{}
+    jfa.reserve(nf)
+    for di in 0:nf {
+        ft := m.func_types[di]
+        $np := 0
+        $nr := 0
+        if ft >= 0 && ft < m.types.len {
+            for pi in 0:m.types[ft].params.len { np += wasm_val_slots(m.types[ft].params[pi]) }
+            for ri in 0:m.types[ft].results.len { nr += wasm_val_slots(m.types[ft].results[ri]) }
+            fcan.push(m.type_canon[ft])
+        } else {
+            fcan.push(-1)
+        }
+        $nl := 0
+        for li in 0:m.codes[di].local_types.len {
+            lt := m.codes[di].local_types[li]
+            if lt == WASM_T_V128 || lt == WASM_T_FUNCREF || lt == WASM_T_EXTERNREF { m.jit_disabled = true }
+            nl += wasm_val_slots(lt)
+        }
+        tot := np + nl
+        fnp.push(np)
+        fnr.push(nr)
+        fnl.push(nl)
+        fntl.push(tot)
+        ffn.push(u64(0))
+        ffn.push(u64(0))
+        ffn.push(u64(np & 0x1FFFFF) | (u64(tot & 0x1FFFFF) << u64(21)) | (u64(tot & 0x1FFFFF) << u64(42)))
+        ffn.push(u64(tot + 8) | (u64(nr) << u64(32)))
+        jfa.push(u64(0))
+    }
+    m.func_canon = fcan
+    m.fn_np = fnp
+    m.fn_nr = fnr
+    m.fn_nlocals = fnl
+    m.fn_total_locals = fntl
+    m.fast_fn = ffn
+    m.jit_fn_addrs = jfa
+
+    val_err := wasm_validate_module($&m)
+    if val_err.len > 0 {
+        m.err = val_err
+        m.ok = false
+        << m
+    }
+
+    m.ok = true
+    << m
+}
+

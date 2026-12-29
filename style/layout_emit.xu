@@ -1,0 +1,1092 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+hdom #"github.com/xulang-org/horizon/dom"
+himg #"github.com/xulang-org/horizon/img"
+hnet #"github.com/xulang-org/horizon/net"
+#math
+#time
+
+fn br_lay_emit_rec_ex(
+    ctx $&BrLayCtx, bid int, depth int,
+    has_clip_in bool, cx0_in int, cy0_in int, cx1_in int, cy1_in int, clip_rad_in int,
+    paint_layer int, sticky_mode int, sticky_top int, sticky_orig_y int, sticky_max_y int,
+    parent_motion_id int, paint_sub int, sc_depth int, scroll_dy int,
+    scroll_host_bidx int, clip_moves_in bool
+) {
+    if bid < 0 || bid >= ctx.boxes.len || depth > 72 { << }
+    id_attr_s := ctx.boxes[bid].id_attr + ""
+    bx_tag := ctx.boxes[bid].tag + ""
+    bx_x := ctx.boxes[bid].x
+    bx_raw_y := ctx.boxes[bid].y
+    bx_w := ctx.boxes[bid].w
+    bx_h := ctx.boxes[bid].h
+    bx_kind := ctx.boxes[bid].kind
+    bx_par := ctx.boxes[bid].parent
+    bx_dom_nid := ctx.boxes[bid].dom_nid
+    bx_href := ctx.boxes[bid].href + ""
+    bx_lk_root := ctx.boxes[bid].is_link_root
+    eff_a := ctx.boxes[bid].eff_alpha
+    vis_ok := br_lay_has_visual_box(&ctx.boxes[bid])
+    is_oof_fixed := ctx.boxes[bid].rule.pos_kind == 3 || bx_tag == "dialog"
+    eff_scroll_dy := hcore.aq_sel_i(is_oof_fixed, 0, scroll_dy)
+    eff_host_bidx := hcore.aq_sel_i(is_oof_fixed, -1, scroll_host_bidx)
+    eff_clip_moves := !is_oof_fixed && clip_moves_in && eff_host_bidx >= 0
+    bx_y := bx_raw_y - eff_scroll_dy
+    emit_h := hcore.aq_sel_i(bx_tag == "body", hcore.aq_max_i(ctx.vh, bx_h), bx_h)
+    is_root_body := bid == 0 || bx_tag == "body" || bx_tag == "html"
+    can_scroll_y := !is_root_body && bx_dom_nid >= 0 && bx_h > 0 && (ctx.boxes[bid].rule.overflow_y_scroll || bx_tag == "textarea")
+    $box_scroll_max := 0
+    $box_scroll_top := 0
+    if can_scroll_y {
+        bwt_s := br_lay_effective_bw_t(&ctx.boxes[bid].rule)
+        bwb_s := br_lay_effective_bw_b(&ctx.boxes[bid].rule)
+        inner_h_s := hcore.aq_max_i(1, bx_h - bwt_s - bwb_s)
+        c_bot := br_lay_box_content_bottom(ctx, bid, 0) + ctx.boxes[bid].rule.pad_b
+        raw_ch := c_bot - (bx_raw_y + bwt_s)
+        box_scroll_max = hcore.aq_max_i(0, raw_ch - inner_h_s)
+        if bx_dom_nid < ctx.doc.nodes.len && box_scroll_max > 0 {
+            box_scroll_top = hcore.aq_clamp_i(ctx.doc.nodes[bx_dom_nid].scroll_top, 0, box_scroll_max)
+        }
+    }
+    is_scroll_hit := can_scroll_y && box_scroll_max > 0
+    is_overscroll_box := ctx.boxes[bid].rule.overscroll_contain || bx_tag == "dialog" || ctx.boxes[bid].rule.pos_kind == 3
+
+    $cur_motion_id := -1
+    $kf_i := -1
+    if ctx.boxes[bid].rule.anim_name.len > 0 && ctx.boxes[bid].rule.anim_name != "none" {
+        anm_s := ctx.boxes[bid].rule.anim_name + ""
+        kf_i = br_keyframes_find(ctx.kfs, &anm_s)
+    }
+    prev_tl_len := ctx.tl_names.len
+    prev_near_top := ctx.near_scroll_top
+    prev_near_max := ctx.near_scroll_max
+    $self_scroll_prog := 0.0
+    if can_scroll_y && box_scroll_max > 0 {
+        self_scroll_prog = f64(box_scroll_top) / f64(box_scroll_max)
+    } else if (bx_tag == "html" || bx_tag == "body") && bx_dom_nid >= 0 && bx_dom_nid < ctx.doc.nodes.len {
+        rt_max := hcore.aq_max_i(1, emit_h - ctx.vh)
+        rt_top := hcore.aq_clamp_i(ctx.doc.nodes[bx_dom_nid].scroll_top, 0, rt_max)
+        if rt_top > 0 { self_scroll_prog = f64(rt_top) / f64(rt_max) }
+    }
+    $view_prog := 0.0
+    if ctx.vh + bx_h > 0 {
+        raw_vp := (f64(ctx.vh) - f64(bx_y)) / f64(ctx.vh + bx_h)
+        if raw_vp < 0.0 { view_prog = 0.0 }
+        else if raw_vp > 1.0 { view_prog = 1.0 }
+        else { view_prog = raw_vp }
+    }
+    $has_scroll_tl := false
+    $scroll_prog := 0.0
+    if ctx.boxes[bid].rule.has_anim_timeline && ctx.boxes[bid].rule.anim_timeline != "auto" && ctx.boxes[bid].rule.anim_timeline != "none" {
+        tl_s := ctx.boxes[bid].rule.anim_timeline + ""
+        if hcore.br_index_of(&tl_s, "scroll(", 0) == 0 {
+            has_scroll_tl = true
+            if hcore.br_index_of(&tl_s, "self", 0) >= 0 {
+                scroll_prog = self_scroll_prog
+            } else if hcore.br_index_of(&tl_s, "root", 0) >= 0 {
+                $rt_id := ctx.doc.html_id
+                if rt_id < 0 || (rt_id < ctx.doc.nodes.len && ctx.doc.nodes[rt_id].scroll_top == 0 && ctx.doc.body_id >= 0) {
+                    rt_id = ctx.doc.body_id
+                }
+                if rt_id >= 0 && rt_id < ctx.doc.nodes.len && ctx.doc.nodes[rt_id].scroll_top > 0 {
+                    scroll_prog = f64(ctx.doc.nodes[rt_id].scroll_top) / f64(hcore.aq_max_i(1, ctx.vh))
+                } else {
+                    scroll_prog = f64(ctx.near_scroll_top) / f64(hcore.aq_max_i(1, ctx.near_scroll_max))
+                }
+            } else {
+                scroll_prog = f64(ctx.near_scroll_top) / f64(hcore.aq_max_i(1, ctx.near_scroll_max))
+            }
+        } else if hcore.br_index_of(&tl_s, "view(", 0) == 0 {
+            has_scroll_tl = true
+            scroll_prog = view_prog
+        } else if hcore.aq_starts_with(&tl_s, "--") {
+            $ti := ctx.tl_names.len - 1
+            while ti >= 0 {
+                if ctx.tl_names[ti] == tl_s {
+                    has_scroll_tl = true
+                    scroll_prog = ctx.tl_progs[ti]
+                    <-
+                }
+                ti -= 1
+            }
+        }
+        if has_scroll_tl && ctx.boxes[bid].rule.has_anim_range {
+            $r0 := 0.0
+            $r1 := 1.0
+            if ctx.boxes[bid].rule.anim_range_start.len > 0 {
+                pct0 := hcore.br_index_of(&ctx.boxes[bid].rule.anim_range_start, "%", 0)
+                if pct0 > 0 {
+                    $si0 := pct0 - 1
+                    while si0 >= 0 && (((ctx.boxes[bid].rule.anim_range_start[si0] & 255) >= 48 && (ctx.boxes[bid].rule.anim_range_start[si0] & 255) <= 57) || (ctx.boxes[bid].rule.anim_range_start[si0] & 255) == 46) { si0 -= 1 }
+                    num_s0 := ctx.boxes[bid].rule.anim_range_start[si0 + 1 : pct0]
+                    r0 = hcore.br_css_parse_f64(&num_s0) / 100.0
+                }
+            }
+            if ctx.boxes[bid].rule.anim_range_end.len > 0 {
+                pct1 := hcore.br_index_of(&ctx.boxes[bid].rule.anim_range_end, "%", 0)
+                if pct1 > 0 {
+                    $si1 := pct1 - 1
+                    while si1 >= 0 && (((ctx.boxes[bid].rule.anim_range_end[si1] & 255) >= 48 && (ctx.boxes[bid].rule.anim_range_end[si1] & 255) <= 57) || (ctx.boxes[bid].rule.anim_range_end[si1] & 255) == 46) { si1 -= 1 }
+                    num_s1 := ctx.boxes[bid].rule.anim_range_end[si1 + 1 : pct1]
+                    r1 = hcore.br_css_parse_f64(&num_s1) / 100.0
+                }
+            }
+            if r1 > r0 + 0.0001 {
+                norm_p := (scroll_prog - r0) / (r1 - r0)
+                if norm_p < 0.0 { scroll_prog = 0.0 }
+                else if norm_p > 1.0 { scroll_prog = 1.0 }
+                else { scroll_prog = norm_p }
+            }
+        }
+        if scroll_prog < 0.0 { scroll_prog = 0.0 }
+        if scroll_prog > 1.0 { scroll_prog = 1.0 }
+    }
+    has_kf_anim := kf_i >= 0 && (ctx.boxes[bid].rule.anim_ms > 0 || has_scroll_tl)
+    has_tr_spec := ctx.boxes[bid].rule.transitions.len > 0 || ctx.boxes[bid].rule.trans_durs.len > 0 || ctx.boxes[bid].rule.trans_props.len > 0
+    need_motion := has_kf_anim || has_tr_spec || ctx.boxes[bid].rule.has_scale || ctx.boxes[bid].rule.has_rotate || ctx.boxes[bid].rule.has_transform || ctx.boxes[bid].rule.has_opacity || eff_a < 255
+    if need_motion && bx_kind != BR_BOX_TEXT && bx_kind != BR_BOX_BR && bx_kind != BR_BOX_ANON_INLINE {
+        $nkey := ""
+        if id_attr_s.len > 0 {
+            nkey = "id:" + id_attr_s
+        } else if bx_dom_nid >= 0 {
+            xjs := br_lay_node_xjs_id(ctx.doc, bx_dom_nid)
+            if xjs.len > 0 { nkey = "xjs:" + xjs }
+            else { nkey = "nid:" + str(bx_dom_nid) + ":" + bx_tag }
+        } else {
+            nkey = "box:" + str(bid) + ":" + bx_tag
+        }
+        $atf := br_timing_ease()
+        if ctx.boxes[bid].rule.has_anim_timing { atf = ctx.boxes[bid].rule.anim_timing }
+        spec := BrAnimSpec{
+            name: ctx.boxes[bid].rule.anim_name + "",
+            dur_ms: hcore.aq_max_i(0, ctx.boxes[bid].rule.anim_ms),
+            delay_ms: hcore.aq_sel_i(ctx.boxes[bid].rule.has_anim_delay, ctx.boxes[bid].rule.anim_delay_ms, 0),
+            iter_count: hcore.aq_sel_f(ctx.boxes[bid].rule.has_anim_iter, ctx.boxes[bid].rule.anim_iter, 1.0),
+            dir: hcore.aq_sel_i(ctx.boxes[bid].rule.has_anim_dir, ctx.boxes[bid].rule.anim_dir, BR_ANIM_DIR_NORMAL),
+            fill: hcore.aq_sel_i(ctx.boxes[bid].rule.has_anim_fill, ctx.boxes[bid].rule.anim_fill, BR_ANIM_FILL_NONE),
+            paused: ctx.boxes[bid].rule.has_anim_play && ctx.boxes[bid].rule.anim_paused,
+            timing: atf,
+            has_scroll_progress: has_scroll_tl,
+            scroll_progress: scroll_prog
+        }
+        base_p := br_anim_props_from_rule(&ctx.boxes[bid].rule, eff_a)
+        tr_specs := br_resolve_rule_transitions(&ctx.boxes[bid].rule)
+        $seed_trs := []BrActiveTransition{}
+        if has_tr_spec && bx_dom_nid >= 0 && ctx.has_starting_rules {
+            $ss_hit := false
+            ss_r := br_lay_starting_style_rule_ctx(ctx, bx_dom_nid, $&ss_hit)
+            if ss_hit {
+                $st_r := br_clone_rule(&ctx.boxes[bid].rule)
+                br_merge_rule($&st_r, &ss_r)
+                st_a := hcore.aq_sel_i(ss_r.has_opacity, hcore.aq_clamp_i(ss_r.opacity, 0, 255), eff_a)
+                start_p := br_anim_props_from_rule(&st_r, st_a)
+                pnames := ["opacity", "transform", "bg", "fg", "border", "shadow"]
+                for pi in 0:pnames.len {
+                    pn := &pnames[pi]
+                    ti := br_find_trans_rule(&tr_specs, pn)
+                    if ti >= 0 && tr_specs[ti].dur_ms > 0 && br_prop_changed(pn, &start_p, &base_p) {
+                        seed_trs.push(BrActiveTransition{
+                            prop: *pn + "", start_ms: -1, dur_ms: tr_specs[ti].dur_ms, delay_ms: tr_specs[ti].delay_ms,
+                            timing: br_timing_clone(&tr_specs[ti].timing),
+                            from_p: br_isolate_prop_pair(pn, &start_p, &base_p),
+                            to_p: br_isolate_prop_pair(pn, &base_p, &base_p),
+                            started: false, ended: false
+                        })
+                    }
+                }
+            }
+        }
+        cur_motion_id = ctx.motions.len
+        ctx.motions.push(BrMotionNode{
+            id: cur_motion_id, parent_id: parent_motion_id, dom_nid: bx_dom_nid, node_key: nkey,
+            bx: bx_x, by: bx_y, bw: bx_w, bh: emit_h,
+            origin_x_pct: ctx.boxes[bid].rule.origin_x_pct, origin_y_pct: ctx.boxes[bid].rule.origin_y_pct,
+            base: base_p,
+            has_anim: has_kf_anim, anim: spec, anim_kf_idx: kf_i,
+            anim_start_ms: 0, anim_paused_elapsed: 0,
+            trans_specs: tr_specs, transitions: seed_trs
+        })
+    }
+    eff_motion_id := hcore.aq_sel_i(cur_motion_id >= 0, cur_motion_id, parent_motion_id)
+    $has_clip := has_clip_in
+    $cx0 := cx0_in
+    $cy0 := cy0_in
+    $cx1 := cx1_in
+    $cy1 := cy1_in
+    $crad := clip_rad_in
+    if ctx.boxes[bid].rule.pos_kind == 3 || bx_tag == "dialog" {
+        has_clip = false
+        cx0 = -1000000
+        cy0 = -1000000
+        cx1 = 10000000
+        cy1 = 10000000
+        crad = 0
+    }
+    if has_clip && (cx1 <= cx0 || cy1 <= cy0) { << }
+    kids := br_lay_copy_ints(&ctx.boxes[bid].children)
+
+    $par_fg := false
+    if bx_par >= 0 && bx_par < ctx.boxes.len {
+        pk := ctx.boxes[bx_par].kind
+        par_fg = pk == BR_BOX_FLEX || pk == BR_BOX_INLINE_FLEX || pk == BR_BOX_GRID || pk == BR_BOX_INLINE_GRID
+    }
+    self_fg := bx_kind == BR_BOX_FLEX || bx_kind == BR_BOX_INLINE_FLEX || bx_kind == BR_BOX_GRID || bx_kind == BR_BOX_INLINE_GRID
+    has_tf_sc := ctx.boxes[bid].rule.has_transform || ctx.boxes[bid].rule.has_rotate || ctx.boxes[bid].rule.has_scale
+
+    $cur_layer := paint_layer
+    $cur_sub := paint_sub
+    $child_sc_depth := sc_depth
+    $cur_sm := sticky_mode
+    $cur_st := sticky_top
+    $cur_soy := sticky_orig_y
+    $cur_smy := sticky_max_y
+    if ctx.boxes[bid].rule.pos_kind == 4 {
+        cur_sm = 1
+        cur_st = hcore.aq_sel_i(ctx.boxes[bid].rule.has_pos_top, ctx.boxes[bid].rule.pos_top, 0)
+        cur_soy = bx_y
+        $par_bot := bx_y + bx_h + 100000
+        if bx_par >= 0 && bx_par < ctx.boxes.len {
+            pr_par := &ctx.boxes[bx_par].rule
+            p_bwb := br_lay_effective_bw_b(pr_par)
+            par_bot = ctx.boxes[bx_par].y + ctx.boxes[bx_par].h - pr_par.pad_b - p_bwb
+        }
+        cur_smy = hcore.aq_max_i(bx_y, par_bot - bx_h)
+        if sc_depth == 0 {
+            ez := hcore.aq_max_i(1, ctx.boxes[bid].rule.z_index)
+            if ez > cur_layer {
+                cur_layer = ez
+                cur_sub = 0
+            }
+            child_sc_depth = 1
+        } else {
+            child_sc_depth = sc_depth + 1
+        }
+    } else if ctx.boxes[bid].rule.pos_kind == 3 {
+        cur_sm = 2
+        cur_st = hcore.aq_sel_i(ctx.boxes[bid].rule.has_pos_top, ctx.boxes[bid].rule.pos_top, 0)
+        cur_soy = bx_y
+        cur_smy = bx_y
+        if sc_depth == 0 || ctx.boxes[bid].rule.z_index >= 100000 {
+            ez := hcore.aq_max_i(1, ctx.boxes[bid].rule.z_index)
+            if ez > cur_layer {
+                cur_layer = ez
+                cur_sub = 0
+            }
+            child_sc_depth = 1
+        } else {
+            child_sc_depth = sc_depth + 1
+        }
+    } else if sc_depth == 0 && (ctx.boxes[bid].rule.has_z && (ctx.boxes[bid].rule.pos_kind >= 1 || par_fg)) {
+        if ctx.boxes[bid].rule.z_index > 0 {
+            if ctx.boxes[bid].rule.z_index > cur_layer {
+                cur_layer = ctx.boxes[bid].rule.z_index
+                cur_sub = 0
+            }
+            child_sc_depth = 1
+        } else if ctx.boxes[bid].rule.z_index < 0 {
+            if cur_layer == 0 || ctx.boxes[bid].rule.z_index < cur_layer {
+                cur_layer = ctx.boxes[bid].rule.z_index
+                cur_sub = 0
+            }
+            child_sc_depth = 1
+        } else {
+            child_sc_depth = 1
+        }
+    } else if sc_depth == 0 && (eff_a < 255 || has_tf_sc) {
+        child_sc_depth = 1
+    } else if sc_depth >= 1 && ((ctx.boxes[bid].rule.has_z && (ctx.boxes[bid].rule.pos_kind >= 1 || par_fg)) || eff_a < 255 || has_tf_sc) {
+        child_sc_depth = sc_depth + 1
+    }
+    if bx_tag == "dialog" || (bx_dom_nid >= 0 && hdom.js_dom_is_popover_open(ctx.doc, bx_dom_nid)) {
+        ez := hcore.aq_max_i(hcore.aq_sel_i(bx_tag == "dialog", 100000, 100001), ctx.boxes[bid].rule.z_index)
+        if ez > cur_layer {
+            cur_layer = ez
+            cur_sub = 0
+        }
+        child_sc_depth = 1
+    }
+    entered_sc := child_sc_depth > sc_depth
+    content_sub := hcore.aq_sel_i(entered_sc, cur_sub + 500, cur_sub)
+
+    if id_attr_s.len > 0 {
+        if !br_lay_has_anchor(ctx.out_anchor_ids, &id_attr_s) {
+            ctx.out_anchor_ids.push(id_attr_s)
+            ctx.out_anchor_ys.push(hcore.aq_max_i(0, bx_y - 8))
+        }
+    }
+
+    if bx_kind == BR_BOX_TEXT || bx_kind == BR_BOX_BR { << }
+    if ctx.boxes[bid].rule.backface_hidden && ctx.boxes[bid].rule.has_3d_tx {
+        deg_r := 3.141592653589793 / 180.0
+        nz := math.cos(ctx.boxes[bid].rule.rot_x_deg * deg_r) * math.cos(ctx.boxes[bid].rule.rot_y_deg * deg_r)
+        if nz < -0.0001 { << }
+    }
+    hit_dom_nid := hcore.aq_sel_i(ctx.boxes[bid].rule.pointer_events_none, hcore.aq_sel_i(eff_motion_id >= 0, -2, -3), bx_dom_nid)
+    skip_self_paint := ctx.boxes[bid].rule.vis_hidden || (eff_a == 0 && cur_motion_id < 0)
+    if !ctx.boxes[bid].rule.vis_hidden && bx_dom_nid >= 0 && bx_w > 0 && emit_h > 0 && bx_kind != BR_BOX_TEXT {
+        br_lay_record_rect(ctx, bx_dom_nid, bx_x, bx_y, bx_w, emit_h)
+    }
+    box_alpha := hcore.aq_clamp_i(eff_a, 0, 255)
+    box_bg_alpha := hcore.aq_clamp_i(hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg, ctx.boxes[bid].rule.bg_alpha, 255), 0, 255)
+
+    $self_scroll_bidx := -1
+    has_rep_img_box := bx_kind == BR_BOX_REPLACED && ctx.boxes[bid].rep_kind == BR_REP_IMG && (ctx.boxes[bid].rule.has_border || ctx.boxes[bid].rule.has_border_t || ctx.boxes[bid].rule.has_border_l || ctx.boxes[bid].rule.has_border_b || ctx.boxes[bid].rule.has_border_r || ctx.boxes[bid].rule.has_bg || ctx.boxes[bid].rule.has_shadow)
+    if !skip_self_paint && bx_kind != BR_BOX_INLINE && (vis_ok || is_scroll_hit || is_overscroll_box || (ctx.boxes[bid].rule.cursor_kind != 0 && !ctx.boxes[bid].rule.pointer_events_none && bx_w > 0 && emit_h > 0) || (bx_tag != "dialog" && cur_layer >= 100000 && !ctx.boxes[bid].rule.pointer_events_none && hit_dom_nid >= 0 && bx_w > 0 && emit_h > 0 && br_lay_has_dialog_ancestor(ctx, bx_par))) && (bx_kind != BR_BOX_REPLACED || has_rep_img_box) && bx_kind != BR_BOX_ANON_INLINE {
+        if bx_tag == "dialog" {
+            ctx.paint_seq += 1
+            ctx.out_boxes.push(AqDomBox{
+                x: 0, y: 0, w: ctx.vw + 16, h: hcore.aq_max_i(ctx.vh, 4096),
+                bg: 0x09090B, has_bg: true, bg_alpha: 255,
+                bg_grad2: 0, has_grad2: false, bg_grad3: 0, has_grad3: false, grad_kind: 0, grad_angle: 180, grad_alphas: 0,
+                has_rad_glow: false, rad_glow_rgb: 0, rad_glow_alpha: 0,
+                has_dot_grid: false, dot_grid_rgb: 0, dot_grid_alpha: 0, dot_grid_step: 0,
+                border: 0, has_border: false,
+                border_t: 0, has_border_t: false, border_l: 0, has_border_l: false,
+                border_b: 0, has_border_b: false, border_r: 0, has_border_r: false,
+                border_widths: 0, border_dashed: false, border_dotted: false, overflow_hidden: false,
+                scroll_y_able: false, scroll_max_y: 0, scroll_top: 0, overscroll_contain: true,
+                scroll_base_top: 0, scroll_host_bidx: -1, inner_clip_moves: false,
+                radius: 0, clip_radius: 0, paint_seq: ctx.paint_seq, alpha: 150, z_index: cur_layer,
+                has_shadow: false, sh_dx: 0, sh_dy: 0, sh_blur: 0, sh_spread: 0, sh_rgb: 0, sh_alpha: 0,
+                anim_kind: 0, anim_ms: 0,
+                has_clip: false, clip_x0: 0, clip_y0: 0, clip_x1: 0, clip_y1: 0,
+                paint_layer: cur_layer, paint_sub: 0, sticky_mode: 2, sticky_top: 0, sticky_orig_y: 0, sticky_max_y: 0,
+                bg_img_cidx: -1, bg_img_x: 0, bg_img_y: 0, bg_img_w: 0, bg_img_h: 0, bg_repeat: 0,
+                dom_nid: hit_dom_nid, motion_id: -1, href: hcore.aq_sel_s(!ctx.boxes[bid].rule.pointer_events_none, bx_href + "", ""), cursor_kind: hcore.BR_CSS_CUR_DEFAULT,
+                filter_css: "", backdrop_filter_css: "", clip_path_css: "", mix_blend_mode: 0,
+                scroll_snap_type: 0, scroll_pad_t: 0, scroll_snap_points: []int{}
+            })
+        }
+        $rad := hcore.aq_clamp_i(ctx.boxes[bid].rule.radius, 0, 999)
+        $em_x := bx_x
+        $em_y := bx_y
+        $em_w := bx_w
+        $em_h := emit_h
+        if ctx.boxes[bid].rule.bg_clip_padding && ctx.boxes[bid].rule.has_bg && !ctx.boxes[bid].rule.has_border {
+            b_ins := hcore.aq_max_i(2, ctx.boxes[bid].rule.border_w)
+            em_x += b_ins
+            em_y += b_ins
+            em_w = hcore.aq_max_i(0, em_w - 2 * b_ins)
+            em_h = hcore.aq_max_i(0, em_h - 2 * b_ins)
+            rad = hcore.aq_max_i(0, rad - b_ins)
+        }
+        bw_pack := br_lay_pack_border_widths(&ctx.boxes[bid].rule)
+        $emit_has_bg := ctx.boxes[bid].rule.has_bg
+        if ctx.boxes[bid].rule.has_mask_img && ctx.boxes[bid].rule.mask_img_url.len > 0 && em_w > 0 && em_h > 0 {
+            mw_i := hcore.aq_clamp_i(em_w, 8, 256)
+            mh_i := hcore.aq_clamp_i(em_h, 8, 256)
+            tint_c := hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg, ctx.boxes[bid].rule.bg, hcore.aq_sel_i(ctx.boxes[bid].rule.has_fg, ctx.boxes[bid].rule.fg, ctx.pal_fg))
+            burl := ctx.base_url + ""
+            m_url_s := ctx.boxes[bid].rule.mask_img_url + ""
+            mcidx := hnet.br_load_mask_img_cached(ctx.img_cache, &burl, &m_url_s, mw_i, mh_i, tint_c)
+            if mcidx >= 0 && mcidx < ctx.img_cache.len && ctx.img_cache[mcidx].ok {
+                ctx.paint_seq += 1
+                ctx.out_imgs.push(AqDomImg{
+                    x: em_x, y: em_y, w: em_w, h: em_h,
+                    cache_idx: mcidx, href: ctx.boxes[bid].href + "", radius: rad, clip_radius: crad, paint_seq: ctx.paint_seq,
+                    has_clip: has_clip, clip_x0: cx0, clip_y0: cy0, clip_x1: cx1, clip_y1: cy1,
+                    paint_layer: cur_layer, paint_sub: content_sub, sticky_mode: cur_sm, sticky_top: cur_st, sticky_orig_y: cur_soy, sticky_max_y: cur_smy,
+                    scroll_host_bidx: eff_host_bidx, inner_clip_moves: eff_clip_moves,
+                    dom_nid: hit_dom_nid, motion_id: eff_motion_id, cursor_kind: ctx.boxes[bid].rule.cursor_kind,
+                    filter_css: "", clip_path_css: "", mix_blend_mode: 0
+                })
+                emit_has_bg = false
+            }
+        }
+        $bg_img_cidx := -1
+        $bx_ix := em_x
+        $bx_iy := em_y
+        $bx_iw := em_w
+        $bx_ih := em_h
+        $emit_bg_repeat := 1
+        if ctx.boxes[bid].rule.bg_img_url.len > 0 && em_w > 0 && em_h > 0 {
+            bg_col := hcore.aq_sel_i(ctx.boxes[bid].rule.has_fg, ctx.boxes[bid].rule.fg, ctx.pal_fg)
+            bg_u_s := ctx.boxes[bid].rule.bg_img_url + ""
+            bg_u_l := hcore.br_to_lower_ascii(&bg_u_s)
+            is_paint_bg := hcore.aq_starts_with(&bg_u_l, "paint://")
+            res_bg_u := hcore.aq_sel_s(hcore.aq_starts_with(&bg_u_l, "data:") || is_paint_bg, bg_u_s + "", hcore.br_resolve_url(&ctx.base_url, &bg_u_s))
+            is_svg_bg := hcore.aq_ends_with(&bg_u_l, ".svg") || hcore.br_index_of(&bg_u_l, "image/svg", 0) >= 0
+            eff_rep := hcore.aq_sel_i(ctx.boxes[bid].rule.bg_repeat != 0, ctx.boxes[bid].rule.bg_repeat, hcore.aq_sel_i(ctx.boxes[bid].rule.bg_no_repeat, 1, hcore.aq_sel_i(is_svg_bg || is_paint_bg || ctx.boxes[bid].rule.bg_img_size != 0, 1, 4)))
+            nat_bg_mode := ctx.boxes[bid].rule.bg_img_size == 0 && !is_svg_bg && !is_paint_bg && (eff_rep == 1 || eff_rep == 2 || eff_rep == 3 || eff_rep == 4)
+            cover_or_contain_bmp := (ctx.boxes[bid].rule.bg_img_size == 1 || ctx.boxes[bid].rule.bg_img_size == 2) && !is_svg_bg
+            req_bw := hcore.aq_sel_i(nat_bg_mode || cover_or_contain_bmp, 0, em_w)
+            req_bh := hcore.aq_sel_i(nat_bg_mode || cover_or_contain_bmp, 0, em_h)
+            ck_bg := res_bg_u + "|" + str(req_bw) + "x" + str(req_bh) + "|" + str(bg_col)
+            $bg_is_cached := false
+            for kci in 0:ctx.img_cache.len {
+                if ctx.img_cache[kci].key == ck_bg {
+                    bg_is_cached = true
+                    <-
+                }
+            }
+            if bg_is_cached || ctx.ext_img_cnt < 96 {
+                burl := ctx.base_url + ""
+                bg_u_c := ctx.boxes[bid].rule.bg_img_url + ""
+                bg_cidx := hnet.br_load_img_cached(ctx.img_cache, &burl, &bg_u_c, &"", req_bw, req_bh, bg_col)
+                if !bg_is_cached { ctx.ext_img_cnt += 1 }
+                if bg_cidx >= 0 && bg_cidx < ctx.img_cache.len && ctx.img_cache[bg_cidx].ok {
+                    bg_img_cidx = bg_cidx
+                    emit_bg_repeat = hcore.aq_sel_i(ctx.boxes[bid].rule.bg_img_size != 0, 1, eff_rep)
+                    if nat_bg_mode {
+                        nat_w := hcore.aq_max_i(1, ctx.img_cache[bg_cidx].w)
+                        nat_h := hcore.aq_max_i(1, ctx.img_cache[bg_cidx].h)
+                        bx_iw = nat_w
+                        bx_ih = nat_h
+                        if ctx.boxes[bid].rule.bg_fixed {
+                            fx := hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg_pos_x_pct, ((ctx.vw - nat_w) * ctx.boxes[bid].rule.bg_pos_x_pct) / 10000, ctx.boxes[bid].rule.bg_pos_x)
+                            fy := hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg_pos_y_pct, ((ctx.vh - nat_h) * ctx.boxes[bid].rule.bg_pos_y_pct) / 10000, ctx.boxes[bid].rule.bg_pos_y)
+                            if eff_rep == 1 && (fx + nat_w <= em_x || fx >= em_x + em_w || fy + nat_h <= em_y || fy >= em_y + em_h) {
+                                bg_img_cidx = -1
+                            } else {
+                                bx_ix = fx
+                                bx_iy = fy
+                            }
+                        } else {
+                            bx_ix = em_x + hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg_pos_x_pct, ((em_w - nat_w) * ctx.boxes[bid].rule.bg_pos_x_pct) / 10000, ctx.boxes[bid].rule.bg_pos_x)
+                            bx_iy = em_y + hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg_pos_y_pct, ((em_h - nat_h) * ctx.boxes[bid].rule.bg_pos_y_pct) / 10000, ctx.boxes[bid].rule.bg_pos_y)
+                        }
+                    } else if ctx.boxes[bid].rule.bg_img_size == 1 {
+                        $nat_w := hcore.aq_max_i(1, ctx.img_cache[bg_cidx].w)
+                        $nat_h := hcore.aq_max_i(1, ctx.img_cache[bg_cidx].h)
+                        if nat_w <= 0 { nat_w = 1 }
+                        if nat_h <= 0 { nat_h = 1 }
+                        if nat_w * em_h > em_w * nat_h {
+                            bx_ih = em_h
+                            bx_iw = hcore.aq_max_i(1, (em_h * nat_w) / nat_h)
+                        } else {
+                            bx_iw = em_w
+                            bx_ih = hcore.aq_max_i(1, (em_w * nat_h) / nat_w)
+                        }
+                        if ctx.boxes[bid].rule.has_bg_pos_x_pct || ctx.boxes[bid].rule.bg_pos_x != 0 {
+                            bx_ix = em_x + hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg_pos_x_pct, ((em_w - bx_iw) * ctx.boxes[bid].rule.bg_pos_x_pct) / 10000, ctx.boxes[bid].rule.bg_pos_x)
+                        } else {
+                            bx_ix = em_x + (em_w - bx_iw) / 2
+                        }
+                        if ctx.boxes[bid].rule.has_bg_pos_y_pct || ctx.boxes[bid].rule.bg_pos_y != 0 {
+                            bx_iy = em_y + hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg_pos_y_pct, ((em_h - bx_ih) * ctx.boxes[bid].rule.bg_pos_y_pct) / 10000, ctx.boxes[bid].rule.bg_pos_y)
+                        } else {
+                            bx_iy = em_y + (em_h - bx_ih) / 2
+                        }
+                    } else if ctx.boxes[bid].rule.bg_img_size == 2 {
+                        $nat_w := hcore.aq_max_i(1, ctx.img_cache[bg_cidx].w)
+                        $nat_h := hcore.aq_max_i(1, ctx.img_cache[bg_cidx].h)
+                        if nat_w <= 0 { nat_w = 1 }
+                        if nat_h <= 0 { nat_h = 1 }
+                        if nat_w * em_h > em_w * nat_h {
+                            bx_ih = hcore.aq_max_i(1, (em_w * nat_h) / nat_w)
+                            bx_iy += (em_h - bx_ih) / 2
+                        } else {
+                            bx_iw = hcore.aq_max_i(1, (em_h * nat_w) / nat_h)
+                            bx_ix += (em_w - bx_iw) / 2
+                        }
+                    }
+                }
+            }
+        }
+        emit_href := hcore.aq_sel_s(!ctx.boxes[bid].rule.pointer_events_none, bx_href + "", "")
+        in_dlg_barrier := bx_tag != "dialog" && cur_layer >= 100000 && !ctx.boxes[bid].rule.pointer_events_none && hit_dom_nid >= 0 && em_w > 0 && em_h > 0 && bx_kind != BR_BOX_INLINE && br_lay_has_dialog_ancestor(ctx, bx_par)
+        need_hit_box := is_scroll_hit || is_overscroll_box || in_dlg_barrier || ctx.boxes[bid].rule.backdrop_filter_css.len > 0 || ctx.boxes[bid].rule.scroll_snap_type != 0 || (ctx.boxes[bid].rule.cursor_kind != 0 && !ctx.boxes[bid].rule.pointer_events_none && em_w > 0 && em_h > 0 && bx_kind != BR_BOX_INLINE) || (emit_href.len > 0 && em_w > 0 && em_h > 0 && (bx_lk_root || bx_tag == "button" || bx_tag == "dialog" || bx_tag == "summary" || bx_tag == "label" || hcore.aq_starts_with(&emit_href, "xjs-click:")))
+        if emit_has_bg || bg_img_cidx >= 0 || ctx.boxes[bid].rule.has_rad_glow || ctx.boxes[bid].rule.has_dot_grid || ctx.boxes[bid].rule.has_border || ctx.boxes[bid].rule.has_border_t || ctx.boxes[bid].rule.has_border_l || ctx.boxes[bid].rule.has_border_b || ctx.boxes[bid].rule.has_border_r || ctx.boxes[bid].rule.has_shadow || (!has_kf_anim && ctx.boxes[bid].rule.anim_kind != 0) || need_hit_box {
+            if is_scroll_hit { self_scroll_bidx = ctx.out_boxes.len }
+            $snap_pts := []int{}
+            if ctx.boxes[bid].rule.scroll_snap_type > 0 {
+                if is_scroll_hit {
+                    bwt_sn := br_lay_effective_bw_t(&ctx.boxes[bid].rule)
+                    bwb_sn := br_lay_effective_bw_b(&ctx.boxes[bid].rule)
+                    inner_sn := hcore.aq_max_i(1, bx_h - bwt_sn - bwb_sn)
+                    snap_pts = br_lay_collect_snap_points(ctx, bid, bx_raw_y + bwt_sn, inner_sn, box_scroll_max, ctx.boxes[bid].rule.scroll_pad_t)
+                } else if is_root_body {
+                    page_max_y := hcore.aq_max_i(0, ctx.boxes[0].h - ctx.vh)
+                    snap_pts = br_lay_collect_snap_points(ctx, bid, 0, ctx.vh, page_max_y, ctx.boxes[bid].rule.scroll_pad_t)
+                }
+            }
+            ctx.paint_seq += 1
+            ctx.out_boxes.push(AqDomBox{
+                x: em_x, y: em_y, w: em_w, h: em_h,
+                bg: ctx.boxes[bid].rule.bg, has_bg: emit_has_bg, bg_alpha: box_bg_alpha,
+                bg_grad2: ctx.boxes[bid].rule.bg_grad2, has_grad2: ctx.boxes[bid].rule.has_grad2,
+                bg_grad3: ctx.boxes[bid].rule.bg_grad3, has_grad3: ctx.boxes[bid].rule.has_grad3,
+                grad_kind: ctx.boxes[bid].rule.grad_kind, grad_angle: ctx.boxes[bid].rule.grad_angle, grad_alphas: ctx.boxes[bid].rule.grad_alphas,
+                has_rad_glow: ctx.boxes[bid].rule.has_rad_glow, rad_glow_rgb: ctx.boxes[bid].rule.rad_glow_rgb, rad_glow_alpha: ctx.boxes[bid].rule.rad_glow_alpha,
+                has_dot_grid: ctx.boxes[bid].rule.has_dot_grid, dot_grid_rgb: ctx.boxes[bid].rule.dot_grid_rgb, dot_grid_alpha: ctx.boxes[bid].rule.dot_grid_alpha, dot_grid_step: ctx.boxes[bid].rule.dot_grid_step,
+                border: ctx.boxes[bid].rule.border, has_border: ctx.boxes[bid].rule.has_border,
+                border_t: ctx.boxes[bid].rule.border_t, has_border_t: ctx.boxes[bid].rule.has_border_t && (!ctx.boxes[bid].rule.has_border || ctx.boxes[bid].rule.border_t != ctx.boxes[bid].rule.border),
+                border_l: ctx.boxes[bid].rule.border_l, has_border_l: ctx.boxes[bid].rule.has_border_l && (!ctx.boxes[bid].rule.has_border || ctx.boxes[bid].rule.border_l != ctx.boxes[bid].rule.border),
+                border_b: ctx.boxes[bid].rule.border_b, has_border_b: ctx.boxes[bid].rule.has_border_b && (!ctx.boxes[bid].rule.has_border || ctx.boxes[bid].rule.border_b != ctx.boxes[bid].rule.border),
+                border_r: ctx.boxes[bid].rule.border_r, has_border_r: ctx.boxes[bid].rule.has_border_r && (!ctx.boxes[bid].rule.has_border || ctx.boxes[bid].rule.border_r != ctx.boxes[bid].rule.border),
+                border_widths: bw_pack,
+                border_dashed: ctx.boxes[bid].rule.border_dashed, border_dotted: ctx.boxes[bid].rule.border_dotted,
+                overflow_hidden: ctx.boxes[bid].rule.overflow_hidden,
+                scroll_y_able: is_scroll_hit, scroll_max_y: box_scroll_max, scroll_top: box_scroll_top, overscroll_contain: is_overscroll_box,
+                scroll_base_top: box_scroll_top, scroll_host_bidx: eff_host_bidx, inner_clip_moves: eff_clip_moves,
+                radius: rad, clip_radius: crad, paint_seq: ctx.paint_seq, alpha: box_alpha, z_index: ctx.boxes[bid].rule.z_index,
+                has_shadow: ctx.boxes[bid].rule.has_shadow, sh_dx: ctx.boxes[bid].rule.sh_dx, sh_dy: ctx.boxes[bid].rule.sh_dy,
+                sh_blur: ctx.boxes[bid].rule.sh_blur, sh_spread: ctx.boxes[bid].rule.sh_spread, sh_rgb: ctx.boxes[bid].rule.sh_rgb, sh_alpha: ctx.boxes[bid].rule.sh_alpha,
+                anim_kind: hcore.aq_sel_i(has_kf_anim, 0, ctx.boxes[bid].rule.anim_kind), anim_ms: ctx.boxes[bid].rule.anim_ms,
+                has_clip: has_clip, clip_x0: cx0, clip_y0: cy0, clip_x1: cx1, clip_y1: cy1,
+                paint_layer: cur_layer, paint_sub: cur_sub, sticky_mode: cur_sm, sticky_top: cur_st, sticky_orig_y: cur_soy, sticky_max_y: cur_smy,
+                bg_img_cidx: bg_img_cidx, bg_img_x: bx_ix, bg_img_y: bx_iy, bg_img_w: bx_iw, bg_img_h: bx_ih, bg_repeat: emit_bg_repeat,
+                dom_nid: hit_dom_nid, motion_id: eff_motion_id, href: emit_href, cursor_kind: hcore.aq_sel_i(ctx.boxes[bid].rule.cursor_kind != 0, ctx.boxes[bid].rule.cursor_kind, hcore.aq_sel_i(bx_tag == "dialog", hcore.BR_CSS_CUR_DEFAULT, 0)),
+                filter_css: ctx.boxes[bid].rule.filter_css + "", backdrop_filter_css: ctx.boxes[bid].rule.backdrop_filter_css + "",
+                clip_path_css: ctx.boxes[bid].rule.clip_path_css + "", mix_blend_mode: ctx.boxes[bid].rule.mix_blend_mode,
+                scroll_snap_type: ctx.boxes[bid].rule.scroll_snap_type, scroll_pad_t: ctx.boxes[bid].rule.scroll_pad_t, scroll_snap_points: snap_pts
+            })
+        }
+    }
+
+    is_root_body_c := bid == 0 || bx_tag == "body" || bx_tag == "html"
+    $ch_has_clip := false
+    $ch_cx0 := 0
+    $ch_cy0 := 0
+    $ch_cx1 := 0
+    $ch_cy1 := 0
+    $ch_crad := 0
+    clipped_empty := br_lay_clamp_child_clip(
+        has_clip, cx0, cy0, cx1, cy1, crad,
+        bx_x, bx_y, bx_w, bx_h, &ctx.boxes[bid].rule, is_root_body_c,
+        $&ch_has_clip, $&ch_cx0, $&ch_cy0, $&ch_cx1, $&ch_cy1, $&ch_crad
+    )
+    if clipped_empty { << }
+
+    $child_scroll_bidx := hcore.aq_sel_i(is_scroll_hit && self_scroll_bidx >= 0, self_scroll_bidx, eff_host_bidx)
+    this_adds_clip := !is_root_body_c && (ctx.boxes[bid].rule.overflow_x_hidden || ctx.boxes[bid].rule.overflow_y_hidden || ctx.boxes[bid].rule.overflow_hidden)
+    $child_clip_moves := false
+    if is_scroll_hit && self_scroll_bidx >= 0 {
+        child_clip_moves = false
+    } else if child_scroll_bidx >= 0 {
+        child_clip_moves = eff_clip_moves || this_adds_clip
+    }
+
+    // Stage 5: Emit deferred local boxes/bars/imgs/lines at FINAL shifted coordinates!
+    if !skip_self_paint {
+        nb := ctx.boxes[bid].local_boxes.len
+        for li in 0:nb {
+            $lb := br_clone_box(&ctx.boxes[bid].local_boxes[li])
+            lb.x += bx_x
+            if bx_tag == "textarea" {
+                lb.y += bx_y
+                if lb.bg_img_cidx >= 0 {
+                    lb.bg_img_x += bx_x
+                    lb.bg_img_y += bx_y
+                }
+                lb.scroll_y_able = is_scroll_hit
+                lb.scroll_max_y = box_scroll_max
+                lb.scroll_top = box_scroll_top
+                lb.scroll_base_top = box_scroll_top
+                lb.overscroll_contain = is_overscroll_box
+                lb.scroll_host_bidx = eff_host_bidx
+                lb.inner_clip_moves = eff_clip_moves
+                if is_scroll_hit && self_scroll_bidx < 0 {
+                    self_scroll_bidx = ctx.out_boxes.len
+                    child_scroll_bidx = self_scroll_bidx
+                    child_clip_moves = false
+                }
+            } else {
+                lb.y += bx_y - box_scroll_top
+                if lb.bg_img_cidx >= 0 {
+                    lb.bg_img_x += bx_x
+                    lb.bg_img_y += bx_y - box_scroll_top
+                }
+                lb.scroll_host_bidx = child_scroll_bidx
+                lb.inner_clip_moves = child_clip_moves
+            }
+            if bx_kind == BR_BOX_REPLACED && ctx.boxes[bid].rep_kind != BR_REP_IFRAME {
+                lb.has_clip = has_clip
+                lb.clip_x0 = cx0
+                lb.clip_y0 = cy0
+                lb.clip_x1 = cx1
+                lb.clip_y1 = cy1
+                lb.clip_radius = crad
+            } else {
+                lb.has_clip = ch_has_clip
+                lb.clip_x0 = ch_cx0
+                lb.clip_y0 = ch_cy0
+                lb.clip_x1 = ch_cx1
+                lb.clip_y1 = ch_cy1
+                lb.clip_radius = ch_crad
+            }
+            lb.paint_layer = cur_layer
+            lb.paint_sub = content_sub
+            lb.sticky_mode = cur_sm
+            lb.sticky_top = cur_st
+            lb.sticky_orig_y = cur_soy
+            lb.sticky_max_y = cur_smy
+            lb.dom_nid = hit_dom_nid
+            if lb.motion_id < 0 { lb.motion_id = eff_motion_id }
+            ctx.paint_seq += 1
+            lb.paint_seq = ctx.paint_seq
+            ctx.out_boxes.push(lb)
+        }
+        nbar := ctx.boxes[bid].local_bars.len
+        for li in 0:nbar {
+            lx := ctx.boxes[bid].local_bars[li].x + bx_x
+            ly := ctx.boxes[bid].local_bars[li].y + bx_y - box_scroll_top
+            lw := ctx.boxes[bid].local_bars[li].w
+            lh := ctx.boxes[bid].local_bars[li].h
+            lpct := ctx.boxes[bid].local_bars[li].pct
+            lpar := ctx.boxes[bid].local_bars[li].parity_pct
+            lfill := ctx.boxes[bid].local_bars[li].fill_rgb
+            ltrk := ctx.boxes[bid].local_bars[li].track_rgb
+            lxu := ctx.boxes[bid].local_bars[li].is_xu
+            lnid := ctx.boxes[bid].local_bars[li].dom_nid
+            ctx.paint_seq += 1
+            ctx.out_bars.push(AqDomBar{
+                x: lx, y: ly, w: lw, h: lh,
+                pct: lpct, parity_pct: lpar,
+                fill_rgb: lfill, track_rgb: ltrk,
+                is_xu: lxu, dom_nid: lnid, motion_id: eff_motion_id,
+                has_clip: ch_has_clip, clip_x0: ch_cx0, clip_y0: ch_cy0, clip_x1: ch_cx1, clip_y1: ch_cy1, clip_radius: ch_crad, paint_seq: ctx.paint_seq,
+                paint_layer: cur_layer, paint_sub: content_sub, sticky_mode: cur_sm, sticky_top: cur_st, sticky_orig_y: cur_soy, sticky_max_y: cur_smy,
+                scroll_host_bidx: child_scroll_bidx, inner_clip_moves: child_clip_moves,
+                cursor_kind: ctx.boxes[bid].rule.cursor_kind
+            })
+        }
+        nimg := ctx.boxes[bid].local_imgs.len
+        for li in 0:nimg {
+            lx := ctx.boxes[bid].local_imgs[li].x + bx_x
+            ly := ctx.boxes[bid].local_imgs[li].y + bx_y - box_scroll_top
+            lw := ctx.boxes[bid].local_imgs[li].w
+            lh := ctx.boxes[bid].local_imgs[li].h
+            lcidx := ctx.boxes[bid].local_imgs[li].cache_idx
+            lhref := ctx.boxes[bid].local_imgs[li].href + ""
+            lrad := ctx.boxes[bid].local_imgs[li].radius
+            lcrad := hcore.aq_sel_i(ctx.boxes[bid].local_imgs[li].clip_radius > 0, ctx.boxes[bid].local_imgs[li].clip_radius, ch_crad)
+            $im_hc := ch_has_clip
+            $im_cx0 := ch_cx0
+            $im_cy0 := ch_cy0
+            $im_cx1 := ch_cx1
+            $im_cy1 := ch_cy1
+            $im_moves := child_clip_moves
+            if ctx.boxes[bid].local_imgs[li].has_clip {
+                lc0 := ctx.boxes[bid].local_imgs[li].clip_x0 + bx_x
+                lt0 := ctx.boxes[bid].local_imgs[li].clip_y0 + bx_y - box_scroll_top
+                lc1 := ctx.boxes[bid].local_imgs[li].clip_x1 + bx_x
+                lt1 := ctx.boxes[bid].local_imgs[li].clip_y1 + bx_y - box_scroll_top
+                if im_hc {
+                    if lc0 > im_cx0 { im_cx0 = lc0 }
+                    if lt0 > im_cy0 { im_cy0 = lt0 }
+                    if lc1 < im_cx1 { im_cx1 = lc1 }
+                    if lt1 < im_cy1 { im_cy1 = lt1 }
+                } else {
+                    im_hc = true
+                    im_cx0 = lc0
+                    im_cy0 = lt0
+                    im_cx1 = lc1
+                    im_cy1 = lt1
+                }
+                if child_scroll_bidx >= 0 { im_moves = true }
+            }
+            ctx.paint_seq += 1
+            ctx.out_imgs.push(AqDomImg{
+                x: lx, y: ly, w: lw, h: lh,
+                cache_idx: lcidx, href: lhref, radius: lrad, clip_radius: lcrad, paint_seq: ctx.paint_seq,
+                has_clip: im_hc, clip_x0: im_cx0, clip_y0: im_cy0, clip_x1: im_cx1, clip_y1: im_cy1,
+                paint_layer: cur_layer, paint_sub: content_sub, sticky_mode: cur_sm, sticky_top: cur_st, sticky_orig_y: cur_soy, sticky_max_y: cur_smy,
+                scroll_host_bidx: child_scroll_bidx, inner_clip_moves: im_moves,
+                dom_nid: hit_dom_nid, motion_id: eff_motion_id, cursor_kind: ctx.boxes[bid].rule.cursor_kind,
+                filter_css: ctx.boxes[bid].rule.filter_css + "", clip_path_css: ctx.boxes[bid].rule.clip_path_css + "", mix_blend_mode: ctx.boxes[bid].rule.mix_blend_mode
+            })
+        }
+    }
+    if !(eff_a == 0 && cur_motion_id < 0) {
+        $line_hit_nid := hit_dom_nid
+        if line_hit_nid < 0 && bx_dom_nid < 0 && bx_tag.len == 0 && !ctx.boxes[bid].rule.pointer_events_none && bx_par >= 0 && bx_par < ctx.boxes.len {
+            par_dn := ctx.boxes[bx_par].dom_nid
+            if par_dn >= 0 { line_hit_nid = par_dn }
+        }
+        nln := ctx.boxes[bid].local_lines.len
+        for li in 0:nln {
+            $lln := br_lay_clone_line(&ctx.boxes[bid].local_lines[li])
+            lln.x += bx_x
+            lln.y += bx_y - box_scroll_top
+            lln.has_clip = ch_has_clip
+            lln.clip_x0 = ch_cx0
+            lln.clip_y0 = ch_cy0
+            lln.clip_x1 = ch_cx1
+            lln.clip_y1 = ch_cy1
+            lln.clip_radius = ch_crad
+            lln.paint_layer = cur_layer
+            lln.paint_sub = content_sub
+            lln.sticky_mode = cur_sm
+            lln.sticky_top = cur_st
+            lln.sticky_orig_y = cur_soy
+            lln.sticky_max_y = cur_smy
+            lln.scroll_host_bidx = child_scroll_bidx
+            lln.inner_clip_moves = child_clip_moves
+            lln.dom_nid = line_hit_nid
+            if lln.cursor_kind == 0 && ctx.boxes[bid].rule.cursor_kind != 0 { lln.cursor_kind = ctx.boxes[bid].rule.cursor_kind }
+            if lln.motion_id < 0 { lln.motion_id = eff_motion_id }
+            ctx.paint_seq += 1
+            lln.paint_seq = ctx.paint_seq
+            ctx.out_lines.push(lln)
+        }
+    }
+
+    // Stably sort children by stacking priority for paint-order emission
+    if kids.len == 0 { << }
+    if ctx.boxes[bid].rule.scroll_tl_name.len > 0 && ctx.boxes[bid].rule.scroll_tl_name != "none" {
+        ctx.tl_names.push(ctx.boxes[bid].rule.scroll_tl_name + "")
+        ctx.tl_progs.push(self_scroll_prog)
+    }
+    if ctx.boxes[bid].rule.view_tl_name.len > 0 && ctx.boxes[bid].rule.view_tl_name != "none" {
+        ctx.tl_names.push(ctx.boxes[bid].rule.view_tl_name + "")
+        ctx.tl_progs.push(view_prog)
+    }
+    if can_scroll_y {
+        ctx.near_scroll_top = box_scroll_top
+        ctx.near_scroll_max = hcore.aq_max_i(1, box_scroll_max)
+    }
+    $ord := []int{}
+    $need_z := false
+    for ci in 0:kids.len {
+        cid := kids[ci]
+        ord.push(cid)
+        if ctx.boxes[cid].rule.z_index != 0 { need_z = true }
+    }
+    if need_z {
+        for i in 1:ord.len {
+            cid := ord[i]
+            cz := ctx.boxes[cid].rule.z_index
+            $j := i - 1
+            while j >= 0 && ctx.boxes[ord[j]].rule.z_index > cz {
+                ord[j + 1] = ord[j]
+                j -= 1
+            }
+            ord[j + 1] = cid
+        }
+    }
+    $z0_slot := content_sub
+    $seen_z0_sc := false
+    for ci in 0:ord.len {
+        cid := ord[ci]
+        $ch_sub := content_sub
+        cr := &ctx.boxes[cid].rule
+        c_tf := cr.has_transform || cr.has_rotate || cr.has_scale
+        c_sc := (cr.pos_kind >= 1 || self_fg) && cr.has_z || ctx.boxes[cid].eff_alpha < 255 || c_tf
+        if child_sc_depth == 0 {
+            if c_sc && cr.z_index == 0 && cr.pos_kind != 3 && cr.pos_kind != 4 {
+                step := hcore.aq_sel_i(seen_z0_sc, 8192, 4096)
+                z0_slot += step
+                ch_sub = z0_slot
+                seen_z0_sc = true
+            } else if seen_z0_sc && !(cr.has_z && cr.z_index != 0) && cr.pos_kind != 3 && cr.pos_kind != 4 {
+                ch_sub = z0_slot + 4096
+            }
+        } else {
+            if (cr.pos_kind >= 1 || self_fg) && cr.has_z && cr.z_index < 0 {
+                ch_sub = cur_sub + hcore.aq_clamp_i(500 + cr.z_index, 1, 499)
+            } else if (cr.pos_kind >= 1 || self_fg) && cr.has_z && cr.z_index > 0 {
+                ch_sub = content_sub + hcore.aq_clamp_i(cr.z_index, 1, 1500)
+            }
+        }
+        br_lay_emit_rec_ex(ctx, cid, depth + 1, ch_has_clip, ch_cx0, ch_cy0, ch_cx1, ch_cy1, ch_crad, cur_layer, cur_sm, cur_st, cur_soy, cur_smy, eff_motion_id, ch_sub, child_sc_depth, eff_scroll_dy + box_scroll_top, child_scroll_bidx, child_clip_moves)
+    }
+    if ctx.tl_names.len > prev_tl_len {
+        ctx.tl_names = ctx.tl_names[0:prev_tl_len]
+        ctx.tl_progs = ctx.tl_progs[0:prev_tl_len]
+    }
+    ctx.near_scroll_top = prev_near_top
+    ctx.near_scroll_max = prev_near_max
+}
+
+fn br_lay_emit_rec(ctx $&BrLayCtx, bid int, depth int) {
+    br_lay_emit_rec_ex(ctx, bid, depth, false, -1000000, -1000000, 10000000, 10000000, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, -1, false)
+}
+
+fn br_layout_run_stages(
+    rules &[]AqCssRule,
+    vars &[]AqCssVar,
+    ridx &BrRuleIndex,
+    doc $&hdom.JsDomDoc,
+    kfs &[]BrKeyframeRule,
+    eff_base string,
+    viewport_w int,
+    viewport_h int,
+    dark bool,
+    zoom_pct int,
+    img_cache $&[]himg.AqImgCacheEntry,
+    out_lines $&[]AqDomLine,
+    out_boxes $&[]AqDomBox,
+    out_imgs $&[]AqDomImg,
+    out_bars $&[]AqDomBar,
+    out_anchor_ids $&[]string,
+    out_anchor_ys $&[]int,
+    out_page_bg $&int,
+    out_kfs $&[]BrKeyframeRule,
+    out_motions $&[]BrMotionNode,
+    is_iframe bool
+) int {
+    $styles := []BrComputedStyle{}
+    styles.reserve(hcore.aq_min_i(doc.nodes.len, 1600))
+    $style_map := []int{}
+    style_map.reserve(doc.nodes.len)
+    for ni in 0:doc.nodes.len { style_map.push(-1) }
+
+    $p_names := []string{}
+    $p_inh := []bool{}
+    $p_syn := []string{}
+    $p_init := []string{}
+    for vi in 0:vars.len {
+        vn := vars[vi].name + ""
+        if hcore.aq_starts_with(&vn, "__prop_meta_") && vn.len > 12 {
+            pname := vn[12:vn.len]
+            mval := vars[vi].val + ""
+            t1 := hcore.br_index_of(&mval, "\t", 0)
+            $t2 := -1
+            if t1 >= 0 { t2 = hcore.br_index_of(&mval, "\t", t1 + 1) }
+            if t1 >= 0 && t2 > t1 {
+                inh_b := mval[0:t1] != "0"
+                syn_s := mval[t1 + 1 : t2]
+                init_s := mval[t2 + 1 : mval.len]
+                $fpi := -1
+                for pi in 0:p_names.len {
+                    if p_names[pi] == pname {
+                        fpi = pi
+                        <-
+                    }
+                }
+                if fpi >= 0 {
+                    p_inh[fpi] = inh_b
+                    p_syn[fpi] = syn_s
+                    p_init[fpi] = init_s
+                } else {
+                    p_names.push(pname)
+                    p_inh.push(inh_b)
+                    p_syn.push(syn_s)
+                    p_init.push(init_s)
+                }
+            }
+        }
+    }
+    $work_vars := br_lay_copy_vars(vars)
+    if p_names.len > 0 {
+        for pi in 0:p_names.len {
+            $found_vi := -1
+            for wi in 0:work_vars.len {
+                if work_vars[wi].name == p_names[pi] {
+                    found_vi = wi
+                    <-
+                }
+            }
+            if found_vi >= 0 {
+                cur_v := work_vars[found_vi].val + ""
+                if hcore.br_index_of_ci(&cur_v, "var(", 0) < 0 && !br_css_validate_typed_val(&p_syn[pi], &cur_v) {
+                    work_vars[found_vi].val = p_init[pi] + ""
+                }
+            } else if p_init[pi].len > 0 {
+                br_css_var_set($&work_vars, p_names[pi] + "", p_init[pi] + "")
+            }
+        }
+    }
+    $has_cq_r := false
+    $has_st_r := false
+    for ri in 0:rules.len {
+        rr := &rules[ri]
+        if rr.is_starting_style { has_st_r = true }
+        if rr.cq_cond.len > 0 || rr.container_type > 0 || br_has_cq_unit_ci(&rr.deferred_decls) || br_has_cq_unit_ci(&rr.deferred_imp_decls) {
+            has_cq_r = true
+        }
+    }
+
+    z_f := f64(hcore.aq_clamp_i(zoom_pct, 75, 150)) / 100.0
+    eff_vh := hcore.aq_sel_i(viewport_h > 0, viewport_h, hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720))
+    init_vidx := br_var_idx_build(&work_vars)
+    root_rem := br_css_root_rem_px(&work_vars, &init_vidx)
+    $ctx := BrLayCtx{
+        vw: viewport_w, vh: eff_vh, dark: dark, z_f: z_f, rem_px: root_rem,
+        base_url: eff_base + "", img_cache: img_cache,
+        rules: rules, vars: &work_vars, vidx: init_vidx, ridx: ridx, doc: doc, styles: styles, style_map: style_map, pseudo_rules: []AqCssRule{}, boxes: []BrBox{},
+        out_lines: out_lines, out_boxes: out_boxes, out_imgs: out_imgs, out_bars: out_bars,
+        out_anchor_ids: out_anchor_ids, out_anchor_ys: out_anchor_ys,
+        pal_fg: hcore.aq_sel_i(dark, 0xFAFAFA, 0x09090B),
+        pal_muted: hcore.aq_sel_i(dark, 0xA1A1AA, 0x52525B),
+        pal_link: hcore.aq_sel_i(dark, hcore.XU_SKY, 0x0369A1),
+        pal_bdr: hcore.aq_sel_i(dark, 0x27272A, 0xE4E4E7),
+        pal_code: hcore.aq_sel_i(dark, 0x0F0E15, 0xF4F4F5),
+        pal_card: hcore.aq_sel_i(dark, 0x16151E, 0xFFFFFF),
+        pal_brand: hcore.aq_sel_i(dark, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500),
+        ext_img_cnt: 0,
+        remote_img_fetches: 0,
+        layout_start_us: int(time.now() / 1000),
+        kfs: kfs,
+        motions: []BrMotionNode{},
+        paint_seq: 0,
+        has_cq_rules: has_cq_r,
+        has_starting_rules: has_st_r,
+        active_cq_depth: 0,
+        active_cq_names: []string{},
+        active_cq_ws: []int{},
+        active_cq_hs: []int{},
+        active_cq_types: []int{},
+        prop_names: p_names,
+        prop_inh: p_inh,
+        prop_syn: p_syn,
+        prop_init: p_init,
+        anchor_names: []string{},
+        anchor_bids: []int{},
+        def_anc_cids: []int{},
+        def_anc_cbx: []int{},
+        def_anc_cby: []int{},
+        def_anc_cbw: []int{},
+        def_anc_cbh: []int{},
+        shadow_sr_ids: []int{},
+        shadow_r_start: []int{},
+        shadow_r_len: []int{},
+        shadow_all_rules: []AqCssRule{},
+        shadow_v_start: []int{},
+        shadow_v_len: []int{},
+        shadow_all_vars: []AqCssVar{},
+        cur_shadow_sr: -1,
+        cur_slot_sr: -1,
+        tl_names: []string{},
+        tl_progs: []f64{},
+        near_scroll_top: 0,
+        near_scroll_max: 1,
+        is_iframe: is_iframe,
+        lay_rect_map: []int{},
+        lay_rect_nids: []int{},
+        lay_rect_x: []int{},
+        lay_rect_y: []int{},
+        lay_rect_w: []int{},
+        lay_rect_h: []int{}
+    }
+
+    // Stage 2: Cascade & Computed Styles
+    page_base_bg := hcore.aq_sel_i(dark, 0x09090B, 0xFAFAFA)
+    root_nid := hcore.aq_sel_i(ctx.doc.html_id >= 0, ctx.doc.html_id, 0)
+    br_lay_compute_node_style_rec($&ctx, root_nid, -1, page_base_bg, 0)
+
+    body_nid := hcore.aq_sel_i(ctx.doc.body_id >= 0, ctx.doc.body_id, root_nid)
+    $body_si := -1
+    if body_nid >= 0 && body_nid < ctx.style_map.len {
+        body_si = ctx.style_map[body_nid]
+    }
+    $html_si := -1
+    if ctx.doc.html_id >= 0 && ctx.doc.html_id < ctx.style_map.len {
+        html_si = ctx.style_map[ctx.doc.html_id]
+    }
+    if body_si >= 0 && body_si < ctx.styles.len && ctx.styles[body_si].rule.has_bg {
+        *out_page_bg = ctx.styles[body_si].rule.bg
+    } else if html_si >= 0 && html_si < ctx.styles.len && ctx.styles[html_si].rule.has_bg {
+        *out_page_bg = ctx.styles[html_si].rule.bg
+    }
+
+    // Stage 3: Box Tree
+    $root_rule := br_empty_rule("viewport")
+    if html_si >= 0 && html_si < ctx.styles.len && ctx.styles[html_si].rule.has_height {
+        hr := &ctx.styles[html_si].rule
+        eh := br_lay_eval_rule_h(hr, ctx.vh, ctx.rem_px, ctx.vw, ctx.vh)
+        if eh > 0 {
+            root_rule.has_height = true
+            root_rule.height_px = eh
+        }
+    }
+    if xu_target_os() != 6 {
+        $lay_batch := []string{}
+        for ni in 0:ctx.doc.nodes.len {
+            if lay_batch.len >= 48 { <- }
+            nd := &ctx.doc.nodes[ni]
+            if nd.is_text || nd.tag != "img" { -> }
+            if ni < ctx.style_map.len && ctx.style_map[ni] >= 0 && ctx.styles[ctx.style_map[ni]].rule.display_none { -> }
+            src := hdom.js_dom_get_attr(ctx.doc, ni, "src")
+            if src.len == 0 { -> }
+            res_u := hcore.br_resolve_url(&ctx.base_url, &src)
+            if !(hcore.aq_starts_with(&res_u, "http://") || hcore.aq_starts_with(&res_u, "https://")) { -> }
+            raw_ik := "raw:" + res_u
+            if br_lay_cache_find(ctx.img_cache, &raw_ik) >= 0 { -> }
+            $dup_l := false
+            for bi in 0:lay_batch.len {
+                if lay_batch[bi] == res_u {
+                    dup_l = true
+                    <-
+                }
+            }
+            if !dup_l { lay_batch.push(res_u) }
+        }
+        if lay_batch.len >= 2 {
+            $p_urls := []string{}
+            $p_bodies := []string{}
+            _ := hnet.br_fetch_batch_parallel(&ctx.base_url, &lay_batch, 6, $&p_urls, $&p_bodies)
+            for pi in 0:p_urls.len {
+                if pi < p_bodies.len && p_bodies[pi].len > 0 {
+                    himg.br_cache_store_raw(ctx.img_cache, "raw:" + p_urls[pi], p_bodies[pi] + "")
+                }
+            }
+        }
+    }
+
+    $root_bid := br_lay_new_box($&ctx, -1, -1, BR_BOX_BLOCK, root_rule)
+    if html_si >= 0 && html_si < ctx.styles.len && ctx.styles[html_si].rule.scroll_snap_type > 0 {
+        ctx.boxes[root_bid].rule.scroll_snap_type = ctx.styles[html_si].rule.scroll_snap_type
+        ctx.boxes[root_bid].rule.scroll_pad_t = ctx.styles[html_si].rule.scroll_pad_t
+    }
+    ctx.boxes[root_bid].has_border_box = true
+    if body_nid >= 0 {
+        br_lay_build_boxes_rec($&ctx, body_nid, root_bid, false, false, &"", 0)
+    }
+
+    // Stage 4: Two-Pass Intrinsic + Top-Down Layout
+    body_end := br_lay_box($&ctx, root_bid, 0, 0, hcore.aq_max_i(200, viewport_w), hcore.aq_max_i(200, viewport_w), -1)
+
+    // Stage 4b: Deferred Anchor Positioning pass (cross-subtree / forward DOM anchors)
+    for ai in 0:ctx.def_anc_cids.len {
+        acid := ctx.def_anc_cids[ai]
+        if acid < 0 || acid >= ctx.boxes.len { -> }
+        pbid := ctx.boxes[acid].parent
+        $pbkind := BR_BOX_BLOCK
+        $sx_off := 0
+        $sy_off := 0
+        $p_al := 0
+        $p_ju := 0
+        $p_fd := 0
+        if pbid >= 0 && pbid < ctx.boxes.len {
+            pr := &ctx.boxes[pbid].rule
+            pbkind = ctx.boxes[pbid].kind
+            sx_off = br_lay_effective_bw_l(pr) + pr.pad_l
+            sy_off = br_lay_effective_bw_t(pr) + pr.pad_t
+            p_al = pr.align_items
+            p_ju = pr.justify
+            p_fd = pr.flex_dir
+        }
+        acbx := ctx.def_anc_cbx[ai]
+        acby := ctx.def_anc_cby[ai]
+        acbw := ctx.def_anc_cbw[ai]
+        acbh := ctx.def_anc_cbh[ai]
+        br_lay_place_oof_child($&ctx, pbid, acid, pbkind, sx_off, sy_off, p_al, p_ju, p_fd, acbx, acby, acbw, acbh, false)
+    }
+
+    // Stage 5: Paint-Order (z-index) Display List Emission + Motion Tree
+    br_lay_emit_rec($&ctx, root_bid, 0)
+    br_push_cloned_keyframes(ctx.kfs, out_kfs)
+    br_push_cloned_motions(&ctx.motions, out_motions)
+    $out_r_map := []int{}
+    $out_r_nids := []int{}
+    $out_r_x := []int{}
+    $out_r_y := []int{}
+    $out_r_w := []int{}
+    $out_r_h := []int{}
+    out_r_map.reserve(ctx.lay_rect_map.len)
+    for i in 0:ctx.lay_rect_map.len { out_r_map.push(ctx.lay_rect_map[i]) }
+    out_r_nids.reserve(ctx.lay_rect_nids.len)
+    out_r_x.reserve(ctx.lay_rect_x.len)
+    out_r_y.reserve(ctx.lay_rect_y.len)
+    out_r_w.reserve(ctx.lay_rect_w.len)
+    out_r_h.reserve(ctx.lay_rect_h.len)
+    for i in 0:ctx.lay_rect_nids.len {
+        out_r_nids.push(ctx.lay_rect_nids[i])
+        out_r_x.push(ctx.lay_rect_x[i])
+        out_r_y.push(ctx.lay_rect_y[i])
+        out_r_w.push(ctx.lay_rect_w[i])
+        out_r_h.push(ctx.lay_rect_h[i])
+    }
+    doc.lay_rect_map = out_r_map
+    doc.lay_rect_nids = out_r_nids
+    doc.lay_rect_x = out_r_x
+    doc.lay_rect_y = out_r_y
+    doc.lay_rect_w = out_r_w
+    doc.lay_rect_h = out_r_h
+
+    << hcore.aq_max_i(80, body_end + 24)
+}

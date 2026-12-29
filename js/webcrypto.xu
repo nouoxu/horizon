@@ -1,0 +1,2614 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#crypto/aes
+#crypto/argon2
+#crypto/chacha20poly1305
+#crypto/cipher
+#crypto/ecdh
+#crypto/ecdsa
+#crypto/ed25519
+#crypto/ed448
+#crypto/hkdf
+#crypto/hmac
+#crypto/mldsa
+#crypto/mlkem
+#crypto/pbkdf2
+#crypto/rand
+#crypto/rsa
+#crypto/rsa/oaep
+#crypto/sha1
+#crypto/sha256
+#crypto/sha3
+#crypto/sha512
+#crypto/subtle
+#encoding/hex
+
+// ============================================================
+// Unified WebCrypto Native Dispatch
+// Preserves exact routing precedence:
+//   v060 -> v070 -> v080 -> v010 -> v011 -> v012 -> base
+// ============================================================
+
+fn js_v060_handle_subtle(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    if *nm == "crypto.subtle.generateKey" && args.len >= 3 {
+        $alg_raw := ""
+        $crv_raw := "P-256"
+        if args[0].kind == JS_STR {
+            alg_raw = args[0].s + ""
+        } else if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + ""
+            nc := js_get_prop(vm, jv_clone(&args[0]), &"namedCurve")
+            if nc.kind == JS_STR && nc.s.len > 0 { crv_raw = nc.s + "" }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if alg_lo != "ecdsa" && alg_lo != "ecdh" && alg_lo != "ed25519" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        p := js_make_promise(vm)
+        extractable := js_to_bool(&args[1])
+        if alg_lo == "ed25519" {
+            $ok := false
+            priv := js_v060_ed_gen($&ok)
+            if !ok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed25519 keygen failed"))
+                << jv_obj(p)
+            }
+            $pok := false
+            pub_k := js_v060_ed_pub(&priv, $&pok)
+            if !pok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed25519 pubkey failed"))
+                << jv_obj(p)
+            }
+            aobj1 := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj1, "name", jv_str("Ed25519"))
+            aobj2 := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj2, "name", jv_str("Ed25519"))
+            u_priv := js_v060_filter_usages(vm, &args[2], "sign", "")
+            u_pub := js_v060_filter_usages(vm, &args[2], "verify", "")
+            kpriv := js_v060_make_cryptokey(vm, "private", extractable, aobj1, u_priv, priv, pub_k + "", "ed25519", 0)
+            kpub := js_v060_make_cryptokey(vm, "public", true, aobj2, u_pub, "", pub_k, "ed25519", 0)
+            pair := js_new_obj(vm, -1)
+            js_obj_set(vm, pair, "privateKey", jv_obj(kpriv))
+            js_obj_set(vm, pair, "publicKey", jv_obj(kpub))
+            js_promise_settle(vm, p, false, jv_obj(pair))
+            << jv_obj(p)
+        }
+        cc := js_v060_curve_code(&crv_raw)
+        if cc == 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported curve: " + crv_raw))
+            << jv_obj(p)
+        }
+        canon_alg := hcore.aq_sel_s(alg_lo == "ecdh", "ECDH", "ECDSA")
+        canon_crv := js_v060_curve_name(cc)
+        $gok := false
+        priv := js_v060_ecdsa_gen(cc, $&gok)
+        if !gok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "EC keygen failed"))
+            << jv_obj(p)
+        }
+        $pok := false
+        pub_k := js_v060_ecdsa_pub(&priv, $&pok)
+        if !pok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "EC pubkey failed"))
+            << jv_obj(p)
+        }
+        aobj1 := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj1, "name", jv_str(canon_alg + ""))
+        js_obj_set(vm, aobj1, "namedCurve", jv_str(canon_crv + ""))
+        aobj2 := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj2, "name", jv_str(canon_alg))
+        js_obj_set(vm, aobj2, "namedCurve", jv_str(canon_crv))
+        $wa := "sign"
+        $wb := ""
+        $pa := "verify"
+        if alg_lo == "ecdh" {
+            wa = "derivebits"
+            wb = "derivekey"
+            pa = ""
+        }
+        u_priv := js_v060_filter_usages(vm, &args[2], wa, wb)
+        u_pub := js_v060_filter_usages(vm, &args[2], pa, "")
+        kpriv := js_v060_make_cryptokey(vm, "private", extractable, aobj1, u_priv, priv, pub_k + "", alg_lo + "", cc)
+        kpub := js_v060_make_cryptokey(vm, "public", true, aobj2, u_pub, "", pub_k, alg_lo, cc)
+        pair := js_new_obj(vm, -1)
+        js_obj_set(vm, pair, "privateKey", jv_obj(kpriv))
+        js_obj_set(vm, pair, "publicKey", jv_obj(kpub))
+        js_promise_settle(vm, p, false, jv_obj(pair))
+        << jv_obj(p)
+    }
+
+    if (*nm == "crypto.subtle.sign" || *nm == "crypto.subtle.verify") && args.len >= 3 {
+        $alg_raw := ""
+        $hash_raw := "SHA-256"
+        if args[0].kind == JS_STR {
+            alg_raw = args[0].s + ""
+        } else if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + ""
+            hv := js_get_prop(vm, jv_clone(&args[0]), &"hash")
+            if hv.kind == JS_STR && hv.s.len > 0 { hash_raw = hv.s + "" }
+            else if hv.kind == JS_OBJ {
+                hn := js_get_prop(vm, jv_clone(&hv), &"name").s + ""
+                if hn.len > 0 { hash_raw = hn }
+            }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if alg_lo != "ecdsa" && alg_lo != "ed25519" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        is_verify := *nm == "crypto.subtle.verify"
+        p := js_make_promise(vm)
+        if args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__ctor").s != "CryptoKey" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid CryptoKey"))
+            << jv_obj(p)
+        }
+        koid := args[1].id
+        want_u := hcore.aq_sel_s(is_verify, "verify", "sign")
+        if !js_v060_key_has_usage(vm, koid, &want_u) {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key does not allow " + want_u))
+            << jv_obj(p)
+        }
+        if alg_lo == "ed25519" {
+            if is_verify {
+                if args.len < 4 {
+                    js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Missing data"))
+                    << jv_obj(p)
+                }
+                pub_k := js_obj_get(vm, koid, &"__v6_pub_raw").s
+                sig_s := js_v060_extract_bytes(vm, &args[2])
+                data_s := js_v060_extract_bytes(vm, &args[3])
+                eq := ed25519.verify(&pub_k, &data_s, &sig_s)
+                js_promise_settle(vm, p, false, jv_bool(eq))
+                << jv_obj(p)
+            }
+            priv_k := js_obj_get(vm, koid, &"__v6_priv_raw").s
+            data_s := js_v060_extract_bytes(vm, &args[2])
+            $sok := false
+            sig_s := js_v060_ed_sign(&priv_k, &data_s, $&sok)
+            if !sok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed25519 sign failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sig_s))
+            << jv_obj(p)
+        }
+        hlo := hcore.br_to_lower_ascii(&hash_raw)
+        if is_verify {
+            if args.len < 4 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Missing data"))
+                << jv_obj(p)
+            }
+            pub_k := js_obj_get(vm, koid, &"__v6_pub_raw").s
+            sig_s := js_v060_extract_bytes(vm, &args[2])
+            data_s := js_v060_extract_bytes(vm, &args[3])
+            digest := js_v060_hash_bytes(&hlo, &data_s)
+            $eq := ecdsa.verify_raw(&pub_k, &digest, &sig_s)
+            if !eq && sig_s.len > 0 && (sig_s[0] & 255) == 0x30 {
+                eq = ecdsa.verify_asn1(&pub_k, &digest, &sig_s)
+            }
+            js_promise_settle(vm, p, false, jv_bool(eq))
+            << jv_obj(p)
+        }
+        priv_k := js_obj_get(vm, koid, &"__v6_priv_raw").s
+        data_s := js_v060_extract_bytes(vm, &args[2])
+        digest := js_v060_hash_bytes(&hlo, &data_s)
+        $sok := false
+        sig_s := js_v060_ecdsa_sign_raw(&priv_k, &digest, $&sok)
+        if !sok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ECDSA sign failed"))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sig_s))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.importKey" && args.len >= 5 {
+        $alg_raw := ""
+        $crv_raw := "P-256"
+        if args[2].kind == JS_STR {
+            alg_raw = args[2].s + ""
+        } else if args[2].kind == JS_OBJ && args[2].id >= 0 && args[2].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[2]), &"name").s + ""
+            nc := js_get_prop(vm, jv_clone(&args[2]), &"namedCurve")
+            if nc.kind == JS_STR && nc.s.len > 0 { crv_raw = nc.s + "" }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if alg_lo != "ecdsa" && alg_lo != "ecdh" && alg_lo != "ed25519" {
+            *handled = false
+            << jv_undef()
+        }
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt == "jwk" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        p := js_make_promise(vm)
+        extractable := js_to_bool(&args[3])
+        raw_in := js_v060_extract_bytes(vm, &args[1])
+        if alg_lo == "ed25519" {
+            aobj := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj, "name", jv_str("Ed25519"))
+            if fmt == "raw" && raw_in.len == 32 {
+                u_pub := js_v060_filter_usages(vm, &args[4], "verify", "")
+                kpub := js_v060_make_cryptokey(vm, "public", extractable, aobj, u_pub, "", raw_in, "ed25519", 0)
+                js_promise_settle(vm, p, false, jv_obj(kpub))
+                << jv_obj(p)
+            }
+            if fmt == "raw" && raw_in.len == 64 {
+                $pok := false
+                pub_k := js_v060_ed_pub(&raw_in, $&pok)
+                if !pok {
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid Ed25519 key"))
+                    << jv_obj(p)
+                }
+                u_priv := js_v060_filter_usages(vm, &args[4], "sign", "")
+                kpriv := js_v060_make_cryptokey(vm, "private", extractable, aobj, u_priv, raw_in, pub_k, "ed25519", 0)
+                js_promise_settle(vm, p, false, jv_obj(kpriv))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Unsupported Ed25519 import format/length"))
+            << jv_obj(p)
+        }
+        cc := js_v060_curve_code(&crv_raw)
+        if cc == 0 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported curve"))
+            << jv_obj(p)
+        }
+        canon_alg := hcore.aq_sel_s(alg_lo == "ecdh", "ECDH", "ECDSA")
+        canon_crv := js_v060_curve_name(cc)
+        aobj := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj, "name", jv_str(canon_alg))
+        js_obj_set(vm, aobj, "namedCurve", jv_str(canon_crv))
+        if fmt == "raw" || fmt == "spki" {
+            $pub_k := raw_in
+            if fmt == "spki" {
+                $pok := false
+                pub_k = js_v060_ecdsa_parse_pub(&raw_in, $&pok)
+                if !pok {
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid SPKI key"))
+                    << jv_obj(p)
+                }
+            }
+            u_pub := js_v060_filter_usages(vm, &args[4], "verify", "")
+            kpub := js_v060_make_cryptokey(vm, "public", extractable, aobj, u_pub, "", pub_k, alg_lo, cc)
+            js_promise_settle(vm, p, false, jv_obj(kpub))
+            << jv_obj(p)
+        }
+        if fmt == "pkcs8" {
+            $pok := false
+            priv_k := js_v060_ecdsa_parse_priv(&raw_in, $&pok)
+            if !pok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid PKCS8 key"))
+                << jv_obj(p)
+            }
+            $pbok := false
+            pub_k := js_v060_ecdsa_pub(&priv_k, $&pbok)
+            if !pbok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid EC key"))
+                << jv_obj(p)
+            }
+            $wa := "sign"
+            $wb := ""
+            if alg_lo == "ecdh" {
+                wa = "derivebits"
+                wb = "derivekey"
+            }
+            u_priv := js_v060_filter_usages(vm, &args[4], wa, wb)
+            kpriv := js_v060_make_cryptokey(vm, "private", extractable, aobj, u_priv, priv_k, pub_k, alg_lo, cc)
+            js_promise_settle(vm, p, false, jv_obj(kpriv))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported importKey format: " + fmt))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.exportKey" && args.len >= 2 {
+        if args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__ctor").s != "CryptoKey" {
+            *handled = false
+            << jv_undef()
+        }
+        akind := js_obj_get(vm, args[1].id, &"__v6_key_kind").s
+        if akind != "ecdsa" && akind != "ecdh" && akind != "ed25519" {
+            *handled = false
+            << jv_undef()
+        }
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt == "jwk" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        p := js_make_promise(vm)
+        koid := args[1].id
+        if !js_obj_get(vm, koid, &"extractable").b {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+            << jv_obj(p)
+        }
+        priv_k := js_obj_get(vm, koid, &"__v6_priv_raw").s
+        pub_k := js_obj_get(vm, koid, &"__v6_pub_raw").s
+        if fmt == "raw" {
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &pub_k))
+            << jv_obj(p)
+        }
+        if fmt == "spki" && (akind == "ecdsa" || akind == "ecdh") {
+            $ok := false
+            der := js_v060_ecdsa_marshal_pkix(&pub_k, $&ok)
+            if !ok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "SPKI export failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &der))
+            << jv_obj(p)
+        }
+        if fmt == "pkcs8" && (akind == "ecdsa" || akind == "ecdh") {
+            $ok := false
+            der := js_v060_ecdsa_marshal_pkcs8(&priv_k, $&ok)
+            if !ok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "PKCS8 export failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &der))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported exportKey format: " + fmt))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.deriveBits" {
+        if args.len >= 1 && args[0].kind == JS_OBJ {
+            dl_chk := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+            if dl_chk == "pbkdf2" || dl_chk == "hkdf" || dl_chk == "x25519" || dl_chk == "x448" || dl_chk == "argon2id" || dl_chk == "argon2i" {
+                *handled = false
+                << jv_undef()
+            }
+        }
+        *handled = true
+        p := js_make_promise(vm)
+        if args.len < 3 || args[0].kind != JS_OBJ || args[1].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid deriveBits arguments"))
+            << jv_obj(p)
+        }
+        alg_lo := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+        if alg_lo != "ecdh" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported deriveBits algorithm"))
+            << jv_obj(p)
+        }
+        peer_v := js_get_prop(vm, jv_clone(&args[0]), &"public")
+        if peer_v.kind != JS_OBJ || js_obj_get(vm, peer_v.id, &"__ctor").s != "CryptoKey" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "ECDH public key required"))
+            << jv_obj(p)
+        }
+        priv_k := js_obj_get(vm, args[1].id, &"__v6_priv_raw").s
+        peer_pub := js_obj_get(vm, peer_v.id, &"__v6_pub_raw").s
+        $ok := false
+        shared := js_v060_ecdsa_ecdh(&priv_k, &peer_pub, $&ok)
+        if !ok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ECDH derive failed"))
+            << jv_obj(p)
+        }
+        req_bits := int(js_to_num(&args[2]))
+        req_bytes := hcore.aq_sel_i(req_bits > 0, (req_bits + 7) / 8, shared.len)
+        $out := shared
+        if req_bytes < out.len { out = out[0:req_bytes] }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &out))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.deriveKey" {
+        if args.len >= 1 && args[0].kind == JS_OBJ {
+            dl_chk := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+            if dl_chk == "pbkdf2" || dl_chk == "hkdf" || dl_chk == "x25519" || dl_chk == "x448" || dl_chk == "argon2id" || dl_chk == "argon2i" {
+                *handled = false
+                << jv_undef()
+            }
+        }
+        *handled = true
+        p := js_make_promise(vm)
+        if args.len < 5 || args[0].kind != JS_OBJ || args[1].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid deriveKey arguments"))
+            << jv_obj(p)
+        }
+        alg_lo := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+        if alg_lo != "ecdh" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported deriveKey algorithm"))
+            << jv_obj(p)
+        }
+        peer_v := js_get_prop(vm, jv_clone(&args[0]), &"public")
+        if peer_v.kind != JS_OBJ || js_obj_get(vm, peer_v.id, &"__ctor").s != "CryptoKey" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "ECDH public key required"))
+            << jv_obj(p)
+        }
+        priv_k := js_obj_get(vm, args[1].id, &"__v6_priv_raw").s
+        peer_pub := js_obj_get(vm, peer_v.id, &"__v6_pub_raw").s
+        $ok := false
+        shared := js_v060_ecdsa_ecdh(&priv_k, &peer_pub, $&ok)
+        if !ok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ECDH deriveKey failed"))
+            << jv_obj(p)
+        }
+        $dk_name := "AES-GCM"
+        $dk_bits := 256
+        if args[2].kind == JS_OBJ {
+            dn := js_get_prop(vm, jv_clone(&args[2]), &"name").s
+            if dn.len > 0 { dk_name = dn }
+            dl := js_get_prop(vm, jv_clone(&args[2]), &"length")
+            if dl.kind == JS_NUM && dl.n > 0.0 { dk_bits = int(dl.n) }
+        }
+        need_b := dk_bits / 8
+        $kraw := shared + ""
+        if kraw.len < need_b {
+            kraw = sha256.sum256_bytes(shared + "")
+        }
+        if kraw.len > need_b && need_b > 0 { kraw = kraw[0:need_b] }
+        aobj := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj, "name", jv_str(dk_name))
+        js_obj_set(vm, aobj, "length", jv_num(f64(dk_bits)))
+        $u_items := []JsVal{}
+        if args[4].kind == JS_ARR && args[4].id >= 0 && args[4].id < vm.arrs.len {
+            ua := args[4].id
+            for ui in 0:vm.arrs[ua].items.len {
+                u_items.push(jv_str(hcore.br_to_lower_ascii(&vm.arrs[ua].items[ui].s)))
+            }
+        }
+        u_arr := js_new_arr(vm, u_items)
+        kobj := js_new_obj(vm, -1)
+        js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+        js_obj_set(vm, kobj, "__key_raw", jv_str(kraw))
+        js_obj_set(vm, kobj, "type", jv_str("secret"))
+        js_obj_set(vm, kobj, "extractable", jv_bool(js_to_bool(&args[3])))
+        js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+        js_obj_set(vm, kobj, "usages", jv_arr(u_arr))
+        js_promise_settle(vm, p, false, jv_obj(kobj))
+        << jv_obj(p)
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_v070_handle_subtle(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    if *nm == "crypto.subtle.generateKey" && args.len >= 3 {
+        $alg_raw := ""
+        $bits := 256
+        if args[0].kind == JS_STR {
+            alg_raw = args[0].s + ""
+        } else if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + ""
+            lv := js_get_prop(vm, jv_clone(&args[0]), &"length")
+            if lv.kind == JS_NUM && lv.n > 0.0 { bits = int(lv.n) }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if alg_lo != "aes-cbc" && alg_lo != "aes-ctr" && alg_lo != "aes-kw" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        p := js_make_promise(vm)
+        if bits != 128 && bits != 192 && bits != 256 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Invalid AES key length"))
+            << jv_obj(p)
+        }
+        nb := bits / 8
+        kraw := js_try_rand_read(nb)
+        if kraw.len < nb {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "CSPRNG unavailable"))
+            << jv_obj(p)
+        }
+        $canon := "AES-CBC"
+        if alg_lo == "aes-ctr" { canon = "AES-CTR" }
+        else if alg_lo == "aes-kw" { canon = "AES-KW" }
+        aobj := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj, "name", jv_str(canon))
+        js_obj_set(vm, aobj, "length", jv_num(f64(bits)))
+        $u_items := []JsVal{}
+        if args[2].kind == JS_ARR && args[2].id >= 0 && args[2].id < vm.arrs.len {
+            ua := args[2].id
+            for ui in 0:vm.arrs[ua].items.len {
+                u_items.push(jv_str(hcore.br_to_lower_ascii(&vm.arrs[ua].items[ui].s)))
+            }
+        }
+        kobj := js_new_obj(vm, -1)
+        js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+        js_obj_set(vm, kobj, "__key_raw", jv_str(kraw))
+        js_obj_set(vm, kobj, "type", jv_str("secret"))
+        js_obj_set(vm, kobj, "extractable", jv_bool(js_to_bool(&args[1])))
+        js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+        js_obj_set(vm, kobj, "usages", jv_arr(js_new_arr(vm, u_items)))
+        js_promise_settle(vm, p, false, jv_obj(kobj))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.importKey" && args.len >= 5 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt == "jwk" {
+            if args[1].kind == JS_OBJ && js_obj_get(vm, args[1].id, &"kty").s == "RSA" {
+                *handled = false
+                << jv_undef()
+            }
+            if args[1].kind == JS_OBJ && js_obj_get(vm, args[1].id, &"kty").s == "OKP" {
+                okp_crv := js_obj_get(vm, args[1].id, &"crv").s
+                if okp_crv == "X25519" || okp_crv == "X448" || okp_crv == "Ed448" {
+                    *handled = false
+                    << jv_undef()
+                }
+            }
+            if args[1].kind == JS_OBJ && js_obj_get(vm, args[1].id, &"kty").s == "oct" &&
+               js_obj_get(vm, args[1].id, &"alg").s == "C20P" {
+                *handled = false
+                << jv_undef()
+            }
+            *handled = true
+            p := js_make_promise(vm)
+            $ok := false
+            kv := js_v070_import_jwk_obj(vm, &args[1], &args[2], js_to_bool(&args[3]), &args[4], $&ok)
+            js_promise_settle(vm, p, !ok, kv)
+            << jv_obj(p)
+        }
+        $alg_raw := ""
+        if args[2].kind == JS_STR { alg_raw = args[2].s + "" }
+        else if args[2].kind == JS_OBJ { alg_raw = js_get_prop(vm, jv_clone(&args[2]), &"name").s + "" }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if fmt == "raw" && (alg_lo == "pbkdf2" || alg_lo == "hkdf" || alg_lo == "aes-cbc" || alg_lo == "aes-ctr" || alg_lo == "aes-kw") {
+            *handled = true
+            p := js_make_promise(vm)
+            kraw := js_v060_extract_bytes(vm, &args[1])
+            $canon := "PBKDF2"
+            if alg_lo == "hkdf" { canon = "HKDF" }
+            else if alg_lo == "aes-cbc" { canon = "AES-CBC" }
+            else if alg_lo == "aes-ctr" { canon = "AES-CTR" }
+            else if alg_lo == "aes-kw" { canon = "AES-KW" }
+            aobj := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj, "name", jv_str(canon))
+            if alg_lo == "aes-cbc" || alg_lo == "aes-ctr" || alg_lo == "aes-kw" {
+                js_obj_set(vm, aobj, "length", jv_num(f64(kraw.len * 8)))
+            }
+            $u_items := []JsVal{}
+            if args[4].kind == JS_ARR && args[4].id >= 0 && args[4].id < vm.arrs.len {
+                ua := args[4].id
+                for ui in 0:vm.arrs[ua].items.len {
+                    u_items.push(jv_str(hcore.br_to_lower_ascii(&vm.arrs[ua].items[ui].s)))
+                }
+            }
+            kobj := js_new_obj(vm, -1)
+            js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, kobj, "__key_raw", jv_str(kraw))
+            js_obj_set(vm, kobj, "type", jv_str("secret"))
+            js_obj_set(vm, kobj, "extractable", jv_bool(js_to_bool(&args[3])))
+            js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, kobj, "usages", jv_arr(js_new_arr(vm, u_items)))
+            js_promise_settle(vm, p, false, jv_obj(kobj))
+            << jv_obj(p)
+        }
+        *handled = false
+        << jv_undef()
+    }
+
+    if *nm == "crypto.subtle.exportKey" && args.len >= 2 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__ctor").s != "CryptoKey" {
+            *handled = false
+            << jv_undef()
+        }
+        koid := args[1].id
+        if fmt == "jwk" {
+            if js_v080_is_rsa_key(vm, koid) || js_v100_is_x_curve_key(vm, koid) || js_v110_is_v11_key(vm, koid) || js_v012_is_v12_key(vm, koid) {
+                *handled = false
+                << jv_undef()
+            }
+            *handled = true
+            p := js_make_promise(vm)
+            if !js_obj_get(vm, koid, &"extractable").b {
+                js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+                << jv_obj(p)
+            }
+            $ok := false
+            jo := js_v070_export_jwk_obj(vm, koid, $&ok)
+            if !ok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "JWK export not supported for key"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, jo)
+            << jv_obj(p)
+        }
+        *handled = false
+        << jv_undef()
+    }
+
+    if (*nm == "crypto.subtle.encrypt" || *nm == "crypto.subtle.decrypt") && args.len >= 3 {
+        if args[0].kind != JS_OBJ || args[1].kind != JS_OBJ {
+            *handled = false
+            << jv_undef()
+        }
+        alg_lo := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+        if alg_lo != "aes-cbc" && alg_lo != "aes-ctr" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        is_dec := *nm == "crypto.subtle.decrypt"
+        p := js_make_promise(vm)
+        kraw := js_obj_get(vm, args[1].id, &"__key_raw").s
+        in_s := js_v060_extract_bytes(vm, &args[2])
+        if alg_lo == "aes-cbc" {
+            iv_v := js_get_prop(vm, jv_clone(&args[0]), &"iv")
+            iv_s := js_v060_extract_bytes(vm, &iv_v)
+            if iv_s.len != 16 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-CBC requires a 16-byte IV"))
+                << jv_obj(p)
+            }
+            $ok := false
+            out_s := hcore.aq_sel_s(is_dec, js_v070_aes_cbc_dec(&kraw, &iv_s, &in_s, $&ok), js_v070_aes_cbc_enc(&kraw, &iv_s, &in_s, $&ok))
+            if !ok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-CBC operation failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &out_s))
+            << jv_obj(p)
+        }
+        ctr_v := js_get_prop(vm, jv_clone(&args[0]), &"counter")
+        ctr_s := js_v060_extract_bytes(vm, &ctr_v)
+        if ctr_s.len != 16 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-CTR requires a 16-byte counter"))
+            << jv_obj(p)
+        }
+        $ok := false
+        out_s := js_v070_aes_ctr_xor(&kraw, &ctr_s, &in_s, $&ok)
+        if !ok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-CTR operation failed"))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &out_s))
+        << jv_obj(p)
+    }
+
+    if (*nm == "crypto.subtle.deriveBits" || *nm == "crypto.subtle.deriveKey") && args.len >= 3 {
+        if args[0].kind != JS_OBJ || args[1].kind != JS_OBJ {
+            *handled = false
+            << jv_undef()
+        }
+        alg_lo := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+        if alg_lo != "pbkdf2" && alg_lo != "hkdf" {
+            *handled = false
+            << jv_undef()
+        }
+        *handled = true
+        is_key := *nm == "crypto.subtle.deriveKey"
+        p := js_make_promise(vm)
+        $hash_raw := "SHA-256"
+        hv := js_get_prop(vm, jv_clone(&args[0]), &"hash")
+        if hv.kind == JS_STR && hv.s.len > 0 { hash_raw = hv.s + "" }
+        else if hv.kind == JS_OBJ {
+            hn := js_get_prop(vm, jv_clone(&hv), &"name").s
+            if hn.len > 0 { hash_raw = hn }
+        }
+        hlo := hcore.br_to_lower_ascii(&hash_raw)
+        salt_v := js_get_prop(vm, jv_clone(&args[0]), &"salt")
+        salt_s := js_v060_extract_bytes(vm, &salt_v)
+        kraw := js_obj_get(vm, args[1].id, &"__key_raw").s
+        $req_bits := 256
+        $dk_name := "AES-GCM"
+        if is_key && args[2].kind == JS_OBJ {
+            dn := js_get_prop(vm, jv_clone(&args[2]), &"name").s
+            if dn.len > 0 { dk_name = dn }
+            dl := js_get_prop(vm, jv_clone(&args[2]), &"length")
+            if dl.kind == JS_NUM && dl.n > 0.0 { req_bits = int(dl.n) }
+        } else if !is_key {
+            req_bits = int(js_to_num(&args[2]))
+        }
+        nbytes := hcore.aq_max_i(0, (req_bits + 7) / 8)
+        $ok := false
+        $derived := ""
+        if alg_lo == "pbkdf2" {
+            iters := int(js_get_prop(vm, jv_clone(&args[0]), &"iterations").n)
+            derived = js_v070_pbkdf2_derive(&hlo, &kraw, &salt_s, iters, nbytes, $&ok)
+        } else {
+            info_v := js_get_prop(vm, jv_clone(&args[0]), &"info")
+            info_s := js_v060_extract_bytes(vm, &info_v)
+            derived = js_v070_hkdf_derive(&hlo, &kraw, &salt_s, &info_s, nbytes, $&ok)
+        }
+        if !ok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", alg_lo + " derivation failed"))
+            << jv_obj(p)
+        }
+        if !is_key {
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &derived))
+            << jv_obj(p)
+        }
+        aobj := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj, "name", jv_str(dk_name + ""))
+        if hcore.br_to_lower_ascii(&dk_name) == "hmac" {
+            hobj := js_new_obj(vm, -1)
+            js_obj_set(vm, hobj, "name", jv_str(js_v060_canon_hash(&hash_raw)))
+            js_obj_set(vm, aobj, "hash", jv_obj(hobj))
+        } else {
+            js_obj_set(vm, aobj, "length", jv_num(f64(req_bits)))
+        }
+        $u_items := []JsVal{}
+        if args.len >= 5 && args[4].kind == JS_ARR && args[4].id >= 0 && args[4].id < vm.arrs.len {
+            ua := args[4].id
+            for ui in 0:vm.arrs[ua].items.len {
+                u_items.push(jv_str(hcore.br_to_lower_ascii(&vm.arrs[ua].items[ui].s)))
+            }
+        }
+        kobj := js_new_obj(vm, -1)
+        js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+        js_obj_set(vm, kobj, "__key_raw", jv_str(derived))
+        js_obj_set(vm, kobj, "type", jv_str("secret"))
+        js_obj_set(vm, kobj, "extractable", jv_bool(args.len >= 4 && js_to_bool(&args[3])))
+        js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+        js_obj_set(vm, kobj, "usages", jv_arr(js_new_arr(vm, u_items)))
+        js_promise_settle(vm, p, false, jv_obj(kobj))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.wrapKey" {
+        *handled = true
+        p := js_make_promise(vm)
+        if args.len < 4 || args[1].kind != JS_OBJ || args[2].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid wrapKey arguments"))
+            << jv_obj(p)
+        }
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        koid := args[1].id
+        woid := args[2].id
+        if !js_obj_get(vm, koid, &"extractable").b {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+            << jv_obj(p)
+        }
+        $plain := ""
+        if fmt == "raw" {
+            plain = js_obj_get(vm, koid, &"__key_raw").s
+        } else if fmt == "jwk" {
+            $jok := false
+            jo := js_v070_export_jwk_obj(vm, koid, $&jok)
+            if !jok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Cannot export key as JWK"))
+                << jv_obj(p)
+            }
+            plain = js_json_stringify(vm, &jo, 0)
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported wrapKey format"))
+            << jv_obj(p)
+        }
+        $walg := ""
+        if args[3].kind == JS_STR { walg = args[3].s + "" }
+        else if args[3].kind == JS_OBJ { walg = js_get_prop(vm, jv_clone(&args[3]), &"name").s + "" }
+        wlo := hcore.br_to_lower_ascii(&walg)
+        wkraw := js_obj_get(vm, woid, &"__key_raw").s
+        $wok := false
+        $wrapped := ""
+        if wlo == "aes-kw" {
+            wrapped = js_v070_aes_kw_wrap(&wkraw, &plain, $&wok)
+        } else if wlo == "aes-gcm" {
+            iv_v := js_get_prop(vm, jv_clone(&args[3]), &"iv")
+            iv_s := js_v060_extract_bytes(vm, &iv_v)
+            empty_aad := ""
+            wrapped = js_v070_aes_gcm_seal(&wkraw, &iv_s, &plain, &empty_aad, $&wok)
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported wrapping algorithm"))
+            << jv_obj(p)
+        }
+        if !wok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "wrapKey failed"))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &wrapped))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.unwrapKey" {
+        *handled = true
+        p := js_make_promise(vm)
+        if args.len < 7 || args[2].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid unwrapKey arguments"))
+            << jv_obj(p)
+        }
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        wrapped := js_v060_extract_bytes(vm, &args[1])
+        uoid := args[2].id
+        $ualg := ""
+        if args[3].kind == JS_STR { ualg = args[3].s + "" }
+        else if args[3].kind == JS_OBJ { ualg = js_get_prop(vm, jv_clone(&args[3]), &"name").s + "" }
+        ulo := hcore.br_to_lower_ascii(&ualg)
+        ukraw := js_obj_get(vm, uoid, &"__key_raw").s
+        $uok := false
+        $plain := ""
+        if ulo == "aes-kw" {
+            plain = js_v070_aes_kw_unwrap(&ukraw, &wrapped, $&uok)
+        } else if ulo == "aes-gcm" {
+            iv_v := js_get_prop(vm, jv_clone(&args[3]), &"iv")
+            iv_s := js_v060_extract_bytes(vm, &iv_v)
+            empty_aad := ""
+            plain = js_v070_aes_gcm_open(&ukraw, &iv_s, &wrapped, &empty_aad, $&uok)
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported unwrapping algorithm"))
+            << jv_obj(p)
+        }
+        if !uok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "unwrapKey failed"))
+            << jv_obj(p)
+        }
+        if fmt == "jwk" {
+            $pos := 0
+            jv := js_json_parse_val_strict(vm, &plain, $&pos, 0)
+            $iok := false
+            kv := js_v070_import_jwk_obj(vm, &jv, &args[4], js_to_bool(&args[5]), &args[6], $&iok)
+            js_promise_settle(vm, p, !iok, kv)
+            << jv_obj(p)
+        }
+        if fmt == "raw" {
+            $kalg := ""
+            if args[4].kind == JS_STR { kalg = args[4].s + "" }
+            else if args[4].kind == JS_OBJ { kalg = js_get_prop(vm, jv_clone(&args[4]), &"name").s + "" }
+            aobj := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj, "name", jv_str(kalg))
+            js_obj_set(vm, aobj, "length", jv_num(f64(plain.len * 8)))
+            $u_items := []JsVal{}
+            if args[6].kind == JS_ARR && args[6].id >= 0 && args[6].id < vm.arrs.len {
+                ua := args[6].id
+                for ui in 0:vm.arrs[ua].items.len {
+                    u_items.push(jv_str(hcore.br_to_lower_ascii(&vm.arrs[ua].items[ui].s)))
+                }
+            }
+            kobj := js_new_obj(vm, -1)
+            js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, kobj, "__key_raw", jv_str(plain))
+            js_obj_set(vm, kobj, "type", jv_str("secret"))
+            js_obj_set(vm, kobj, "extractable", jv_bool(js_to_bool(&args[5])))
+            js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, kobj, "usages", jv_arr(js_new_arr(vm, u_items)))
+            js_promise_settle(vm, p, false, jv_obj(kobj))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported unwrapKey format"))
+        << jv_obj(p)
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_v080_handle_subtle(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    if *nm == "crypto.subtle.generateKey" && args.len >= 3 {
+        $alg_raw := ""
+        $bits := 2048
+        $has_mod := false
+        $has_exp := false
+        $hash_raw := "SHA-256"
+        if args[0].kind == JS_STR {
+            alg_raw = args[0].s + ""
+        } else if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + ""
+            mv := js_get_prop(vm, jv_clone(&args[0]), &"modulusLength")
+            if mv.kind == JS_NUM {
+                has_mod = true
+                bits = int(mv.n)
+            }
+            ev := js_get_prop(vm, jv_clone(&args[0]), &"publicExponent")
+            if ev.kind != JS_UNDEF && ev.kind != JS_NULL {
+                has_exp = true
+            }
+            hv := js_get_prop(vm, jv_clone(&args[0]), &"hash")
+            if hv.kind == JS_STR && hv.s.len > 0 { hash_raw = hv.s + "" }
+            else if hv.kind == JS_OBJ {
+                hn := js_get_prop(vm, jv_clone(&hv), &"name").s
+                if hn.len > 0 { hash_raw = hn }
+            }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if !js_v080_is_rsa_alg_name(&alg_lo) {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        if !has_mod || !has_exp {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "RSA generateKey requires modulusLength and publicExponent"))
+            << jv_obj(p)
+        }
+        if bits < 512 || bits > 4096 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Unsupported RSA modulusLength"))
+            << jv_obj(p)
+        }
+        priv := rsa.generate_key(bits) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "RSA key generation failed"))
+            << jv_obj(p)
+        }
+        n_s := priv.public.n.bytes()
+        e_i := priv.public.e
+        d_s := priv.d.bytes()
+        p_s := priv.p.bytes()
+        q_s := priv.q.bytes()
+        ext := js_to_bool(&args[1])
+        canon := js_v080_rsa_canon_name(&alg_lo)
+        hcanon := js_v060_canon_hash(&hash_raw)
+        $pub_u := []JsVal{}
+        $priv_u := []JsVal{}
+        if alg_lo == "rsa-oaep" {
+            pub_u.push(jv_str("encrypt"))
+            pub_u.push(jv_str("wrapkey"))
+            priv_u.push(jv_str("decrypt"))
+            priv_u.push(jv_str("unwrapkey"))
+        } else {
+            pub_u.push(jv_str("verify"))
+            priv_u.push(jv_str("sign"))
+        }
+        pub_o := js_v080_make_rsa_key_obj(vm, "public", canon + "", bits, hcanon + "", true, pub_u, n_s + "", e_i, "", "", "")
+        priv_o := js_v080_make_rsa_key_obj(vm, "private", canon, bits, hcanon, ext, priv_u, n_s, e_i, d_s, p_s, q_s)
+        pair := js_new_obj(vm, -1)
+        js_obj_set(vm, pair, "publicKey", jv_obj(pub_o))
+        js_obj_set(vm, pair, "privateKey", jv_obj(priv_o))
+        js_promise_settle(vm, p, false, jv_obj(pair))
+        << jv_obj(p)
+    }
+
+    if (*nm == "crypto.subtle.sign" || *nm == "crypto.subtle.verify") && args.len >= 3 {
+        if args[1].kind != JS_OBJ || !js_v080_is_rsa_key(vm, args[1].id) {
+            *handled = false
+            << jv_undef()
+        }
+        koid := args[1].id
+        alg_o := js_obj_get(vm, koid, &"algorithm")
+        $alg_lo := ""
+        $hash_lo := "sha-256"
+        if alg_o.kind == JS_OBJ && alg_o.id >= 0 && alg_o.id < vm.objs.len {
+            alg_lo = hcore.br_to_lower_ascii(&js_obj_get(vm, alg_o.id, &"name").s)
+            hv := js_obj_get(vm, alg_o.id, &"hash")
+            if hv.kind == JS_STR && hv.s.len > 0 { hash_lo = hcore.br_to_lower_ascii(&hv.s) }
+            else if hv.kind == JS_OBJ {
+                hn := js_obj_get(vm, hv.id, &"name").s
+                if hn.len > 0 { hash_lo = hcore.br_to_lower_ascii(&hn) }
+            }
+        }
+        if alg_lo != "rsassa-pkcs1-v1_5" && alg_lo != "rsa-pss" {
+            *handled = false
+            << jv_undef()
+        }
+        h_id := js_v080_rsa_hash_id(&hash_lo)
+        $slen := 32
+        if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            sv := js_get_prop(vm, jv_clone(&args[0]), &"saltLength")
+            if sv.kind == JS_NUM && int(sv.n) >= 0 { slen = int(sv.n) }
+        }
+        p := js_make_promise(vm)
+        if *nm == "crypto.subtle.verify" {
+            if args.len < 4 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "verify requires signature and data"))
+                << jv_obj(p)
+            }
+            $pok := false
+            pub_k := js_v080_rsa_pub_from_obj(vm, koid, $&pok)
+            if !pok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid RSA public key"))
+                << jv_obj(p)
+            }
+            sig_s := js_v060_extract_bytes(vm, &args[2])
+            data_s := js_v060_extract_bytes(vm, &args[3])
+            hashed := js_v080_rsa_hash_bytes(&hash_lo, &data_s)
+            $res_i := -1
+            if alg_lo == "rsa-pss" {
+                res_i = oaep.verify_pss_opts(&pub_k, h_id, &hashed, &sig_s, slen) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, false, jv_bool(false))
+                    << jv_obj(p)
+                }
+            } else {
+                res_i = rsa.verify_pkcs1v15(&pub_k, h_id, &hashed, &sig_s) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, false, jv_bool(false))
+                    << jv_obj(p)
+                }
+            }
+            js_promise_settle(vm, p, false, jv_bool(res_i == 0))
+            << jv_obj(p)
+        }
+        $prok := false
+        priv_k := js_v080_rsa_priv_from_obj(vm, koid, $&prok)
+        if !prok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "RSA private key required for signing"))
+            << jv_obj(p)
+        }
+        data_s := js_v060_extract_bytes(vm, &args[2])
+        hashed := js_v080_rsa_hash_bytes(&hash_lo, &data_s)
+        $sig_s := ""
+        if alg_lo == "rsa-pss" {
+            sig_s = oaep.sign_pss_opts(&priv_k, h_id, &hashed, slen) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "RSA sign failed"))
+                << jv_obj(p)
+            }
+        } else {
+            sig_s = rsa.sign_pkcs1v15(&priv_k, h_id, &hashed) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "RSA sign failed"))
+                << jv_obj(p)
+            }
+        }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sig_s))
+        << jv_obj(p)
+    }
+
+    if (*nm == "crypto.subtle.encrypt" || *nm == "crypto.subtle.decrypt") && args.len >= 3 {
+        if args[1].kind != JS_OBJ || !js_v080_is_rsa_key(vm, args[1].id) {
+            *handled = false
+            << jv_undef()
+        }
+        koid := args[1].id
+        alg_o := js_obj_get(vm, koid, &"algorithm")
+        $hash_lo := "sha-256"
+        if alg_o.kind == JS_OBJ && alg_o.id >= 0 && alg_o.id < vm.objs.len {
+            hv := js_obj_get(vm, alg_o.id, &"hash")
+            if hv.kind == JS_STR && hv.s.len > 0 { hash_lo = hcore.br_to_lower_ascii(&hv.s) }
+            else if hv.kind == JS_OBJ {
+                hn := js_obj_get(vm, hv.id, &"name").s
+                if hn.len > 0 { hash_lo = hcore.br_to_lower_ascii(&hn) }
+            }
+        }
+        h_id := js_v080_rsa_hash_id(&hash_lo)
+        $label_s := ""
+        if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            lv := js_get_prop(vm, jv_clone(&args[0]), &"label")
+            if lv.kind != JS_UNDEF && lv.kind != JS_NULL {
+                label_s = js_v060_extract_bytes(vm, &lv)
+            }
+        }
+        in_s := js_v060_extract_bytes(vm, &args[2])
+        p := js_make_promise(vm)
+        if *nm == "crypto.subtle.decrypt" {
+            $prok := false
+            priv_k := js_v080_rsa_priv_from_obj(vm, koid, $&prok)
+            if !prok {
+                js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "RSA private key required for decrypt"))
+                << jv_obj(p)
+            }
+            out_s := oaep.decrypt_oaep(&priv_k, h_id, &in_s, &label_s) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "RSA-OAEP decrypt failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &out_s))
+            << jv_obj(p)
+        }
+        $pok := false
+        pub_k := js_v080_rsa_pub_from_obj(vm, koid, $&pok)
+        if !pok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid RSA public key"))
+            << jv_obj(p)
+        }
+        out_s := oaep.encrypt_oaep(&pub_k, h_id, &in_s, &label_s) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "RSA-OAEP encrypt failed"))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &out_s))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.exportKey" && args.len >= 2 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt == "jwk" && args[1].kind == JS_OBJ && js_v080_is_rsa_key(vm, args[1].id) {
+            p := js_make_promise(vm)
+            if !js_obj_get(vm, args[1].id, &"extractable").b {
+                js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+                << jv_obj(p)
+            }
+            jo := js_v080_export_rsa_jwk(vm, args[1].id)
+            js_promise_settle(vm, p, false, jo)
+            << jv_obj(p)
+        }
+        *handled = false
+        << jv_undef()
+    }
+
+    if *nm == "crypto.subtle.importKey" && args.len >= 5 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt == "jwk" && args[1].kind == JS_OBJ && js_obj_get(vm, args[1].id, &"kty").s == "RSA" {
+            p := js_make_promise(vm)
+            $ok := false
+            kv := js_v080_import_rsa_jwk(vm, &args[1], &args[2], js_to_bool(&args[3]), &args[4], $&ok)
+            js_promise_settle(vm, p, !ok, kv)
+            << jv_obj(p)
+        }
+        *handled = false
+        << jv_undef()
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_v100_handle_subtle(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    if *nm == "crypto.subtle.generateKey" && args.len >= 3 {
+        $alg_raw := ""
+        if args[0].kind == JS_STR { alg_raw = args[0].s + "" }
+        else if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + ""
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if !js_v100_is_x_curve_alg(&alg_lo) {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        crv_c := js_v100_x_curve_canon(&alg_lo)
+        curve := js_v100_ecdh_curve(&crv_c)
+        priv := ecdh.generate_key(curve) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "X25519/X448 key generation failed"))
+            << jv_obj(p)
+        }
+        priv_raw := priv.bytes()
+        pub_raw := priv.public_key().bytes()
+        ext := js_to_bool(&args[1])
+        pub_o := js_v100_make_x_key(vm, "public", crv_c + "", true, []JsVal{}, pub_raw + "", "")
+        priv_o := js_v100_make_x_key(vm, "private", crv_c, ext, [jv_str("derivebits"), jv_str("derivekey")], pub_raw, priv_raw)
+        pair := js_new_obj(vm, -1)
+        js_obj_set(vm, pair, "publicKey", jv_obj(pub_o))
+        js_obj_set(vm, pair, "privateKey", jv_obj(priv_o))
+        js_promise_settle(vm, p, false, jv_obj(pair))
+        << jv_obj(p)
+    }
+
+    if (*nm == "crypto.subtle.deriveBits" || *nm == "crypto.subtle.deriveKey") && args.len >= 3 {
+        if args[0].kind != JS_OBJ || args[1].kind != JS_OBJ || !js_v100_is_x_curve_key(vm, args[1].id) {
+            *handled = false
+            << jv_undef()
+        }
+        alg_lo := hcore.br_to_lower_ascii(&js_get_prop(vm, jv_clone(&args[0]), &"name").s)
+        if !js_v100_is_x_curve_alg(&alg_lo) {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        peer_v := js_get_prop(vm, jv_clone(&args[0]), &"public")
+        if peer_v.kind != JS_OBJ || !js_v100_is_x_curve_key(vm, peer_v.id) {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Missing X25519/X448 peer public key"))
+            << jv_obj(p)
+        }
+        crv_c := js_obj_get(vm, args[1].id, &"__v10_x_crv").s
+        curve := js_v100_ecdh_curve(&crv_c)
+        priv_raw := js_obj_get(vm, args[1].id, &"__v10_x_priv").s
+        peer_raw := js_obj_get(vm, peer_v.id, &"__v10_x_pub").s
+        pk := ecdh.new_private_key(curve, &priv_raw) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid X25519/X448 private key"))
+            << jv_obj(p)
+        }
+        curve2 := js_v100_ecdh_curve(&crv_c)
+        pub_k := ecdh.new_public_key(curve2, &peer_raw) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid X25519/X448 peer public key"))
+            << jv_obj(p)
+        }
+        secret := pk.ecdh(&pub_k) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "X25519/X448 derive failed"))
+            << jv_obj(p)
+        }
+        if *nm == "crypto.subtle.deriveBits" {
+            $nb := secret.len
+            if args[2].kind == JS_NUM && int(args[2].n) > 0 {
+                req_b := int(args[2].n) >> 3
+                if req_b < nb { nb = req_b }
+            }
+            out_s := secret[0:nb]
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &out_s))
+            << jv_obj(p)
+        }
+        // deriveKey
+        $dk_name := "AES-GCM"
+        $dk_len := 256
+        if args[2].kind == JS_OBJ && args[2].id >= 0 && args[2].id < vm.objs.len {
+            dn := js_get_prop(vm, jv_clone(&args[2]), &"name").s
+            if dn.len > 0 { dk_name = dn }
+            dl := js_get_prop(vm, jv_clone(&args[2]), &"length")
+            if dl.kind == JS_NUM && int(dl.n) > 0 { dk_len = int(dl.n) }
+        }
+        $nb := dk_len >> 3
+        if nb <= 0 || nb > secret.len { nb = secret.len }
+        kraw := secret[0:nb]
+        aobj := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj, "name", jv_str(dk_name))
+        js_obj_set(vm, aobj, "length", jv_num(f64(nb * 8)))
+        kobj := js_new_obj(vm, -1)
+        js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+        js_obj_set(vm, kobj, "__key_raw", jv_str(kraw))
+        js_obj_set(vm, kobj, "type", jv_str("secret"))
+        $ext := false
+        if args.len >= 4 { ext = js_to_bool(&args[3]) }
+        js_obj_set(vm, kobj, "extractable", jv_bool(ext))
+        js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+        $u_items := []JsVal{}
+        if args.len >= 5 && args[4].kind == JS_ARR && args[4].id >= 0 && args[4].id < vm.arrs.len {
+            ua := args[4].id
+            for ui in 0:vm.arrs[ua].items.len { u_items.push(jv_clone(&vm.arrs[ua].items[ui])) }
+        }
+        js_obj_set(vm, kobj, "usages", jv_arr(js_new_arr(vm, u_items)))
+        js_promise_settle(vm, p, false, jv_obj(kobj))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.exportKey" && args.len >= 2 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if args[1].kind == JS_OBJ && js_v100_is_x_curve_key(vm, args[1].id) {
+            koid := args[1].id
+            p := js_make_promise(vm)
+            if !js_obj_get(vm, koid, &"extractable").b {
+                js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+                << jv_obj(p)
+            }
+            pub_raw := js_obj_get(vm, koid, &"__v10_x_pub").s
+            if fmt == "raw" {
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &pub_raw))
+                << jv_obj(p)
+            }
+            if fmt == "jwk" {
+                crv_c := js_obj_get(vm, koid, &"__v10_x_crv").s
+                ktype := js_obj_get(vm, koid, &"type").s
+                jwk := js_new_obj(vm, -1)
+                js_obj_set(vm, jwk, "kty", jv_str("OKP"))
+                js_obj_set(vm, jwk, "crv", jv_str(crv_c))
+                js_obj_set(vm, jwk, "x", jv_str(js_v060_b64url_enc(&pub_raw)))
+                js_obj_set(vm, jwk, "ext", jv_bool(true))
+                if ktype == "private" {
+                    priv_raw := js_obj_get(vm, koid, &"__v10_x_priv").s
+                    js_obj_set(vm, jwk, "d", jv_str(js_v060_b64url_enc(&priv_raw)))
+                }
+                js_promise_settle(vm, p, false, jv_obj(jwk))
+                << jv_obj(p)
+            }
+        }
+        *handled = false
+        << jv_undef()
+    }
+
+    if *nm == "crypto.subtle.importKey" && args.len >= 5 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt == "jwk" && args[1].kind == JS_OBJ && js_obj_get(vm, args[1].id, &"kty").s == "OKP" {
+            crv := js_obj_get(vm, args[1].id, &"crv").s
+            if crv == "X25519" || crv == "X448" {
+                p := js_make_promise(vm)
+                xb64 := js_obj_get(vm, args[1].id, &"x").s
+                db64 := js_obj_get(vm, args[1].id, &"d").s
+                pub_raw := js_v060_b64url_dec(&xb64)
+                $priv_raw := ""
+                $ktype := "public"
+                if db64.len > 0 {
+                    priv_raw = js_v060_b64url_dec(&db64)
+                    ktype = "private"
+                }
+                need_len := hcore.aq_sel_i(crv == "X448", 56, 32)
+                if pub_raw.len != need_len {
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid X25519/X448 JWK public key"))
+                    << jv_obj(p)
+                }
+                ext := js_to_bool(&args[3])
+                $u_items := []JsVal{}
+                if args[4].kind == JS_ARR && args[4].id >= 0 && args[4].id < vm.arrs.len {
+                    ua := args[4].id
+                    for ui in 0:vm.arrs[ua].items.len { u_items.push(jv_clone(&vm.arrs[ua].items[ui])) }
+                }
+                ko := js_v100_make_x_key(vm, ktype, crv, ext, u_items, pub_raw, priv_raw)
+                js_promise_settle(vm, p, false, jv_obj(ko))
+                << jv_obj(p)
+            }
+        }
+        $alg_raw := ""
+        if args[2].kind == JS_STR { alg_raw = args[2].s + "" }
+        else if args[2].kind == JS_OBJ && args[2].id >= 0 && args[2].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[2]), &"name").s + ""
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        if fmt == "raw" && js_v100_is_x_curve_alg(&alg_lo) {
+            p := js_make_promise(vm)
+            crv_c := js_v100_x_curve_canon(&alg_lo)
+            need_len := hcore.aq_sel_i(crv_c == "X448", 56, 32)
+            pub_raw := js_v060_extract_bytes(vm, &args[1])
+            if pub_raw.len != need_len {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid X25519/X448 raw public key length"))
+                << jv_obj(p)
+            }
+            ko := js_v100_make_x_key(vm, "public", crv_c, js_to_bool(&args[3]), []JsVal{}, pub_raw, "")
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        *handled = false
+        << jv_undef()
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_v110_handle_subtle(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    if *nm == "crypto.subtle.digest" && args.len >= 2 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "sha3-256" && alg_lo != "sha3-384" && alg_lo != "sha3-512" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        raw_s := js_v060_extract_bytes(vm, &args[1])
+        $dig := ""
+        if alg_lo == "sha3-256" { dig = sha3.sum256_bytes(raw_s) }
+        else if alg_lo == "sha3-384" { dig = sha3.sum384_bytes(raw_s) }
+        else { dig = sha3.sum512_bytes(raw_s) }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &dig))
+        << jv_obj(p)
+    }
+
+    // --- WebCrypto generateKey: ChaCha20-Poly1305 & Ed448 ---
+    if *nm == "crypto.subtle.generateKey" && args.len >= 3 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "chacha20-poly1305" && alg_lo != "ed448" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        ext := js_to_bool(&args[1])
+        usages := js_v110_filter_usages_arr(vm, &args[2])
+        if alg_lo == "chacha20-poly1305" {
+            key_raw := rand.read(32) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "CSPRNG failed"))
+                << jv_obj(p)
+            }
+            ko := js_v110_make_chacha_key(vm, key_raw, ext, usages)
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        // Ed448
+        priv := ed448.generate_key() >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed448 key generation failed"))
+            << jv_obj(p)
+        }
+        pub_k := ed448.public(&priv) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed448 public key failed"))
+            << jv_obj(p)
+        }
+        sd := ed448.seed(&priv) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed448 seed failed"))
+            << jv_obj(p)
+        }
+        pub_o := js_v110_make_ed448_key(vm, "public", true, jv_arr(js_new_arr(vm, [jv_str("verify")])), pub_k + "", "", "")
+        priv_o := js_v110_make_ed448_key(vm, "private", ext, jv_arr(js_new_arr(vm, [jv_str("sign")])), pub_k, priv, sd)
+        pair := js_new_obj(vm, -1)
+        js_obj_set(vm, pair, "publicKey", jv_obj(pub_o))
+        js_obj_set(vm, pair, "privateKey", jv_obj(priv_o))
+        js_promise_settle(vm, p, false, jv_obj(pair))
+        << jv_obj(p)
+    }
+
+    // --- WebCrypto encrypt/decrypt: ChaCha20-Poly1305 ---
+    if (*nm == "crypto.subtle.encrypt" || *nm == "crypto.subtle.decrypt") && args.len >= 3 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "chacha20-poly1305" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        if args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__v11_alg").s != "ChaCha20-Poly1305" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "ChaCha20-Poly1305 key required"))
+            << jv_obj(p)
+        }
+        key_raw := js_obj_get(vm, args[1].id, &"__key_raw").s
+        iv_v := js_get_prop(vm, jv_clone(&args[0]), &"iv")
+        iv_s := js_v060_extract_bytes(vm, &iv_v)
+        if iv_s.len != 12 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ChaCha20-Poly1305 requires 12-byte iv"))
+            << jv_obj(p)
+        }
+        $aad_s := ""
+        aad_v := js_get_prop(vm, jv_clone(&args[0]), &"additionalData")
+        if aad_v.kind != JS_UNDEF && aad_v.kind != JS_NULL {
+            aad_s = js_v060_extract_bytes(vm, &aad_v)
+        }
+        data_s := js_v060_extract_bytes(vm, &args[2])
+        aead := chacha20poly1305.new(&key_raw) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ChaCha20-Poly1305 init failed"))
+            << jv_obj(p)
+        }
+        if *nm == "crypto.subtle.encrypt" {
+            ct := aead.seal(&iv_s, &data_s, &aad_s) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ChaCha20-Poly1305 encrypt failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &ct))
+            << jv_obj(p)
+        }
+        pt := aead.open(&iv_s, &data_s, &aad_s) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ChaCha20-Poly1305 authentication failed"))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &pt))
+        << jv_obj(p)
+    }
+
+    // --- WebCrypto sign/verify: Ed448 ---
+    if (*nm == "crypto.subtle.sign" || *nm == "crypto.subtle.verify") && args.len >= 3 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "ed448" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        if args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__v11_alg").s != "Ed448" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Ed448 key required"))
+            << jv_obj(p)
+        }
+        $ctx_s := ""
+        if args[0].kind == JS_OBJ {
+            cv := js_get_prop(vm, jv_clone(&args[0]), &"context")
+            if cv.kind != JS_UNDEF && cv.kind != JS_NULL {
+                ctx_s = js_v060_extract_bytes(vm, &cv)
+            }
+        }
+        if *nm == "crypto.subtle.sign" {
+            priv := js_obj_get(vm, args[1].id, &"__v11_ed448_priv").s
+            msg := js_v060_extract_bytes(vm, &args[2])
+            sig := ed448.sign_with_context(&priv, &msg, &ctx_s) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Ed448 sign failed"))
+                << jv_obj(p)
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sig))
+            << jv_obj(p)
+        }
+        if args.len < 4 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Ed448 verify requires signature and data"))
+            << jv_obj(p)
+        }
+        pub_k := js_obj_get(vm, args[1].id, &"__v11_ed448_pub").s
+        sig := js_v060_extract_bytes(vm, &args[2])
+        msg := js_v060_extract_bytes(vm, &args[3])
+        ok := ed448.verify_with_context(&pub_k, &msg, &sig, &ctx_s)
+        js_promise_settle(vm, p, false, jv_bool(ok))
+        << jv_obj(p)
+    }
+
+    // --- WebCrypto deriveBits/deriveKey: Argon2id / Argon2i ---
+    if (*nm == "crypto.subtle.deriveBits" || *nm == "crypto.subtle.deriveKey") && args.len >= 3 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "argon2id" && alg_lo != "argon2i" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        if args[1].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Argon2 base key required"))
+            << jv_obj(p)
+        }
+        pw := js_obj_get(vm, args[1].id, &"__key_raw").s
+        $salt := ""
+        nv := js_get_prop(vm, jv_clone(&args[0]), &"nonce")
+        if nv.kind != JS_UNDEF && nv.kind != JS_NULL {
+            salt = js_v060_extract_bytes(vm, &nv)
+        } else {
+            sv := js_get_prop(vm, jv_clone(&args[0]), &"salt")
+            if sv.kind != JS_UNDEF && sv.kind != JS_NULL { salt = js_v060_extract_bytes(vm, &sv) }
+        }
+        $passes := int(js_get_prop(vm, jv_clone(&args[0]), &"passes").n)
+        if passes < 1 { passes = 1 }
+        $mem := int(js_get_prop(vm, jv_clone(&args[0]), &"memory").n)
+        if mem < 8 { mem = 64 }
+        $par := int(js_get_prop(vm, jv_clone(&args[0]), &"parallelism").n)
+        if par < 1 { par = 1 }
+        is_key := *nm == "crypto.subtle.deriveKey"
+        $req_bits := 256
+        if !is_key {
+            req_bits = int(js_to_num(&args[2]))
+        } else if args[2].kind == JS_OBJ {
+            lv := js_get_prop(vm, jv_clone(&args[2]), &"length")
+            if lv.kind == JS_NUM && int(lv.n) > 0 { req_bits = int(lv.n) }
+        }
+        nbytes := hcore.aq_max_i(16, (req_bits + 7) >> 3)
+        $dk := ""
+        if alg_lo == "argon2id" {
+            dk = argon2.id_key(&pw, &salt, passes, mem, par, nbytes) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Argon2id derive failed"))
+                << jv_obj(p)
+            }
+        } else {
+            dk = argon2.key(&pw, &salt, passes, mem, par, nbytes) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Argon2i derive failed"))
+                << jv_obj(p)
+            }
+        }
+        if !is_key {
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &dk))
+            << jv_obj(p)
+        }
+        $dk_name := "AES-GCM"
+        if args[2].kind == JS_OBJ {
+            dn := js_get_prop(vm, jv_clone(&args[2]), &"name").s
+            if dn.len > 0 { dk_name = dn }
+        }
+        aobj := js_new_obj(vm, -1)
+        js_obj_set(vm, aobj, "name", jv_str(dk_name))
+        js_obj_set(vm, aobj, "length", jv_num(f64(dk.len * 8)))
+        ko := js_new_obj(vm, -1)
+        js_obj_set(vm, ko, "__ctor", jv_str("CryptoKey"))
+        js_obj_set(vm, ko, "__key_raw", jv_str(dk))
+        js_obj_set(vm, ko, "type", jv_str("secret"))
+        $ext := false
+        if args.len >= 4 { ext = js_to_bool(&args[3]) }
+        js_obj_set(vm, ko, "extractable", jv_bool(ext))
+        js_obj_set(vm, ko, "algorithm", jv_obj(aobj))
+        $uv := jv_arr(js_new_arr(vm, []JsVal{}))
+        if args.len >= 5 { uv = js_v110_filter_usages_arr(vm, &args[4]) }
+        js_obj_set(vm, ko, "usages", uv)
+        js_promise_settle(vm, p, false, jv_obj(ko))
+        << jv_obj(p)
+    }
+
+    // --- WebCrypto exportKey: ChaCha20-Poly1305 & Ed448 ---
+    if *nm == "crypto.subtle.exportKey" && args.len >= 2 {
+        if args[1].kind != JS_OBJ || !js_v110_is_v11_key(vm, args[1].id) {
+            *handled = false
+            << jv_undef()
+        }
+        koid := args[1].id
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        p := js_make_promise(vm)
+        if !js_obj_get(vm, koid, &"extractable").b {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+            << jv_obj(p)
+        }
+        alg_c := js_obj_get(vm, koid, &"__v11_alg").s
+        if alg_c == "ChaCha20-Poly1305" {
+            raw := js_obj_get(vm, koid, &"__key_raw").s
+            if fmt == "raw" {
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &raw))
+                << jv_obj(p)
+            }
+            if fmt == "jwk" {
+                jo := js_new_obj(vm, -1)
+                js_obj_set(vm, jo, "kty", jv_str("oct"))
+                js_obj_set(vm, jo, "alg", jv_str("C20P"))
+                js_obj_set(vm, jo, "k", jv_str(js_v060_b64url_enc(&raw)))
+                js_obj_set(vm, jo, "ext", jv_bool(true))
+                js_obj_set(vm, jo, "key_ops", jv_clone(&js_obj_get(vm, koid, &"usages")))
+                js_promise_settle(vm, p, false, jv_obj(jo))
+                << jv_obj(p)
+            }
+        } else if alg_c == "Ed448" {
+            pub_k := js_obj_get(vm, koid, &"__v11_ed448_pub").s
+            sd := js_obj_get(vm, koid, &"__v11_ed448_seed").s
+            if fmt == "raw" {
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &pub_k))
+                << jv_obj(p)
+            }
+            if fmt == "jwk" {
+                jo := js_new_obj(vm, -1)
+                js_obj_set(vm, jo, "kty", jv_str("OKP"))
+                js_obj_set(vm, jo, "crv", jv_str("Ed448"))
+                js_obj_set(vm, jo, "x", jv_str(js_v060_b64url_enc(&pub_k)))
+                if sd.len > 0 { js_obj_set(vm, jo, "d", jv_str(js_v060_b64url_enc(&sd))) }
+                js_obj_set(vm, jo, "ext", jv_bool(true))
+                js_obj_set(vm, jo, "key_ops", jv_clone(&js_obj_get(vm, koid, &"usages")))
+                js_promise_settle(vm, p, false, jv_obj(jo))
+                << jv_obj(p)
+            }
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported exportKey format: " + fmt))
+        << jv_obj(p)
+    }
+
+    // --- WebCrypto importKey: ChaCha20-Poly1305, Ed448, Argon2id/Argon2i ---
+    if *nm == "crypto.subtle.importKey" && args.len >= 5 {
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        alg_lo := js_v110_extract_alg_name(vm, &args[2])
+        $is_jwk_v11 := false
+        if fmt == "jwk" && args[1].kind == JS_OBJ {
+            kty := js_obj_get(vm, args[1].id, &"kty").s
+            crv := js_obj_get(vm, args[1].id, &"crv").s
+            jalg := js_obj_get(vm, args[1].id, &"alg").s
+            if (kty == "OKP" && crv == "Ed448") || (kty == "oct" && jalg == "C20P") {
+                is_jwk_v11 = true
+            }
+        }
+        if alg_lo != "chacha20-poly1305" && alg_lo != "ed448" && alg_lo != "argon2id" && alg_lo != "argon2i" && !is_jwk_v11 {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        ext := js_to_bool(&args[3])
+        usages := js_v110_filter_usages_arr(vm, &args[4])
+        if alg_lo == "argon2id" || alg_lo == "argon2i" {
+            raw := js_v060_extract_bytes(vm, &args[1])
+            canon := hcore.aq_sel_s(alg_lo == "argon2id", "Argon2id", "Argon2i")
+            aobj := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj, "name", jv_str(canon + ""))
+            ko := js_new_obj(vm, -1)
+            js_obj_set(vm, ko, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, ko, "__v11_alg", jv_str(canon))
+            js_obj_set(vm, ko, "__key_raw", jv_str(raw))
+            js_obj_set(vm, ko, "type", jv_str("secret"))
+            js_obj_set(vm, ko, "extractable", jv_bool(false))
+            js_obj_set(vm, ko, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, ko, "usages", usages)
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        if alg_lo == "chacha20-poly1305" || (fmt == "jwk" && args[1].kind == JS_OBJ && js_obj_get(vm, args[1].id, &"kty").s == "oct") {
+            $raw := ""
+            if fmt == "raw" { raw = js_v060_extract_bytes(vm, &args[1]) }
+            else if fmt == "jwk" && args[1].kind == JS_OBJ {
+                ks := js_obj_get(vm, args[1].id, &"k").s
+                raw = js_v060_b64url_dec(&ks)
+            }
+            if raw.len != 32 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "ChaCha20-Poly1305 key must be 32 bytes"))
+                << jv_obj(p)
+            }
+            ko := js_v110_make_chacha_key(vm, raw, ext, usages)
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        // Ed448
+        if fmt == "raw" {
+            raw := js_v060_extract_bytes(vm, &args[1])
+            if raw.len != 57 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Ed448 raw public key must be 57 bytes"))
+                << jv_obj(p)
+            }
+            ko := js_v110_make_ed448_key(vm, "public", ext, usages, raw, "", "")
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        if fmt == "jwk" && args[1].kind == JS_OBJ {
+            xs := js_obj_get(vm, args[1].id, &"x").s
+            ds := js_obj_get(vm, args[1].id, &"d").s
+            pub_raw := js_v060_b64url_dec(&xs)
+            if ds.len > 0 {
+                sd_raw := js_v060_b64url_dec(&ds)
+                priv := ed448.new_key_from_seed(sd_raw + "") >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid Ed448 JWK seed"))
+                    << jv_obj(p)
+                }
+                pk := ed448.public(&priv) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid Ed448 JWK key"))
+                    << jv_obj(p)
+                }
+                ko := js_v110_make_ed448_key(vm, "private", ext, usages, pk, priv, sd_raw)
+                js_promise_settle(vm, p, false, jv_obj(ko))
+                << jv_obj(p)
+            }
+            if pub_raw.len != 57 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid Ed448 JWK public key"))
+                << jv_obj(p)
+            }
+            ko := js_v110_make_ed448_key(vm, "public", ext, usages, pub_raw, "", "")
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported importKey format: " + fmt))
+        << jv_obj(p)
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_v012_handle_subtle(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    if *nm == "crypto.subtle.digest" && args.len >= 2 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "shake128" && alg_lo != "shake256" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        $bits := hcore.aq_sel_i(alg_lo == "shake128", 256, 512)
+        if args[0].kind == JS_OBJ {
+            lv := js_get_prop(vm, jv_clone(&args[0]), &"length")
+            if lv.kind == JS_NUM && int(lv.n) > 0 { bits = int(lv.n) }
+        }
+        nbytes := hcore.aq_max_i(1, (bits + 7) >> 3)
+        raw_s := js_v060_extract_bytes(vm, &args[1])
+        dig := hcore.aq_sel_s(alg_lo == "shake128", sha3.shake_sum128(&raw_s, nbytes), sha3.shake_sum256(&raw_s, nbytes))
+        js_promise_settle(vm, p, false, js_v060_make_ab(vm, &dig))
+        << jv_obj(p)
+    }
+
+    // --- Post-Quantum generateKey: ML-KEM-768/1024, ML-DSA-65, KMAC128/256 ---
+    if *nm == "crypto.subtle.generateKey" && args.len >= 3 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        canon := js_v012_canon_alg(&alg_lo)
+        if canon.len == 0 {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        ext := js_to_bool(&args[1])
+        if canon == "KMAC128" || canon == "KMAC256" {
+            key_raw := rand.read(32) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "CSPRNG failed"))
+                << jv_obj(p)
+            }
+            ko := js_v012_make_kmac_key(vm, canon, key_raw, ext, js_v110_filter_usages_arr(vm, &args[2]))
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        if canon == "ML-KEM-768" {
+            dk := mlkem.generate_key_768() >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-KEM-768 keygen failed"))
+                << jv_obj(p)
+            }
+            ek_b := dk.encapsulation_key().bytes()
+            sd_b := dk.bytes()
+            pub_o := js_v012_make_mlkem_key(vm, "ML-KEM-768", "public", true, jv_arr(js_new_arr(vm, [jv_str("encapsulatebits"), jv_str("encapsulatekey")])), ek_b + "", "")
+            priv_o := js_v012_make_mlkem_key(vm, "ML-KEM-768", "private", ext, jv_arr(js_new_arr(vm, [jv_str("decapsulatebits"), jv_str("decapsulatekey")])), ek_b, sd_b)
+            pair := js_new_obj(vm, -1)
+            js_obj_set(vm, pair, "publicKey", jv_obj(pub_o))
+            js_obj_set(vm, pair, "privateKey", jv_obj(priv_o))
+            js_promise_settle(vm, p, false, jv_obj(pair))
+            << jv_obj(p)
+        }
+        if canon == "ML-KEM-1024" {
+            dk := mlkem.generate_key_1024() >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-KEM-1024 keygen failed"))
+                << jv_obj(p)
+            }
+            ek_b := dk.encapsulation_key().bytes()
+            sd_b := dk.bytes()
+            pub_o := js_v012_make_mlkem_key(vm, "ML-KEM-1024", "public", true, jv_arr(js_new_arr(vm, [jv_str("encapsulatebits"), jv_str("encapsulatekey")])), ek_b + "", "")
+            priv_o := js_v012_make_mlkem_key(vm, "ML-KEM-1024", "private", ext, jv_arr(js_new_arr(vm, [jv_str("decapsulatebits"), jv_str("decapsulatekey")])), ek_b, sd_b)
+            pair := js_new_obj(vm, -1)
+            js_obj_set(vm, pair, "publicKey", jv_obj(pub_o))
+            js_obj_set(vm, pair, "privateKey", jv_obj(priv_o))
+            js_promise_settle(vm, p, false, jv_obj(pair))
+            << jv_obj(p)
+        }
+        // ML-DSA-65
+        sk := mldsa.generate_key() >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-DSA-65 keygen failed"))
+            << jv_obj(p)
+        }
+        pk_b := sk.public_key().bytes()
+        sk_b := sk.bytes()
+        sd_b := sk.seed_bytes()
+        pub_o := js_v012_make_mldsa_key(vm, "public", true, jv_arr(js_new_arr(vm, [jv_str("verify")])), pk_b + "", "", "")
+        priv_o := js_v012_make_mldsa_key(vm, "private", ext, jv_arr(js_new_arr(vm, [jv_str("sign")])), pk_b, sk_b, sd_b)
+        pair := js_new_obj(vm, -1)
+        js_obj_set(vm, pair, "publicKey", jv_obj(pub_o))
+        js_obj_set(vm, pair, "privateKey", jv_obj(priv_o))
+        js_promise_settle(vm, p, false, jv_obj(pair))
+        << jv_obj(p)
+    }
+
+    // --- ML-KEM encapsulateBits / encapsulateKey ---
+    if (*nm == "crypto.subtle.encapsulateBits" || *nm == "crypto.subtle.encapsulateKey") && args.len >= 2 {
+        p := js_make_promise(vm)
+        if args[1].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "ML-KEM public key required"))
+            << jv_obj(p)
+        }
+        alg_c := js_obj_get(vm, args[1].id, &"__v12_alg").s
+        ek_b := js_obj_get(vm, args[1].id, &"__v12_ek").s
+        $ct_b := ""
+        $ss_b := ""
+        if alg_c == "ML-KEM-768" {
+            ek := mlkem.new_encapsulation_key_768(&ek_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-768 key"))
+                << jv_obj(p)
+            }
+            er := ek.encapsulate() >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-KEM-768 encapsulate failed"))
+                << jv_obj(p)
+            }
+            ct_b = er.ciphertext
+            ss_b = er.shared_key
+        } else if alg_c == "ML-KEM-1024" {
+            ek := mlkem.new_encapsulation_key_1024(&ek_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-1024 key"))
+                << jv_obj(p)
+            }
+            er := ek.encapsulate() >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-KEM-1024 encapsulate failed"))
+                << jv_obj(p)
+            }
+            ct_b = er.ciphertext
+            ss_b = er.shared_key
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported encapsulate algorithm"))
+            << jv_obj(p)
+        }
+        res := js_new_obj(vm, -1)
+        js_obj_set(vm, res, "ciphertext", js_v060_make_ab(vm, &ct_b))
+        if *nm == "crypto.subtle.encapsulateBits" {
+            js_obj_set(vm, res, "sharedKey", js_v060_make_ab(vm, &ss_b))
+        } else {
+            $ext := false
+            if args.len >= 4 { ext = js_to_bool(&args[3]) }
+            $uv := jv_arr(js_new_arr(vm, []JsVal{}))
+            if args.len >= 5 { uv = js_v110_filter_usages_arr(vm, &args[4]) }
+            $alg_v := jv_undef()
+            if args.len >= 3 { alg_v = jv_clone(&args[2]) }
+            js_obj_set(vm, res, "sharedKey", jv_obj(js_v012_make_secret_ck(vm, &alg_v, ss_b, ext, uv)))
+        }
+        js_promise_settle(vm, p, false, jv_obj(res))
+        << jv_obj(p)
+    }
+
+    // --- ML-KEM decapsulateBits / decapsulateKey ---
+    if (*nm == "crypto.subtle.decapsulateBits" || *nm == "crypto.subtle.decapsulateKey") && args.len >= 3 {
+        p := js_make_promise(vm)
+        if args[1].kind != JS_OBJ {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "ML-KEM private key required"))
+            << jv_obj(p)
+        }
+        alg_c := js_obj_get(vm, args[1].id, &"__v12_alg").s
+        seed_b := js_obj_get(vm, args[1].id, &"__v12_seed").s
+        ct_b := js_v060_extract_bytes(vm, &args[2])
+        $ss_b := ""
+        if alg_c == "ML-KEM-768" {
+            dk := mlkem.new_decapsulation_key_768(&seed_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-768 private key"))
+                << jv_obj(p)
+            }
+            ss_b = dk.decapsulate(&ct_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-KEM-768 decapsulate failed"))
+                << jv_obj(p)
+            }
+        } else if alg_c == "ML-KEM-1024" {
+            dk := mlkem.new_decapsulation_key_1024(&seed_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-1024 private key"))
+                << jv_obj(p)
+            }
+            ss_b = dk.decapsulate(&ct_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-KEM-1024 decapsulate failed"))
+                << jv_obj(p)
+            }
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported decapsulate algorithm"))
+            << jv_obj(p)
+        }
+        if *nm == "crypto.subtle.decapsulateBits" {
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &ss_b))
+            << jv_obj(p)
+        }
+        $ext := false
+        if args.len >= 5 { ext = js_to_bool(&args[4]) }
+        $uv := jv_arr(js_new_arr(vm, []JsVal{}))
+        if args.len >= 6 { uv = js_v110_filter_usages_arr(vm, &args[5]) }
+        $alg_v := jv_undef()
+        if args.len >= 4 { alg_v = jv_clone(&args[3]) }
+        js_promise_settle(vm, p, false, jv_obj(js_v012_make_secret_ck(vm, &alg_v, ss_b, ext, uv)))
+        << jv_obj(p)
+    }
+
+    // --- sign / verify: ML-DSA-65 & KMAC128/256 ---
+    if (*nm == "crypto.subtle.sign" || *nm == "crypto.subtle.verify") && args.len >= 3 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[0])
+        if alg_lo != "ml-dsa-65" && alg_lo != "kmac128" && alg_lo != "kmac256" {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        if alg_lo == "ml-dsa-65" {
+            $ctx_s := ""
+            if args[0].kind == JS_OBJ {
+                cv := js_get_prop(vm, jv_clone(&args[0]), &"context")
+                if cv.kind != JS_UNDEF && cv.kind != JS_NULL { ctx_s = js_v060_extract_bytes(vm, &cv) }
+            }
+            if *nm == "crypto.subtle.sign" {
+                sk_b := js_obj_get(vm, args[1].id, &"__v12_sk").s
+                pk_b := js_obj_get(vm, args[1].id, &"__v12_pk").s
+                msg := js_v060_extract_bytes(vm, &args[2])
+                sk := mldsa.new_private_key(&sk_b, &pk_b) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "ML-DSA-65 private key required"))
+                    << jv_obj(p)
+                }
+                sig := sk.sign_with_context(&msg, &ctx_s) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "ML-DSA-65 sign failed"))
+                    << jv_obj(p)
+                }
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sig))
+                << jv_obj(p)
+            }
+            if args.len < 4 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "ML-DSA-65 verify requires signature and data"))
+                << jv_obj(p)
+            }
+            pk_b := js_obj_get(vm, args[1].id, &"__v12_pk").s
+            sig := js_v060_extract_bytes(vm, &args[2])
+            msg := js_v060_extract_bytes(vm, &args[3])
+            pk := mldsa.new_public_key(&pk_b) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "ML-DSA-65 public key required"))
+                << jv_obj(p)
+            }
+            ok := mldsa.verify_with_context(&pk, &msg, &ctx_s, &sig)
+            js_promise_settle(vm, p, false, jv_bool(ok))
+            << jv_obj(p)
+        }
+        // KMAC128 / KMAC256
+        key_raw := js_obj_get(vm, args[1].id, &"__key_raw").s
+        $bits := hcore.aq_sel_i(alg_lo == "kmac128", 256, 512)
+        $cust := ""
+        if args[0].kind == JS_OBJ {
+            lv := js_get_prop(vm, jv_clone(&args[0]), &"length")
+            if lv.kind == JS_NUM && int(lv.n) > 0 { bits = int(lv.n) }
+            cv := js_get_prop(vm, jv_clone(&args[0]), &"customization")
+            if cv.kind != JS_UNDEF && cv.kind != JS_NULL { cust = js_v060_extract_bytes(vm, &cv) }
+        }
+        nbytes := hcore.aq_max_i(1, (bits + 7) >> 3)
+        if *nm == "crypto.subtle.sign" {
+            msg := js_v060_extract_bytes(vm, &args[2])
+            $tag := ""
+            if alg_lo == "kmac128" {
+                tag = sha3.kmac128(&key_raw, &msg, &cust, nbytes) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "KMAC128 failed"))
+                    << jv_obj(p)
+                }
+            } else {
+                tag = sha3.kmac256(&key_raw, &msg, &cust, nbytes) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "KMAC256 failed"))
+                    << jv_obj(p)
+                }
+            }
+            js_promise_settle(vm, p, false, js_v060_make_ab(vm, &tag))
+            << jv_obj(p)
+        }
+        if args.len < 4 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "KMAC verify requires signature and data"))
+            << jv_obj(p)
+        }
+        sig := js_v060_extract_bytes(vm, &args[2])
+        msg := js_v060_extract_bytes(vm, &args[3])
+        $got := ""
+        if alg_lo == "kmac128" {
+            got = sha3.kmac128(&key_raw, &msg, &cust, sig.len) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, false, jv_bool(false))
+                << jv_obj(p)
+            }
+        } else {
+            got = sha3.kmac256(&key_raw, &msg, &cust, sig.len) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, false, jv_bool(false))
+                << jv_obj(p)
+            }
+        }
+        js_promise_settle(vm, p, false, jv_bool(sha3.kmac_equal(&got, &sig)))
+        << jv_obj(p)
+    }
+
+    // --- exportKey / importKey for v0.12.0 algorithms ---
+    if *nm == "crypto.subtle.exportKey" && args.len >= 2 {
+        if args[1].kind != JS_OBJ || !js_v012_is_v12_key(vm, args[1].id) {
+            *handled = false
+            << jv_undef()
+        }
+        koid := args[1].id
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        p := js_make_promise(vm)
+        if !js_obj_get(vm, koid, &"extractable").b {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+            << jv_obj(p)
+        }
+        alg_c := js_obj_get(vm, koid, &"__v12_alg").s
+        if alg_c == "KMAC128" || alg_c == "KMAC256" {
+            if fmt == "raw" {
+                raw := js_obj_get(vm, koid, &"__key_raw").s
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &raw))
+                << jv_obj(p)
+            }
+        } else if alg_c == "ML-KEM-768" || alg_c == "ML-KEM-1024" {
+            if fmt == "raw" || fmt == "raw-public" {
+                ek := js_obj_get(vm, koid, &"__v12_ek").s
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &ek))
+                << jv_obj(p)
+            }
+            if fmt == "raw-seed" {
+                sd := js_obj_get(vm, koid, &"__v12_seed").s
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sd))
+                << jv_obj(p)
+            }
+        } else if alg_c == "ML-DSA-65" {
+            if fmt == "raw" || fmt == "raw-public" {
+                pk := js_obj_get(vm, koid, &"__v12_pk").s
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &pk))
+                << jv_obj(p)
+            }
+            if fmt == "raw-seed" {
+                sd := js_obj_get(vm, koid, &"__v12_seed").s
+                js_promise_settle(vm, p, false, js_v060_make_ab(vm, &sd))
+                << jv_obj(p)
+            }
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported exportKey format: " + fmt))
+        << jv_obj(p)
+    }
+
+    if *nm == "crypto.subtle.importKey" && args.len >= 5 {
+        alg_lo := js_v110_extract_alg_name(vm, &args[2])
+        canon := js_v012_canon_alg(&alg_lo)
+        if canon.len == 0 {
+            *handled = false
+            << jv_undef()
+        }
+        p := js_make_promise(vm)
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        raw := js_v060_extract_bytes(vm, &args[1])
+        ext := js_to_bool(&args[3])
+        uv := js_v110_filter_usages_arr(vm, &args[4])
+        if canon == "KMAC128" || canon == "KMAC256" {
+            ko := js_v012_make_kmac_key(vm, canon, raw, ext, uv)
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        if canon == "ML-KEM-768" {
+            if fmt == "raw-seed" {
+                dk := mlkem.new_decapsulation_key_768(&raw) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-768 seed"))
+                    << jv_obj(p)
+                }
+                ko := js_v012_make_mlkem_key(vm, canon, "private", ext, uv, dk.encapsulation_key().bytes(), dk.bytes())
+                js_promise_settle(vm, p, false, jv_obj(ko))
+                << jv_obj(p)
+            }
+            ek := mlkem.new_encapsulation_key_768(&raw) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-768 public key"))
+                << jv_obj(p)
+            }
+            ko := js_v012_make_mlkem_key(vm, canon, "public", ext, uv, ek.bytes(), "")
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        if canon == "ML-KEM-1024" {
+            if fmt == "raw-seed" {
+                dk := mlkem.new_decapsulation_key_1024(&raw) >>> (err) {
+                    _ := err
+                    js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-1024 seed"))
+                    << jv_obj(p)
+                }
+                ko := js_v012_make_mlkem_key(vm, canon, "private", ext, uv, dk.encapsulation_key().bytes(), dk.bytes())
+                js_promise_settle(vm, p, false, jv_obj(ko))
+                << jv_obj(p)
+            }
+            ek := mlkem.new_encapsulation_key_1024(&raw) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-KEM-1024 public key"))
+                << jv_obj(p)
+            }
+            ko := js_v012_make_mlkem_key(vm, canon, "public", ext, uv, ek.bytes(), "")
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        // ML-DSA-65
+        if fmt == "raw-seed" {
+            sk := mldsa.new_private_key_from_seed(&raw) >>> (err) {
+                _ := err
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-DSA-65 seed"))
+                << jv_obj(p)
+            }
+            ko := js_v012_make_mldsa_key(vm, "private", ext, uv, sk.public_key().bytes(), sk.bytes(), sk.seed_bytes())
+            js_promise_settle(vm, p, false, jv_obj(ko))
+            << jv_obj(p)
+        }
+        pk := mldsa.new_public_key(&raw) >>> (err) {
+            _ := err
+            js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "Invalid ML-DSA-65 public key"))
+            << jv_obj(p)
+        }
+        ko := js_v012_make_mldsa_key(vm, "public", ext, uv, pk.bytes(), "", "")
+        js_promise_settle(vm, p, false, jv_obj(ko))
+        << jv_obj(p)
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_crypto_handle_base(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    *handled = true
+    if *nm == "crypto.getRandomValues" {
+        if args.len < 1 {
+            << js_throw_error(vm, "TypeError", "Failed to execute 'getRandomValues' on 'Crypto': 1 argument required.")
+        }
+        if args[0].kind == JS_TYPED_ARR && args[0].id >= 0 && args[0].id < vm.typed_arrs.len {
+            tid := args[0].id
+            tk := vm.typed_arrs[tid].kind
+            if tk == TA_F32 || tk == TA_F64 || tk == TA_F16 {
+                << js_throw_dom_exc(vm, "TypeMismatchError", 17, "The type of an object was incompatible with the expected type.")
+            }
+            bid := vm.typed_arrs[tid].buf_id
+            bo := vm.typed_arrs[tid].byte_offset
+            tot := vm.typed_arrs[tid].length * vm.typed_arrs[tid].elem_size
+            if tot > 65536 {
+                << js_throw_dom_exc(vm, "QuotaExceededError", 22, "The requested length exceeds 65536 bytes.")
+            }
+            if bid >= 0 && bid < vm.bufs.len && tot > 0 {
+                rb := js_try_rand_read(tot)
+                if rb.len < tot {
+                    << js_throw_dom_exc(vm, "OperationError", 0, "Cryptographically strong random number generator unavailable.")
+                }
+                for i in 0:tot {
+                    if bo + i < vm.bufs[bid].data.len {
+                        vm.bufs[bid].data[bo + i] = u8(rb[i] & 255)
+                    }
+                }
+            }
+            << jv_clone(&args[0])
+        }
+        if args[0].kind == JS_ARR && args[0].id >= 0 && args[0].id < vm.arrs.len {
+            aid := args[0].id
+            tot := vm.arrs[aid].items.len
+            if tot > 65536 {
+                << js_throw_dom_exc(vm, "QuotaExceededError", 22, "The requested length exceeds 65536 bytes.")
+            }
+            if tot > 0 {
+                rb := js_try_rand_read(tot)
+                if rb.len < tot {
+                    << js_throw_dom_exc(vm, "OperationError", 0, "Cryptographically strong random number generator unavailable.")
+                }
+                for i in 0:tot {
+                    vm.arrs[aid].items[i] = jv_num(f64(rb[i] & 255))
+                }
+            }
+            << jv_clone(&args[0])
+        }
+        << js_throw_dom_exc(vm, "TypeMismatchError", 17, "Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.")
+    }
+    if *nm == "crypto.randomUUID" {
+        $raw_u := js_try_rand_read(16)
+        if raw_u.len < 16 {
+            raw_u = ""
+            for i in 0:16 { raw_u.push_byte(int(js_next_rand_f64(vm) * 256.0) & 255) }
+        }
+        $bs := js_raw_str_to_bytes(&raw_u)
+        bs[6] = u8((int(bs[6]) & 0x0F) | 0x40)
+        bs[8] = u8((int(bs[8]) & 0x3F) | 0x80)
+        hx := hex.encode_to_string(js_bytes_to_raw_str(&bs))
+        << jv_str(hx[0:8] + "-" + hx[8:12] + "-" + hx[12:16] + "-" + hx[16:20] + "-" + hx[20:32])
+    }
+    if *nm == "crypto.subtle.digest" {
+        p := js_make_promise(vm)
+        if args.len < 2 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "subtle.digest requires algorithm and data"))
+            << jv_obj(p)
+        }
+        $algo := ""
+        if args[0].kind == JS_STR { algo = args[0].s + "" }
+        else if args[0].kind == JS_OBJ { algo = js_get_prop(vm, jv_clone(&args[0]), &"name").s + "" }
+        algo_lo := hcore.br_to_lower_ascii(&algo)
+        raw_s := js_extract_wasm_bytes(vm, &args[1], 0)
+        $dig_s := ""
+        if algo_lo == "sha-1" || algo_lo == "sha1" {
+            $d1 := sha1.new()
+            _ := d1.write(&raw_s)
+            dig_s = d1.sum_bytes()
+        } else if algo_lo == "sha-256" || algo_lo == "sha256" {
+            dig_s = sha256.sum256_bytes(raw_s)
+        } else if algo_lo == "sha-384" || algo_lo == "sha384" {
+            dig_s = sha512.sum384(raw_s)
+        } else if algo_lo == "sha-512" || algo_lo == "sha512" {
+            dig_s = sha512.sum512(raw_s)
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported digest algorithm: " + algo))
+            << jv_obj(p)
+        }
+        abv := js_make_ab_obj_bytes(vm, js_raw_str_to_bytes(&dig_s))
+        js_promise_settle(vm, p, false, abv)
+        << jv_obj(p)
+    }
+    if *nm == "crypto.subtle.importKey" {
+        p := js_make_promise(vm)
+        if args.len < 5 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "subtle.importKey requires 5 arguments"))
+            << jv_obj(p)
+        }
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt != "raw" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported key format: " + fmt))
+            << jv_obj(p)
+        }
+        key_bytes := js_extract_wasm_bytes(vm, &args[1], 0)
+        $alg_raw := ""
+        $hash_raw := "SHA-256"
+        if args[2].kind == JS_STR {
+            alg_raw = args[2].s + ""
+        } else if args[2].kind == JS_OBJ && args[2].id >= 0 && args[2].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[2]), &"name").s + ""
+            hv := js_get_prop(vm, jv_clone(&args[2]), &"hash")
+            if hv.kind == JS_STR && hv.s.len > 0 { hash_raw = hv.s + "" }
+            else if hv.kind == JS_OBJ {
+                hn := js_get_prop(vm, jv_clone(&hv), &"name").s + ""
+                if hn.len > 0 { hash_raw = hn }
+            }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        extractable := js_to_bool(&args[3])
+        usages_arr := js_new_arr(vm, []JsVal{})
+        if args[4].kind == JS_ARR && args[4].id >= 0 && args[4].id < vm.arrs.len {
+            u_aid := args[4].id
+            for ui in 0:vm.arrs[u_aid].items.len {
+                ui_v := jv_clone(&vm.arrs[u_aid].items[ui])
+                us_s := js_to_str(vm, &ui_v)
+                vm.arrs[usages_arr].items.push(jv_str(us_s))
+            }
+        }
+        if alg_lo == "hmac" {
+            hl := hcore.br_to_lower_ascii(&hash_raw)
+            $canon_h := ""
+            if hl == "sha-256" || hl == "sha256" { canon_h = "SHA-256" }
+            else if hl == "sha-384" || hl == "sha384" { canon_h = "SHA-384" }
+            else if hl == "sha-512" || hl == "sha512" { canon_h = "SHA-512" }
+            else {
+                js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported HMAC hash: " + hash_raw))
+                << jv_obj(p)
+            }
+            if key_bytes.len == 0 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "HMAC key cannot be empty"))
+                << jv_obj(p)
+            }
+            kobj := js_new_obj(vm, -1)
+            aobj := js_new_obj(vm, -1)
+            hobj := js_new_obj(vm, -1)
+            js_obj_set(vm, hobj, "name", jv_str(canon_h))
+            js_obj_set(vm, aobj, "name", jv_str("HMAC"))
+            js_obj_set(vm, aobj, "hash", jv_obj(hobj))
+            js_obj_set(vm, aobj, "length", jv_num(f64(key_bytes.len * 8)))
+            js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, kobj, "__key_raw", jv_str(key_bytes))
+            js_obj_set(vm, kobj, "type", jv_str("secret"))
+            js_obj_set(vm, kobj, "extractable", jv_bool(extractable))
+            js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, kobj, "usages", jv_arr(usages_arr))
+            js_promise_settle(vm, p, false, jv_obj(kobj))
+            << jv_obj(p)
+        }
+        if alg_lo == "aes-gcm" {
+            if key_bytes.len != 16 && key_bytes.len != 24 && key_bytes.len != 32 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "DataError", "AES-GCM key must be 128, 192, or 256 bits"))
+                << jv_obj(p)
+            }
+            kobj := js_new_obj(vm, -1)
+            aobj := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj, "name", jv_str("AES-GCM"))
+            js_obj_set(vm, aobj, "length", jv_num(f64(key_bytes.len * 8)))
+            js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, kobj, "__key_raw", jv_str(key_bytes))
+            js_obj_set(vm, kobj, "type", jv_str("secret"))
+            js_obj_set(vm, kobj, "extractable", jv_bool(extractable))
+            js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, kobj, "usages", jv_arr(usages_arr))
+            js_promise_settle(vm, p, false, jv_obj(kobj))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported importKey algorithm: " + alg_raw))
+        << jv_obj(p)
+    }
+    if *nm == "crypto.subtle.exportKey" {
+        p := js_make_promise(vm)
+        if args.len < 2 || args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__ctor").s != "CryptoKey" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "subtle.exportKey requires format and CryptoKey"))
+            << jv_obj(p)
+        }
+        fmt := hcore.br_to_lower_ascii(&js_to_str(vm, &args[0]))
+        if fmt != "raw" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported exportKey format: " + fmt))
+            << jv_obj(p)
+        }
+        koid := args[1].id
+        if !js_obj_get(vm, koid, &"extractable").b {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key is not extractable"))
+            << jv_obj(p)
+        }
+        kraw := js_obj_get(vm, koid, &"__key_raw").s
+        abv := js_make_ab_obj_bytes(vm, js_raw_str_to_bytes(&kraw))
+        js_promise_settle(vm, p, false, abv)
+        << jv_obj(p)
+    }
+    if *nm == "crypto.subtle.generateKey" {
+        p := js_make_promise(vm)
+        if args.len < 3 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "subtle.generateKey requires 3 arguments"))
+            << jv_obj(p)
+        }
+        $alg_raw := ""
+        $hash_raw := "SHA-256"
+        $bits := 256
+        if args[0].kind == JS_STR {
+            alg_raw = args[0].s + ""
+        } else if args[0].kind == JS_OBJ && args[0].id >= 0 && args[0].id < vm.objs.len {
+            alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + ""
+            lv := js_get_prop(vm, jv_clone(&args[0]), &"length")
+            if lv.kind == JS_NUM && lv.n > 0.0 { bits = int(lv.n) }
+            hv := js_get_prop(vm, jv_clone(&args[0]), &"hash")
+            if hv.kind == JS_STR && hv.s.len > 0 { hash_raw = hv.s + "" }
+            else if hv.kind == JS_OBJ {
+                hn := js_get_prop(vm, jv_clone(&hv), &"name").s + ""
+                if hn.len > 0 { hash_raw = hn }
+            }
+        }
+        alg_lo := hcore.br_to_lower_ascii(&alg_raw)
+        extractable := js_to_bool(&args[1])
+        usages_arr := js_new_arr(vm, []JsVal{})
+        if args[2].kind == JS_ARR && args[2].id >= 0 && args[2].id < vm.arrs.len {
+            g_aid := args[2].id
+            for ui in 0:vm.arrs[g_aid].items.len {
+                ui_v := jv_clone(&vm.arrs[g_aid].items[ui])
+                us_s := js_to_str(vm, &ui_v)
+                vm.arrs[usages_arr].items.push(jv_str(us_s))
+            }
+        }
+        if alg_lo == "aes-gcm" {
+            if bits != 128 && bits != 192 && bits != 256 {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "Unsupported AES-GCM key length"))
+                << jv_obj(p)
+            }
+            nb := bits / 8
+            kraw := js_try_rand_read(nb)
+            if kraw.len < nb {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "CSPRNG unavailable"))
+                << jv_obj(p)
+            }
+            kobj := js_new_obj(vm, -1)
+            aobj := js_new_obj(vm, -1)
+            js_obj_set(vm, aobj, "name", jv_str("AES-GCM"))
+            js_obj_set(vm, aobj, "length", jv_num(f64(bits)))
+            js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, kobj, "__key_raw", jv_str(kraw))
+            js_obj_set(vm, kobj, "type", jv_str("secret"))
+            js_obj_set(vm, kobj, "extractable", jv_bool(extractable))
+            js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, kobj, "usages", jv_arr(usages_arr))
+            js_promise_settle(vm, p, false, jv_obj(kobj))
+            << jv_obj(p)
+        }
+        if alg_lo == "hmac" {
+            hl := hcore.br_to_lower_ascii(&hash_raw)
+            $canon_h := ""
+            $def_bits := 256
+            if hl == "sha-256" || hl == "sha256" {
+                canon_h = "SHA-256"
+                def_bits = 256
+            } else if hl == "sha-384" || hl == "sha384" {
+                canon_h = "SHA-384"
+                def_bits = 384
+            } else if hl == "sha-512" || hl == "sha512" {
+                canon_h = "SHA-512"
+                def_bits = 512
+            } else {
+                js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported HMAC hash: " + hash_raw))
+                << jv_obj(p)
+            }
+            $use_bits := def_bits
+            if args[0].kind == JS_OBJ && js_get_prop(vm, jv_clone(&args[0]), &"length").kind == JS_NUM && bits >= 64 {
+                use_bits = bits
+            }
+            nb := use_bits / 8
+            kraw := js_try_rand_read(nb)
+            if kraw.len < nb {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "CSPRNG unavailable"))
+                << jv_obj(p)
+            }
+            kobj := js_new_obj(vm, -1)
+            aobj := js_new_obj(vm, -1)
+            hobj := js_new_obj(vm, -1)
+            js_obj_set(vm, hobj, "name", jv_str(canon_h))
+            js_obj_set(vm, aobj, "name", jv_str("HMAC"))
+            js_obj_set(vm, aobj, "hash", jv_obj(hobj))
+            js_obj_set(vm, aobj, "length", jv_num(f64(use_bits)))
+            js_obj_set(vm, kobj, "__ctor", jv_str("CryptoKey"))
+            js_obj_set(vm, kobj, "__key_raw", jv_str(kraw))
+            js_obj_set(vm, kobj, "type", jv_str("secret"))
+            js_obj_set(vm, kobj, "extractable", jv_bool(extractable))
+            js_obj_set(vm, kobj, "algorithm", jv_obj(aobj))
+            js_obj_set(vm, kobj, "usages", jv_arr(usages_arr))
+            js_promise_settle(vm, p, false, jv_obj(kobj))
+            << jv_obj(p)
+        }
+        js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported generateKey algorithm: " + alg_raw))
+        << jv_obj(p)
+    }
+    if *nm == "crypto.subtle.sign" || *nm == "crypto.subtle.verify" {
+        is_verify := *nm == "crypto.subtle.verify"
+        p := js_make_promise(vm)
+        need_args := hcore.aq_sel_i(is_verify, 4, 3)
+        if args.len < need_args || args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__ctor").s != "CryptoKey" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid CryptoKey for HMAC operation"))
+            << jv_obj(p)
+        }
+        $alg_raw := ""
+        if args[0].kind == JS_STR { alg_raw = args[0].s + "" }
+        else if args[0].kind == JS_OBJ { alg_raw = js_get_prop(vm, jv_clone(&args[0]), &"name").s + "" }
+        if hcore.br_to_lower_ascii(&alg_raw) != "hmac" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported sign/verify algorithm: " + alg_raw))
+            << jv_obj(p)
+        }
+        koid := args[1].id
+        ka_v := js_obj_get(vm, koid, &"algorithm")
+        if ka_v.kind != JS_OBJ || hcore.br_to_lower_ascii(&js_obj_get(vm, ka_v.id, &"name").s) != "hmac" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key algorithm mismatch"))
+            << jv_obj(p)
+        }
+        want_u := hcore.aq_sel_s(is_verify, "verify", "sign")
+        $u_ok := false
+        uv := js_obj_get(vm, koid, &"usages")
+        if uv.kind == JS_ARR && uv.id >= 0 && uv.id < vm.arrs.len {
+            uva := uv.id
+            for ui in 0:vm.arrs[uva].items.len {
+                if hcore.br_to_lower_ascii(&vm.arrs[uva].items[ui].s) == want_u { u_ok = true }
+            }
+        }
+        if !u_ok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key does not support " + want_u))
+            << jv_obj(p)
+        }
+        kh_o := js_obj_get(vm, ka_v.id, &"hash")
+        $kh_name := "sha-256"
+        if kh_o.kind == JS_OBJ { kh_name = hcore.br_to_lower_ascii(&js_obj_get(vm, kh_o.id, &"name").s) }
+        kraw := js_obj_get(vm, koid, &"__key_raw").s
+        $data_s := ""
+        if is_verify {
+            data_s = js_extract_wasm_bytes(vm, &args[3], 0)
+        } else {
+            data_s = js_extract_wasm_bytes(vm, &args[2], 0)
+        }
+        $mac := ""
+        if kh_name == "sha-256" || kh_name == "sha256" {
+            mac = hmac.sum256_bytes(&kraw, &data_s)
+        } else if kh_name == "sha-384" || kh_name == "sha384" {
+            mac = hmac.sum384_bytes(&kraw, &data_s)
+        } else if kh_name == "sha-512" || kh_name == "sha512" {
+            mac = hmac.sum512_bytes(&kraw, &data_s)
+        } else {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported HMAC hash"))
+            << jv_obj(p)
+        }
+        if is_verify {
+            sig_s := js_extract_wasm_bytes(vm, &args[2], 0)
+            eq := sig_s.len == mac.len && subtle.constant_time_compare(&sig_s, &mac) == 1
+            js_promise_settle(vm, p, false, jv_bool(eq))
+            << jv_obj(p)
+        }
+        abv := js_make_ab_obj_bytes(vm, js_raw_str_to_bytes(&mac))
+        js_promise_settle(vm, p, false, abv)
+        << jv_obj(p)
+    }
+    if *nm == "crypto.subtle.encrypt" || *nm == "crypto.subtle.decrypt" {
+        is_dec := *nm == "crypto.subtle.decrypt"
+        p := js_make_promise(vm)
+        if args.len < 3 || args[0].kind != JS_OBJ || args[1].kind != JS_OBJ || js_obj_get(vm, args[1].id, &"__ctor").s != "CryptoKey" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "TypeError", "Invalid arguments for AES-GCM operation"))
+            << jv_obj(p)
+        }
+        alg_raw := js_get_prop(vm, jv_clone(&args[0]), &"name").s
+        if hcore.br_to_lower_ascii(&alg_raw) != "aes-gcm" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "NotSupportedError", "Unsupported cipher algorithm: " + alg_raw))
+            << jv_obj(p)
+        }
+        koid := args[1].id
+        ka_v := js_obj_get(vm, koid, &"algorithm")
+        if ka_v.kind != JS_OBJ || hcore.br_to_lower_ascii(&js_obj_get(vm, ka_v.id, &"name").s) != "aes-gcm" {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key algorithm mismatch"))
+            << jv_obj(p)
+        }
+        want_u := hcore.aq_sel_s(is_dec, "decrypt", "encrypt")
+        $u_ok := false
+        uv := js_obj_get(vm, koid, &"usages")
+        if uv.kind == JS_ARR && uv.id >= 0 && uv.id < vm.arrs.len {
+            uva := uv.id
+            for ui in 0:vm.arrs[uva].items.len {
+                if hcore.br_to_lower_ascii(&vm.arrs[uva].items[ui].s) == want_u { u_ok = true }
+            }
+        }
+        if !u_ok {
+            js_promise_settle(vm, p, true, js_make_error(vm, "InvalidAccessError", "Key does not support " + want_u))
+            << jv_obj(p)
+        }
+        iv_v := js_get_prop(vm, jv_clone(&args[0]), &"iv")
+        iv_s := js_extract_wasm_bytes(vm, &iv_v, 0)
+        if iv_s.len != 12 {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-GCM requires a 12-byte IV"))
+            << jv_obj(p)
+        }
+        $aad_s := ""
+        aad_v := js_get_prop(vm, jv_clone(&args[0]), &"additionalData")
+        if aad_v.kind != JS_UNDEF && aad_v.kind != JS_NULL {
+            aad_s = js_extract_wasm_bytes(vm, &aad_v, 0)
+        }
+        kraw := js_obj_get(vm, koid, &"__key_raw").s
+        ciph := aes.new_cipher(&kraw) >>> (err) {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES key error: " + err.msg()))
+            << jv_obj(p)
+        }
+        in_s := js_extract_wasm_bytes(vm, &args[2], 0)
+        if is_dec {
+            pt := cipher.open_gcm(&ciph, &iv_s, &in_s, &aad_s) >>> (err) {
+                js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-GCM decryption failed: " + err.msg()))
+                << jv_obj(p)
+            }
+            abv := js_make_ab_obj_bytes(vm, js_raw_str_to_bytes(&pt))
+            js_promise_settle(vm, p, false, abv)
+            << jv_obj(p)
+        }
+        ct := cipher.seal_gcm(&ciph, &iv_s, &in_s, &aad_s) >>> (err) {
+            js_promise_settle(vm, p, true, js_make_error(vm, "OperationError", "AES-GCM encryption failed: " + err.msg()))
+            << jv_obj(p)
+        }
+        abv := js_make_ab_obj_bytes(vm, js_raw_str_to_bytes(&ct))
+        js_promise_settle(vm, p, false, abv)
+        << jv_obj(p)
+    }
+
+    *handled = false
+    << jv_undef()
+}
+
+fn js_webcrypto_handle_native(vm $&JsVm, nm &string, args &[]JsVal, handled $&bool) JsVal {
+    if hcore.aq_starts_with(nm, "crypto.subtle.") {
+        $h := false
+        r6 := js_v060_handle_subtle(vm, nm, args, $&h)
+        if h {
+            *handled = true
+            << r6
+        }
+        r7 := js_v070_handle_subtle(vm, nm, args, $&h)
+        if h {
+            *handled = true
+            << r7
+        }
+        r8 := js_v080_handle_subtle(vm, nm, args, $&h)
+        if h {
+            *handled = true
+            << r8
+        }
+        r10 := js_v100_handle_subtle(vm, nm, args, $&h)
+        if h {
+            *handled = true
+            << r10
+        }
+        r11 := js_v110_handle_subtle(vm, nm, args, $&h)
+        if h {
+            *handled = true
+            << r11
+        }
+        r12 := js_v012_handle_subtle(vm, nm, args, $&h)
+        if h {
+            *handled = true
+            << r12
+        }
+    }
+    << js_crypto_handle_base(vm, nm, args, handled)
+}

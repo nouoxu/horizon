@@ -1,0 +1,312 @@
+@"github.com/xulang-org/horizon/dom"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+fn js_dom_escape_attr(s &string) string {
+    $out := ""
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 34 { out.push_str("&quot;") }
+        else if c == 38 { out.push_str("&amp;") }
+        else if c == 60 { out.push_str("&lt;") }
+        else if c == 62 { out.push_str("&gt;") }
+        else { out.push_byte(c) }
+    }
+    << out
+}
+
+fn js_dom_escape_text(s &string) string {
+    $out := ""
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 38 { out.push_str("&amp;") }
+        else if c == 60 { out.push_str("&lt;") }
+        else if c == 62 { out.push_str("&gt;") }
+        else { out.push_byte(c) }
+    }
+    << out
+}
+
+fn js_dom_push_escaped_attr(out $&string, s &string) {
+    $has_esc := false
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 34 || c == 38 || c == 60 || c == 62 {
+            has_esc = true
+            <-
+        }
+    }
+    if !has_esc {
+        out.push_str(*s)
+        <<
+    }
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 34 { out.push_str("&quot;") }
+        else if c == 38 { out.push_str("&amp;") }
+        else if c == 60 { out.push_str("&lt;") }
+        else if c == 62 { out.push_str("&gt;") }
+        else { out.push_byte(c) }
+    }
+}
+
+fn js_dom_push_escaped_text(out $&string, s &string) {
+    $has_esc := false
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 38 || c == 60 || c == 62 {
+            has_esc = true
+            <-
+        }
+    }
+    if !has_esc {
+        out.push_str(*s)
+        <<
+    }
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 38 { out.push_str("&amp;") }
+        else if c == 60 { out.push_str("&lt;") }
+        else if c == 62 { out.push_str("&gt;") }
+        else { out.push_byte(c) }
+    }
+}
+
+
+fn js_dom_serialize_rec_ex(
+    doc &JsDomDoc,
+    nid int,
+    out $&string,
+    depth int,
+    for_layout bool,
+    get_html_mode bool,
+    ser_shadow bool,
+    match_srs &[]int
+) {
+    if nid < 0 || nid >= doc.nodes.len || depth > 512 { << }
+    n := &doc.nodes[nid]
+    if for_layout && !n.is_text && (n.tag == "scr" + "ipt" || n.tag == "template" || n.tag == "noscript") { << }
+    if n.is_text {
+        $is_raw := false
+        if n.parent >= 0 && n.parent < doc.nodes.len {
+            pid := n.parent
+            pt := &doc.nodes[pid].tag
+            if *pt == "style" || *pt == "scr" + "ipt" { is_raw = true }
+        }
+        if is_raw { out.push_str(n.text) }
+        else { js_dom_push_escaped_text(out, &n.text) }
+        <<
+    }
+    if n.tag == "#comment" {
+        if !for_layout {
+            out.push_str("<!--")
+            out.push_str(n.text)
+            out.push_str("-->")
+        }
+        <<
+    }
+    if n.tag == "#document" || n.tag == "#fragment" {
+        for i in 0:n.children.len {
+            js_dom_serialize_rec_ex(doc, n.children[i], out, depth + 1, for_layout, get_html_mode, ser_shadow, match_srs)
+        }
+        <<
+    }
+    if get_html_mode && n.tag == "!doctype" {
+        js_dom_serialize_rec_ex(doc, nid, out, depth + 1, false, false, false, match_srs)
+        <<
+    }
+    emit_tag := hcore.aq_sel_s(!get_html_mode && !for_layout && n.orig_tag.len > 0, n.orig_tag + "", n.tag + "")
+    out.push_byte(60)
+    out.push_str(emit_tag)
+    $has_xjs := false
+    if for_layout {
+        tg := &n.tag
+        if *tg == "button" || *tg == "summary" || *tg == "input" || *tg == "textarea" || *tg == "select" || *tg == "label" || *tg == "canvas" || *tg == "video" || *tg == "audio" || *tg == "dialog" {
+            has_xjs = true
+        } else {
+            for ei in 0:n.ev_names.len {
+                en := &n.ev_names[ei]
+                if *en == "click" || *en == "mousedown" || *en == "mouseup" || *en == "mousemove" ||
+                   *en == "pointerdown" || *en == "pointerup" || *en == "pointermove" ||
+                   *en == "mouseover" || *en == "mouseenter" || *en == "dblclick" || *en == "contextmenu" ||
+                   *en == "change" || *en == "input" || *en == "wheel" ||
+                   *en == "focus" || *en == "blur" {
+                    has_xjs = true
+                    <-
+                }
+            }
+        }
+    }
+    is_chk_input := for_layout && n.tag == "input"
+    $input_is_chk_type := false
+    if is_chk_input {
+        itp := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+        input_is_chk_type = itp == "checkbox" || itp == "radio"
+    }
+    $emitted_val := false
+    $emitted_style := false
+    for i in 0:n.attr_keys.len {
+        k := &n.attr_keys[i]
+        v := &n.attr_vals[i]
+        if for_layout && (*k == "onclick" || *k == "onchange" || *k == "oninput" || (*k == "role" && *v == "button")) { has_xjs = true }
+        if hcore.aq_starts_with(k, "__xjs_") || *k == "data-xjs-nid" { -> }
+        if !get_html_mode && *k == "data-xjs-id" { -> }
+        if get_html_mode && (*k == "data-xjs-ce-up" || *k == "data-xjs-ce-conn") { -> }
+        if is_chk_input && input_is_chk_type && *k == "checked" { -> }
+        if *k == "style" && n.inline_attr_dirty {
+            emitted_style = true
+            ser_st := js_dom_format_inline_pairs(&n.inline_keys, &n.inline_vals)
+            out.push_str(" style=\"")
+            js_dom_push_escaped_attr(out, &ser_st)
+            out.push_byte(34)
+            ->
+        }
+        if for_layout && n.value_dirty && n.tag == "input" && *k == "value" {
+            emitted_val = true
+            out.push_str(" value=\"")
+            js_dom_push_escaped_attr(out, &n.cur_value)
+            out.push_byte(34)
+            ->
+        }
+        out.push_byte(32)
+        out.push_str(*k)
+        if get_html_mode || v.len > 0 || (*k != "hidden" && *k != "open" && *k != "disabled" && *k != "selected") {
+            out.push_str("=\"")
+            js_dom_push_escaped_attr(out, v)
+            out.push_byte(34)
+        }
+    }
+    if n.inline_attr_dirty && !emitted_style {
+        ser_st2 := js_dom_format_inline_pairs(&n.inline_keys, &n.inline_vals)
+        if ser_st2.len > 0 {
+            out.push_str(" style=\"")
+            js_dom_push_escaped_attr(out, &ser_st2)
+            out.push_byte(34)
+        }
+    }
+    if is_chk_input && input_is_chk_type && js_dom_is_checked(doc, nid) {
+        out.push_str(" checked=\"checked\"")
+    }
+    if for_layout && n.value_dirty && n.tag == "input" && !emitted_val {
+        out.push_str(" value=\"")
+        js_dom_push_escaped_attr(out, &n.cur_value)
+        out.push_byte(34)
+    }
+    if has_xjs {
+        out.push_str(" data-xjs-id=\"")
+        out.push_str(str(nid))
+        out.push_byte(34)
+        if n.tag == "canvas" {
+            out.push_str(" data-xjs-cid=\"")
+            out.push_str(str(doc.vm_id))
+            out.push_byte(58)
+            out.push_str(str(nid))
+            out.push_byte(34)
+        }
+    }
+    if for_layout && n.tag != "head" && n.tag != "meta" && n.tag != "link" && n.tag != "style" && n.tag != "scr" + "ipt" && n.tag != "title" {
+        out.push_str(" data-xjs-nid=\"")
+        out.push_str(str(nid))
+        out.push_byte(34)
+    }
+    out.push_byte(62)
+    if hcore.br_is_void_tag(&n.tag) { << }
+    if get_html_mode {
+        srid := js_dom_get_shadow_root(doc, nid)
+        if srid >= 0 && js_dom_should_ser_shadow(doc, srid, ser_shadow, match_srs) {
+            $md := js_dom_get_attr(doc, srid, "__xjs_shadow_mode")
+            if md.len == 0 { md = "open" }
+            out.push_str("<template shadowrootmode=\"")
+            out.push_str(md)
+            out.push_str("\">")
+            for si in 0:doc.nodes[srid].children.len {
+                js_dom_serialize_rec_ex(doc, doc.nodes[srid].children[si], out, depth + 1, false, true, ser_shadow, match_srs)
+            }
+            out.push_str("</template>")
+        }
+    }
+    if for_layout && n.tag == "textarea" && n.value_dirty {
+        js_dom_push_escaped_text(out, &n.cur_value)
+    } else if !for_layout && n.tag == "template" && n.template_frag >= 0 {
+        f_id := n.template_frag
+        if f_id < doc.nodes.len {
+            for fi in 0:doc.nodes[f_id].children.len {
+                js_dom_serialize_rec_ex(doc, doc.nodes[f_id].children[fi], out, depth + 1, false, get_html_mode, ser_shadow, match_srs)
+            }
+        }
+    } else {
+        for i in 0:n.children.len {
+            js_dom_serialize_rec_ex(doc, n.children[i], out, depth + 1, for_layout, get_html_mode, ser_shadow, match_srs)
+        }
+    }
+    out.push_str("</")
+    out.push_str(emit_tag)
+    out.push_byte(62)
+}
+
+fn js_dom_serialize_rec(doc &JsDomDoc, nid int, out $&string, depth int, for_layout bool) {
+    empty_srs := []int{}
+    js_dom_serialize_rec_ex(doc, nid, out, depth, for_layout, false, false, &empty_srs)
+}
+
+pub fn js_dom_serialize(doc &JsDomDoc) string {
+    $out := ""
+    js_dom_serialize_rec(doc, 0, $&out, 0, true)
+    << out
+}
+
+pub fn js_dom_inner_html(doc &JsDomDoc, nid int) string {
+    if nid < 0 || nid >= doc.nodes.len { << "" }
+    $out := ""
+    $target_id := nid
+    if doc.nodes[nid].tag == "template" && doc.nodes[nid].template_frag >= 0 {
+        target_id = doc.nodes[nid].template_frag
+    }
+    n := &doc.nodes[target_id]
+    for i in 0:n.children.len {
+        js_dom_serialize_rec(doc, n.children[i], $&out, 0, false)
+    }
+    << out
+}
+
+pub fn js_dom_outer_html(doc &JsDomDoc, nid int) string {
+    if nid < 0 || nid >= doc.nodes.len { << "" }
+    $out := ""
+    js_dom_serialize_rec(doc, nid, $&out, 0, false)
+    << out
+}
+
+fn js_dom_should_ser_shadow(doc &JsDomDoc, srid int, ser_shadow bool, match_srs &[]int) bool {
+    if srid < 0 || srid >= doc.nodes.len { << false }
+    if ser_shadow && js_dom_get_attr(doc, srid, "__xjs_shadow_mode") != "closed" { << true }
+    for i in 0:match_srs.len {
+        if match_srs[i] == srid { << true }
+    }
+    << false
+}
+
+pub fn js_dom_get_html(doc &JsDomDoc, nid int, ser_shadow bool, match_srs &[]int) string {
+    if nid < 0 || nid >= doc.nodes.len { << "" }
+    $out := ""
+    srid := js_dom_get_shadow_root(doc, nid)
+    if srid >= 0 && js_dom_should_ser_shadow(doc, srid, ser_shadow, match_srs) {
+        $md := js_dom_get_attr(doc, srid, "__xjs_shadow_mode")
+        if md.len == 0 { md = "open" }
+        out.push_str("<template shadowrootmode=\"")
+        out.push_str(md)
+        out.push_str("\">")
+        for si in 0:doc.nodes[srid].children.len {
+            js_dom_serialize_rec_ex(doc, doc.nodes[srid].children[si], $&out, 0, false, true, ser_shadow, match_srs)
+        }
+        out.push_str("</template>")
+    }
+    $target_id := nid
+    if doc.nodes[nid].tag == "template" && doc.nodes[nid].template_frag >= 0 {
+        target_id = doc.nodes[nid].template_frag
+    }
+    n := &doc.nodes[target_id]
+    for i in 0:n.children.len {
+        js_dom_serialize_rec_ex(doc, n.children[i], $&out, 0, false, true, ser_shadow, match_srs)
+    }
+    << out
+}

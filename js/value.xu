@@ -32,6 +32,10 @@ const JS_FUNC = 7
 
 const JS_NATIVE = 8
 
+const JS_NAT_AUX_LEGACY = 0
+const JS_NAT_AUX_NONE = -101
+const JS_NAT_AUX_OBJ = -102
+
 const JS_DOM = 9
 
 const JS_REGEX = 10
@@ -339,6 +343,7 @@ pub struct JsObj {
     pub cs_nid int     // -1 or DOM node id for getComputedStyle
     pub shape_id int   // hidden class shape id (-1 = unshaped/dictionary)
     pub is_proto bool  // true if object has been used as a prototype
+    pub has_special_prop bool // true if an own "__*" internal property was set
 }
 
 pub struct JsProxy {
@@ -1274,7 +1279,9 @@ fn jv_arr(id int) JsVal { << JsVal{kind: JS_ARR, b: false, n: 0.0, s: "", extra:
 
 fn jv_func(id int) JsVal { << JsVal{kind: JS_FUNC, b: false, n: 0.0, s: "", extra: "", id: id, aux: 0} }
 
-fn jv_native(name string, aux int) JsVal { << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: name, extra: "", id: 0, aux: aux} }
+fn jv_native(name string, aux int) JsVal { << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: name, extra: "", id: JS_NAT_AUX_LEGACY, aux: aux} }
+fn jv_native_none(name string, aux int) JsVal { << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: name, extra: "", id: JS_NAT_AUX_NONE, aux: aux} }
+fn jv_native_obj(name string, aux int) JsVal { << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: name, extra: "", id: JS_NAT_AUX_OBJ, aux: aux} }
 
 fn jv_dom(nid int) JsVal { << JsVal{kind: JS_DOM, b: false, n: 0.0, s: "", extra: "", id: nid, aux: 0} }
 
@@ -2718,12 +2725,12 @@ fn js_new_obj(vm $&JsVm, proto int) int {
         fid := vm.obj_free[vm.obj_free.len - 1]
         vm.obj_free = vm.obj_free[0 : vm.obj_free.len - 1]
         if fid >= 0 && fid < vm.objs.len {
-            vm.objs[fid] = JsObj{keys: []string{}, vals: []JsVal{}, pflags: []int{}, ht: []int{}, has_accessors: false, proto: proto, seal_level: 0, proxy_id: -1, cs_nid: -1, shape_id: sid, is_proto: false}
+            vm.objs[fid] = JsObj{keys: []string{}, vals: []JsVal{}, pflags: []int{}, ht: []int{}, has_accessors: false, proto: proto, seal_level: 0, proxy_id: -1, cs_nid: -1, shape_id: sid, is_proto: false, has_special_prop: false}
             << fid
         }
     }
     id := vm.objs.len
-    vm.objs.push(JsObj{keys: []string{}, vals: []JsVal{}, pflags: []int{}, ht: []int{}, has_accessors: false, proto: proto, seal_level: 0, proxy_id: -1, cs_nid: -1, shape_id: sid, is_proto: false})
+    vm.objs.push(JsObj{keys: []string{}, vals: []JsVal{}, pflags: []int{}, ht: []int{}, has_accessors: false, proto: proto, seal_level: 0, proxy_id: -1, cs_nid: -1, shape_id: sid, is_proto: false, has_special_prop: false})
     << id
 }
 
@@ -2997,6 +3004,7 @@ pub fn js_obj_set_internal(vm $&JsVm, oid int, key string, val JsVal) {
     if oid < 0 || oid >= vm.objs.len { << }
     $is_int := false
     if key.len >= 2 && (key[0] & 255) == 95 && (key[1] & 255) == 95 {
+        vm.objs[oid].has_special_prop = true
         is_int = js_is_internal_non_sym_key(&key)
         if hcore.aq_starts_with(&key, "__get_") || hcore.aq_starts_with(&key, "__set_") {
             vm.objs[oid].has_accessors = true
@@ -3030,8 +3038,11 @@ pub fn js_obj_set_internal(vm $&JsVm, oid int, key string, val JsVal) {
 
 fn js_obj_set_checked(vm $&JsVm, oid int, key string, val JsVal) bool {
     if oid < 0 || oid >= vm.objs.len { << false }
-    if key != "__proto__" && !hcore.aq_starts_with(&key, "__priv_") && js_is_internal_non_sym_key(&key) {
-        << false
+    if key.len >= 2 && (key[0] & 255) == 95 && (key[1] & 255) == 95 {
+        if key != "__proto__" && !hcore.aq_starts_with(&key, "__priv_") && js_is_internal_non_sym_key(&key) {
+            << false
+        }
+        vm.objs[oid].has_special_prop = true
     }
     if vm.objs[oid].pflags.len < vm.objs[oid].keys.len {
         js_obj_ensure_pflags(vm, oid)

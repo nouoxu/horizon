@@ -1,0 +1,829 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+#time
+
+fn js_dispatch_rejection_ev(vm $&JsVm, ev_type string, pid int, reason &JsVal) {
+    if vm.window_obj < 0 || vm.window_obj >= vm.objs.len { << }
+    ev_oid := js_new_obj(vm, -1)
+    js_obj_set(vm, ev_oid, "__ctor", jv_str("PromiseRejectionEvent"))
+    js_obj_set(vm, ev_oid, "type", jv_str(ev_type + ""))
+    js_obj_set(vm, ev_oid, "promise", jv_obj(pid))
+    js_obj_set(vm, ev_oid, "reason", jv_clone(reason))
+    js_obj_set(vm, ev_oid, "bubbles", jv_bool(false))
+    js_obj_set(vm, ev_oid, "cancelable", jv_bool(ev_type == "unhandledrejection"))
+    js_obj_set(vm, ev_oid, "defaultPrevented", jv_bool(false))
+    js_obj_set(vm, ev_oid, "target", jv_obj(vm.window_obj))
+    js_obj_set(vm, ev_oid, "currentTarget", jv_obj(vm.window_obj))
+    js_obj_set(vm, ev_oid, "preventDefault", jv_native("ev.preventDefault", ev_oid))
+    _ := js_et_dispatch(vm, vm.window_obj, jv_obj(ev_oid))
+    on_k := "on" + ev_type
+    dom0 := js_obj_get(vm, vm.window_obj, &on_k)
+    if js_is_callable_vm(vm, &dom0) {
+        _ := js_call_val(vm, jv_clone(&dom0), jv_obj(vm.window_obj), &[jv_obj(ev_oid)])
+        if vm.sig == JS_SIG_THROW {
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+        }
+    }
+}
+
+fn js_make_promise(vm $&JsVm) int {
+    p := js_new_obj(vm, -1)
+    cbs := js_new_arr(vm, []JsVal{})
+    js_obj_set(vm, p, "__ctor", jv_str("Promise"))
+    js_obj_set(vm, p, "__state", jv_num(0.0))
+    js_obj_set(vm, p, "__rej", jv_bool(false))
+    js_obj_set(vm, p, "__handled", jv_bool(false))
+    js_obj_set(vm, p, "__unhandled_emitted", jv_bool(false))
+    js_obj_set(vm, p, "__val", jv_undef())
+    js_obj_set(vm, p, "__err", jv_undef())
+    js_obj_set(vm, p, "__cbs", jv_arr(cbs))
+    js_obj_set(vm, p, "then", jv_native_obj("prom.then", p))
+    js_obj_set(vm, p, "catch", jv_native_obj("prom.catch", p))
+    js_obj_set(vm, p, "finally", jv_native_obj("prom.finally", p))
+    << p
+}
+fn js_promise_attach(vm $&JsVm, src_p int, np int, on_ful JsVal, on_rej JsVal) {
+    js_obj_set(vm, src_p, "__handled", jv_bool(true))
+    cbs_v := js_obj_get(vm, src_p, &"__cbs")
+    if cbs_v.kind == JS_ARR && cbs_v.id >= 0 && cbs_v.id < vm.arrs.len {
+        rec := js_new_obj(vm, -1)
+        js_obj_set(vm, rec, "__np", jv_num(f64(np)))
+        js_obj_set(vm, rec, "__on_ful", jv_clone(&on_ful))
+        js_obj_set(vm, rec, "__on_rej", jv_clone(&on_rej))
+        js_obj_set(vm, rec, "__fin", jv_bool(false))
+        vm.arrs[cbs_v.id].items.push(jv_obj(rec))
+    }
+}
+
+fn js_promise_attach_finally(vm $&JsVm, src_p int, np int, on_fin JsVal) {
+    js_obj_set(vm, src_p, "__handled", jv_bool(true))
+    cbs_v := js_obj_get(vm, src_p, &"__cbs")
+    if cbs_v.kind == JS_ARR && cbs_v.id >= 0 && cbs_v.id < vm.arrs.len {
+        rec := js_new_obj(vm, -1)
+        js_obj_set(vm, rec, "__np", jv_num(f64(np)))
+        js_obj_set(vm, rec, "__on_ful", jv_clone(&on_fin))
+        js_obj_set(vm, rec, "__on_rej", jv_undef())
+        js_obj_set(vm, rec, "__fin", jv_bool(true))
+        vm.arrs[cbs_v.id].items.push(jv_obj(rec))
+    }
+}
+
+fn js_promise_mark_handled(vm $&JsVm, pid int) {
+    if pid < 0 || pid >= vm.objs.len { << }
+    was_handled := js_obj_get(vm, pid, &"__handled").b
+    emitted := js_obj_get(vm, pid, &"__unhandled_emitted").b
+    js_obj_set(vm, pid, "__handled", jv_bool(true))
+    if !was_handled && emitted && int(js_obj_get(vm, pid, &"__state").n) == 2 {
+        err_v := jv_clone(&js_obj_get(vm, pid, &"__err"))
+        js_dispatch_rejection_ev(vm, "rejectionhandled", pid, &err_v)
+    }
+}
+
+fn js_promise_then(vm $&JsVm, pid int, on_ful JsVal, on_rej JsVal) JsVal {
+    st := int(js_obj_get(vm, pid, &"__state").n)
+    js_promise_mark_handled(vm, pid)
+    np := js_make_promise(vm)
+    if st == 0 {
+        js_promise_attach(vm, pid, np, jv_clone(&on_ful), jv_clone(&on_rej))
+    } else if st == 2 {
+        err_v := jv_clone(&js_obj_get(vm, pid, &"__err"))
+        js_enqueue_microtask(vm, JsMicrotask{kind: 1, np: np, cb: jv_clone(&on_rej), arg: err_v, arg2: jv_undef(), is_rej: true, is_fin: false})
+    } else {
+        val_v := jv_clone(&js_obj_get(vm, pid, &"__val"))
+        js_enqueue_microtask(vm, JsMicrotask{kind: 1, np: np, cb: jv_clone(&on_ful), arg: val_v, arg2: jv_undef(), is_rej: false, is_fin: false})
+    }
+    << jv_obj(np)
+}
+
+fn js_enqueue_microtask(vm $&JsVm, mt JsMicrotask) {
+    if vm.microtasks.len - vm.microtask_head >= 8192 { << }
+    vm.microtasks.push(mt)
+}
+
+pub fn js_drain_microtasks(vm $&JsVm) {
+    if vm.microtask_head >= vm.microtasks.len && (vm.unhandled_rejs.len == 0 || vm.checking_unhandled) { << }
+    $count := 0
+    $cum_steps := 0
+    deadline_ns := now_ns() + 2 * time.second()
+    while true {
+        while vm.microtask_head < vm.microtasks.len && count < 4096 && cum_steps < 4000000 && now_ns() < deadline_ns {
+            idx := vm.microtask_head
+            mt_kind := vm.microtasks[idx].kind
+            mt_np := vm.microtasks[idx].np
+            mt_cb := jv_clone(&vm.microtasks[idx].cb)
+            mt_arg := jv_clone(&vm.microtasks[idx].arg)
+            mt_arg2 := jv_clone(&vm.microtasks[idx].arg2)
+            mt_rej := vm.microtasks[idx].is_rej
+            mt_fin := vm.microtasks[idx].is_fin
+            vm.microtask_head += 1
+            count += 1
+            prev_sig := vm.sig
+            prev_sval := jv_clone(&vm.sig_val)
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            vm.steps = 0
+            vm.step_budget_grace = 0
+            vm.depth = 0
+            vm.eval_depth = 0
+            if mt_kind == 0 {
+                _ := js_call_val(vm, jv_clone(&mt_cb), jv_obj(vm.window_obj), &[]JsVal{})
+            } else if mt_kind == 2 {
+                lo := js_new_obj(vm, -1)
+                js_obj_set(vm, lo, "__pid", jv_num(f64(mt_np)))
+                js_obj_set(vm, lo, "__called", jv_bool(false))
+                _ := js_call_val(vm, jv_clone(&mt_cb), jv_clone(&mt_arg), &[jv_native_obj("prom.resolve_latch", lo), jv_native_obj("prom.reject_latch", lo)])
+                if vm.sig == JS_SIG_THROW && !js_obj_get(vm, lo, &"__called").b {
+                    thrown := jv_clone(&vm.sig_val)
+                    vm.sig = JS_SIG_NONE
+                    vm.sig_val = jv_undef()
+                    js_obj_set(vm, lo, "__called", jv_bool(true))
+                    js_promise_settle(vm, mt_np, true, thrown)
+                }
+            } else if mt_kind == 3 {
+                js_flush_mutation_observer(vm, mt_np)
+            } else if mt_kind == 4 {
+                _ := js_call_val(vm, jv_clone(&mt_cb), jv_undef(), &[jv_clone(&mt_arg)])
+            } else if mt_kind == 5 {
+                js_m22_run_async_mt(vm, mt_np, jv_clone(&mt_cb), jv_clone(&mt_arg), jv_clone(&mt_arg2))
+            } else if mt_kind == 6 {
+                js_perf_obs_flush(vm, mt_np)
+            } else {
+                js_promise_run_cb(vm, mt_np, jv_clone(&mt_cb), jv_clone(&mt_arg), mt_rej, mt_fin)
+            }
+            cum_steps += vm.steps
+            if vm.sig == JS_SIG_THROW && vm.last_err.len == 0 {
+                fe_b := js_format_err_val(vm, &vm.sig_val)
+vm.last_err = hcore.aq_sel_s(fe_b.len > 0, fe_b, js_to_str(vm, &vm.sig_val))
+            }
+            vm.sig = prev_sig
+            vm.sig_val = prev_sval
+        }
+        if count >= 4096 || now_ns() >= deadline_ns {
+            vm.microtasks = []JsMicrotask{}
+            vm.microtask_head = 0
+            <-
+        }
+        if vm.microtask_head < vm.microtasks.len && cum_steps >= 4000000 {
+            $rem := []JsMicrotask{}
+            for ri in vm.microtask_head:vm.microtasks.len {
+                rem.push(vm.microtasks[ri])
+            }
+            vm.microtasks = rem
+            vm.microtask_head = 0
+            <-
+        }
+        vm.microtasks = []JsMicrotask{}
+        vm.microtask_head = 0
+        if vm.checking_unhandled || vm.unhandled_rejs.len == 0 { <- }
+        vm.checking_unhandled = true
+        $rejs := []int{}
+        for ri in 0:vm.unhandled_rejs.len { rejs.push(vm.unhandled_rejs[ri]) }
+        vm.unhandled_rejs = []int{}
+        for ri in 0:rejs.len {
+            rpid := rejs[ri]
+            if rpid >= 0 && rpid < vm.objs.len && int(js_obj_get(vm, rpid, &"__state").n) == 2 &&
+               !js_obj_get(vm, rpid, &"__handled").b && !js_obj_get(vm, rpid, &"__unhandled_emitted").b {
+                js_obj_set(vm, rpid, "__unhandled_emitted", jv_bool(true))
+                ev := jv_clone(&js_obj_get(vm, rpid, &"__err"))
+                js_dispatch_rejection_ev(vm, "unhandledrejection", rpid, &ev)
+            }
+        }
+        vm.checking_unhandled = false
+        if vm.microtask_head >= vm.microtasks.len && vm.unhandled_rejs.len == 0 { <- }
+    }
+    js_gc_maybe(vm)
+}
+
+fn js_promise_run_cb(vm $&JsVm, np int, fn_val JsVal, arg JsVal, is_rej bool, is_fin bool) {
+    if is_fin {
+        if fn_val.kind == JS_FUNC || fn_val.kind == JS_NATIVE {
+            fres := js_call_val(vm, jv_clone(&fn_val), jv_undef(), &[]JsVal{})
+            if vm.sig == JS_SIG_THROW {
+                thrown := jv_clone(&vm.sig_val)
+                vm.sig = JS_SIG_NONE
+                vm.sig_val = jv_undef()
+                js_promise_settle(vm, np, true, thrown)
+                <<
+            }
+            $has_then := false
+            if fres.kind == JS_OBJ && fres.id >= 0 && fres.id < vm.objs.len {
+                if js_obj_get(vm, fres.id, &"__ctor").s == "Promise" {
+                    has_then = true
+                } else {
+                    tfn := js_get_prop(vm, jv_clone(&fres), &"then")
+                    if vm.sig == JS_SIG_THROW {
+                        thrown := jv_clone(&vm.sig_val)
+                        vm.sig = JS_SIG_NONE
+                        vm.sig_val = jv_undef()
+                        js_promise_settle(vm, np, true, thrown)
+                        <<
+                    }
+                    has_then = js_is_callable_vm(vm, &tfn)
+                }
+            }
+            if has_then {
+                fp := js_make_promise(vm)
+                js_promise_settle(vm, fp, false, fres)
+                fctx := js_new_obj(vm, -1)
+                js_obj_set(vm, fctx, "__np", jv_num(f64(np)))
+                js_obj_set(vm, fctx, "__is_rej", jv_bool(is_rej))
+                js_obj_set(vm, fctx, "__arg", jv_clone(&arg))
+                _ := js_promise_then(vm, fp, jv_native_obj("prom.fin_ful", fctx), jv_native_obj("prom.fin_rej", fctx))
+                <<
+            }
+        }
+        js_promise_settle(vm, np, is_rej, jv_clone(&arg))
+        <<
+    }
+    if fn_val.kind == JS_FUNC || fn_val.kind == JS_NATIVE {
+        res := js_call_val(vm, jv_clone(&fn_val), jv_undef(), &[jv_clone(&arg)])
+        if vm.sig == JS_SIG_THROW {
+            thrown := jv_clone(&vm.sig_val)
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            js_promise_settle(vm, np, true, thrown)
+            <<
+        }
+        js_promise_settle(vm, np, false, res)
+        <<
+    }
+    js_promise_settle(vm, np, is_rej, jv_clone(&arg))
+}
+
+fn js_promise_settle(vm $&JsVm, pid int, is_rej bool, val JsVal) {
+    if pid < 0 || pid >= vm.objs.len { << }
+    st := int(js_obj_get(vm, pid, &"__state").n)
+    if st != 0 { << }
+    if !is_rej && val.kind == JS_OBJ && val.id == pid {
+        js_promise_settle(vm, pid, true, js_make_error(vm, "TypeError", "Chaining cycle detected for promise"))
+        <<
+    }
+    if !is_rej && val.kind == JS_OBJ && js_obj_get(vm, val.id, &"__ctor").s == "Promise" {
+        vp := val.id
+        vst := int(js_obj_get(vm, vp, &"__state").n)
+        if vst == 0 {
+            js_promise_attach(vm, vp, pid, jv_undef(), jv_undef())
+            <<
+        } else if vst == 2 {
+            js_promise_settle(vm, pid, true, jv_clone(&js_obj_get(vm, vp, &"__err")))
+            <<
+        } else {
+            js_promise_settle(vm, pid, false, jv_clone(&js_obj_get(vm, vp, &"__val")))
+            <<
+        }
+    }
+    if !is_rej && (val.kind == JS_OBJ || val.kind == JS_FUNC) {
+        tfn := js_get_prop(vm, jv_clone(&val), &"then")
+        if vm.sig == JS_SIG_THROW {
+            thrown := jv_clone(&vm.sig_val)
+            vm.sig = JS_SIG_NONE
+            vm.sig_val = jv_undef()
+            js_promise_settle(vm, pid, true, thrown)
+            <<
+        }
+        if js_is_callable_vm(vm, &tfn) {
+            js_enqueue_microtask(vm, JsMicrotask{kind: 2, np: pid, cb: tfn, arg: jv_clone(&val), arg2: jv_undef(), is_rej: false, is_fin: false})
+            <<
+        }
+    }
+    js_obj_set(vm, pid, "__state", jv_num(hcore.aq_sel_f(is_rej, 2.0, 1.0)))
+    js_obj_set(vm, pid, "__rej", jv_bool(is_rej))
+    if is_rej {
+        js_obj_set(vm, pid, "__err", jv_clone(&val))
+    } else {
+        js_obj_set(vm, pid, "__val", jv_clone(&val))
+    }
+    cbs_v := js_obj_get(vm, pid, &"__cbs")
+    $had_cbs := false
+    if cbs_v.kind == JS_ARR && cbs_v.id >= 0 && cbs_v.id < vm.arrs.len {
+        aid := cbs_v.id
+        $recs := []JsVal{}
+        for ci in 0:vm.arrs[aid].items.len { recs.push(jv_clone(&vm.arrs[aid].items[ci])) }
+        vm.arrs[aid].items = []JsVal{}
+        if recs.len > 0 { had_cbs = true }
+        for ci in 0:recs.len {
+            if recs[ci].kind == JS_OBJ {
+                rec_o := recs[ci].id
+                np := int(js_obj_get(vm, rec_o, &"__np").n)
+                is_fin := js_obj_get(vm, rec_o, &"__fin").b
+                cb := hcore.aq_sel_s(is_fin, "__on_ful", hcore.aq_sel_s(is_rej, "__on_rej", "__on_ful"))
+                cb_val := js_obj_get(vm, rec_o, &cb)
+                js_enqueue_microtask(vm, JsMicrotask{kind: 1, np: np, cb: jv_clone(&cb_val), arg: jv_clone(&val), arg2: jv_undef(), is_rej: is_rej, is_fin: is_fin})
+            }
+        }
+    }
+    if is_rej && !had_cbs && !js_obj_get(vm, pid, &"__handled").b {
+        vm.unhandled_rejs.push(pid)
+    }
+}
+fn js_make_arr_iter(vm $&JsVm, items []JsVal) JsVal {
+    it_o := js_new_obj(vm, vm.iter_proto_obj)
+    aid := js_new_arr(vm, items)
+    js_obj_set(vm, it_o, "__ctor", jv_str("Iterator"))
+    js_obj_set(vm, it_o, "__items", jv_arr(aid))
+    js_obj_set(vm, it_o, "__pos", jv_num(0.0))
+    js_obj_set(vm, it_o, "next", jv_native("iter.next", it_o))
+    js_obj_set(vm, it_o, "return", jv_native("iter.return", it_o))
+    js_obj_set(vm, it_o, js_sym_key(JS_SYM_ITERATOR), jv_native("iter.self", it_o))
+    << jv_obj(it_o)
+}
+
+fn js_make_str_iter(vm $&JsVm, s &string) JsVal {
+    // Splits UTF-8 string into Unicode scalar characters for iteration
+    $items := []JsVal{}
+    $i := 0
+    n := s.len
+    while i < n {
+        b0 := (*s)[i] & 255
+        $clen := 1
+        if b0 >= 240 && i + 3 < n { clen = 4 }
+        else if b0 >= 224 && i + 2 < n { clen = 3 }
+        else if b0 >= 192 && i + 1 < n { clen = 2 }
+        items.push(jv_str((*s)[i : i + clen]))
+        i += clen
+    }
+    << js_make_arr_iter(vm, items)
+}
+
+fn js_get_iterator(vm $&JsVm, iterable JsVal) JsVal {
+    sym_it := js_sym_key(JS_SYM_ITERATOR)
+    m := js_get_prop(vm, jv_clone(&iterable), &sym_it)
+    if vm.sig != JS_SIG_NONE { << jv_undef() }
+    if m.kind != JS_FUNC && m.kind != JS_NATIVE {
+        _ := js_throw_error(vm, "TypeError", "Value is not iterable")
+        << jv_undef()
+    }
+    it := js_call_val(vm, m, iterable, &[]JsVal{})
+    if vm.sig != JS_SIG_NONE { << jv_undef() }
+    if it.kind != JS_OBJ {
+        _ := js_throw_error(vm, "TypeError", "Iterator result is not an object")
+        << jv_undef()
+    }
+    << it
+}
+
+fn js_iter_next(vm $&JsVm, iter JsVal, has_arg bool, arg JsVal, out_done $&bool) JsVal {
+    *out_done = true
+    nxt := js_get_prop(vm, jv_clone(&iter), &"next")
+    if vm.sig != JS_SIG_NONE { << jv_undef() }
+    if nxt.kind != JS_FUNC && nxt.kind != JS_NATIVE {
+        _ := js_throw_error(vm, "TypeError", "Iterator has no next() method")
+        << jv_undef()
+    }
+    $res := jv_undef()
+    if has_arg {
+        res = js_call_val(vm, jv_clone(&nxt), jv_clone(&iter), &[jv_clone(&arg)])
+    } else {
+        res = js_call_val(vm, jv_clone(&nxt), jv_clone(&iter), &[]JsVal{})
+    }
+    if vm.sig != JS_SIG_NONE { << jv_undef() }
+    if res.kind != JS_OBJ {
+        _ := js_throw_error(vm, "TypeError", "Iterator.next() did not return an object")
+        << jv_undef()
+    }
+    dv := js_get_prop(vm, jv_clone(&res), &"done")
+    if vm.sig != JS_SIG_NONE { << jv_undef() }
+    *out_done = js_to_bool(&dv)
+    vv := js_get_prop(vm, res, &"value")
+    << vv
+}
+
+fn js_iter_close(vm $&JsVm, iter JsVal) {
+    if iter.kind != JS_OBJ { << }
+    saved_sig := vm.sig
+    saved_val := jv_clone(&vm.sig_val)
+    saved_lbl := vm.sig_label + ""
+    vm.sig = JS_SIG_NONE
+    vm.sig_label = ""
+    rf := js_get_prop(vm, jv_clone(&iter), &"return")
+    if vm.sig == JS_SIG_NONE && (rf.kind == JS_FUNC || rf.kind == JS_NATIVE) {
+        _ := js_call_val(vm, jv_clone(&rf), jv_clone(&iter), &[]JsVal{})
+    }
+    if saved_sig != JS_SIG_NONE {
+        vm.sig = saved_sig
+        vm.sig_val = jv_clone(&saved_val)
+        vm.sig_label = saved_lbl + ""
+    } else if vm.sig == JS_SIG_NONE {
+        vm.sig_label = ""
+    }
+}
+
+fn js_collect_iterable(vm $&JsVm, iterable JsVal) []JsVal {
+    $out := []JsVal{}
+    if iterable.kind == JS_ARR && iterable.id >= 0 && iterable.id < vm.arrs.len {
+        aid := iterable.id
+        poid := vm.arrs[aid].props_obj
+        sym_it := js_sym_key(JS_SYM_ITERATOR)
+        if poid < 0 || !js_obj_has_own(vm, poid, &sym_it) {
+            for si in 0:vm.arrs[aid].items.len {
+                out.push(jv_clone(&vm.arrs[aid].items[si]))
+            }
+            << out
+        }
+    }
+    if iterable.kind == JS_TYPED_ARR && iterable.id >= 0 && iterable.id < vm.typed_arrs.len {
+        ln := vm.typed_arrs[iterable.id].length
+        for si in 0:ln { out.push(js_ta_read(vm, iterable.id, si)) }
+        << out
+    }
+    it := js_get_iterator(vm, iterable)
+    if vm.sig != JS_SIG_NONE || it.kind != JS_OBJ { << out }
+    for g in 0:65536 {
+        if vm.steps >= JS_MAX_STEPS { <- }
+        $done := false
+        val := js_iter_next(vm, jv_clone(&it), false, jv_undef(), $&done)
+        if vm.sig != JS_SIG_NONE || done { <- }
+        out.push(val)
+    }
+    << out
+}
+
+fn js_push_spread_val(vm $&JsVm, out $&[]JsVal, v &JsVal) {
+    items := js_collect_iterable(vm, jv_clone(v))
+    for i in 0:items.len { out.push(items[i]) }
+}
+fn js_structured_clone_ex(vm $&JsVm, v &JsVal, depth int, so $&[]int, do $&[]int, sa $&[]int, da $&[]int) JsVal {
+    if depth >= 32 { << jv_undef() }
+    if v.kind == JS_UNDEF || v.kind == JS_NULL || v.kind == JS_BOOL || v.kind == JS_NUM || v.kind == JS_STR || v.kind == JS_BIGINT {
+        << jv_clone(v)
+    }
+    if v.kind == JS_REGEX {
+        $pat := v.s + ""
+        $fl := v.extra + ""
+        $li := 0
+        js_get_regex_info(vm, v, $&pat, $&fl, $&li)
+        << js_new_regex(vm, pat, fl)
+    }
+    if v.kind == JS_TYPED_ARR && v.id >= 0 && v.id < vm.typed_arrs.len {
+        tk := vm.typed_arrs[v.id].kind
+        src_bid := vm.typed_arrs[v.id].buf_id
+        bo := vm.typed_arrs[v.id].byte_offset
+        ln := vm.typed_arrs[v.id].length
+        es := vm.typed_arrs[v.id].elem_size
+        tot := ln * es
+        nb := vm.bufs.len
+        $nd := []u8{}
+        nd.reserve(tot)
+        for bi in 0:tot {
+            if src_bid >= 0 && src_bid < vm.bufs.len && bo + bi < vm.bufs[src_bid].data.len {
+                nd.push(vm.bufs[src_bid].data[bo + bi])
+            } else {
+                nd.push(u8(0))
+            }
+        }
+        abv := js_make_ab_obj_bytes(vm, nd)
+        nb_id := int(js_obj_get(vm, abv.id, &"__buf_id").n)
+        ntid := js_new_typed_arr(vm, tk, nb_id, abv.id, 0, ln, es)
+        << jv_typed_arr(ntid, tk)
+    }
+    if v.kind == JS_ARR && v.id >= 0 && v.id < vm.arrs.len {
+        aid := v.id
+        for mi in 0:sa.len {
+            if sa[mi] == aid { << jv_arr(da[mi]) }
+        }
+        naid := js_new_arr(vm, []JsVal{})
+        sa.push(aid)
+        da.push(naid)
+        n := vm.arrs[aid].items.len
+        for i in 0:n {
+            sub := jv_clone(&vm.arrs[aid].items[i])
+            cloned_i := js_structured_clone_ex(vm, &sub, depth + 1, so, do, sa, da)
+            vm.arrs[naid].items.push(cloned_i)
+        }
+        << jv_arr(naid)
+    }
+    if v.kind == JS_OBJ && v.id >= 0 && v.id < vm.objs.len {
+        oid := v.id
+        for mi in 0:so.len {
+            if so[mi] == oid { << jv_obj(do[mi]) }
+        }
+        ct := js_obj_get(vm, oid, &"__ctor")
+        if ct.kind == JS_STR && ct.s == "Date" {
+            << js_make_date_obj(vm, js_obj_get(vm, oid, &"__ms").n)
+        }
+        if ct.kind == JS_STR && ct.s == "ArrayBuffer" {
+            bid_v := js_obj_get(vm, oid, &"__buf_id")
+            if bid_v.kind == JS_NUM {
+                bid := int(bid_v.n)
+                $nd := []u8{}
+                if bid >= 0 && bid < vm.bufs.len {
+                    for bi in 0:vm.bufs[bid].data.len { nd.push(vm.bufs[bid].data[bi]) }
+                }
+                res_ab := js_make_ab_obj_bytes(vm, nd)
+                so.push(oid)
+                do.push(res_ab.id)
+                << res_ab
+            }
+        }
+        if ct.kind == JS_STR && ct.s == "DataView" {
+            bid_v := js_obj_get(vm, oid, &"__buf_id")
+            bo := int(js_obj_get(vm, oid, &"__bo").n)
+            bl := int(js_obj_get(vm, oid, &"byteLength").n)
+            $nd := []u8{}
+            if bid_v.kind == JS_NUM {
+                bid := int(bid_v.n)
+                if bid >= 0 && bid < vm.bufs.len {
+                    for bi in 0:bl {
+                        if bo + bi < vm.bufs[bid].data.len { nd.push(vm.bufs[bid].data[bo + bi]) }
+                        else { nd.push(u8(0)) }
+                    }
+                }
+            }
+            abv := js_make_ab_obj_bytes(vm, nd)
+            << js_call_native(vm, &jv_native("DataView", 0), jv_undef(), &[abv])
+        }
+        if ct.kind == JS_STR && (ct.s == "Map" || ct.s == "Set") {
+            is_set := ct.s == "Set"
+            mo := js_make_map_or_set(vm, is_set)
+            so.push(oid)
+            do.push(mo)
+            ks_v := js_obj_get(vm, oid, &"__keys")
+            vs_v := js_obj_get(vm, oid, &"__vals")
+            if ks_v.kind == JS_ARR && ks_v.id >= 0 && ks_v.id < vm.arrs.len {
+                ka := ks_v.id
+                n := vm.arrs[ka].items.len
+                for i in 0:n {
+                    ck := js_structured_clone_ex(vm, &jv_clone(&vm.arrs[ka].items[i]), depth + 1, so, do, sa, da)
+                    $cv := jv_bool(true)
+                    if !is_set && vs_v.kind == JS_ARR && vs_v.id >= 0 && vs_v.id < vm.arrs.len && i < vm.arrs[vs_v.id].items.len {
+                        va := vs_v.id
+                        cv = js_structured_clone_ex(vm, &jv_clone(&vm.arrs[va].items[i]), depth + 1, so, do, sa, da)
+                    }
+                    js_map_set_entry(vm, mo, ck, cv)
+                }
+            }
+            << jv_obj(mo)
+        }
+        if js_obj_get(vm, oid, &"__err_data").b {
+            nm_e := js_obj_get(vm, oid, &"name").s + ""
+            msg_e := js_obj_get(vm, oid, &"message").s + ""
+            eo := js_make_error(vm, nm_e, msg_e)
+            if eo.kind == JS_OBJ {
+                so.push(oid)
+                do.push(eo.id)
+                if js_obj_has_own(vm, oid, &"cause") {
+                    cv := js_obj_get(vm, oid, &"cause")
+                    cc := js_structured_clone_ex(vm, &cv, depth + 1, so, do, sa, da)
+                    js_obj_ensure_pflags(vm, eo.id)
+                    vm.objs[eo.id].keys.push("cause")
+                    vm.objs[eo.id].vals.push(cc)
+                    vm.objs[eo.id].pflags.push(JS_PF_WRITABLE | JS_PF_CONFIG)
+                    js_obj_deopt_shape(vm, eo.id)
+                }
+            }
+            << eo
+        }
+        no := js_new_obj(vm, -1)
+        so.push(oid)
+        do.push(no)
+        nk := vm.objs[oid].keys.len
+        for i in 0:nk {
+            k := vm.objs[oid].keys[i] + ""
+            val_i := jv_clone(&vm.objs[oid].vals[i])
+            cloned_v := js_structured_clone_ex(vm, &val_i, depth + 1, so, do, sa, da)
+            js_obj_set(vm, no, k, cloned_v)
+        }
+        << jv_obj(no)
+    }
+    << jv_clone(v)
+}
+
+fn js_structured_clone(vm $&JsVm, v &JsVal, depth int) JsVal {
+    $so := []int{}
+    $do := []int{}
+    $sa := []int{}
+    $da := []int{}
+    << js_structured_clone_ex(vm, v, depth, $&so, $&do, $&sa, $&da)
+}
+
+fn js_map_set_entry(vm $&JsVm, oid int, k JsVal, v JsVal) {
+    ks := js_obj_get(vm, oid, &"__keys")
+    vs := js_obj_get(vm, oid, &"__vals")
+    if ks.kind != JS_ARR || vs.kind != JS_ARR { << }
+    ka := ks.id
+    va := vs.id
+    if ka < 0 || ka >= vm.arrs.len || va < 0 || va >= vm.arrs.len { << }
+    idx := js_arr_val_ht_find(&vm.arrs[ka], &k)
+    if idx >= 0 && idx < vm.arrs[va].items.len {
+        vm.arrs[va].items[idx] = jv_clone(&v)
+        <<
+    }
+    vm.arrs[ka].items.push(jv_clone(&k))
+    vm.arrs[va].items.push(jv_clone(&v))
+    new_idx := vm.arrs[ka].items.len - 1
+    js_arr_val_ht_insert($&vm.arrs[ka], new_idx)
+}
+
+fn js_map_find(vm &JsVm, oid int, k &JsVal) int {
+    ks := js_obj_get(vm, oid, &"__keys")
+    if ks.kind != JS_ARR || ks.id < 0 || ks.id >= vm.arrs.len { << -1 }
+    ka := ks.id
+    << js_arr_val_ht_find(&vm.arrs[ka], k)
+}
+
+fn js_map_delete_entry(vm $&JsVm, oid int, k &JsVal) bool {
+    idx := js_map_find(vm, oid, k)
+    if idx < 0 { << false }
+    ks := js_obj_get(vm, oid, &"__keys")
+    vs := js_obj_get(vm, oid, &"__vals")
+    if ks.kind == JS_ARR && ks.id >= 0 && ks.id < vm.arrs.len {
+        ka := ks.id
+        $nk := []JsVal{}
+        nlen := vm.arrs[ka].items.len
+        if nlen > 1 { nk.reserve(nlen - 1) }
+        for i in 0:nlen {
+            if i != idx { nk.push(jv_clone(&vm.arrs[ka].items[i])) }
+        }
+        vm.arrs[ka].items = nk
+        vm.arrs[ka].val_ht = []int{}
+        if vm.arrs[ka].items.len >= 12 {
+            js_arr_val_ht_rebuild($&vm.arrs[ka])
+        }
+    }
+    if vs.kind == JS_ARR && vs.id >= 0 && vs.id < vm.arrs.len {
+        va := vs.id
+        $nv := []JsVal{}
+        vlen := vm.arrs[va].items.len
+        if vlen > 1 { nv.reserve(vlen - 1) }
+        for i in 0:vlen {
+            if i != idx { nv.push(jv_clone(&vm.arrs[va].items[i])) }
+        }
+        vm.arrs[va].items = nv
+    }
+    << true
+}
+
+fn js_make_map_or_set(vm $&JsVm, is_set bool) int {
+    mo := js_new_obj(vm, -1)
+    js_obj_set(vm, mo, "__ctor", jv_str(hcore.aq_sel_s(is_set, "Set", "Map")))
+    js_obj_set(vm, mo, "__keys", jv_arr(js_new_arr(vm, []JsVal{})))
+    js_obj_set(vm, mo, "__vals", jv_arr(js_new_arr(vm, []JsVal{})))
+    js_obj_set(vm, mo, "get", jv_native("map.get", mo))
+    js_obj_set(vm, mo, "set", jv_native("map.set", mo))
+    js_obj_set(vm, mo, "has", jv_native("map.has", mo))
+    js_obj_set(vm, mo, "delete", jv_native("map.delete", mo))
+    js_obj_set(vm, mo, "add", jv_native("set.add", mo))
+    js_obj_set(vm, mo, "clear", jv_native("map.clear", mo))
+    js_obj_set(vm, mo, "forEach", jv_native("map.forEach", mo))
+    js_obj_set(vm, mo, "keys", jv_native("map.keys", mo))
+    js_obj_set(vm, mo, "values", jv_native("map.values", mo))
+    js_obj_set(vm, mo, "entries", jv_native("map.entries", mo))
+    if is_set {
+        js_obj_set(vm, mo, "union", jv_native("set.union", mo))
+        js_obj_set(vm, mo, "intersection", jv_native("set.intersection", mo))
+        js_obj_set(vm, mo, "difference", jv_native("set.difference", mo))
+        js_obj_set(vm, mo, "symmetricDifference", jv_native("set.symmetricDifference", mo))
+        js_obj_set(vm, mo, "isSubsetOf", jv_native("set.isSubsetOf", mo))
+        js_obj_set(vm, mo, "isSupersetOf", jv_native("set.isSupersetOf", mo))
+        js_obj_set(vm, mo, "isDisjointFrom", jv_native("set.isDisjointFrom", mo))
+        js_obj_set(vm, mo, js_sym_key(JS_SYM_ITERATOR), jv_native("map.values", mo))
+    } else {
+        js_obj_set(vm, mo, js_sym_key(JS_SYM_ITERATOR), jv_native("map.entries", mo))
+    }
+    << mo
+}
+
+fn js_next_rand_f64(vm $&JsVm) f64 {
+    $x := vm.rng_state
+    if x == u64(0) { x = u64(0x4E3779B97F4A7C15) }
+    x = x ^ (x >> u64(12))
+    x = x ^ (x << u64(25))
+    x = x ^ (x >> u64(27))
+    vm.rng_state = x
+    v := (x * u64(0x2545F4914F6CDD1D)) >> u64(11)
+    << f64(i64(v)) / 9007199254740992.0
+}
+fn js_ab_transfer_impl(vm $&JsVm, ab_oid int, args &[]JsVal, keep_resiz bool) JsVal {
+    if ab_oid < 0 || ab_oid >= vm.objs.len {
+        << js_throw_error(vm, "TypeError", "Invalid ArrayBuffer")
+    }
+    if js_obj_get(vm, ab_oid, &"detached").b {
+        << js_throw_error(vm, "TypeError", "Cannot transfer a detached ArrayBuffer")
+    }
+    bid := int(js_obj_get(vm, ab_oid, &"__buf_id").n)
+    old_len := int(js_obj_get(vm, ab_oid, &"byteLength").n)
+    max_len := int(js_obj_get(vm, ab_oid, &"maxByteLength").n)
+    was_resiz := js_obj_get(vm, ab_oid, &"resizable").b
+    $new_len := old_len
+    if args.len >= 1 && args[0].kind != JS_UNDEF {
+        new_len = js_arg_int(args, 0, 0)
+    }
+    max_ab_bytes := hcore.aq_sel_i(xu_target_os() == 6, 4194304, 67108864)
+    if new_len < 0 || new_len > max_ab_bytes {
+        << js_throw_error(vm, "RangeError", "Invalid ArrayBuffer length")
+    }
+    new_resiz := keep_resiz && was_resiz
+    $new_max := new_len
+    if new_resiz {
+        new_max = hcore.aq_max_i(new_len, max_len)
+        if new_len > max_len {
+            << js_throw_error(vm, "RangeError", "New byteLength exceeds maxByteLength")
+        }
+    }
+    $nd := []u8{}
+    nd.reserve(new_len)
+    copy_n := hcore.aq_min_i(old_len, new_len)
+    for i in 0:new_len {
+        if i < copy_n && bid >= 0 && bid < vm.bufs.len && i < vm.bufs[bid].data.len {
+            nd.push(vm.bufs[bid].data[i])
+        } else {
+            nd.push(u8(0))
+        }
+    }
+    if bid >= 0 && bid < vm.bufs.len {
+        vm.bufs[bid].data = []u8{}
+    }
+    js_obj_set(vm, ab_oid, "detached", jv_bool(true))
+    js_obj_set(vm, ab_oid, "byteLength", jv_num(0.0))
+    for ti in 0:vm.typed_arrs.len {
+        if vm.typed_arrs[ti].ab_oid == ab_oid {
+            vm.typed_arrs[ti].length = 0
+        }
+    }
+    << js_make_ab_obj_bytes_ex(vm, nd, new_resiz, new_max)
+}
+
+fn js_atomics_op(vm $&JsVm, op &string, args &[]JsVal) JsVal {
+    if *op == "isLockFree" {
+        sz := js_arg_int(args, 0, 0)
+        << jv_bool(sz == 1 || sz == 2 || sz == 4 || sz == 8)
+    }
+    if *op == "pause" {
+        if args.len >= 1 && args[0].kind != JS_UNDEF {
+            if args[0].kind != JS_NUM || math.is_nan(args[0].n) || math.is_inf(args[0].n) || math.floor(args[0].n) != args[0].n {
+                << js_throw_error(vm, "TypeError", "Atomics.pause iteration count must be an integer")
+            }
+        }
+        << jv_undef()
+    }
+    if args.len < 2 || args[0].kind != JS_TYPED_ARR || args[0].id < 0 || args[0].id >= vm.typed_arrs.len {
+        << js_throw_error(vm, "TypeError", "Atomics requires an integer TypedArray")
+    }
+    tid := args[0].id
+    tk := vm.typed_arrs[tid].kind
+    is_bi := tk == TA_BIGI64 || tk == TA_BIGU64
+    if !(tk == TA_I8 || tk == TA_U8 || tk == TA_I16 || tk == TA_U16 || tk == TA_I32 || tk == TA_U32 || is_bi) {
+        << js_throw_error(vm, "TypeError", "Atomics requires an integer TypedArray")
+    }
+    idx := js_arg_int(args, 1, 0)
+    ln := vm.typed_arrs[tid].length
+    if idx < 0 || idx >= ln {
+        << js_throw_error(vm, "RangeError", "Index out of bounds for Atomics")
+    }
+    old_v := js_ta_read(vm, tid, idx)
+    if *op == "load" { << old_v }
+    if args.len < 3 { << js_throw_error(vm, "TypeError", "Missing Atomics value argument") }
+    if is_bi {
+        if args[2].kind != JS_BIGINT { << js_throw_error(vm, "TypeError", "Cannot convert value to a BigInt") }
+        v_s := args[2].s + ""
+        $next_s := old_v.s + ""
+        if *op == "store" {
+            _ := js_ta_write(vm, tid, idx, &args[2])
+            << jv_clone(&args[2])
+        } else if *op == "exchange" {
+            next_s = v_s
+        } else if *op == "compareExchange" {
+            if args.len < 4 || args[3].kind != JS_BIGINT { << js_throw_error(vm, "TypeError", "Cannot convert value to a BigInt") }
+            if old_v.s == args[2].s { next_s = args[3].s + "" }
+            else { << old_v }
+        } else if *op == "add" {
+            next_s = js_bi_add(&old_v.s, &v_s)
+        } else if *op == "sub" {
+            next_s = js_bi_sub(&old_v.s, &v_s)
+        } else if *op == "and" {
+            next_s = js_bi_bitwise(&old_v.s, &v_s, 0)
+        } else if *op == "or" {
+            next_s = js_bi_bitwise(&old_v.s, &v_s, 1)
+        } else if *op == "xor" {
+            next_s = js_bi_bitwise(&old_v.s, &v_s, 2)
+        }
+        nv := jv_bigint(next_s)
+        _ := js_ta_write(vm, tid, idx, &nv)
+        << old_v
+    }
+    iv_in := i64(js_to_num(&args[2]))
+    old_i := i64(old_v.n)
+    if *op == "store" {
+        sv := jv_num(f64(int(iv_in)))
+        _ := js_ta_write(vm, tid, idx, &sv)
+        << js_ta_read(vm, tid, idx)
+    }
+    $next_i := old_i
+    if *op == "exchange" { next_i = iv_in }
+    else if *op == "compareExchange" {
+        $rep_i := i64(0)
+        if args.len >= 4 { rep_i = i64(js_to_num(&args[3])) }
+        if old_i == iv_in { next_i = rep_i }
+        else { << old_v }
+    } else if *op == "add" { next_i = old_i + iv_in }
+    else if *op == "sub" { next_i = old_i - iv_in }
+    else if *op == "and" { next_i = old_i & iv_in }
+    else if *op == "or" { next_i = old_i | iv_in }
+    else if *op == "xor" { next_i = old_i ^ iv_in }
+    nv := jv_num(f64(int(next_i)))
+    _ := js_ta_write(vm, tid, idx, &nv)
+    << old_v
+}

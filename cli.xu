@@ -1,0 +1,393 @@
+@main
+
+hcore #"github.com/xulang-org/horizon/core"
+hi18n #"github.com/xulang-org/horizon/i18n"
+hplat #"github.com/xulang-org/horizon/platform"
+hmedia #"github.com/xulang-org/horizon/media"
+hengine #"github.com/xulang-org/horizon/engine"
+#os
+#strings
+
+struct CliArgs {
+    is_smoke bool
+    is_headless bool
+    shot_path string
+    shot_ticks int
+    auto_close_ms int
+    cli_url string
+    boot_dark bool
+    has_theme_cli bool
+    no_audio bool
+    win_w int
+    win_h int
+    cli_dpr int
+    dump_diag bool
+    dump_diag_json bool
+    viewport_only bool
+    block_patterns []string
+    cli_form_factor int
+    cli_ua string
+    cli_profile_dir string
+    cli_locale string
+    serve_stdio bool
+    eval_js_expr string
+    wait_selector string
+    dump_dom bool
+    dump_text bool
+    dump_har bool
+    cli_offline bool
+    cli_host_bridge bool
+    user_script_paths []string
+    user_style_paths []string
+    ext_dirs []string
+    exit_early bool
+    exit_code int
+}
+
+fn print_help() {
+    println("Horizon — Multi-Platform Pure-Xu Web Browser & Engine")
+    println("Usage: horizon [options] [url | local-file]")
+    println("")
+    println("General:")
+    println("  -h, --help                Show this help and exit")
+    println("  -v, -V, --version         Print Horizon version and exit")
+    println("  --caps                    Print platform & media capabilities and exit")
+    println("  --profile-dir <dir>       Override browser profile/data directory")
+    println("  --locale <loc>            UI language: en-US, zh-CN, ja-JP")
+    println("")
+    println("Window & Appearance:")
+    println("  --width <px>              Initial width (320..3840, default 1280)")
+    println("  --height <px>             Initial height (320..2160, default 800)")
+    println("  --dpr <1|2>               Headless/screenshot device pixel ratio (default 1)")
+    println("  --light / --dark          Initial browser theme (default dark)")
+    println("  --theme <light|dark>      Set initial browser theme (--theme=... supported)")
+    println("  --no-audio                Disable desktop audio stream")
+    println("  --auto-close-ms <ms>      Auto-close GUI window after ms")
+    println("")
+    println("Device Emulation:")
+    println("  --mobile                  Mobile preset (390x844, 2x DPR, touch)")
+    println("  --tablet                  Tablet preset (820x1180, 2x DPR, touch)")
+    println("  --user-agent <ua>         Override HTTP/Engine User-Agent")
+    println("")
+    println("Headless & Inspection (auto-enable --headless):")
+    println("  --smoke                   Verify initial render and exit")
+    println("  --headless                Run without opening a native window")
+    println("  --viewport-only           Render via engine.WebView without browser chrome")
+    println("  --content-only            Alias for --viewport-only")
+    println("  --screenshot <path.png>   Render URL headless and write PNG")
+    println("  --ticks <N>               Async/timer frames before output (default 25)")
+    println("  --eval-js <expr>          Evaluate JS after load and print result")
+    println("  --wait-selector <css>     Wait for CSS selector across ticks")
+    println("  --dump-dom                Print serialized DOM HTML")
+    println("  --dump-text               Print visible page text content")
+    println("  --dump-har                Print HAR 1.2 network log JSON")
+    println("  --dump-diag               Print DOM/CSS/JS/Media diagnostics")
+    println("  --dump-diag-json          Print machine-readable JSON diagnostics")
+    println("")
+    println("Extensions & Network Policy:")
+    println("  --load-extension <dir>    Load extension bundle directory (repeatable)")
+    println("  --block-url <pattern>     Block matching URLs (repeatable)")
+    println("  --user-script <file>      Inject JS user script on DOC_START (repeatable)")
+    println("  --user-style <file>       Inject CSS user stylesheet (repeatable)")
+    println("  --offline                 Disable network requests")
+    println("")
+    println("Automation / RPC:")
+    println("  --serve-stdio             Run NDJSON stdio RPC server (Horizon, CDP, BiDi)")
+    println("  --host-bridge             Enable window.horizon.postMessage bridge")
+    println("")
+    println("Environment: HORIZON_LOCALE, HORIZON_PROFILE_DIR, HORIZON_ASSETS")
+    println("Examples:")
+    println("  horizon https://xulang.org")
+    println("  horizon ./page.html")
+    println("  horizon --screenshot out.png --mobile https://xulang.org")
+    println("  horizon --dump-text horizon://home")
+}
+
+fn print_caps() {
+    pc := hplat.platform_caps()
+    println("os=" + pc.os_name + " hosted=" + hcore.aq_sel_s(pc.is_hosted, "1", "0") +
+        " wasm_jit=" + hcore.aq_sel_s(pc.has_wasm_jit, "1", "0") +
+        " win_ctrl=" + hcore.aq_sel_s(pc.has_left_window_controls, "left", "right") +
+        " video_caps=" + str(hmedia.br_media_video_caps()) +
+        " h264=" + hcore.aq_sel_s(hmedia.br_media_has_h264(), "1", "0") +
+        " audio_bridge=" + hcore.aq_sel_s(hmedia.br_media_has_audio_bridge(), "1", "0") +
+        " gpu=" + hplat.platform_gpu_status() +
+        " mod=" + hplat.platform_mod_label())
+}
+
+fn cli_fail(cfg $&CliArgs, is_rpc bool, msg string) CliArgs {
+    if !is_rpc {
+        println("[HORIZON] " + msg + " (run 'horizon --help' for usage)")
+    }
+    cfg.exit_early = true
+    cfg.exit_code = 2
+    << CliArgs{
+        is_smoke: cfg.is_smoke,
+        is_headless: cfg.is_headless,
+        shot_path: "",
+        shot_ticks: cfg.shot_ticks,
+        auto_close_ms: cfg.auto_close_ms,
+        cli_url: "",
+        boot_dark: cfg.boot_dark,
+        has_theme_cli: cfg.has_theme_cli,
+        no_audio: cfg.no_audio,
+        win_w: cfg.win_w,
+        win_h: cfg.win_h,
+        cli_dpr: cfg.cli_dpr,
+        dump_diag: cfg.dump_diag,
+        dump_diag_json: cfg.dump_diag_json,
+        viewport_only: cfg.viewport_only,
+        block_patterns: []string{},
+        cli_form_factor: cfg.cli_form_factor,
+        cli_ua: "",
+        cli_profile_dir: "",
+        cli_locale: "",
+        serve_stdio: cfg.serve_stdio,
+        eval_js_expr: "",
+        wait_selector: "",
+        dump_dom: cfg.dump_dom,
+        dump_text: cfg.dump_text,
+        dump_har: cfg.dump_har,
+        cli_offline: cfg.cli_offline,
+        cli_host_bridge: cfg.cli_host_bridge,
+        user_script_paths: []string{},
+        user_style_paths: []string{},
+        ext_dirs: []string{},
+        exit_early: true,
+        exit_code: 2
+    }
+}
+
+fn cli_parse_int_strict(raw &string, out_ok $&bool) int {
+    tr := strings.trim_space(raw)
+    if tr.len == 0 {
+        *out_ok = false
+        << 0
+    }
+    $i := 0
+    if (tr[0] & 255) == 45 {
+        if tr.len == 1 {
+            *out_ok = false
+            << 0
+        }
+        i = 1
+    }
+    while i < tr.len {
+        b := tr[i] & 255
+        if b < 48 || b > 57 {
+            *out_ok = false
+            << 0
+        }
+        i += 1
+    }
+    *out_ok = true
+    << hcore.aq_parse_int(&tr)
+}
+
+fn parse_cli_args(is_xuos bool) CliArgs {
+    $cfg := CliArgs{
+        is_smoke: false,
+        is_headless: false,
+        shot_path: "",
+        shot_ticks: 25,
+        auto_close_ms: 0,
+        cli_url: "",
+        boot_dark: true,
+        has_theme_cli: false,
+        no_audio: false,
+        win_w: hplat.SW_WIDTH,
+        win_h: hplat.SW_HEIGHT,
+        cli_dpr: 1,
+        dump_diag: false,
+        dump_diag_json: false,
+        viewport_only: false,
+        block_patterns: []string{},
+        cli_form_factor: hengine.ENG_FORM_DESKTOP,
+        cli_ua: "",
+        cli_profile_dir: "",
+        cli_locale: "",
+        serve_stdio: false,
+        eval_js_expr: "",
+        wait_selector: "",
+        dump_dom: false,
+        dump_text: false,
+        dump_har: false,
+        cli_offline: false,
+        cli_host_bridge: false,
+        user_script_paths: []string{},
+        user_style_paths: []string{},
+        ext_dirs: []string{},
+        exit_early: false,
+        exit_code: 0
+    }
+    if is_xuos {
+        mode_str := hplat.try_read("/proc/mode", "interactive\n")
+        cfg.is_smoke = strings.contains(&mode_str, "smoke")
+        << cfg
+    }
+    argv := os.args()
+    $is_rpc := false
+    for ri in 1:argv.len {
+        if argv[ri] == "--serve-stdio" { is_rpc = true }
+    }
+    $ai := 1
+    while ai < argv.len {
+        raw_arg := argv[ai] + ""
+        $arg := raw_arg + ""
+        $has_eq := false
+        $eq_val := ""
+        if hcore.aq_starts_with(&raw_arg, "--") {
+            eq_i := hcore.br_index_of(&raw_arg, "=", 2)
+            if eq_i > 2 {
+                arg = raw_arg[0:eq_i]
+                eq_val = raw_arg[eq_i + 1 : raw_arg.len]
+                has_eq = true
+            }
+        }
+        if arg == "--help" || arg == "-h" {
+            print_help()
+            cfg.exit_early = true
+            cfg.exit_code = 0
+            << cfg
+        } else if arg == "--version" || arg == "-v" || arg == "-V" {
+            print_version()
+            cfg.exit_early = true
+            cfg.exit_code = 0
+            << cfg
+        } else if arg == "--caps" {
+            print_caps()
+            cfg.exit_early = true
+            cfg.exit_code = 0
+            << cfg
+        } else if arg == "--smoke" {
+            cfg.is_smoke = true
+        } else if arg == "--headless" {
+            cfg.is_headless = true
+        } else if arg == "--viewport-only" || arg == "--content-only" {
+            cfg.viewport_only = true
+        } else if arg == "--light" {
+            cfg.boot_dark = false
+            cfg.has_theme_cli = true
+        } else if arg == "--dark" {
+            cfg.boot_dark = true
+            cfg.has_theme_cli = true
+        } else if arg == "--no-audio" {
+            cfg.no_audio = true
+        } else if arg == "--dump-diag" {
+            cfg.dump_diag = true
+            cfg.is_headless = true
+        } else if arg == "--dump-diag-json" {
+            cfg.dump_diag_json = true
+            cfg.is_headless = true
+        } else if arg == "--mobile" {
+            cfg.win_w = 390
+            cfg.win_h = 844
+            cfg.cli_dpr = 2
+            cfg.cli_form_factor = hengine.ENG_FORM_MOBILE
+        } else if arg == "--tablet" {
+            cfg.win_w = 820
+            cfg.win_h = 1180
+            cfg.cli_dpr = 2
+            cfg.cli_form_factor = hengine.ENG_FORM_TABLET
+        } else if arg == "--serve-stdio" {
+            cfg.serve_stdio = true
+            cfg.is_headless = true
+        } else if arg == "--dump-dom" {
+            cfg.dump_dom = true
+            cfg.is_headless = true
+        } else if arg == "--dump-text" {
+            cfg.dump_text = true
+            cfg.is_headless = true
+        } else if arg == "--dump-har" {
+            cfg.dump_har = true
+            cfg.is_headless = true
+        } else if arg == "--offline" {
+            cfg.cli_offline = true
+        } else if arg == "--host-bridge" {
+            cfg.cli_host_bridge = true
+        } else if arg == "--theme" || arg == "--block-url" || arg == "--profile-dir" || arg == "--locale" ||
+                  arg == "--user-agent" || arg == "--eval-js" || arg == "--wait-selector" ||
+                  arg == "--user-script" || arg == "--user-style" || arg == "--load-extension" ||
+                  arg == "--width" || arg == "--height" || arg == "--dpr" || arg == "--screenshot" ||
+                  arg == "--ticks" || arg == "--auto-close-ms" {
+            $val := ""
+            if has_eq {
+                val = eq_val + ""
+            } else {
+                if ai + 1 >= argv.len {
+                    << cli_fail($&cfg, is_rpc, "Missing value for option " + arg)
+                }
+                ai += 1
+                val = argv[ai] + ""
+            }
+            if arg == "--theme" {
+                th_m := hcore.br_to_lower_ascii(&strings.trim_space(&val))
+                if th_m == "light" {
+                    cfg.boot_dark = false
+                    cfg.has_theme_cli = true
+                } else if th_m == "dark" {
+                    cfg.boot_dark = true
+                    cfg.has_theme_cli = true
+                } else {
+                    << cli_fail($&cfg, is_rpc, "Invalid --theme value: " + val + " (expected light or dark)")
+                }
+            } else if arg == "--block-url" {
+                if val.len > 0 { cfg.block_patterns.push(val + "") }
+            } else if arg == "--profile-dir" {
+                cfg.cli_profile_dir = val + ""
+                _ := hplat.platform_set_profile_dir(cfg.cli_profile_dir + "")
+            } else if arg == "--locale" {
+                lc_low := hcore.br_to_lower_ascii(&strings.trim_space(&val))
+                if hcore.aq_starts_with(&lc_low, "en") || hcore.aq_starts_with(&lc_low, "zh") || hcore.aq_starts_with(&lc_low, "ja") {
+                    cfg.cli_locale = hi18n.br_i18n_normalize_locale(&val)
+                    _ := hplat.locale_native_set(&cfg.cli_locale)
+                } else {
+                    << cli_fail($&cfg, is_rpc, "Unsupported --locale: " + val + " (expected en-US, zh-CN, or ja-JP)")
+                }
+            } else if arg == "--user-agent" {
+                cfg.cli_ua = val + ""
+            } else if arg == "--eval-js" {
+                cfg.eval_js_expr = val + ""
+                cfg.is_headless = true
+            } else if arg == "--wait-selector" {
+                cfg.wait_selector = val + ""
+                cfg.is_headless = true
+            } else if arg == "--user-script" {
+                if val.len > 0 { cfg.user_script_paths.push(val + "") }
+            } else if arg == "--user-style" {
+                if val.len > 0 { cfg.user_style_paths.push(val + "") }
+            } else if arg == "--load-extension" {
+                if val.len > 0 { cfg.ext_dirs.push(val + "") }
+            } else if arg == "--screenshot" {
+                if val.len == 0 {
+                    << cli_fail($&cfg, is_rpc, "Missing path for --screenshot")
+                }
+                cfg.shot_path = val + ""
+                cfg.is_headless = true
+            } else {
+                $ok_n := false
+                nv := cli_parse_int_strict(&val, $&ok_n)
+                if !ok_n {
+                    << cli_fail($&cfg, is_rpc, "Invalid integer for " + arg + ": " + val)
+                }
+                if arg == "--width" {
+                    cfg.win_w = hcore.aq_clamp_i(nv, 320, 3840)
+                } else if arg == "--height" {
+                    cfg.win_h = hcore.aq_clamp_i(nv, 320, 2160)
+                } else if arg == "--dpr" {
+                    cfg.cli_dpr = hcore.aq_clamp_i(nv, 1, 2)
+                } else if arg == "--ticks" {
+                    cfg.shot_ticks = hcore.aq_clamp_i(nv, 1, 200)
+                } else if arg == "--auto-close-ms" {
+                    cfg.auto_close_ms = hcore.aq_clamp_i(nv, 50, 600000)
+                }
+            }
+        } else if hcore.aq_starts_with(&raw_arg, "-") && raw_arg != "-" {
+            << cli_fail($&cfg, is_rpc, "Unknown option: " + raw_arg)
+        } else if cfg.cli_url.len == 0 {
+            cfg.cli_url = raw_arg + ""
+        }
+        ai += 1
+    }
+    << cfg
+}

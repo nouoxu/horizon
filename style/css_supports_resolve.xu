@@ -1,0 +1,1236 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+#strings
+
+fn br_css_compound_match(comp &string, tag_low &string, id_low &string, cls_attr &string) bool {
+    << br_css_compound_match_full(comp, tag_low, id_low, cls_attr, &"", 0)
+}
+
+fn br_css_compound_match_full(comp &string, tag_low &string, id_low &string, cls_attr &string, attrs_raw &string, child_idx int) bool {
+    if comp.len == 0 { << false }
+    if *comp == "*" { << true }
+    if *comp == *tag_low { << true }
+    $i := 0
+    $matched_any := false
+    while i < comp.len {
+        c := (*comp)[i] & 255
+        if c == 46 {
+            i += 1
+            s0 := i
+            while i < comp.len {
+                ch := (*comp)[i] & 255
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            cname := (*comp)[s0:i]
+            if cname.len == 0 || !hcore.br_cls_has_ref(cls_attr, &cname) { << false }
+            matched_any = true
+        } else if c == 35 {
+            i += 1
+            s0 := i
+            while i < comp.len {
+                ch := (*comp)[i] & 255
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            iname := (*comp)[s0:i]
+            if iname.len == 0 || *id_low != iname { << false }
+            matched_any = true
+        } else if c == 91 {
+            rb := hcore.br_index_of(comp, "]", i + 1)
+            if rb < 0 { << false }
+            inner := (*comp)[i + 1 : rb]
+            i = rb + 1
+            if !br_css_attr_match(&inner, id_low, cls_attr, attrs_raw) { << false }
+            matched_any = true
+        } else if c == 58 {
+            i += 1
+            s0 := i
+            while i < comp.len {
+                ch := (*comp)[i] & 255
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                if ch == 40 {
+                    $dp := 1
+                    i += 1
+                    while i < comp.len && dp > 0 {
+                        c2 := (*comp)[i] & 255
+                        if c2 == 40 { dp += 1 }
+                        else if c2 == 41 { dp -= 1 }
+                        i += 1
+                    }
+                    <-
+                }
+                i += 1
+            }
+            pseudo := (*comp)[s0:i]
+            if pseudo == "hover" || pseudo == "focus" || pseudo == "active" || pseudo == "visited" || hcore.aq_starts_with(&pseudo, ":") {
+                << false
+            }
+            if pseudo == "link" || pseudo == "any-link" {
+                if !((*tag_low == "a" || *tag_low == "area") && br_attr_exists(attrs_raw, &"href")) { << false }
+                matched_any = true
+            } else if pseudo == "root" {
+                if *tag_low != "html" { << false }
+                matched_any = true
+            } else if pseudo == "first-child" {
+                if child_idx != 1 { << false }
+                matched_any = true
+            } else if pseudo == "last-child" {
+                if child_idx <= 0 || !hcore.br_cls_has(cls_attr, "__xuos_last") { << false }
+                matched_any = true
+            } else if pseudo == "only-child" {
+                if child_idx != 1 || !hcore.br_cls_has(cls_attr, "__xuos_last") { << false }
+                matched_any = true
+            } else if pseudo == "first-of-type" {
+                if !hcore.br_cls_has(cls_attr, "__xuos_first_type") && child_idx != 1 { << false }
+                matched_any = true
+            } else if pseudo == "last-of-type" {
+                if !hcore.br_cls_has(cls_attr, "__xuos_last_type") && !hcore.br_cls_has(cls_attr, "__xuos_last") { << false }
+                matched_any = true
+            } else if pseudo == "disabled" {
+                if !br_attr_exists(attrs_raw, &"disabled") { << false }
+                matched_any = true
+            } else if pseudo == "enabled" {
+                if br_attr_exists(attrs_raw, &"disabled") { << false }
+                matched_any = true
+            } else if pseudo == "empty" {
+                if !hcore.br_cls_has(cls_attr, "__xuos_empty") { << false }
+                matched_any = true
+            } else if pseudo == "checked" {
+                if !hcore.br_cls_has(cls_attr, "__xuos_checked") { << false }
+                matched_any = true
+            } else if pseudo == "popover-open" {
+                if !br_attr_exists(attrs_raw, &"__xjs_popover_open") { << false }
+                matched_any = true
+            } else if hcore.aq_starts_with(&pseudo, "state(") && hcore.aq_ends_with(&pseudo, ")") {
+                want_st := hcore.br_to_lower_ascii(&strings.trim_space(&pseudo[6 : pseudo.len - 1]))
+                if want_st.len == 0 || !br_attr_exists(attrs_raw, &"__xjs_custom_states") { << false }
+                raw_st := hcore.br_extract_attr(attrs_raw, "__xjs_custom_states")
+                $st_ok := false
+                $si := 0
+                while si < raw_st.len {
+                    while si < raw_st.len && (raw_st[si] & 255) <= 32 { si += 1 }
+                    sp0 := si
+                    while si < raw_st.len && (raw_st[si] & 255) > 32 { si += 1 }
+                    if si > sp0 && hcore.br_to_lower_ascii(&raw_st[sp0:si]) == want_st {
+                        st_ok = true
+                        <-
+                    }
+                }
+                if !st_ok { << false }
+                matched_any = true
+            } else if hcore.aq_starts_with(&pseudo, "dir(") && hcore.aq_ends_with(&pseudo, ")") {
+                want_dir := hcore.br_to_lower_ascii(&strings.trim_space(&pseudo[4 : pseudo.len - 1]))
+                raw_dir := hcore.br_to_lower_ascii(&strings.trim_space(&hcore.br_extract_attr(attrs_raw, "dir")))
+                if want_dir == "rtl" {
+                    if raw_dir != "rtl" { << false }
+                } else if want_dir == "ltr" {
+                    if raw_dir == "rtl" { << false }
+                } else {
+                    << false
+                }
+                matched_any = true
+            } else if hcore.aq_starts_with(&pseudo, "nth-child(") && hcore.aq_ends_with(&pseudo, ")") {
+                arg_n := strings.trim_space(&pseudo[10 : pseudo.len - 1])
+                if child_idx <= 0 || !br_css_nth_match(&arg_n, child_idx) { << false }
+                matched_any = true
+            } else if hcore.aq_starts_with(&pseudo, "nth-last-child(") && hcore.aq_ends_with(&pseudo, ")") {
+                arg_n := strings.trim_space(&pseudo[15 : pseudo.len - 1])
+                $ridx := 0
+                rp_k := hcore.br_index_of(cls_attr, "__xuos_ridx_", 0)
+                if rp_k >= 0 {
+                    $ds := ""
+                    $di := rp_k + 12
+                    while di < cls_attr.len {
+                        dc := (*cls_attr)[di] & 255
+                        if dc >= 48 && dc <= 57 { ds.push_byte(dc) } else { <- }
+                        di += 1
+                    }
+                    if ds.len > 0 { ridx = hcore.aq_parse_int(&ds) }
+                } else if hcore.br_cls_has(cls_attr, "__xuos_last") {
+                    ridx = 1
+                }
+                if ridx <= 0 || !br_css_nth_match(&arg_n, ridx) { << false }
+                matched_any = true
+            } else if hcore.aq_starts_with(&pseudo, "not(") && hcore.aq_ends_with(&pseudo, ")") {
+                inner_n := strings.trim_space(&pseudo[4 : pseudo.len - 1])
+                if inner_n.len > 0 {
+                    nalts := hcore.br_css_split_top_level_commas(&inner_n)
+                    for nalt in nalts {
+                        nt := strings.trim_space(&nalt)
+                        if nt.len > 0 && br_css_compound_match_full(&nt, tag_low, id_low, cls_attr, attrs_raw, child_idx) { << false }
+                    }
+                }
+                matched_any = true
+            } else if (hcore.aq_starts_with(&pseudo, "is(") || hcore.aq_starts_with(&pseudo, "where(")) && hcore.aq_ends_with(&pseudo, ")") {
+                lp_p := hcore.br_index_of(&pseudo, "(", 0)
+                inner_is := pseudo[lp_p + 1 : pseudo.len - 1]
+                alts := hcore.br_css_split_top_level_commas(&inner_is)
+                $any_is := false
+                for alt in alts {
+                    at := strings.trim_space(&alt)
+                    if at.len > 0 && br_css_compound_match_full(&at, tag_low, id_low, cls_attr, attrs_raw, child_idx) {
+                        any_is = true
+                        <-
+                    }
+                }
+                if !any_is { << false }
+                matched_any = true
+            } else {
+                << false
+            }
+        } else {
+            s0 := i
+            while i < comp.len {
+                ch := (*comp)[i] & 255
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            tname := (*comp)[s0:i]
+            if tname != "*" && tname != *tag_low { << false }
+            matched_any = true
+        }
+    }
+    << matched_any
+}
+
+fn br_css_selector_match_anc(
+    sel &string,
+    tag_low &string,
+    id_low &string,
+    cls_attr &string,
+    anc_tags &[]string,
+    anc_ids &[]string,
+    anc_clss &[]string
+) bool {
+    << br_css_selector_match_anc_idx(sel, tag_low, id_low, cls_attr, anc_tags, anc_ids, anc_clss, 0)
+}
+
+fn br_css_selector_match_anc_idx(
+    sel &string,
+    tag_low &string,
+    id_low &string,
+    cls_attr &string,
+    anc_tags &[]string,
+    anc_ids &[]string,
+    anc_clss &[]string,
+    child_idx int
+) bool {
+    empty_s := []string{}
+    << br_css_selector_match_full(sel, tag_low, id_low, cls_attr, &"", anc_tags, anc_ids, anc_clss, &empty_s, &empty_s, &empty_s, child_idx)
+}
+
+fn br_css_selector_match_full(
+    sel &string,
+    tag_low &string,
+    id_low &string,
+    cls_attr &string,
+    attrs_raw &string,
+    anc_tags &[]string,
+    anc_ids &[]string,
+    anc_clss &[]string,
+    sib_tags &[]string,
+    sib_ids &[]string,
+    sib_clss &[]string,
+    child_idx int
+) bool {
+    if sel.len == 0 { << false }
+    $has_comb := false
+    $in_br0 := 0
+    for k in 0:sel.len {
+        ck := (*sel)[k] & 255
+        if ck == 91 || ck == 40 { in_br0 += 1 }
+        else if (ck == 93 || ck == 41) && in_br0 > 0 { in_br0 -= 1 }
+        else if in_br0 == 0 && (ck == 32 || ck == 9 || ck == 62 || ck == 43 || ck == 126) {
+            has_comb = true
+            <-
+        }
+    }
+    if !has_comb {
+        << br_css_compound_match_full(sel, tag_low, id_low, cls_attr, attrs_raw, child_idx)
+    }
+    // Tokenize selector into compound parts + combinators (0=' ', 1='>', 2='+', 3='~')
+    $parts := []string{}
+    $combs := []int{}
+    $i := 0
+    $pending_c := 0
+    while i < sel.len {
+        while i < sel.len && (((*sel)[i] & 255) == 32 || ((*sel)[i] & 255) == 9) { i += 1 }
+        if i >= sel.len { <- }
+        c_now := (*sel)[i] & 255
+        if c_now == 62 {
+            pending_c = 1
+            i += 1
+            ->
+        }
+        if c_now == 43 {
+            pending_c = 2
+            i += 1
+            ->
+        }
+        if c_now == 126 {
+            pending_c = 3
+            i += 1
+            ->
+        }
+        s0 := i
+        $in_br := 0
+        while i < sel.len {
+            ch := (*sel)[i] & 255
+            if ch == 91 || ch == 40 { in_br += 1 }
+            else if (ch == 93 || ch == 41) && in_br > 0 { in_br -= 1 }
+            else if in_br == 0 && (ch == 32 || ch == 9 || ch == 62 || ch == 43 || ch == 126) { <- }
+            i += 1
+        }
+        if i > s0 {
+            if parts.len > 0 { combs.push(pending_c) }
+            parts.push((*sel)[s0:i])
+            pending_c = 0
+        }
+    }
+    if parts.len == 0 { << false }
+    last_p := parts.len - 1
+    if !br_css_compound_match_full(&parts[last_p], tag_low, id_low, cls_attr, attrs_raw, child_idx) {
+        << false
+    }
+    if parts.len == 1 { << true }
+    $anc_idx := anc_tags.len - 1
+    $sib_idx := sib_tags.len - 1
+    $pi := last_p - 1
+    while pi >= 0 {
+        comb := combs[pi]
+        if comb == 2 {
+            if sib_idx < 0 || !br_css_compound_match(&parts[pi], &sib_tags[sib_idx], &sib_ids[sib_idx], &sib_clss[sib_idx]) {
+                << false
+            }
+            sib_idx -= 1
+        } else if comb == 3 {
+            $found_s := false
+            while sib_idx >= 0 {
+                if br_css_compound_match(&parts[pi], &sib_tags[sib_idx], &sib_ids[sib_idx], &sib_clss[sib_idx]) {
+                    found_s = true
+                    sib_idx -= 1
+                    <-
+                }
+                sib_idx -= 1
+            }
+            if !found_s { << false }
+        } else if comb == 1 {
+            if anc_idx < 0 || !br_css_compound_match(&parts[pi], &anc_tags[anc_idx], &anc_ids[anc_idx], &anc_clss[anc_idx]) {
+                << false
+            }
+            anc_idx -= 1
+            sib_idx = -1
+        } else {
+            $found := false
+            while anc_idx >= 0 {
+                if br_css_compound_match(&parts[pi], &anc_tags[anc_idx], &anc_ids[anc_idx], &anc_clss[anc_idx]) {
+                    found = true
+                    anc_idx -= 1
+                    <-
+                }
+                anc_idx -= 1
+            }
+            if !found { << false }
+            sib_idx = -1
+        }
+        pi -= 1
+    }
+    << true
+}
+
+fn br_resolve_rule_anc(
+    rules &[]AqCssRule,
+    vars &[]AqCssVar,
+    tag_low string,
+    id_attr &string,
+    cls_attr &string,
+    style_attr &string,
+    dark bool,
+    anc_tags &[]string,
+    anc_ids &[]string,
+    anc_clss &[]string
+) AqCssRule {
+    << br_resolve_rule_anc_idx(rules, vars, tag_low, id_attr, cls_attr, style_attr, dark, anc_tags, anc_ids, anc_clss, 0)
+}
+
+fn br_resolve_rule_anc_idx(
+    rules &[]AqCssRule,
+    vars &[]AqCssVar,
+    tag_low string,
+    id_attr &string,
+    cls_attr &string,
+    style_attr &string,
+    dark bool,
+    anc_tags &[]string,
+    anc_ids &[]string,
+    anc_clss &[]string,
+    child_idx int
+) AqCssRule {
+    empty_s := []string{}
+    << br_resolve_rule_full(rules, vars, tag_low, id_attr, cls_attr, &"", style_attr, dark, anc_tags, anc_ids, anc_clss, &empty_s, &empty_s, &empty_s, child_idx)
+}
+
+pub fn br_resolve_rule_full(
+    rules &[]AqCssRule,
+    vars &[]AqCssVar,
+    tag_low string,
+    id_attr &string,
+    cls_attr &string,
+    attrs_raw &string,
+    style_attr &string,
+    dark bool,
+    anc_tags &[]string,
+    anc_ids &[]string,
+    anc_clss &[]string,
+    sib_tags &[]string,
+    sib_ids &[]string,
+    sib_clss &[]string,
+    child_idx int
+) AqCssRule {
+    $res := br_empty_rule(tag_low + "")
+    has_cls := cls_attr.len > 0
+    if !has_cls && rules.len == 0 && style_attr.len == 0 { << res }
+    if has_cls {
+        if hcore.br_cls_has(cls_attr, "eyebrow") || hcore.br_cls_has(cls_attr, "kicker") ||
+           hcore.br_cls_has(cls_attr, "home-kicker") || hcore.br_cls_has(cls_attr, "api-eyebrow") {
+            res.fg = hcore.aq_sel_i(dark, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500)
+            res.has_fg = true
+            res.bold = true
+        } else if hcore.br_cls_has(cls_attr, "hero-title-accent") {
+            res.fg = hcore.aq_sel_i(dark, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500)
+            res.has_fg = true
+            res.bold = true
+        } else if hcore.br_cls_has(cls_attr, "syn-kw") {
+            res.fg = hcore.aq_sel_i(dark, 0xFF385C, 0xBE123C)
+            res.has_fg = true
+            res.bold = true
+        } else if hcore.br_cls_has(cls_attr, "syn-flow") {
+            res.fg = hcore.aq_sel_i(dark, 0xF59E0B, 0xB45309)
+            res.has_fg = true
+            res.bold = true
+        } else if hcore.br_cls_has(cls_attr, "syn-type") {
+            res.fg = hcore.aq_sel_i(dark, 0x38BDF8, 0x0369A1)
+            res.has_fg = true
+        } else if hcore.br_cls_has(cls_attr, "syn-fn") {
+            res.fg = hcore.aq_sel_i(dark, 0xA855F7, 0x7E22CE)
+            res.has_fg = true
+        } else if hcore.br_cls_has(cls_attr, "syn-str") {
+            res.fg = hcore.aq_sel_i(dark, 0x34D399, 0x047857)
+            res.has_fg = true
+        } else if hcore.br_cls_has(cls_attr, "syn-num") {
+            res.fg = hcore.aq_sel_i(dark, 0xFBBF24, 0x92400E)
+            res.has_fg = true
+        } else if hcore.br_cls_has(cls_attr, "syn-cmt") {
+            res.fg = hcore.aq_sel_i(dark, 0x64748B, 0x78716C)
+            res.has_fg = true
+        }
+    }
+
+    if rules.len > 0 {
+        has_id := id_attr.len > 0
+        id_low := hcore.aq_sel_s(has_id, hcore.br_to_lower_ascii(id_attr), "")
+        $id_c0 := 0
+        if has_id { id_c0 = id_low[0] & 255 }
+        $tag_c0 := 0
+        if tag_low.len > 0 { tag_c0 = tag_low[0] & 255 }
+        for ri in 0:rules.len {
+            r := &rules[ri]
+            if r.pseudo_kind != 0 { -> }
+            if r.key_kind == 3 {
+                if !has_id || r.key_str.len == 0 || id_c0 != (r.key_str[0] & 255) || id_low != r.key_str { -> }
+            } else if r.key_kind == 2 {
+                if !has_cls || !hcore.br_cls_has_ref(cls_attr, &r.key_str) { -> }
+            } else if r.key_kind == 1 {
+                if r.key_str.len == 0 || tag_c0 != (r.key_str[0] & 255) || tag_low != r.key_str { -> }
+            }
+            if r.key_simple {
+                br_merge_rule($&res, r)
+            } else if !r.has_comb {
+                if br_css_compound_match_full(&r.sel, &tag_low, &id_low, cls_attr, attrs_raw, child_idx) {
+                    br_merge_rule($&res, r)
+                }
+            } else if br_css_selector_match_full(&r.sel, &tag_low, &id_low, cls_attr, attrs_raw, anc_tags, anc_ids, anc_clss, sib_tags, sib_ids, sib_clss, child_idx) {
+                br_merge_rule($&res, r)
+            }
+        }
+    }
+    if style_attr.len > 0 {
+        br_apply_css_decls_vars_bg($&res, style_attr, vars, hcore.aq_sel_i(dark, 0x09090B, 0xFAFAFA))
+    }
+    << res
+}
+
+pub fn br_resolve_rule_ex(rules &[]AqCssRule, vars &[]AqCssVar, tag_low string, id_attr &string, cls_attr &string, style_attr &string, dark bool) AqCssRule {
+    empty_s := []string{}
+    << br_resolve_rule_anc(rules, vars, tag_low, id_attr, cls_attr, style_attr, dark, &empty_s, &empty_s, &empty_s)
+}
+
+pub fn br_est_char_px(font_sz f64, bold bool, is_mono bool) f64 {
+    if is_mono {
+        << font_sz * 0.61
+    }
+    $w := font_sz * 0.54
+    if bold { w = font_sz * 0.58 }
+    << w
+}
+
+pub fn br_sel_f(cond bool, t f64, f f64) f64 {
+    if cond { << t }
+    << f
+}
+
+fn br_quant_font_sz(sz f64) f64 {
+    << f64(hcore.aq_clamp_i(int(sz + 0.5), 9, 64))
+}
+pub fn js_css_supports_prop(prop &string) bool {
+    p := hcore.br_to_lower_ascii(&strings.trim_space(prop))
+    if p.len == 0 { << false }
+    if hcore.aq_starts_with(&p, "--") { << true }
+    << p == "all" || p == "display" || p == "color" || p == "background" || p == "background-color" || p == "background-image" ||
+       p == "background-size" || p == "background-position" || p == "background-position-x" || p == "background-position-y" ||
+       p == "background-repeat" || p == "background-attachment" || p == "background-blend-mode" || p == "background-origin" ||
+       p == "background-clip" || p == "-webkit-background-clip" ||
+       p == "border" || p == "border-top" || p == "border-right" || p == "border-bottom" || p == "border-left" ||
+       p == "border-color" || p == "border-style" || p == "border-width" || p == "border-radius" ||
+       p == "border-top-left-radius" || p == "border-top-right-radius" || p == "border-bottom-right-radius" || p == "border-bottom-left-radius" ||
+       p == "border-top-width" || p == "border-right-width" || p == "border-bottom-width" || p == "border-left-width" ||
+       p == "border-top-style" || p == "border-right-style" || p == "border-bottom-style" || p == "border-left-style" ||
+       p == "border-top-color" || p == "border-right-color" || p == "border-bottom-color" || p == "border-left-color" ||
+       p == "border-inline" || p == "border-block" || p == "border-inline-start" || p == "border-inline-end" ||
+       p == "border-block-start" || p == "border-block-end" ||
+       p == "border-inline-width" || p == "border-inline-style" || p == "border-inline-color" ||
+       p == "border-block-width" || p == "border-block-style" || p == "border-block-color" ||
+       p == "border-inline-start-width" || p == "border-inline-start-style" || p == "border-inline-start-color" ||
+       p == "border-inline-end-width" || p == "border-inline-end-style" || p == "border-inline-end-color" ||
+       p == "border-block-start-width" || p == "border-block-start-style" || p == "border-block-start-color" ||
+       p == "border-block-end-width" || p == "border-block-end-style" || p == "border-block-end-color" ||
+       p == "border-start-start-radius" || p == "border-start-end-radius" ||
+       p == "border-end-start-radius" || p == "border-end-end-radius" ||
+       p == "border-collapse" || p == "border-spacing" ||
+       p == "margin" || p == "margin-top" || p == "margin-right" || p == "margin-bottom" || p == "margin-left" ||
+       p == "margin-inline" || p == "margin-inline-start" || p == "margin-inline-end" ||
+       p == "margin-block" || p == "margin-block-start" || p == "margin-block-end" ||
+       p == "padding" || p == "padding-top" || p == "padding-right" || p == "padding-bottom" || p == "padding-left" ||
+       p == "padding-inline" || p == "padding-inline-start" || p == "padding-inline-end" ||
+       p == "padding-block" || p == "padding-block-start" || p == "padding-block-end" ||
+       p == "width" || p == "height" || p == "min-width" || p == "max-width" || p == "min-height" || p == "max-height" ||
+       p == "inline-size" || p == "block-size" || p == "min-inline-size" || p == "max-inline-size" || p == "min-block-size" || p == "max-block-size" ||
+       p == "position" || p == "top" || p == "right" || p == "bottom" || p == "left" ||
+       p == "inset" || p == "inset-inline" || p == "inset-block" || p == "inset-inline-start" || p == "inset-inline-end" || p == "inset-block-start" || p == "inset-block-end" ||
+       p == "z-index" || p == "float" || p == "clear" ||
+       p == "overflow" || p == "overflow-x" || p == "overflow-y" || p == "overflow-block" || p == "overflow-inline" || p == "overflow-clip-margin" || p == "overflow-anchor" ||
+       p == "visibility" || p == "opacity" || p == "box-sizing" || p == "box-shadow" || p == "box-decoration-break" ||
+       p == "font" || p == "font-size" || p == "font-weight" || p == "font-style" || p == "font-family" ||
+       p == "font-variant" || p == "font-variant-ligatures" || p == "font-variant-caps" || p == "font-variant-numeric" ||
+       p == "font-variant-east-asian" || p == "font-variant-alternates" || p == "font-variant-position" ||
+       p == "font-stretch" || p == "font-kerning" || p == "font-optical-sizing" || p == "font-size-adjust" ||
+       p == "font-synthesis" || p == "font-synthesis-weight" || p == "font-synthesis-style" || p == "font-synthesis-small-caps" ||
+       p == "font-feature-settings" || p == "font-variation-settings" || p == "line-height" ||
+       p == "text-align" || p == "text-align-last" || p == "text-justify" || p == "text-transform" ||
+       p == "text-decoration" || p == "text-decoration-line" || p == "text-decoration-color" || p == "text-decoration-style" ||
+       p == "text-decoration-thickness" || p == "text-underline-offset" || p == "text-wrap" ||
+       p == "text-shadow" || p == "text-overflow" || p == "white-space" || p == "word-break" || p == "overflow-wrap" ||
+       p == "word-spacing" || p == "letter-spacing" || p == "text-indent" || p == "-webkit-text-fill-color" || p == "tab-size" ||
+       p == "line-break" ||
+       p == "direction" || p == "unicode-bidi" || p == "writing-mode" ||
+       p == "list-style" || p == "list-style-type" || p == "list-style-position" || p == "list-style-image" ||
+       p == "outline" || p == "outline-width" || p == "outline-style" || p == "outline-color" || p == "outline-offset" ||
+       p == "cursor" || p == "pointer-events" || p == "user-select" || p == "touch-action" || p == "resize" || p == "appearance" || p == "-webkit-appearance" ||
+       p == "accent-color" || p == "caret-color" || p == "mix-blend-mode" || p == "isolation" || p == "contain" ||
+       p == "content-visibility" || p == "contain-intrinsic-size" || p == "contain-intrinsic-width" || p == "contain-intrinsic-height" ||
+       p == "contain-intrinsic-inline-size" || p == "contain-intrinsic-block-size" || p == "text-wrap-style" ||
+       p == "scroll-behavior" || p == "scroll-snap-type" || p == "scroll-snap-align" || p == "scroll-snap-stop" ||
+       p == "overscroll-behavior" || p == "overscroll-behavior-x" || p == "overscroll-behavior-y" ||
+       p == "overscroll-behavior-inline" || p == "overscroll-behavior-block" ||
+       p == "scroll-margin" || p == "scroll-margin-top" || p == "scroll-margin-right" || p == "scroll-margin-bottom" || p == "scroll-margin-left" ||
+       p == "scroll-margin-inline" || p == "scroll-margin-block" || p == "scroll-margin-inline-start" || p == "scroll-margin-inline-end" ||
+       p == "scroll-margin-block-start" || p == "scroll-margin-block-end" ||
+       p == "scroll-padding" || p == "scroll-padding-top" || p == "scroll-padding-right" || p == "scroll-padding-bottom" || p == "scroll-padding-left" ||
+       p == "scroll-padding-inline" || p == "scroll-padding-block" || p == "scroll-padding-inline-start" || p == "scroll-padding-inline-end" ||
+       p == "scroll-padding-block-start" || p == "scroll-padding-block-end" ||
+       p == "scrollbar-width" || p == "scrollbar-color" || p == "scrollbar-gutter" ||
+       p == "counter-reset" || p == "counter-increment" || p == "counter-set" || p == "quotes" ||
+       p == "columns" || p == "column-count" || p == "column-width" || p == "column-rule" || p == "column-rule-width" || p == "column-rule-style" || p == "column-rule-color" || p == "column-span" || p == "column-fill" ||
+       p == "break-inside" || p == "break-before" || p == "break-after" || p == "orphans" || p == "widows" ||
+       p == "flex" || p == "flex-direction" || p == "flex-flow" || p == "flex-wrap" || p == "flex-grow" || p == "flex-shrink" || p == "flex-basis" ||
+       p == "justify-content" || p == "align-items" || p == "align-self" || p == "align-content" ||
+       p == "justify-items" || p == "justify-self" || p == "place-items" || p == "place-content" || p == "place-self" || p == "order" ||
+       p == "gap" || p == "row-gap" || p == "column-gap" || p == "grid-gap" || p == "grid-row-gap" || p == "grid-column-gap" ||
+       p == "grid" || p == "grid-template" || p == "grid-template-columns" || p == "grid-template-rows" || p == "grid-template-areas" ||
+       p == "grid-auto-columns" || p == "grid-auto-rows" || p == "grid-auto-flow" ||
+       p == "grid-column" || p == "grid-column-start" || p == "grid-column-end" || p == "grid-row" || p == "grid-row-start" || p == "grid-row-end" || p == "grid-area" ||
+       p == "aspect-ratio" || p == "object-fit" || p == "object-position" || p == "image-rendering" || p == "image-orientation" ||
+       p == "transform" || p == "transform-origin" || p == "transform-box" ||
+       p == "perspective" || p == "perspective-origin" || p == "transform-style" ||
+       p == "backface-visibility" || p == "-webkit-backface-visibility" ||
+       p == "translate" || p == "rotate" || p == "scale" || p == "will-change" ||
+       p == "transition" || p == "transition-property" || p == "transition-duration" || p == "transition-timing-function" || p == "transition-delay" ||
+       p == "animation" || p == "animation-name" || p == "animation-duration" || p == "animation-timing-function" ||
+       p == "animation-delay" || p == "animation-iteration-count" || p == "animation-direction" || p == "animation-fill-mode" || p == "animation-play-state" ||
+       p == "animation-timeline" || p == "animation-range" || p == "animation-range-start" || p == "animation-range-end" ||
+       p == "scroll-timeline" || p == "scroll-timeline-name" || p == "scroll-timeline-axis" ||
+       p == "view-timeline" || p == "view-timeline-name" || p == "view-timeline-axis" ||
+       p == "view-transition-name" || p == "field-sizing" || p == "interpolate-size" ||
+       p == "scrollbar-width" || p == "scrollbar-color" || p == "scrollbar-gutter" ||
+       p == "filter" || p == "backdrop-filter" || p == "-webkit-backdrop-filter" || p == "clip" || p == "clip-path" ||
+       p == "anchor-name" || p == "position-anchor" || p == "position-area" ||
+       p == "position-try-fallbacks" || p == "position-try-order" ||
+       p == "text-box" || p == "text-box-trim" || p == "text-box-edge" ||
+       p == "scroll-target-group" ||
+       p == "mask" || p == "mask-image" || p == "-webkit-mask-image" || p == "mask-size" || p == "mask-position" ||
+       p == "mask-repeat" || p == "mask-type" || p == "mask-clip" || p == "mask-origin" || p == "mask-composite" || p == "mask-mode" ||
+       p == "content" || p == "color-scheme" || p == "forced-color-adjust" || p == "print-color-adjust" ||
+       p == "container-type" || p == "container-name" || p == "container" ||
+       p == "fill" || p == "stroke" || p == "stroke-width" || p == "stroke-dasharray" || p == "stroke-dashoffset" ||
+       p == "stroke-linecap" || p == "stroke-linejoin" || p == "fill-opacity" || p == "stroke-opacity" ||
+       p == "paint-order" || p == "vector-effect" || p == "shape-rendering" || p == "text-rendering" ||
+       p == "stop-color" || p == "stop-opacity" || p == "flood-color" || p == "flood-opacity" || p == "lighting-color" ||
+       p == "color-interpolation" || p == "color-interpolation-filters" ||
+       p == "dominant-baseline" || p == "alignment-baseline" || p == "baseline-shift" || p == "text-anchor" ||
+       p == "marker" || p == "marker-start" || p == "marker-mid" || p == "marker-end" ||
+       p == "cx" || p == "cy" || p == "r" || p == "rx" || p == "ry" || p == "x" || p == "y" || p == "d" ||
+       p == "vertical-align" || p == "table-layout" || p == "caption-side" || p == "empty-cells"
+}
+
+fn js_css_is_global_kw(v &string) bool {
+    << *v == "inherit" || *v == "initial" || *v == "unset" || *v == "revert" || *v == "revert-layer"
+}
+
+fn js_css_supports_selector_rec(sel &string, depth int) bool {
+    if depth > 6 { << false }
+    s := hcore.br_to_lower_ascii(&strings.trim_space(sel))
+    if s.len == 0 || hcore.br_index_of(&s, ">>", 0) >= 0 { << false }
+    $pd := 0
+    $bd := 0
+    $qc := 0
+    $esc := false
+    for si in 0:s.len {
+        ch := s[si] & 255
+        if esc {
+            esc = false
+            ->
+        }
+        if ch == 92 {
+            esc = true
+            ->
+        }
+        if qc != 0 {
+            if ch == qc { qc = 0 }
+            ->
+        }
+        if ch == 34 || ch == 39 { qc = ch }
+        else if ch == 40 { pd += 1 }
+        else if ch == 41 {
+            pd -= 1
+            if pd < 0 { << false }
+        } else if ch == 91 { bd += 1 }
+        else if ch == 93 {
+            bd -= 1
+            if bd < 0 { << false }
+        }
+    }
+    if pd != 0 || bd != 0 || qc != 0 { << false }
+    last := s[s.len - 1] & 255
+    if last == 62 || last == 43 || last == 126 || last == 58 || last == 44 { << false }
+
+    $i := 0
+    while i < s.len {
+        ch := s[i] & 255
+        if ch == 92 && i + 1 < s.len {
+            i += 2
+            ->
+        }
+        if ch == 34 || ch == 39 {
+            q := ch
+            i += 1
+            while i < s.len {
+                c2 := s[i] & 255
+                if c2 == 92 && i + 1 < s.len {
+                    i += 2
+                    ->
+                }
+                i += 1
+                if c2 == q { <- }
+            }
+            ->
+        }
+        if ch == 91 {
+            rb := hdom.js_dom_find_attr_end(&s, i + 1)
+            if rb < 0 { << false }
+            i = rb + 1
+            ->
+        }
+        if ch == 58 {
+            is_dbl := i + 1 < s.len && (s[i + 1] & 255) == 58
+            i += hcore.aq_sel_i(is_dbl, 2, 1)
+            p0 := i
+            while i < s.len {
+                c2 := s[i] & 255
+                if !((c2 >= 97 && c2 <= 122) || (c2 >= 48 && c2 <= 57) || c2 == 45) { <- }
+                i += 1
+            }
+            pn := s[p0:i]
+            if pn.len == 0 { << false }
+            has_fn := i < s.len && (s[i] & 255) == 40
+            $inner := ""
+            if has_fn {
+                lp := i
+                $dp := 1
+                i += 1
+                $iqc := 0
+                $iesc := false
+                while i < s.len && dp > 0 {
+                    c2 := s[i] & 255
+                    if iesc {
+                        iesc = false
+                    } else if c2 == 92 {
+                        iesc = true
+                    } else if iqc != 0 {
+                        if c2 == iqc { iqc = 0 }
+                    } else if c2 == 34 || c2 == 39 {
+                        iqc = c2
+                    } else if c2 == 40 {
+                        dp += 1
+                    } else if c2 == 41 {
+                        dp -= 1
+                    }
+                    if dp > 0 { i += 1 }
+                }
+                if dp != 0 { << false }
+                inner_raw := s[lp + 1 : i]
+                inner = strings.trim_space(&inner_raw)
+                i += 1
+            }
+            if is_dbl {
+                if has_fn {
+                    if pn == "highlight" && inner.len > 0 {
+                        // CSS Custom Highlight API Level 1: ::highlight(<ident>)
+                    } else {
+                        << false
+                    }
+                } else if pn != "before" && pn != "after" && pn != "first-line" && pn != "first-letter" && pn != "placeholder" && pn != "selection" && pn != "marker" && pn != "backdrop" {
+                    << false
+                }
+            } else if has_fn {
+                if pn == "not" || pn == "is" || pn == "where" || pn == "has" {
+                    alts := hcore.br_css_split_top_level_commas(&inner)
+                    if alts.len == 0 { << false }
+                    for ai in 0:alts.len {
+                        $alt := strings.trim_space(&alts[ai])
+                        if pn == "has" && alt.len > 0 {
+                            a0 := alt[0] & 255
+                            if a0 == 62 || a0 == 43 || a0 == 126 {
+                                rest_a := alt[1:alt.len]
+                                alt = strings.trim_space(&rest_a)
+                            }
+                        }
+                        if !js_css_supports_selector_rec(&alt, depth + 1) { << false }
+                    }
+                } else if pn == "lang" || pn == "dir" || pn == "nth-child" || pn == "nth-last-child" || pn == "nth-of-type" || pn == "nth-last-of-type" || pn == "host" || pn == "slotted" || pn == "state" {
+                    if inner.len == 0 { << false }
+                } else {
+                    << false
+                }
+            } else {
+                ok_pc := pn == "hover" || pn == "active" || pn == "focus" || pn == "focus-visible" || pn == "focus-within" ||
+                    pn == "first-child" || pn == "last-child" || pn == "only-child" ||
+                    pn == "first-of-type" || pn == "last-of-type" || pn == "only-of-type" ||
+                    pn == "empty" || pn == "checked" || pn == "disabled" || pn == "enabled" ||
+                    pn == "required" || pn == "optional" || pn == "read-only" || pn == "read-write" ||
+                    pn == "in-range" || pn == "out-of-range" || pn == "placeholder-shown" || pn == "indeterminate" ||
+                    pn == "valid" || pn == "invalid" || pn == "target" || pn == "root" || pn == "scope" ||
+                    pn == "link" || pn == "any-link" || pn == "visited" ||
+                    pn == "popover-open" || pn == "host" || pn == "modal" ||
+                    pn == "fullscreen" || pn == "picture-in-picture" ||
+                    pn == "before" || pn == "after" || pn == "first-line" || pn == "first-letter"
+                if !ok_pc { << false }
+            }
+            ->
+        }
+        i += 1
+    }
+    << true
+}
+
+fn js_css_supports_selector(sel &string) bool {
+    << js_css_supports_selector_rec(sel, 0)
+}
+
+fn br_is_valid_media_feature_name(nm &string) bool {
+    << *nm == "width" || *nm == "min-width" || *nm == "max-width" ||
+       *nm == "height" || *nm == "min-height" || *nm == "max-height" ||
+       *nm == "device-width" || *nm == "min-device-width" || *nm == "max-device-width" ||
+       *nm == "device-height" || *nm == "min-device-height" || *nm == "max-device-height" ||
+       *nm == "aspect-ratio" || *nm == "min-aspect-ratio" || *nm == "max-aspect-ratio" ||
+       *nm == "device-aspect-ratio" || *nm == "min-device-aspect-ratio" || *nm == "max-device-aspect-ratio" ||
+       *nm == "orientation" || *nm == "resolution" || *nm == "min-resolution" || *nm == "max-resolution" ||
+       *nm == "min-device-pixel-ratio" || *nm == "max-device-pixel-ratio" || *nm == "-webkit-min-device-pixel-ratio" ||
+       *nm == "-webkit-max-device-pixel-ratio" || *nm == "min--moz-device-pixel-ratio" ||
+       *nm == "color" || *nm == "min-color" || *nm == "max-color" || *nm == "color-gamut" ||
+       *nm == "color-index" || *nm == "min-color-index" || *nm == "max-color-index" ||
+       *nm == "monochrome" || *nm == "min-monochrome" || *nm == "max-monochrome" ||
+       *nm == "grid" || *nm == "scan" || *nm == "dynamic-range" || *nm == "video-dynamic-range" ||
+       *nm == "prefers-color-scheme" || *nm == "prefers-reduced-motion" || *nm == "prefers-contrast" ||
+       *nm == "prefers-reduced-transparency" || *nm == "prefers-reduced-data" ||
+       *nm == "hover" || *nm == "any-hover" || *nm == "pointer" || *nm == "any-pointer" ||
+       *nm == "display-mode" || *nm == "scripting" || *nm == "forced-colors" || *nm == "inverted-colors" ||
+       *nm == "overflow-block" || *nm == "overflow-inline" || *nm == "update"
+}
+
+fn br_is_valid_media_expr(inner_raw &string) bool {
+    inner := hcore.br_to_lower_ascii(&strings.trim_space(inner_raw))
+    if inner.len == 0 { << false }
+    if (inner[0] & 255) == 40 || hcore.aq_starts_with(&inner, "not ") || hcore.aq_starts_with(&inner, "not(") || br_has_top_level_kw(&inner, &" or ") >= 0 || br_has_top_level_kw(&inner, &" and ") >= 0 {
+        << br_is_valid_media_query(&inner)
+    }
+    if hcore.br_index_of(&inner, "<", 0) >= 0 || hcore.br_index_of(&inner, ">", 0) >= 0 || hcore.br_index_of(&inner, "=", 0) >= 0 {
+        << hcore.br_index_of(&inner, "width", 0) >= 0 || hcore.br_index_of(&inner, "height", 0) >= 0 ||
+           hcore.br_index_of(&inner, "aspect-ratio", 0) >= 0 || hcore.br_index_of(&inner, "resolution", 0) >= 0 ||
+           hcore.br_index_of(&inner, "color", 0) >= 0 || hcore.br_index_of(&inner, "monochrome", 0) >= 0 ||
+           hcore.br_index_of(&inner, "color-index", 0) >= 0
+    }
+    col := hcore.br_index_of(&inner, ":", 0)
+    if col < 0 {
+        << br_is_valid_media_feature_name(&inner)
+    }
+    fn_s := strings.trim_space(&inner[0:col])
+    fv_s := strings.trim_space(&inner[col + 1 : inner.len])
+    if fv_s.len == 0 || !br_is_valid_media_feature_name(&fn_s) { << false }
+    if fn_s == "orientation" { << fv_s == "portrait" || fv_s == "landscape" }
+    if fn_s == "scan" { << fv_s == "interlace" || fv_s == "progressive" }
+    if fn_s == "dynamic-range" || fn_s == "video-dynamic-range" { << fv_s == "standard" || fv_s == "high" }
+    if fn_s == "prefers-color-scheme" { << fv_s == "light" || fv_s == "dark" }
+    if fn_s == "prefers-reduced-motion" { << fv_s == "no-preference" || fv_s == "reduce" }
+    if fn_s == "prefers-reduced-transparency" { << fv_s == "no-preference" || fv_s == "reduce" }
+    if fn_s == "prefers-reduced-data" { << fv_s == "no-preference" || fv_s == "reduce" }
+    if fn_s == "prefers-contrast" { << fv_s == "no-preference" || fv_s == "more" || fv_s == "less" || fv_s == "custom" }
+    if fn_s == "hover" || fn_s == "any-hover" { << fv_s == "none" || fv_s == "hover" }
+    if fn_s == "pointer" || fn_s == "any-pointer" { << fv_s == "none" || fv_s == "coarse" || fv_s == "fine" }
+    if fn_s == "inverted-colors" { << fv_s == "none" || fv_s == "inverted" }
+    if fn_s == "forced-colors" { << fv_s == "none" || fv_s == "active" }
+    if fn_s == "scripting" { << fv_s == "none" || fv_s == "initial-only" || fv_s == "enabled" }
+    if fn_s == "display-mode" { << fv_s == "fullscreen" || fv_s == "standalone" || fv_s == "minimal-ui" || fv_s == "browser" }
+    if fn_s == "color-gamut" { << fv_s == "srgb" || fv_s == "p3" || fv_s == "rec2020" }
+    if fn_s == "overflow-block" { << fv_s == "none" || fv_s == "scroll" || fv_s == "paged" }
+    if fn_s == "overflow-inline" { << fv_s == "none" || fv_s == "scroll" }
+    if fn_s == "update" { << fv_s == "none" || fv_s == "slow" || fv_s == "fast" }
+    << true
+}
+
+pub fn br_is_valid_media_query(q_raw &string) bool {
+    qt := strings.trim_space(q_raw)
+    if qt.len == 0 { << true }
+    ql := hcore.br_to_lower_ascii(&qt)
+    parts := hcore.br_css_split_top_level_commas(&ql)
+    if parts.len == 0 { << false }
+    for pi in 0:parts.len {
+        $p := strings.trim_space(&parts[pi])
+        if p.len == 0 { << false }
+        if hcore.aq_starts_with(&p, "only ") { p = strings.trim_space(&p[5:p.len]) }
+        else if hcore.aq_starts_with(&p, "not ") { p = strings.trim_space(&p[4:p.len]) }
+        else if hcore.aq_starts_with(&p, "not(") { p = strings.trim_space(&p[3:p.len]) }
+        if p.len == 0 { << false }
+        if (p[0] & 255) != 40 {
+            $ei := 0
+            while ei < p.len && ((p[ei] & 255) != 32 && (p[ei] & 255) != 40) { ei += 1 }
+            mtype := p[0:ei]
+            if mtype != "all" && mtype != "screen" && mtype != "print" && mtype != "speech" {
+                << false
+            }
+            p = strings.trim_space(&p[ei:p.len])
+            if p.len > 0 {
+                if !hcore.aq_starts_with(&p, "and ") && !hcore.aq_starts_with(&p, "and(") { << false }
+                p = strings.trim_space(&p[3:p.len])
+                if p.len == 0 { << false }
+            }
+        }
+        $i := 0
+        while i < p.len {
+            while i < p.len && ((p[i] & 255) == 32) { i += 1 }
+            if i >= p.len { <- }
+            if i + 4 <= p.len && (p[i : i + 4] == "and " || p[i : i + 4] == "and(") {
+                i += 3
+                while i < p.len && ((p[i] & 255) == 32) { i += 1 }
+            } else if i + 3 <= p.len && (p[i : i + 3] == "or " || p[i : i + 3] == "or(") {
+                i += 2
+                while i < p.len && ((p[i] & 255) == 32) { i += 1 }
+            }
+            if i >= p.len || (p[i] & 255) != 40 { << false }
+            $d := 1
+            s0 := i + 1
+            i += 1
+            while i < p.len && d > 0 {
+                ch := p[i] & 255
+                if ch == 40 { d += 1 }
+                else if ch == 41 { d -= 1 }
+                i += 1
+            }
+            if d != 0 { << false }
+            expr := p[s0 : i - 1]
+            if !br_is_valid_media_expr(&expr) { << false }
+        }
+    }
+    << true
+}
+
+pub fn js_css_validate_decl_for_rule(ctor &string, prop &string, val &string) bool {
+    p := hcore.br_to_lower_ascii(&strings.trim_space(prop))
+    v := hcore.br_to_lower_ascii(&strings.trim_space(val))
+    if p.len == 0 || v.len == 0 { << false }
+    if *ctor == "CSSFontFaceRule" {
+        if p == "font-display" {
+            << v == "auto" || v == "block" || v == "swap" || v == "fallback" || v == "optional"
+        }
+        if p == "font-style" {
+            << v == "normal" || v == "italic" || hcore.aq_starts_with(&v, "oblique")
+        }
+        << p == "font-family" || p == "src" || p == "font-weight" || p == "font-stretch" ||
+           p == "unicode-range" || p == "font-feature-settings" || p == "font-variation-settings" ||
+           p == "size-adjust" || p == "ascent-override" || p == "descent-override" || p == "line-gap-override"
+    }
+    if *ctor == "CSSPropertyRule" {
+        << p == "syntax" || p == "inherits" || p == "initial-value"
+    }
+    if *ctor == "CSSCounterStyleRule" {
+        << p == "system" || p == "symbols" || p == "additive-symbols" || p == "negative" ||
+           p == "prefix" || p == "suffix" || p == "range" || p == "pad" || p == "fallback" || p == "speak-as"
+    }
+    if *ctor == "CSSPageRule" {
+        if p == "size" || p == "page-orientation" || p == "bleed" || p == "marks" { << true }
+    }
+    << hcore.aq_starts_with(&p, "--") || js_css_supports(&p, &v)
+}
+
+pub fn js_css_parse_sheet_rules(css &string) []string {
+    clean := br_strip_css_comments(css)
+    $out := []string{}
+    $pos := 0
+    n := clean.len
+    while pos < n {
+        while pos < n && ((clean[pos] & 255) <= 32) { pos += 1 }
+        if pos >= n { <- }
+        if (clean[pos] & 255) == 64 {
+            $j := pos
+            $qc := 0
+            $semi := -1
+            $brace := -1
+            while j < n {
+                ch := clean[j] & 255
+                if qc != 0 {
+                    if ch == qc { qc = 0 }
+                } else {
+                    if ch == 34 || ch == 39 { qc = ch }
+                    else if ch == 59 {
+                        semi = j
+                        <-
+                    } else if ch == 123 {
+                        brace = j
+                        <-
+                    }
+                }
+                j += 1
+            }
+            if brace >= 0 {
+                end_b := br_css_find_match_brace(&clean, brace)
+                hdr_all := strings.trim_space(&clean[pos:brace])
+                $body := ""
+                if end_b > brace { body = strings.trim_space(&clean[brace + 1 : end_b]) }
+                $sp := 1
+                while sp < hdr_all.len && ((hdr_all[sp] & 255) > 32 && (hdr_all[sp] & 255) != 40) { sp += 1 }
+                at_nm := hcore.br_to_lower_ascii(&hdr_all[0:sp])
+                arg := strings.trim_space(&hdr_all[sp:hdr_all.len])
+                $ctor := ""
+                if at_nm == "@media" && br_is_valid_media_query(&arg) { ctor = "CSSMediaRule" }
+                else if (at_nm == "@keyframes" || at_nm == "@-webkit-keyframes") && arg.len > 0 { ctor = "CSSKeyframesRule" }
+                else if at_nm == "@supports" && arg.len > 0 { ctor = "CSSSupportsRule" }
+                else if at_nm == "@font-face" { ctor = "CSSFontFaceRule" }
+                else if at_nm == "@layer" && arg.len > 0 { ctor = "CSSLayerBlockRule" }
+                else if at_nm == "@container" && arg.len > 0 { ctor = "CSSContainerRule" }
+                else if at_nm == "@page" { ctor = "CSSPageRule" }
+                else if at_nm == "@counter-style" && arg.len > 0 { ctor = "CSSCounterStyleRule" }
+                else if at_nm == "@property" && hcore.aq_starts_with(&arg, "--") { ctor = "CSSPropertyRule" }
+                else if at_nm == "@position-try" && hcore.aq_starts_with(&arg, "--") { ctor = "CSSPositionTryRule" }
+                else if at_nm == "@view-transition" { ctor = "CSSViewTransitionRule" }
+                else if at_nm == "@scope" { ctor = "CSSScopeRule" }
+                else if at_nm == "@starting-style" { ctor = "CSSStartingStyleRule" }
+                if ctor.len > 0 {
+                    out.push(ctor + "\t" + arg + "\t" + body)
+                }
+                if end_b >= 0 { pos = end_b + 1 }
+                else { pos = n }
+            } else {
+                $end_s := hcore.aq_sel_i(semi >= 0, semi, n)
+                stmt := strings.trim_space(&clean[pos:end_s])
+                $sp := 1
+                while sp < stmt.len && ((stmt[sp] & 255) > 32) { sp += 1 }
+                at_nm := hcore.br_to_lower_ascii(&stmt[0:sp])
+                arg := strings.trim_space(&stmt[sp:stmt.len])
+                if at_nm == "@import" && arg.len > 0 { out.push("CSSImportRule\t" + arg + "\t") }
+                else if at_nm == "@namespace" && arg.len > 0 { out.push("CSSNamespaceRule\t" + arg + "\t") }
+                else if at_nm == "@layer" && arg.len > 0 { out.push("CSSLayerStatementRule\t" + arg + "\t") }
+                pos = hcore.aq_sel_i(semi >= 0, semi + 1, n)
+            }
+        } else {
+            brace := hcore.br_index_of(&clean, "{", pos)
+            if brace < 0 { <- }
+            sel := strings.trim_space(&clean[pos:brace])
+            end_b := br_css_find_match_brace(&clean, brace)
+            if end_b < 0 { <- }
+            body := strings.trim_space(&clean[brace + 1 : end_b])
+            if js_css_supports_selector(&sel) {
+                out.push("CSSStyleRule\t" + sel + "\t" + body)
+            }
+            pos = end_b + 1
+        }
+    }
+    << out
+}
+
+pub fn js_css_supports(prop &string, val &string) bool {
+    p_raw := strings.trim_space(prop)
+    v_raw := strings.trim_space(val)
+    $p := hcore.br_to_lower_ascii(&p_raw)
+    $v := hcore.br_to_lower_ascii(&v_raw)
+    if v.len == 0 {
+        << br_eval_supports_cond(&p, 0)
+    }
+    if p.len == 0 || v.len == 0 { << false }
+    if hcore.aq_starts_with(&p, "--") { << true }
+    if !js_css_supports_prop(&p) { << false }
+    if hcore.br_index_of(&v, "var(--", 0) >= 0 { << true }
+    if js_css_is_global_kw(&v) { << true }
+    if p == "display" {
+        << v == "block" || v == "inline" || v == "inline-block" || v == "flex" || v == "inline-flex" ||
+           v == "grid" || v == "inline-grid" || v == "none" || v == "table" || v == "list-item" ||
+           v == "table-row" || v == "table-cell" || v == "inline-table" || v == "table-header-group" ||
+           v == "table-footer-group" || v == "table-row-group" || v == "table-column" ||
+           v == "table-column-group" || v == "table-caption" || v == "flow-root" ||
+           v == "contents" || v == "ruby" || v == "ruby-base" || v == "ruby-text" ||
+           v == "block flow" || v == "inline flow-root" || v == "block flex" || v == "block grid" ||
+           v == "inline flex" || v == "inline grid" || v == "block flow-root"
+    }
+    if p == "position" {
+        << v == "static" || v == "relative" || v == "absolute" || v == "fixed" || v == "sticky"
+    }
+    if p == "visibility" {
+        << v == "visible" || v == "hidden" || v == "collapse"
+    }
+    if p == "box-sizing" {
+        << v == "content-box" || v == "border-box"
+    }
+    if p == "flex-direction" {
+        << v == "row" || v == "row-reverse" || v == "column" || v == "column-reverse"
+    }
+    if p == "flex-wrap" {
+        << v == "nowrap" || v == "wrap" || v == "wrap-reverse"
+    }
+    if p == "text-transform" {
+        << v == "none" || v == "uppercase" || v == "lowercase" || v == "capitalize"
+    }
+    if p == "text-align" {
+        << v == "left" || v == "right" || v == "center" || v == "justify" || v == "start" || v == "end"
+    }
+    if p == "white-space" {
+        << v == "normal" || v == "nowrap" || v == "pre" || v == "pre-wrap" || v == "pre-line" || v == "break-spaces"
+    }
+    if p == "word-break" {
+        << v == "normal" || v == "break-all" || v == "keep-all" || v == "break-word"
+    }
+    if p == "overflow-wrap" {
+        << v == "normal" || v == "break-word" || v == "anywhere"
+    }
+    if p == "object-fit" {
+        << v == "fill" || v == "contain" || v == "cover" || v == "none" || v == "scale-down"
+    }
+    if p == "background-clip" || p == "-webkit-background-clip" {
+        << v == "border-box" || v == "padding-box" || v == "content-box" || v == "text"
+    }
+    if p == "color-scheme" {
+        << v == "normal" || v == "light" || v == "dark" || v == "light dark" || v == "dark light"
+    }
+    if p == "float" {
+        << v == "none" || v == "left" || v == "right"
+    }
+    if p == "clear" {
+        << v == "none" || v == "left" || v == "right" || v == "both"
+    }
+    if p == "overflow" || p == "overflow-x" || p == "overflow-y" {
+        if v == "visible" || v == "hidden" || v == "scroll" || v == "auto" || v == "clip" { << true }
+        if p == "overflow" {
+            sp_o := hcore.br_index_of(&v, " ", 0)
+            if sp_o > 0 {
+                o1 := strings.trim_space(&v[0:sp_o])
+                o2 := strings.trim_space(&v[sp_o + 1 : v.len])
+                ok1 := o1 == "visible" || o1 == "hidden" || o1 == "scroll" || o1 == "auto" || o1 == "clip"
+                ok2 := o2 == "visible" || o2 == "hidden" || o2 == "scroll" || o2 == "auto" || o2 == "clip"
+                << ok1 && ok2
+            }
+        }
+        << false
+    }
+    if p == "pointer-events" {
+        << v == "auto" || v == "none" || v == "visiblepainted" || v == "visiblefill" ||
+           v == "visiblestroke" || v == "visible" || v == "painted" || v == "fill" ||
+           v == "stroke" || v == "all" || v == "bounding-box"
+    }
+    if p == "cursor" {
+        if hcore.br_index_of(&v, "url(", 0) >= 0 { << true }
+        << v == "auto" || v == "default" || v == "none" || v == "context-menu" || v == "help" ||
+           v == "pointer" || v == "progress" || v == "wait" || v == "cell" || v == "crosshair" ||
+           v == "text" || v == "vertical-text" || v == "alias" || v == "copy" || v == "move" ||
+           v == "no-drop" || v == "not-allowed" || v == "grab" || v == "grabbing" ||
+           v == "e-resize" || v == "n-resize" || v == "ne-resize" || v == "nw-resize" ||
+           v == "s-resize" || v == "se-resize" || v == "sw-resize" || v == "w-resize" ||
+           v == "ew-resize" || v == "ns-resize" || v == "nesw-resize" || v == "nwse-resize" ||
+           v == "col-resize" || v == "row-resize" || v == "all-scroll" || v == "zoom-in" || v == "zoom-out"
+    }
+    if p == "table-layout" {
+        << v == "auto" || v == "fixed"
+    }
+    if p == "border-collapse" {
+        << v == "collapse" || v == "separate"
+    }
+    if p == "color" || p == "background" || p == "background-color" || p == "border-color" || p == "fill" || p == "stroke" || p == "-webkit-text-fill-color" {
+        if v == "transparent" || v == "currentcolor" || v == "none" { << true }
+        if hcore.br_index_of(&v, "light-dark(", 0) >= 0 || hcore.br_index_of(&v, "oklab(", 0) >= 0 ||
+           hcore.br_index_of(&v, "oklch(", 0) >= 0 || hcore.br_index_of(&v, "color-mix(", 0) >= 0 ||
+           hcore.br_index_of(&v, "hwb(", 0) >= 0 || hcore.br_index_of(&v, "lab(", 0) >= 0 ||
+           hcore.br_index_of(&v, "lch(", 0) >= 0 || hcore.br_index_of(&v, "color(", 0) >= 0 {
+            << true
+        }
+        if p == "background" && (hcore.br_index_of(&v, "linear-gradient(", 0) >= 0 || hcore.br_index_of(&v, "radial-gradient(", 0) >= 0 || hcore.br_index_of(&v, "conic-gradient(", 0) >= 0 || hcore.br_index_of(&v, "url(", 0) >= 0) { << true }
+        $c_out := 0
+        if hcore.br_parse_css_color(&v, $&c_out) { << true }
+        if p == "background" && hcore.br_index_of(&v, " ", 0) >= 0 {
+            << true
+        }
+        << false
+    }
+    if p == "background-image" {
+        << hcore.br_index_of(&v, "linear-gradient(", 0) >= 0 || hcore.br_index_of(&v, "radial-gradient(", 0) >= 0 ||
+           hcore.br_index_of(&v, "conic-gradient(", 0) >= 0 || hcore.br_index_of(&v, "repeating-linear-gradient(", 0) >= 0 ||
+           hcore.br_index_of(&v, "repeating-radial-gradient(", 0) >= 0 || hcore.br_index_of(&v, "url(", 0) >= 0 ||
+           hcore.br_index_of(&v, "paint(", 0) >= 0 || v == "none"
+    }
+    if p == "mix-blend-mode" { << br_parse_blend_mode_kw(&v) >= 0 }
+    if p == "background-blend-mode" { << v == "normal" }
+    if p == "backdrop-filter" || p == "-webkit-backdrop-filter" || p == "filter" {
+        << br_css_is_supported_filter(&v)
+    }
+    if p == "scroll-snap-type" { << br_parse_scroll_snap_type_kw(&v) >= 0 }
+    if p == "scroll-snap-align" { << v == "none" || v == "start" || v == "center" || v == "end" }
+    if p == "columns" || p == "column-count" || p == "column-width" || p == "column-rule" || p == "column-span" {
+        if p == "column-span" { << v == "none" || v == "all" }
+        if p == "column-count" {
+            if v == "auto" { << true }
+            cc_s := int(hcore.br_css_parse_f64(&v) + 0.5)
+            << cc_s >= 1 && (v[0] & 255) >= 48 && (v[0] & 255) <= 57
+        }
+        << true
+    }
+    if p == "anchor-name" { << v == "none" || hcore.aq_starts_with(&v, "--") }
+    if p == "position-anchor" { << v == "auto" || v == "none" || hcore.aq_starts_with(&v, "--") }
+    if p == "font-weight" {
+        if v == "normal" || v == "bold" || v == "bolder" || v == "lighter" { << true }
+        fw_f := hcore.br_css_parse_f64(&v)
+        << fw_f >= 1.0 && fw_f <= 1000.0 && (v[0] & 255) >= 48 && (v[0] & 255) <= 57
+    }
+    if p == "scroll-behavior" { << v == "auto" || v == "smooth" }
+    if p == "overscroll-behavior" { << v == "auto" || v == "contain" || v == "none" }
+    if p == "animation-timeline" {
+        << v == "auto" || v == "none" || hcore.aq_starts_with(&v, "--") || hcore.aq_starts_with(&v, "scroll(") || hcore.aq_starts_with(&v, "view(")
+    }
+    if p == "scroll-timeline-name" || p == "view-timeline-name" {
+        << v == "none" || hcore.aq_starts_with(&v, "--")
+    }
+    if p == "scroll-timeline-axis" || p == "view-timeline-axis" {
+        << v == "block" || v == "inline" || v == "x" || v == "y"
+    }
+    if p == "scroll-timeline" || p == "view-timeline" {
+        << v == "none" || hcore.aq_starts_with(&v, "--") || v == "block" || v == "inline" || v == "x" || v == "y" || hcore.br_index_of(&v, " --", 0) >= 0
+    }
+    if p == "animation-range" || p == "animation-range-start" || p == "animation-range-end" {
+        << v == "normal" || hcore.aq_starts_with(&v, "cover") || hcore.aq_starts_with(&v, "contain") ||
+           hcore.aq_starts_with(&v, "entry") || hcore.aq_starts_with(&v, "exit") ||
+           ((v[0] & 255) >= 48 && (v[0] & 255) <= 57)
+    }
+    if p == "view-transition-name" { << v.len > 0 && hcore.br_index_of(&v, " ", 0) < 0 }
+    if p == "field-sizing" { << v == "fixed" || v == "content" }
+    if p == "interpolate-size" { << v == "numeric-only" || v == "allow-keywords" }
+    if p == "content-visibility" { << v == "visible" || v == "auto" || v == "hidden" }
+    if p == "text-wrap" || p == "text-wrap-style" {
+        << v == "wrap" || v == "nowrap" || v == "balance" || v == "pretty" || v == "stable" || v == "auto"
+    }
+    if p == "contain-intrinsic-size" || p == "contain-intrinsic-width" || p == "contain-intrinsic-height" ||
+       p == "contain-intrinsic-inline-size" || p == "contain-intrinsic-block-size" {
+        << v.len > 0
+    }
+    if p == "position-try-fallbacks" {
+        << v == "none" || v == "flip-block" || v == "flip-inline" || v == "flip-start" ||
+           hcore.aq_starts_with(&v, "--") ||
+           hcore.br_index_of(&v, "flip-block", 0) >= 0 || hcore.br_index_of(&v, "flip-inline", 0) >= 0 ||
+           hcore.br_index_of(&v, "flip-start", 0) >= 0
+    }
+    if p == "position-try-order" {
+        << v == "normal" || v == "most-width" || v == "most-height" || v == "most-block-size" || v == "most-inline-size"
+    }
+    if p == "text-box-trim" {
+        << v == "none" || v == "trim-start" || v == "trim-end" || v == "trim-both"
+    }
+    if p == "text-box-edge" {
+        << v == "auto" || v == "cap" || v == "ex" || v == "text" || v == "alphabetic" ||
+           hcore.br_index_of(&v, "cap", 0) >= 0 || hcore.br_index_of(&v, "alphabetic", 0) >= 0 ||
+           hcore.br_index_of(&v, "ex", 0) >= 0 || hcore.br_index_of(&v, "text", 0) >= 0
+    }
+    if p == "text-box" {
+        << v.len > 0 && (v == "normal" || hcore.br_index_of(&v, "trim-", 0) >= 0 || hcore.br_index_of(&v, "cap", 0) >= 0)
+    }
+    if p == "scroll-target-group" {
+        << v == "none" || v == "auto"
+    }
+    if p == "isolation" { << v == "auto" || v == "isolate" }
+    if p == "direction" { << v == "ltr" || v == "rtl" }
+    if p == "transform-style" { << v == "flat" || v == "preserve-3d" }
+    if p == "backface-visibility" || p == "-webkit-backface-visibility" { << v == "visible" || v == "hidden" }
+    if p == "perspective" {
+        if v == "none" { << true }
+        $pk_ok := false
+        pv_s := br_parse_css_len_atom_f64_rem(&v, 16.0, 16.0, 1280, 800, $&pk_ok)
+        << pk_ok && pv_s > 0.0
+    }
+    if p == "writing-mode" { << br_parse_writing_mode_kw(&v) >= 0 }
+    if p == "resize" { << v == "none" || v == "both" || v == "horizontal" || v == "vertical" || v == "inline" || v == "block" }
+    if p == "border-style" || p == "border-top-style" || p == "border-right-style" || p == "border-bottom-style" || p == "border-left-style" || p == "outline-style" {
+        << v == "none" || v == "hidden" || v == "dotted" || v == "dashed" || v == "solid" || v == "double" || v == "groove" || v == "ridge" || v == "inset" || v == "outset"
+    }
+    if (p == "grid-template-columns" || p == "grid-template-rows") && hcore.br_index_of(&v, "subgrid", 0) >= 0 {
+        << true
+    }
+    if (p == "top" || p == "right" || p == "bottom" || p == "left" || p == "inset" || p == "inset-block" || p == "inset-inline") && hcore.br_index_of(&v, "anchor(", 0) >= 0 {
+        << true
+    }
+    if (p == "width" || p == "height" || p == "min-width" || p == "max-width" || p == "min-height" || p == "max-height" || p == "inline-size" || p == "block-size") && hcore.br_index_of(&v, "anchor-size(", 0) >= 0 {
+        << true
+    }
+    if hcore.br_index_of(&v, "sibling-", 0) >= 0 || hcore.br_index_of(&v, "xywh(", 0) >= 0 || hcore.br_index_of(&v, "shape(", 0) >= 0 {
+        << false
+    }
+    if p == "width" || p == "height" || p == "min-width" || p == "max-width" || p == "min-height" || p == "max-height" ||
+       p == "top" || p == "right" || p == "bottom" || p == "left" ||
+       p == "margin-top" || p == "margin-right" || p == "margin-bottom" || p == "margin-left" ||
+       p == "padding-top" || p == "padding-right" || p == "padding-bottom" || p == "padding-left" ||
+       p == "font-size" || p == "border-width" || p == "border-top-width" || p == "border-right-width" ||
+       p == "border-bottom-width" || p == "border-left-width" {
+        c0 := v[0] & 255
+        if ((c0 >= 48 && c0 <= 57) || c0 == 43 || c0 == 45 || c0 == 46) &&
+           hcore.br_index_of(&v, "(", 0) < 0 && hcore.br_index_of(&v, " ", 0) < 0 {
+            $ok_len := false
+            _ := br_parse_css_len_atom_f64_rem(&v, 16.0, 16.0, 1280, 800, $&ok_len)
+            if !ok_len { << false }
+        }
+    }
+    << true
+}

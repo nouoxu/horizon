@@ -1,0 +1,563 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+#strings
+
+fn wasm_push_le64(buf $&string, v i64) {
+    $u := u64(v)
+    for bi in 0:8 {
+        buf.push_byte(int(u & u64(255)))
+        u = u >> u64(8)
+    }
+}
+
+pub fn wasm_encode_ui_event(
+    kind int, x int, y int, key int, modifiers int,
+    slot5 int, button int, buttons int, dx f64, dy f64
+) string {
+    $buf := ""
+    wasm_push_le64($&buf, i64(kind))
+    wasm_push_le64($&buf, i64(x))
+    wasm_push_le64($&buf, i64(y))
+    wasm_push_le64($&buf, i64(key))
+    wasm_push_le64($&buf, i64(modifiers))
+    wasm_push_le64($&buf, i64(slot5))
+    wasm_push_le64($&buf, i64(button))
+    wasm_push_le64($&buf, i64(buttons))
+    wasm_push_le64($&buf, wasm_f64_to_bits(dx))
+    wasm_push_le64($&buf, wasm_f64_to_bits(dy))
+    << buf
+}
+
+pub fn wasm_playground_session_new(m $&WasmModule, source &string) WasmPlaygroundSession {
+    $lim_pg := hcore.aq_sel_i(xu_target_os() == 6, WASM_XUOS_PLAYGROUND_MAX_STEPS, WASM_MAX_STEPS)
+    $inst := wasm_instantiate_limited(m, lim_pg)
+    if !inst.ok {
+        e := inst.err + ""
+        << WasmPlaygroundSession{
+            ready: false, prepared: false, mir_addr: i64(65536), state_addr: i64(65792),
+            inst: inst, err: e, steps: 0, exit_code: 0,
+            stdout: "", stderr: "", draw_out: "", mode_out: "", truncated: false,
+            source: *source + "", prepared_bytes: 0, prep_stdout: "", prep_stderr: "",
+            prep_stdout_trunc: false, prep_stderr_trunc: false,
+            has_checkpoint: false, ckpt_events_bin: "", ckpt_stdout: "", ckpt_stderr: "",
+            ckpt_mode_out: "", ckpt_stdout_trunc: false, ckpt_stderr_trunc: false,
+            ckpt_draw_committed: "", ckpt_draw_pending: "", ckpt_draw_partial: "",
+            ckpt_draw_in_frame: false, cache_hit: false, resume_hit: false
+        }
+    }
+    inst.wasi_argv = ["xu-playground", "/program.xu", "/events.bin"]
+    inst.wasi_env = ["PWD=/"]
+    inst.wasi_input = *source + ""
+    inst.wasi_input_pos = 0
+    inst.wasi_input_open = false
+    inst.wasi_events = ""
+    inst.wasi_events_pos = 0
+    inst.wasi_events_open = false
+    << WasmPlaygroundSession{
+        ready: true, prepared: false, mir_addr: i64(65536), state_addr: i64(65792),
+        inst: inst, err: "", steps: 0, exit_code: 0,
+        stdout: "", stderr: "", draw_out: "", mode_out: "", truncated: false,
+        source: *source + "", prepared_bytes: 0, prep_stdout: "", prep_stderr: "",
+        prep_stdout_trunc: false, prep_stderr_trunc: false,
+        has_checkpoint: false, ckpt_events_bin: "", ckpt_stdout: "", ckpt_stderr: "",
+        ckpt_mode_out: "", ckpt_stdout_trunc: false, ckpt_stderr_trunc: false,
+        ckpt_draw_committed: "", ckpt_draw_pending: "", ckpt_draw_partial: "",
+        ckpt_draw_in_frame: false, cache_hit: false, resume_hit: false
+    }
+}
+
+pub fn wasm_playground_session_exec(
+    m $&WasmModule,
+    s $&WasmPlaygroundSession,
+    source &string,
+    events_bin &string
+) bool {
+    $total_steps := 0
+    s.cache_hit = s.ready && s.prepared && s.source == *source
+    s.resume_hit = false
+
+    if !s.cache_hit {
+        $lim_pg := hcore.aq_sel_i(xu_target_os() == 6, WASM_XUOS_PLAYGROUND_MAX_STEPS, WASM_MAX_STEPS)
+        if !(s.ready && !s.prepared && s.inst.ok && s.inst.steps == 0) {
+            s.inst.mem = []u8{}
+            s.inst = wasm_instantiate_limited(m, lim_pg)
+        }
+        if !s.inst.ok {
+            s.ready = false
+            s.prepared = false
+            s.has_checkpoint = false
+            s.err = s.inst.err + ""
+            s.steps = 0
+            s.exit_code = 1
+            s.stdout = ""
+            s.stderr = ""
+            s.draw_out = ""
+            s.mode_out = ""
+            s.truncated = false
+            << false
+        }
+        s.ready = true
+        s.source = *source + ""
+        s.inst.wasi_argv = ["xu-playground", "/program.xu", "/events.bin"]
+        s.inst.wasi_env = ["PWD=/"]
+        s.inst.wasi_input = *source + ""
+        s.inst.wasi_input_pos = 0
+        s.inst.wasi_input_open = false
+        s.inst.wasi_events = ""
+        s.inst.wasi_events_pos = 0
+        s.inst.wasi_events_open = false
+
+        mir_args := [WasmVal{kind: WASM_T_I64, iv: s.mir_addr, fv: 0.0, hi: i64(0)}]
+        r1 := wasm_call_export(m, $&s.inst, "playground_prepare", &mir_args)
+        total_steps += r1.steps
+        $prep_rc := r1.exit_code
+        if r1.ok && r1.results.len > 0 && !s.inst.halted { prep_rc = int(r1.results[0].iv) }
+        if !r1.ok || prep_rc != 0 {
+            s.prepared = false
+            s.has_checkpoint = false
+            s.err = r1.err + ""
+            s.steps = total_steps
+            s.exit_code = prep_rc
+            s.stdout = s.inst.stdout + ""
+            s.stderr = s.inst.stderr + ""
+            s.draw_out = ""
+            s.mode_out = ""
+            s.truncated = s.inst.stdout_trunc || s.inst.stderr_trunc
+            << false
+        }
+        s.prepared = true
+        s.prepared_bytes = s.inst.mem.len
+        s.prep_stdout = s.inst.stdout + ""
+        s.prep_stderr = s.inst.stderr + ""
+        s.prep_stdout_trunc = s.inst.stdout_trunc
+        s.prep_stderr_trunc = s.inst.stderr_trunc
+        s.has_checkpoint = false
+    }
+
+    resume := s.has_checkpoint && s.ckpt_events_bin.len <= events_bin.len && hcore.aq_starts_with(events_bin, s.ckpt_events_bin + "")
+    s.resume_hit = resume
+    if resume {
+        s.inst.stdout = s.ckpt_stdout + ""
+        s.inst.stderr = s.ckpt_stderr + ""
+        s.inst.mode_out = s.ckpt_mode_out + ""
+        s.inst.stdout_trunc = s.ckpt_stdout_trunc
+        s.inst.stderr_trunc = s.ckpt_stderr_trunc
+        s.inst.draw_committed = s.ckpt_draw_committed + ""
+        s.inst.draw_pending = s.ckpt_draw_pending + ""
+        s.inst.draw_partial = s.ckpt_draw_partial + ""
+        s.inst.draw_in_frame = s.ckpt_draw_in_frame
+        s.inst.draw_out = wasm_finalize_draw_out(&s.inst)
+        s.inst.wasi_events = (*events_bin)[s.ckpt_events_bin.len : events_bin.len]
+    } else {
+        s.inst.stdout = s.prep_stdout + ""
+        s.inst.stderr = s.prep_stderr + ""
+        s.inst.mode_out = ""
+        s.inst.stdout_trunc = s.prep_stdout_trunc
+        s.inst.stderr_trunc = s.prep_stderr_trunc
+        s.inst.draw_committed = ""
+        s.inst.draw_pending = ""
+        s.inst.draw_partial = ""
+        s.inst.draw_in_frame = false
+        s.inst.draw_out = ""
+        s.inst.wasi_events = *events_bin + ""
+    }
+    s.inst.wasi_events_pos = 0
+    s.inst.wasi_events_open = false
+    s.inst.halted = false
+    s.inst.err = ""
+    s.inst.exit_code = 0
+    s.has_checkpoint = false
+
+    drive_args := [
+        WasmVal{kind: WASM_T_I64, iv: s.mir_addr, fv: 0.0, hi: i64(0)},
+        WasmVal{kind: WASM_T_I64, iv: s.state_addr, fv: 0.0, hi: i64(0)},
+        WasmVal{kind: WASM_T_I64, iv: i64(hcore.aq_sel_i(resume, 1, 0)), fv: 0.0, hi: i64(0)}
+    ]
+    r2 := wasm_call_export(m, $&s.inst, "playground_drive", &drive_args)
+    total_steps += r2.steps
+    $rc := r2.exit_code
+    if r2.ok && r2.results.len > 0 && !s.inst.halted { rc = int(r2.results[0].iv) }
+
+    if r2.ok && rc == 0 && !s.inst.halted {
+        ckpt_args := [WasmVal{kind: WASM_T_I64, iv: s.state_addr, fv: 0.0, hi: i64(0)}]
+        r_ck := wasm_call_export(m, $&s.inst, "playground_checkpoint", &ckpt_args)
+        total_steps += r_ck.steps
+        $ck_sz := 0
+        if r_ck.ok && r_ck.results.len > 0 && !s.inst.halted { ck_sz = int(r_ck.results[0].iv) }
+        if r_ck.ok && ck_sz > 0 {
+            s.has_checkpoint = true
+            s.ckpt_events_bin = *events_bin + ""
+            s.ckpt_stdout = s.inst.stdout + ""
+            s.ckpt_stderr = s.inst.stderr + ""
+            s.ckpt_mode_out = s.inst.mode_out + ""
+            s.ckpt_stdout_trunc = s.inst.stdout_trunc
+            s.ckpt_stderr_trunc = s.inst.stderr_trunc
+            s.ckpt_draw_committed = s.inst.draw_committed + ""
+            s.ckpt_draw_pending = s.inst.draw_pending + ""
+            s.ckpt_draw_partial = s.inst.draw_partial + ""
+            s.ckpt_draw_in_frame = s.inst.draw_in_frame
+
+            prev_args := [
+                WasmVal{kind: WASM_T_I64, iv: s.mir_addr, fv: 0.0, hi: i64(0)},
+                WasmVal{kind: WASM_T_I64, iv: s.state_addr, fv: 0.0, hi: i64(0)}
+            ]
+            r_pv := wasm_call_export(m, $&s.inst, "playground_preview", &prev_args)
+            total_steps += r_pv.steps
+            if !r_pv.ok {
+                s.err = r_pv.err + ""
+                rc = r_pv.exit_code
+            } else if r_pv.results.len > 0 && !s.inst.halted {
+                rc = int(r_pv.results[0].iv)
+            } else if s.inst.halted {
+                rc = s.inst.exit_code
+            }
+        }
+    } else if !r2.ok {
+        s.err = r2.err + ""
+    }
+
+    s.steps = total_steps
+    s.exit_code = rc
+    s.stdout = s.inst.stdout + ""
+    s.stderr = s.inst.stderr + ""
+    s.draw_out = wasm_finalize_draw_out(&s.inst)
+    s.mode_out = s.inst.mode_out + ""
+    s.truncated = s.inst.stdout_trunc || s.inst.stderr_trunc
+
+    if s.exit_code != 0 { s.has_checkpoint = false }
+    if !r2.ok || s.inst.mem.len > s.prepared_bytes + 67108864 {
+        s.prepared = false
+        s.has_checkpoint = false
+    }
+    << r2.ok && s.err.len == 0
+}
+
+pub fn wasm_run_xu_playground(m $&WasmModule, source &string) WasmExecReport {
+    $sess := wasm_playground_session_new(m, source)
+    ok := wasm_playground_session_exec(m, $&sess, source, &"")
+    rep := WasmExecReport{
+        ok: ok, err: sess.err + "", func_name: "playground_execute",
+        steps: sess.steps, exit_code: sess.exit_code, results: []WasmVal{},
+        stdout: sess.stdout + "", stderr: sess.stderr + "",
+        draw_out: sess.draw_out + "", mode_out: sess.mode_out + "",
+        truncated: sess.truncated
+    }
+    sess.inst.mem = []u8{}
+    << rep
+}
+
+pub fn wasm_format_val(v &WasmVal) string {
+    if v.kind == WASM_T_I32 { << str(int(wasm_sext32(v.iv))) + " (i32)" }
+    if v.kind == WASM_T_I64 { << str(v.iv) + " (i64)" }
+    if v.kind == WASM_T_FUNCREF {
+        if v.iv <= i64(0) { << "null (funcref)" }
+        << "func(" + str(v.iv - i64(1)) + ") (funcref)"
+    }
+    if v.kind == WASM_T_EXTERNREF {
+        if v.iv <= i64(0) { << "null (externref)" }
+        << "extern(" + str(v.iv) + ") (externref)"
+    }
+    if v.kind == WASM_T_V128 {
+        << "v128(" + str(v.iv) + ", " + str(v.hi) + ")"
+    }
+    if v.kind == WASM_T_F32 || v.kind == WASM_T_F64 {
+        whole := int(v.fv)
+        frac := int(math.abs((v.fv - f64(whole)) * 10000.0) + 0.5)
+        $fs := str(frac)
+        while fs.len < 4 { fs = "0" + fs }
+        << str(whole) + "." + fs + hcore.aq_sel_s(v.kind == WASM_T_F32, " (f32)", " (f64)")
+    }
+    << str(v.iv)
+}
+
+pub fn wasm_kind_name(k int) string {
+    if k == 0 { << "func" }
+    if k == 1 { << "table" }
+    if k == 2 { << "memory" }
+    if k == 3 { << "global" }
+    << "unknown"
+}
+
+// === Built-in Binary WASM Module Builders (for horizon://wasm Live Self-Tests) ===
+
+pub fn wasm_push_bytes(dst $&string, bs &[]int) {
+    for i in 0:bs.len { dst.push_byte(bs[i] & 255) }
+}
+
+pub fn wasm_push_uleb(dst $&string, v int) {
+    $x := v
+    for g in 0:5 {
+        b := x & 0x7F
+        x = x >> 7
+        if x == 0 {
+            dst.push_byte(b)
+            <-
+        }
+        dst.push_byte(b | 0x80)
+    }
+}
+
+pub fn wasm_push_str(dst $&string, s string) {
+    wasm_push_uleb(dst, s.len)
+    dst.push_str(s)
+}
+
+pub fn wasm_push_sec(dst $&string, id int, body &string) {
+    dst.push_byte(id & 255)
+    wasm_push_uleb(dst, body.len)
+    dst.push_str(*body)
+}
+
+// Demo 1: Iterative Fibonacci fib(n: i32) -> i32
+pub fn wasm_build_demo_fib() string {
+    $out := ""
+    wasm_push_bytes($&out, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    // Type: (i32) -> i32
+    $sec1 := ""
+    wasm_push_bytes($&sec1, &[1, 0x60, 1, 0x7F, 1, 0x7F])
+    wasm_push_sec($&out, 1, &sec1)
+    // Func: 1 func of type 0
+    $sec3 := ""
+    wasm_push_bytes($&sec3, &[1, 0])
+    wasm_push_sec($&out, 3, &sec3)
+    // Export: "fib" -> func 0
+    $sec7 := ""
+    wasm_push_bytes($&sec7, &[1])
+    wasm_push_str($&sec7, "fib")
+    wasm_push_bytes($&sec7, &[0, 0])
+    wasm_push_sec($&out, 7, &sec7)
+    // Code: locals (3 x i32): local 0=n, local 1=a(0), local 2=b(1), local 3=t
+    // b = 1; while n > 0 { t = a + b; a = b; b = t; n = n - 1 }; return a
+    $code := ""
+    wasm_push_bytes($&code, &[
+        1, 3, 0x7F,
+        0x41, 1, 0x21, 2, // b = 1
+        0x02, 0x40, // block
+          0x03, 0x40, // loop
+            0x20, 0, 0x45, 0x0D, 1, // if n == 0 br 1 (break)
+            0x20, 1, 0x20, 2, 0x6A, 0x21, 3, // t = a + b
+            0x20, 2, 0x21, 1, // a = b
+            0x20, 3, 0x21, 2, // b = t
+            0x20, 0, 0x41, 1, 0x6B, 0x21, 0, // n = n - 1
+            0x0C, 0, // br 0 (continue)
+          0x0B,
+        0x0B,
+        0x20, 1, // return a
+        0x0B
+    ])
+    $sec10 := ""
+    wasm_push_bytes($&sec10, &[1])
+    wasm_push_uleb($&sec10, code.len)
+    sec10.push_str(code)
+    wasm_push_sec($&out, 10, &sec10)
+    << out
+}
+
+// Demo 2: WASI fd_write Hello World (linear memory + data segment + WASI import)
+pub fn wasm_build_demo_wasi() string {
+    msg := "Hello from Pure-Xu WebAssembly 1.0 VM (WASI fd_write)!\n"
+    $out := ""
+    wasm_push_bytes($&out, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    // Type 0: (i32,i32,i32,i32)->i32 ; Type 1: ()->()
+    $sec1 := ""
+    wasm_push_bytes($&sec1, &[2, 0x60, 4, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7F, 0x60, 0, 0])
+    wasm_push_sec($&out, 1, &sec1)
+    // Import: wasi_snapshot_preview1.fd_write (func type 0)
+    $sec2 := ""
+    wasm_push_bytes($&sec2, &[1])
+    wasm_push_str($&sec2, "wasi_snapshot_preview1")
+    wasm_push_str($&sec2, "fd_write")
+    wasm_push_bytes($&sec2, &[0, 0])
+    wasm_push_sec($&out, 2, &sec2)
+    // Func: 1 func of type 1
+    $sec3 := ""
+    wasm_push_bytes($&sec3, &[1, 1])
+    wasm_push_sec($&out, 3, &sec3)
+    // Memory: 1 page
+    $sec5 := ""
+    wasm_push_bytes($&sec5, &[1, 0, 1])
+    wasm_push_sec($&out, 5, &sec5)
+    // Export: "memory" -> mem 0, "_start" -> func 1
+    $sec7 := ""
+    wasm_push_bytes($&sec7, &[2])
+    wasm_push_str($&sec7, "memory")
+    wasm_push_bytes($&sec7, &[2, 0])
+    wasm_push_str($&sec7, "_start")
+    wasm_push_bytes($&sec7, &[0, 1])
+    wasm_push_sec($&out, 7, &sec7)
+    // Code: write iovec at addr 0: [ptr=16, len=msg.len]; call fd_write(1, 0, 1, 8); drop
+    $code := ""
+    wasm_push_bytes($&code, &[
+        0, // 0 local decls
+        0x41, 0, 0x41, 16, 0x36, 2, 0, // mem[0] = 16
+        0x41, 4, 0x41
+    ])
+    wasm_push_uleb($&code, msg.len)
+    wasm_push_bytes($&code, &[
+        0x36, 2, 0, // mem[4] = msg.len
+        0x41, 1, // fd = 1
+        0x41, 0, // iovs = 0
+        0x41, 1, // iovs_len = 1
+        0x41, 8, // nwritten = 8
+        0x10, 0, // call fd_write
+        0x1A,    // drop
+        0x0B
+    ])
+    $sec10 := ""
+    wasm_push_bytes($&sec10, &[1])
+    wasm_push_uleb($&sec10, code.len)
+    sec10.push_str(code)
+    wasm_push_sec($&out, 10, &sec10)
+    // Data segment: offset 16 = msg
+    $sec11 := ""
+    wasm_push_bytes($&sec11, &[1, 0, 0x41, 16, 0x0B])
+    wasm_push_str($&sec11, msg)
+    wasm_push_sec($&out, 11, &sec11)
+    << out
+}
+
+// Demo 3: f64 hypotenuse hypot(a: i32, b: i32) -> f64 using sqrt(a*a + b*b)
+pub fn wasm_build_demo_f64() string {
+    $out := ""
+    wasm_push_bytes($&out, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    // Type 0: (i32, i32) -> f64
+    $sec1 := ""
+    wasm_push_bytes($&sec1, &[1, 0x60, 2, 0x7F, 0x7F, 1, 0x7C])
+    wasm_push_sec($&out, 1, &sec1)
+    $sec3 := ""
+    wasm_push_bytes($&sec3, &[1, 0])
+    wasm_push_sec($&out, 3, &sec3)
+    $sec7 := ""
+    wasm_push_bytes($&sec7, &[1])
+    wasm_push_str($&sec7, "hypot")
+    wasm_push_bytes($&sec7, &[0, 0])
+    wasm_push_sec($&out, 7, &sec7)
+    // Code: sqrt(f64(a)*f64(a) + f64(b)*f64(b))
+    $code := ""
+    wasm_push_bytes($&code, &[
+        0,
+        0x20, 0, 0xB7, // f64.convert_i32_s(a)
+        0x20, 0, 0xB7,
+        0xA2,          // f64.mul
+        0x20, 1, 0xB7, // f64.convert_i32_s(b)
+        0x20, 1, 0xB7,
+        0xA2,          // f64.mul
+        0xA0,          // f64.add
+        0x9F,          // f64.sqrt
+        0x0B
+    ])
+    $sec10 := ""
+    wasm_push_bytes($&sec10, &[1])
+    wasm_push_uleb($&sec10, code.len)
+    sec10.push_str(code)
+    wasm_push_sec($&out, 10, &sec10)
+    << out
+}
+
+// Render any decoded .wasm binary into an HTML5 Inspector + Execution Report page
+pub fn br_render_wasm_inspector_html(url &string, raw &string) string {
+    $m := wasm_decode_module(raw)
+    url_esc := hcore.br_html_escape(url)
+    css := hcore.hz_lab_page_css()
+    head := hcore.br_tag("head", hcore.br_tag("title", "WASM Inspector: " + url_esc) + "\n" + hcore.br_tag("style", css))
+    if !m.ok {
+        err_nav := hcore.br_tag_cls("div", "hz-row", hcore.br_link("horizon://wasm", "WASM Sandbox") + hcore.br_link("horizon://home", "Start Page"))
+        err_bd := hcore.br_tag_cls("div", "hz-panel", hcore.br_tag("h1", "WebAssembly Decode Error") + hcore.br_tag_cls("p", "hz-lead", "Target: " + url_esc) + hcore.br_tag("p", "Error: " + hcore.br_html_escape(&m.err)) + err_nav)
+        << hcore.br_tag("html", head + "\n" + hcore.br_tag("body", hcore.br_tag_cls("div", "hz-lab", err_bd)))
+    }
+
+    summary := "Binary: " + str(raw.len) + " bytes · Version: " + str(m.version) +
+               " · Types: " + str(m.types.len) + " · Imports: " + str(m.imports.len) +
+               " · Funcs: " + str(m.func_types.len) + " · Exports: " + str(m.exports.len) +
+               " · DataSegs: " + str(m.datas.len) + " · Mem: " + str(m.mem_min_pages) + " pages"
+    nav_insp := hcore.br_tag_cls("div", "hz-row", hcore.br_link("horizon://wasm", "WASM Sandbox") + hcore.br_link("horizon://home", "Start Page"))
+    hero := hcore.br_tag_cls("div", "hz-page-head", hcore.br_tag("h1", "Pure-Xu WebAssembly 1.0 Inspector & VM") + hcore.br_tag_cls("p", "hz-lead", "Module: " + url_esc) + hcore.br_tag_cls("p", "hz-muted", summary) + nav_insp)
+
+    // Exports table
+    $exp_rows := hcore.br_tag("tr", hcore.br_tag("th", "Export Name") + hcore.br_tag("th", "Kind") + hcore.br_tag("th", "Index"))
+    lim_e := hcore.aq_min_i(m.exports.len, 24)
+    for ei in 0:lim_e {
+        ex := &m.exports[ei]
+        exp_rows = exp_rows + hcore.br_tag("tr", hcore.br_tag("td", hcore.br_html_escape(&ex.name)) + hcore.br_tag("td", wasm_kind_name(ex.kind)) + hcore.br_tag("td", str(ex.idx)))
+    }
+    exp_tbl := hcore.br_tag("table", exp_rows)
+
+    // Auto-run _start or main (0-arg) if present and module is within sandbox limits
+    $run_html := ""
+    $entry_name := ""
+    for ei in 0:m.exports.len {
+        ex := &m.exports[ei]
+        if ex.kind == 0 && (ex.name == "_start" || ex.name == "main") {
+            entry_name = ex.name + ""
+            <-
+        }
+    }
+    safe_autorun := raw.len <= 262144 && m.func_types.len <= 128 && m.mem_min_pages <= 16
+    if entry_name.len > 0 && safe_autorun {
+        $inst := wasm_instantiate_limited($&m, WASM_INSPECT_MAX_STEPS)
+        if inst.ok {
+            rep := wasm_call_export($&m, $&inst, entry_name, &[]WasmVal{})
+            $res_s := "(void)"
+            if rep.results.len > 0 { res_s = wasm_format_val(&rep.results[0]) }
+            $out_s := rep.stdout
+            if out_s.len == 0 { out_s = "(no stdout)" }
+            run_html = hcore.br_tag_cls("div", "hz-panel", hcore.br_tag("h2", "Execution Output (" + hcore.br_html_escape(&entry_name) + ")") +
+                       hcore.br_tag("p", "Status: " + hcore.aq_sel_s(rep.ok, "OK", "TRAP: " + hcore.br_html_escape(&rep.err)) + " · Steps: " + str(rep.steps) + " · Exit: " + str(rep.exit_code) + " · Return: " + res_s) + hcore.br_tag("pre", hcore.br_html_escape(&out_s)))
+        } else {
+            run_html = hcore.br_tag_cls("div", "hz-panel", hcore.br_tag("h2", "Instantiation Notice") + hcore.br_tag("p", hcore.br_html_escape(&inst.err)))
+        }
+    } else if entry_name.len > 0 {
+        run_html = hcore.br_tag_cls("div", "hz-panel", hcore.br_tag("h2", "Module Decoded (Safe Inspector Mode)") + hcore.br_tag("p", "Large WebAssembly binary (" + str(raw.len) + " B, " + str(m.func_types.len) + " funcs, " + str(m.mem_min_pages) + " initial pages). Auto-running `" + hcore.br_html_escape(&entry_name) + "` is skipped in Inspector view to prevent blocking the browser UI; run it via xulang.org Playground or CLI."))
+    } else {
+        run_html = hcore.br_tag_cls("div", "hz-panel", hcore.br_tag("h2", "Module Ready") + hcore.br_tag("p", "Decoded successfully. No 0-argument _start or main export found; inspect exports below."))
+    }
+
+    shell_insp := hcore.br_tag_cls("div", "hz-lab", hero + "\n" + run_html + "\n" + hcore.br_tag("h2", "Exports (" + str(m.exports.len) + ")") + "\n" + exp_tbl)
+    << hcore.br_tag("html", head + "\n" + hcore.br_tag("body", shell_insp))
+}
+
+// Built-in horizon://wasm Interactive Sandbox & Live Verification Page
+pub fn aq_default_wasm_html() string {
+    // Run all 3 live compiled WASM binary modules through the Pure-Xu VM!
+    fib_bin := wasm_build_demo_fib()
+    $fib_mod := wasm_decode_module(&fib_bin)
+    $fib_inst := wasm_instantiate($&fib_mod)
+    fib_rep := wasm_call_export($&fib_mod, $&fib_inst, "fib", &[WasmVal{kind: WASM_T_I32, iv: i64(20), fv: 0.0, hi: i64(0)}])
+    $fib_res := "ERR"
+    if fib_rep.ok && fib_rep.results.len > 0 { fib_res = wasm_format_val(&fib_rep.results[0]) }
+
+    wasi_bin := wasm_build_demo_wasi()
+    $wasi_mod := wasm_decode_module(&wasi_bin)
+    $wasi_inst := wasm_instantiate($&wasi_mod)
+    wasi_rep := wasm_call_export($&wasi_mod, $&wasi_inst, "_start", &[]WasmVal{})
+    wasi_out := strings.trim_space(&wasi_rep.stdout)
+
+    f64_bin := wasm_build_demo_f64()
+    $f64_mod := wasm_decode_module(&f64_bin)
+    $f64_inst := wasm_instantiate($&f64_mod)
+    f64_rep := wasm_call_export($&f64_mod, $&f64_inst, "hypot", &[
+        WasmVal{kind: WASM_T_I32, iv: i64(3), fv: 0.0, hi: i64(0)},
+        WasmVal{kind: WASM_T_I32, iv: i64(4), fv: 0.0, hi: i64(0)}
+    ])
+    $f64_res := "ERR"
+    if f64_rep.ok && f64_rep.results.len > 0 { f64_res = wasm_format_val(&f64_rep.results[0]) }
+
+    xu_play := hcore.br_https_url("xulang.org/zh/playground/")
+    xu_wasm := hcore.br_https_url("xulang.org/xu-play.wasm")
+    css := hcore.hz_lab_page_css()
+    head := hcore.br_tag("head", hcore.br_tag("title", "WebAssembly 1.0 VM") + "\n" + hcore.br_tag("style", css))
+    nav := hcore.br_tag_cls("div", "hz-row", hcore.br_link("horizon://home", "Start Page") + hcore.br_link("horizon://js", "JS Engine") + hcore.br_link("horizon://settings", "Settings") + hcore.br_link(xu_play, "xulang.org Playground") + hcore.br_link(xu_wasm, "Inspect xu-play.wasm"))
+    hero := hcore.br_tag_cls("div", "hz-page-head", hcore.br_tag("h1", "Pure-Xu WebAssembly 1.0 Runtime") + hcore.br_tag_cls("p", "hz-lead", "Zero C/C++ · Binary .wasm Decoder · Stack-Machine VM · Linear Memory · WASI fd_write · Memory Slots") + nav)
+
+    r0 := hcore.br_tag("tr", hcore.br_tag("th", "Live WASM Module") + hcore.br_tag("th", "Size") + hcore.br_tag("th", "Steps") + hcore.br_tag("th", "Result / Output"))
+    r1 := hcore.br_tag("tr", hcore.br_tag("td", "fib.wasm :: fib(20)") + hcore.br_tag("td", str(fib_bin.len) + " B") + hcore.br_tag("td", str(fib_rep.steps)) + hcore.br_tag("td", fib_res))
+    r2 := hcore.br_tag("tr", hcore.br_tag("td", "wasi_hello.wasm :: _start()") + hcore.br_tag("td", str(wasi_bin.len) + " B") + hcore.br_tag("td", str(wasi_rep.steps)) + hcore.br_tag("td", wasi_out))
+    r3 := hcore.br_tag("tr", hcore.br_tag("td", "hypot_f64.wasm :: hypot(3, 4)") + hcore.br_tag("td", str(f64_bin.len) + " B") + hcore.br_tag("td", str(f64_rep.steps)) + hcore.br_tag("td", f64_res))
+    tbl := hcore.br_tag("table", r0 + r1 + r2 + r3)
+
+    tip := hcore.br_tag_cls("div", "hz-panel", hcore.br_tag_cls("p", "hz-muted", "Open any .wasm URL directly in the Omnibox (for example file:///tmp/app.wasm or https://.../mod.wasm) to decode sections, exports, and live execution."))
+    shell_vm := hcore.br_tag_cls("div", "hz-lab", hero + "\n" + hcore.br_tag("h2", "Live Pure-Xu WASM VM Self-Test Results") + "\n" + tbl + "\n" + tip)
+    << hcore.br_tag("html", head + "\n" + hcore.br_tag("body", shell_vm))
+}

@@ -1,0 +1,1374 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+hnet #"github.com/xulang-org/horizon/net"
+hstyle #"github.com/xulang-org/horizon/style"
+#math
+#strings
+
+fn js_cs_is_ident_byte(c int) bool {
+    << (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 45
+}
+
+fn js_cs_extract_rm_key(sel &string, out_kind $&int, out_val $&string) {
+    *out_kind = 0
+    *out_val = ""
+    n := sel.len
+    if n == 0 { << }
+    $start := 0
+    $pd := 0
+    $bd := 0
+    $qc := 0
+    $esc := false
+    for i in 0:n {
+        c := (*sel)[i] & 255
+        if esc {
+            esc = false
+            ->
+        }
+        if c == 92 {
+            esc = true
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 40 { pd += 1 }
+        else if c == 41 && pd > 0 { pd -= 1 }
+        else if c == 91 { bd += 1 }
+        else if c == 93 && bd > 0 { bd -= 1 }
+        else if pd == 0 && bd == 0 && (c == 32 || c == 9 || c == 10 || c == 13 || c == 62 || c == 43 || c == 126) {
+            start = i + 1
+        }
+    }
+    if start >= n { << }
+    $rm_tag := ""
+    $rm_id := ""
+    $rm_cls := ""
+    $i := start
+    c0 := (*sel)[i] & 255
+    if (c0 >= 97 && c0 <= 122) || (c0 >= 65 && c0 <= 90) {
+        t0 := i
+        i += 1
+        while i < n && js_cs_is_ident_byte((*sel)[i] & 255) { i += 1 }
+        if i < n && (((*sel)[i] & 255) == 92) { << }
+        raw_t := (*sel)[t0:i]
+        rm_tag = hcore.br_to_lower_ascii(&raw_t)
+    }
+    while i < n {
+        c := (*sel)[i] & 255
+        if c == 58 || c == 92 { <- }
+        if c == 42 {
+            i += 1
+            ->
+        }
+        if c == 91 {
+            i += 1
+            $aqc := 0
+            while i < n {
+                ac := (*sel)[i] & 255
+                if aqc != 0 {
+                    if ac == 92 && i + 1 < n {
+                        i += 2
+                        ->
+                    }
+                    if ac == aqc { aqc = 0 }
+                } else {
+                    if ac == 34 || ac == 39 { aqc = ac }
+                    else if ac == 93 {
+                        i += 1
+                        <-
+                    }
+                }
+                i += 1
+            }
+            ->
+        }
+        if c == 35 || c == 46 {
+            is_id := c == 35
+            i += 1
+            p0 := i
+            while i < n && js_cs_is_ident_byte((*sel)[i] & 255) { i += 1 }
+            if i < n && (((*sel)[i] & 255) == 92) { <- }
+            if i > p0 {
+                tok := (*sel)[p0:i]
+                if is_id && rm_id.len == 0 { rm_id = tok }
+                else if !is_id && rm_cls.len == 0 { rm_cls = tok }
+            }
+            ->
+        }
+        <-
+    }
+    if rm_id.len > 0 {
+        *out_kind = 1
+        *out_val = rm_id
+    } else if rm_cls.len > 0 {
+        *out_kind = 2
+        *out_val = rm_cls
+    } else if rm_tag.len > 0 {
+        *out_kind = 3
+        *out_val = rm_tag
+    }
+}
+
+fn js_cs_sheet_prop_bucket(sh $&JsCsParsedSheet, pn &string) int {
+    pi := js_ht_find(&sh.prop_keys, &sh.prop_ht, pn)
+    if pi >= 0 { << pi }
+    idx := sh.prop_keys.len
+    sh.prop_keys.push(*pn + "")
+    sh.prop_rids.push([]int{})
+    sh.prop_vals.push([]string{})
+    sh.prop_imps.push([]bool{})
+    if sh.prop_keys.len >= 12 || sh.prop_ht.len > 0 {
+        if sh.prop_ht.len == 0 || sh.prop_keys.len * 2 >= sh.prop_ht.len {
+            sh.prop_ht = js_ht_rebuild_for(&sh.prop_keys)
+        } else {
+            h := hcore.br_fnv1a_hash(&sh.prop_keys[idx])
+            mask := sh.prop_ht.len - 1
+            $slot := h & mask
+            while sh.prop_ht[slot] != 0 { slot = (slot + 1) & mask }
+            sh.prop_ht[slot] = idx + 1
+        }
+    }
+    << idx
+}
+
+fn js_cs_parse_decls_into_sheet(decls &string, rid int, sh $&JsCsParsedSheet) {
+    $pos := 0
+    n := decls.len
+    while pos < n {
+        $semi := pos
+        $qc := 0
+        $par := 0
+        while semi < n {
+            c := (*decls)[semi] & 255
+            if qc != 0 {
+                if c == qc { qc = 0 }
+            } else {
+                if c == 34 || c == 39 { qc = c }
+                else if c == 40 { par += 1 }
+                else if c == 41 && par > 0 { par -= 1 }
+                else if c == 59 && par == 0 { <- }
+            }
+            semi += 1
+        }
+        decl := strings.trim_space(&(*decls)[pos:semi])
+        pos = semi + 1
+        if decl.len == 0 { -> }
+        col := hcore.br_index_of(&decl, ":", 0)
+        if col <= 0 { -> }
+        pn_raw := strings.trim_space(&decl[0:col])
+        pn := hcore.aq_sel_s(hcore.aq_starts_with(&pn_raw, "--"), pn_raw + "", hcore.br_to_lower_ascii(&pn_raw))
+        $pv := strings.trim_space(&decl[col + 1 : decl.len])
+        $imp := false
+        pv_low := hcore.br_to_lower_ascii(&pv)
+        imp_idx := hcore.br_index_of(&pv_low, "!important", 0)
+        if imp_idx >= 0 {
+            imp = true
+            pv = strings.trim_space(&pv[0:imp_idx])
+        }
+        if !hcore.aq_starts_with(&pn, "--") && !hstyle.js_css_supports(&pn, &pv) { -> }
+        pi := js_cs_sheet_prop_bucket(sh, &pn)
+        rlen := sh.prop_rids[pi].len
+        if rlen > 0 && sh.prop_rids[pi][rlen - 1] == rid {
+            prev_imp := sh.prop_imps[pi][rlen - 1]
+            if imp || !prev_imp {
+                sh.prop_vals[pi][rlen - 1] = pv + ""
+                sh.prop_imps[pi][rlen - 1] = imp
+            }
+        } else {
+            sh.prop_rids[pi].push(rid)
+            sh.prop_vals[pi].push(pv + "")
+            sh.prop_imps[pi].push(imp)
+        }
+    }
+}
+
+fn js_cs_parse_css_block_into(css &string, cur_mqs &[]string, sh $&JsCsParsedSheet, depth int) {
+    if depth > 4 || css.len == 0 { << }
+    $pos := 0
+    n := css.len
+    while pos < n {
+        while pos < n {
+            c := (*css)[pos] & 255
+            if c == 47 && pos + 1 < n && ((*css)[pos + 1] & 255) == 42 {
+                ce := hcore.br_index_of(css, "*/", pos + 2)
+                if ce < 0 {
+                    pos = n
+                    <-
+                }
+                pos = ce + 2
+            } else if c == 32 || c == 9 || c == 10 || c == 13 {
+                pos += 1
+            } else {
+                <-
+            }
+        }
+        if pos >= n { <- }
+        sel_start := pos
+        $qc := 0
+        while pos < n {
+            c := (*css)[pos] & 255
+            if qc != 0 {
+                if c == qc { qc = 0 }
+            } else {
+                if c == 34 || c == 39 { qc = c }
+                else if c == 123 || c == 59 { <- }
+            }
+            pos += 1
+        }
+        if pos >= n { <- }
+        if ((*css)[pos] & 255) == 59 {
+            pos += 1
+            ->
+        }
+        sel_s := strings.trim_space(&(*css)[sel_start:pos])
+        pos += 1
+        blk_start := pos
+        $br_d := 1
+        $q2 := 0
+        while pos < n && br_d > 0 {
+            c := (*css)[pos] & 255
+            if q2 != 0 {
+                if c == q2 { q2 = 0 }
+            } else {
+                if c == 34 || c == 39 { q2 = c }
+                else if c == 123 { br_d += 1 }
+                else if c == 125 { br_d -= 1 }
+            }
+            if br_d > 0 { pos += 1 }
+        }
+        blk_s := (*css)[blk_start:pos]
+        if pos < n { pos += 1 }
+        if sel_s.len == 0 { -> }
+        if (sel_s[0] & 255) == 64 {
+            sel_l := hcore.br_to_lower_ascii(&sel_s)
+            if hcore.aq_starts_with(&sel_l, "@media") {
+                mq_s := strings.trim_space(&sel_s[6:sel_s.len])
+                $next_mqs := []string{}
+                for mi in 0:cur_mqs.len { next_mqs.push(cur_mqs[mi] + "") }
+                if mq_s.len > 0 {
+                    next_mqs.push(mq_s)
+                    sh.has_media = true
+                }
+                js_cs_parse_css_block_into(&blk_s, &next_mqs, sh, depth + 1)
+            } else if hcore.aq_starts_with(&sel_l, "@supports") {
+                sq := strings.trim_space(&sel_s[9:sel_s.len])
+                if sq.len == 0 || hstyle.br_eval_supports_cond(&sq, 0) {
+                    js_cs_parse_css_block_into(&blk_s, cur_mqs, sh, depth + 1)
+                }
+            } else if hcore.aq_starts_with(&sel_l, "@layer") {
+                js_cs_parse_css_block_into(&blk_s, cur_mqs, sh, depth + 1)
+            }
+            ->
+        }
+        if blk_s.len == 0 { -> }
+        alts_raw := hcore.br_css_split_top_level_commas(&sel_s)
+        $alts := []string{}
+        $specs := []int{}
+        $rm_kinds := []int{}
+        $rm_vals := []string{}
+        $max_sp := -1
+        for alt in alts_raw {
+            at := strings.trim_space(&alt)
+            if at.len > 0 {
+                sp := hstyle.br_css_selector_spec(&at)
+                if sp > max_sp { max_sp = sp }
+                $rk := 0
+                $rv := ""
+                js_cs_extract_rm_key(&at, $&rk, $&rv)
+                alts.push(at)
+                specs.push(sp)
+                rm_kinds.push(rk)
+                rm_vals.push(rv)
+            }
+        }
+        if alts.len == 0 { -> }
+        $mqs_c := []string{}
+        for mi in 0:cur_mqs.len { mqs_c.push(cur_mqs[mi] + "") }
+        rid := sh.rules.len
+        sh.rules.push(JsCsParsedRule{
+            mqs: mqs_c,
+            alts: alts,
+            specs: specs,
+            rm_kinds: rm_kinds,
+            rm_vals: rm_vals,
+            max_spec: max_sp
+        })
+        js_cs_parse_decls_into_sheet(&blk_s, rid, sh)
+    }
+}
+
+fn js_cs_expand_data_imports(css &string, depth int) string {
+    if depth >= 4 || css.len == 0 || hcore.br_index_of_ci(css, "@import", 0) < 0 {
+        << *css + ""
+    }
+    imps := hstyle.br_css_extract_imports(css)
+    if imps.len == 0 { << *css + "" }
+    $prefix := ""
+    for ii in 0:imps.len {
+        imp := &imps[ii]
+        if imp.supports.len > 0 && !hstyle.br_eval_supports_cond(&imp.supports, 0) { -> }
+        u_low := hcore.br_to_lower_ascii(&imp.url)
+        if !hcore.aq_starts_with(&u_low, "data:") { -> }
+        sub := hnet.br_decode_data_uri_asset(&imp.url)
+        if sub.len == 0 { -> }
+        $expanded := js_cs_expand_data_imports(&sub, depth + 1)
+        if imp.layer.len > 0 {
+            if imp.layer == "__anon" {
+                expanded = "@layer {\n" + expanded + "\n}"
+            } else {
+                expanded = "@layer " + imp.layer + " {\n" + expanded + "\n}"
+            }
+        }
+        if imp.media.len > 0 {
+            expanded = "@media " + imp.media + " {\n" + expanded + "\n}"
+        }
+        prefix = prefix + "\n" + expanded
+    }
+    if prefix.len == 0 { << *css + "" }
+    stripped := hstyle.br_css_strip_leading_imports(css)
+    << prefix + "\n" + stripped
+}
+
+fn js_cs_get_or_parse_sheet(vm $&JsVm, css &string) int {
+    if css.len == 0 { << -1 }
+    h := hcore.br_fnv1a_hash(css)
+    clen := css.len
+    for i in 0:vm.cs_sheets.len {
+        if vm.cs_sheets[i].css_len == clen && vm.cs_sheets[i].css_hash == h && vm.cs_sheets[i].raw == *css {
+            << i
+        }
+    }
+    if vm.cs_sheets.len >= 64 {
+        vm.cs_sheets = []JsCsParsedSheet{}
+        vm.ext_css_sh_ids = []int{}
+        vm.cs_style_ver = -1
+    }
+    $sh := JsCsParsedSheet{
+        raw: *css + "",
+        css_len: clen,
+        css_hash: h,
+        has_media: false,
+        rules: []JsCsParsedRule{},
+        prop_keys: []string{},
+        prop_ht: []int{},
+        prop_rids: [][]int{},
+        prop_vals: [][]string{},
+        prop_imps: [][]bool{}
+    }
+    $no_mqs := []string{}
+    expanded := js_cs_expand_data_imports(css, 0)
+    js_cs_parse_css_block_into(&expanded, &no_mqs, $&sh, 0)
+    if sh.prop_keys.len > 0 && sh.prop_ht.len == 0 && sh.prop_keys.len >= 6 {
+        sh.prop_ht = js_ht_rebuild_for(&sh.prop_keys)
+    }
+    vm.cs_sheets.push(sh)
+    << vm.cs_sheets.len - 1
+}
+
+fn js_cs_ensure_sheet_caches(vm $&JsVm) {
+    $ei := vm.ext_css_sh_ids.len
+    while ei < vm.ext_css_texts.len {
+        ext_css := vm.ext_css_texts[ei] + ""
+        vm.ext_css_sh_ids.push(js_cs_get_or_parse_sheet(vm, &ext_css))
+        ei += 1
+    }
+    if vm.cs_style_ver != vm.dom.style_ver {
+        vm.cs_style_roots = []int{}
+        vm.cs_style_sh_ids = []int{}
+        $nids_copy := []int{}
+        for i in 0:vm.dom.style_nids.len {
+            nids_copy.push(vm.dom.style_nids[i])
+        }
+        for si in nids_copy {
+            if si >= 0 && si < vm.dom.nodes.len && vm.dom.nodes[si].tag == "style" && hdom.js_dom_is_connected(&vm.dom, si) {
+                s_media := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, si, "media")))
+                $eff_vw_s := 1280
+                $eff_vh_s := 800
+                if vm.window_obj >= 0 && vm.window_obj < vm.objs.len {
+                    iw_v := js_obj_get(vm, vm.window_obj, &"innerWidth")
+                    ih_v := js_obj_get(vm, vm.window_obj, &"innerHeight")
+                    if iw_v.kind == JS_NUM && iw_v.n > 0.0 { eff_vw_s = int(iw_v.n) }
+                    if ih_v.kind == JS_NUM && ih_v.n > 0.0 { eff_vh_s = int(ih_v.n) }
+                }
+                if s_media.len > 0 && !hstyle.br_eval_media_query_vh(&s_media, vm.page_dark, eff_vw_s, eff_vh_s) { -> }
+                sr_s := hdom.js_dom_containing_shadow_root(&vm.dom, si)
+                dr := hcore.aq_sel_i(sr_s >= 0, sr_s, hdom.js_dom_owner_doc_root(&vm.dom, si))
+                if dr >= 0 {
+                    $css_txt := ""
+                    if vm.dom.nodes[si].children.len == 1 {
+                        c0 := vm.dom.nodes[si].children[0]
+                        if c0 >= 0 && c0 < vm.dom.nodes.len && vm.dom.nodes[c0].is_text {
+                            css_txt = vm.dom.nodes[c0].text + ""
+                        } else {
+                            css_txt = hdom.js_dom_get_text(&vm.dom, si)
+                        }
+                    } else if vm.dom.nodes[si].children.len > 0 {
+                        css_txt = hdom.js_dom_get_text(&vm.dom, si)
+                    }
+                    sh_id := js_cs_get_or_parse_sheet(vm, &css_txt)
+                    if sh_id >= 0 {
+                        vm.cs_style_roots.push(dr)
+                        vm.cs_style_sh_ids.push(sh_id)
+                    }
+                }
+            }
+        }
+        for ni in 0:vm.dom.nodes.len {
+            if ni == 0 || vm.dom.nodes[ni].tag == "#shadow-root" {
+                ad_css := hdom.js_dom_get_attr(&vm.dom, ni, "__xjs_adopted_css")
+                if ad_css.len > 0 {
+                    sh_ad := js_cs_get_or_parse_sheet(vm, &ad_css)
+                    if sh_ad >= 0 {
+                        vm.cs_style_roots.push(ni)
+                        vm.cs_style_sh_ids.push(sh_ad)
+                    }
+                }
+            }
+        }
+        vm.cs_style_ver = vm.dom.style_ver
+    }
+}
+
+fn js_cs_scan_decls(decls &string, target_prop &string, spec int, best_val $&string, best_imp $&bool, best_spec $&int, found $&bool) {
+    $pos := 0
+    n := decls.len
+    while pos < n {
+        $semi := pos
+        $qc := 0
+        $par := 0
+        while semi < n {
+            c := (*decls)[semi] & 255
+            if qc != 0 {
+                if c == qc { qc = 0 }
+            } else {
+                if c == 34 || c == 39 { qc = c }
+                else if c == 40 { par += 1 }
+                else if c == 41 && par > 0 { par -= 1 }
+                else if c == 59 && par == 0 { <- }
+            }
+            semi += 1
+        }
+        decl := strings.trim_space(&(*decls)[pos:semi])
+        pos = semi + 1
+        if decl.len == 0 { -> }
+        col := hcore.br_index_of(&decl, ":", 0)
+        if col <= 0 { -> }
+        pn_raw := strings.trim_space(&decl[0:col])
+        pn := hcore.aq_sel_s(hcore.aq_starts_with(&pn_raw, "--"), pn_raw + "", hcore.br_to_lower_ascii(&pn_raw))
+        if pn != *target_prop { -> }
+        $pv := strings.trim_space(&decl[col + 1 : decl.len])
+        $imp := false
+        pv_low := hcore.br_to_lower_ascii(&pv)
+        imp_idx := hcore.br_index_of(&pv_low, "!important", 0)
+        if imp_idx >= 0 {
+            imp = true
+            pv = strings.trim_space(&pv[0:imp_idx])
+        }
+        if !hcore.aq_starts_with(&pn, "--") && !hstyle.js_css_supports(&pn, &pv) { -> }
+        wins := !*found || (imp && !*best_imp) || (imp == *best_imp && spec >= *best_spec)
+        if wins {
+            *found = true
+            *best_val = pv + ""
+            *best_imp = imp
+            *best_spec = spec
+        }
+    }
+}
+
+fn js_cs_eval_sheet(vm $&JsVm, sh_idx int, doc_root int, nid int, prop_kebab &string, elem_tag &string, elem_id &string, elem_cls &string, best_val $&string, best_imp $&bool, best_spec $&int, found $&bool) {
+    if sh_idx < 0 || sh_idx >= vm.cs_sheets.len { << }
+    need_iframe_vp := vm.cs_sheets[sh_idx].has_media && doc_root > 0
+    $eff_vw := 1280
+    $eff_vh := 720
+    if vm.cs_sheets[sh_idx].has_media && doc_root == 0 && vm.window_obj >= 0 && vm.window_obj < vm.objs.len {
+        iw_v := js_obj_get(vm, vm.window_obj, &"innerWidth")
+        ih_v := js_obj_get(vm, vm.window_obj, &"innerHeight")
+        if iw_v.kind == JS_NUM && iw_v.n > 0.0 { eff_vw = int(iw_v.n) }
+        if ih_v.kind == JS_NUM && ih_v.n > 0.0 { eff_vh = int(ih_v.n) }
+    }
+    if need_iframe_vp {
+        $deoid := js_dom_find_exp(vm, doc_root)
+        if deoid >= 0 {
+            hv := js_obj_get(vm, deoid, &"__host_nid")
+            if hv.kind == JS_NUM && hv.n >= 0.0 {
+                hnid := int(hv.n)
+                $wf := false
+                $hf := false
+                wr := js_cs_raw_own_prop(vm, hnid, &"width", $&wf)
+                hr := js_cs_raw_own_prop(vm, hnid, &"height", $&hf)
+                if wf && wr.len > 0 { eff_vw = hcore.aq_max_i(0, int(hcore.br_css_parse_f64(&wr))) }
+                else {
+                    wa := hdom.js_dom_get_attr(&vm.dom, hnid, "width")
+                    eff_vw = hcore.aq_sel_i(wa.len > 0, hcore.aq_max_i(0, int(hcore.br_css_parse_f64(&wa))), 0)
+                }
+                if hf && hr.len > 0 { eff_vh = hcore.aq_max_i(0, int(hcore.br_css_parse_f64(&hr))) }
+                else {
+                    ha := hdom.js_dom_get_attr(&vm.dom, hnid, "height")
+                    eff_vh = hcore.aq_sel_i(ha.len > 0, hcore.aq_max_i(0, int(hcore.br_css_parse_f64(&ha))), 0)
+                }
+            }
+        }
+        if sh_idx >= vm.cs_sheets.len { << }
+    }
+    sh := &vm.cs_sheets[sh_idx]
+    pi := js_ht_find(&sh.prop_keys, &sh.prop_ht, prop_kebab)
+    if pi < 0 { << }
+    rids := &sh.prop_rids[pi]
+    vals := &sh.prop_vals[pi]
+    imps := &sh.prop_imps[pi]
+    for ei in 0:rids.len {
+        rid := rids[ei]
+        imp := imps[ei]
+        if *found && *best_imp && !imp { -> }
+        r := &sh.rules[rid]
+        if *found && *best_imp == imp && r.max_spec < *best_spec { -> }
+        $mq_ok := true
+        for mi in 0:r.mqs.len {
+            if !hstyle.br_eval_media_query_vh(&r.mqs[mi], vm.page_dark, eff_vw, eff_vh) {
+                mq_ok = false
+                <-
+            }
+        }
+        if !mq_ok { -> }
+        $best_sp := -1
+        for ai in 0:r.alts.len {
+            sp := r.specs[ai]
+            if sp <= best_sp { -> }
+            if *found && *best_imp == imp && sp < *best_spec { -> }
+            rk := r.rm_kinds[ai]
+            if rk == 1 {
+                if *elem_id != r.rm_vals[ai] { -> }
+            } else if rk == 3 {
+                if *elem_tag != r.rm_vals[ai] { -> }
+            } else if rk == 2 {
+                if elem_cls.len == 0 || hcore.br_index_of(elem_cls, r.rm_vals[ai], 0) < 0 { -> }
+            }
+            if hdom.js_dom_matches(&vm.dom, doc_root, nid, &r.alts[ai]) {
+                best_sp = sp
+            }
+        }
+        if best_sp >= 0 {
+            wins := !*found || (imp && !*best_imp) || (imp == *best_imp && best_sp >= *best_spec)
+            if wins {
+                *found = true
+                *best_val = vals[ei] + ""
+                *best_imp = imp
+                *best_spec = best_sp
+            }
+        }
+    }
+}
+
+fn js_cs_scan_style_at_property(css_txt &string, target_name &string, out_inh $&bool, out_syn $&string, out_init $&string) bool {
+    if css_txt.len == 0 || hcore.br_index_of(css_txt, "@property", 0) < 0 { << false }
+    $vars := []hstyle.AqCssVar{}
+    _ := hstyle.br_parse_stylesheet_ex(css_txt, false, 1280, $&vars)
+    meta_k := "__prop_meta_" + *target_name
+    for vi in 0:vars.len {
+        if vars[vi].name == meta_k {
+            m := vars[vi].val + ""
+            t1 := hcore.br_index_of(&m, "\t", 0)
+            $t2 := -1
+            if t1 >= 0 { t2 = hcore.br_index_of(&m, "\t", t1 + 1) }
+            if t1 > 0 && t2 > t1 {
+                *out_inh = m[0:t1] == "1"
+                *out_syn = m[t1 + 1 : t2]
+                *out_init = m[t2 + 1 : m.len]
+                << true
+            }
+        }
+    }
+    << false
+}
+
+fn js_cs_lookup_prop_meta(vm $&JsVm, vname &string, out_inh $&bool, out_syn $&string, out_init $&string) bool {
+    *out_inh = true
+    *out_syn = "*"
+    *out_init = ""
+    if !hcore.aq_starts_with(vname, "--") { << false }
+    if vm.window_obj >= 0 && vm.window_obj < vm.objs.len {
+        css_v := js_obj_get(vm, vm.window_obj, &"CSS")
+        if css_v.kind == JS_OBJ && css_v.id >= 0 && css_v.id < vm.objs.len {
+            rp_v := js_obj_get(vm, css_v.id, &"__reg_props")
+            if rp_v.kind == JS_ARR && rp_v.id >= 0 && rp_v.id < vm.arrs.len {
+                aid := rp_v.id
+                for i in 0:vm.arrs[aid].items.len {
+                    it_k := vm.arrs[aid].items[i].kind
+                    it_id := vm.arrs[aid].items[i].id
+                    if it_k == JS_OBJ && it_id >= 0 && it_id < vm.objs.len {
+                        nm_v := js_obj_get(vm, it_id, &"name")
+                        if nm_v.kind == JS_STR && nm_v.s == *vname {
+                            inh_v := js_obj_get(vm, it_id, &"inherits")
+                            syn_v := js_obj_get(vm, it_id, &"syntax")
+                            init_v := js_obj_get(vm, it_id, &"initialValue")
+                            *out_inh = inh_v.kind != JS_BOOL || inh_v.b
+                            *out_syn = hcore.aq_sel_s(syn_v.kind == JS_STR, syn_v.s + "", "*")
+                            *out_init = hcore.aq_sel_s(init_v.kind == JS_STR, init_v.s + "", "")
+                            << true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    $nids := []int{}
+    for i in 0:vm.dom.style_nids.len { nids.push(vm.dom.style_nids[i]) }
+    for si in nids {
+        if si >= 0 && si < vm.dom.nodes.len && vm.dom.nodes[si].tag == "style" && hdom.js_dom_is_connected(&vm.dom, si) {
+            txt := hdom.js_dom_get_text(&vm.dom, si)
+            if js_cs_scan_style_at_property(&txt, vname, out_inh, out_syn, out_init) { << true }
+        }
+    }
+    << false
+}
+
+fn js_cs_raw_own_prop_inner(vm $&JsVm, nid int, prop_kebab &string, out_found $&bool) string {
+    *out_found = false
+    if nid < 0 || nid >= vm.dom.nodes.len || !hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+        << ""
+    }
+    sr_self := hdom.js_dom_containing_shadow_root(&vm.dom, nid)
+    doc_root := hdom.js_dom_owner_doc_root(&vm.dom, nid)
+    eff_root := hcore.aq_sel_i(sr_self >= 0, sr_self, doc_root)
+    $best_v := ""
+    $best_imp := false
+    $best_spec := -1
+    $found := false
+    if eff_root >= 0 {
+        js_cs_ensure_sheet_caches(vm)
+        elem_tag := vm.dom.nodes[nid].tag + ""
+        elem_id := hdom.js_dom_get_attr(&vm.dom, nid, "id")
+        elem_cls := hdom.js_dom_get_attr(&vm.dom, nid, "class")
+        host_sr := hdom.js_dom_get_shadow_root(&vm.dom, nid)
+        st_n := vm.cs_style_sh_ids.len
+        if host_sr >= 0 {
+            for si in 0:st_n {
+                if si < vm.cs_style_sh_ids.len && vm.cs_style_roots[si] == host_sr {
+                    sh_id := vm.cs_style_sh_ids[si]
+                    js_cs_eval_sheet(vm, sh_id, doc_root, nid, prop_kebab, &elem_tag, &elem_id, &elem_cls, $&best_v, $&best_imp, $&best_spec, $&found)
+                }
+            }
+        }
+        if eff_root == 0 {
+            ext_n := vm.ext_css_sh_ids.len
+            for ei in 0:ext_n {
+                if ei < vm.ext_css_sh_ids.len {
+                    sh_id := vm.ext_css_sh_ids[ei]
+                    js_cs_eval_sheet(vm, sh_id, doc_root, nid, prop_kebab, &elem_tag, &elem_id, &elem_cls, $&best_v, $&best_imp, $&best_spec, $&found)
+                }
+            }
+        }
+        for si in 0:st_n {
+            if si < vm.cs_style_sh_ids.len && vm.cs_style_roots[si] == eff_root {
+                sh_id := vm.cs_style_sh_ids[si]
+                js_cs_eval_sheet(vm, sh_id, eff_root, nid, prop_kebab, &elem_tag, &elem_id, &elem_cls, $&best_v, $&best_imp, $&best_spec, $&found)
+            }
+        }
+    }
+    inl := hdom.js_dom_get_attr(&vm.dom, nid, "style")
+    if inl.len > 0 {
+        $inl_v := ""
+        $inl_imp := false
+        $inl_spec := 1000000
+        $inl_found := false
+        js_cs_scan_decls(&inl, prop_kebab, 1000000, $&inl_v, $&inl_imp, $&inl_spec, $&inl_found)
+        if inl_found && (!found || inl_imp || !best_imp) {
+            found = true
+            best_v = inl_v
+        }
+    }
+    *out_found = found
+    << best_v
+}
+
+fn js_cs_extract_font_shorthand(font_sh &string, prop_kebab &string) string {
+    if font_sh.len == 0 || *font_sh == "inherit" || *font_sh == "initial" || *font_sh == "unset" {
+        << ""
+    }
+    ftoks := hcore.br_css_split_top_level_ws(font_sh)
+    $size_found := false
+    $size_ti := -1
+    $f_style := "normal"
+    $f_weight := "400"
+    $f_size_px := 0.0
+    $f_lh := ""
+    for ti in 0:ftoks.len {
+        ft_raw := strings.trim_space(&ftoks[ti])
+        ftt := hcore.br_to_lower_ascii(&ft_raw)
+        if ftt.len == 0 { -> }
+        if !size_found {
+            if ftt == "italic" || ftt == "oblique" {
+                f_style = ftt + ""
+                ->
+            }
+            if ftt == "bold" {
+                f_weight = "700"
+                ->
+            }
+            if ftt == "bolder" {
+                f_weight = "700"
+                ->
+            }
+            if ftt == "normal" {
+                ->
+            }
+            if ftt == "lighter" {
+                f_weight = "300"
+                ->
+            }
+            if ftt == "100" || ftt == "200" || ftt == "300" || ftt == "400" || ftt == "500" || ftt == "600" || ftt == "700" || ftt == "800" || ftt == "900" {
+                f_weight = ftt + ""
+                ->
+            }
+            if ftt == "small-caps" || ftt == "ultra-condensed" || ftt == "extra-condensed" || ftt == "condensed" || ftt == "semi-condensed" || ftt == "semi-expanded" || ftt == "expanded" || ftt == "extra-expanded" || ftt == "ultra-expanded" {
+                ->
+            }
+            $sl := -1
+            $pd_f := 0
+            for si_f in 0:ft_raw.len {
+                ch_f := ft_raw[si_f] & 255
+                if ch_f == 40 { pd_f += 1 }
+                else if ch_f == 41 && pd_f > 0 { pd_f -= 1 }
+                else if ch_f == 47 && pd_f == 0 {
+                    sl = si_f
+                    <-
+                }
+            }
+            $sz_raw := ft_raw + ""
+            $lh_raw := ""
+            if sl > 0 {
+                sz_raw = strings.trim_space(&ft_raw[0:sl])
+                lh_raw = strings.trim_space(&ft_raw[sl + 1 : ft_raw.len])
+            }
+            sz_lo := hcore.br_to_lower_ascii(&sz_raw)
+            $px_v := 0.0
+            if hcore.aq_ends_with(&sz_lo, "px") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 2])
+            } else if hcore.aq_ends_with(&sz_lo, "rem") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 3]) * 16.0
+            } else if hcore.aq_ends_with(&sz_lo, "em") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 2]) * 16.0
+            } else if hcore.aq_ends_with(&sz_lo, "pt") {
+                px_v = hcore.br_css_parse_f64(&sz_lo[0 : sz_lo.len - 2]) * 1.3333
+            } else if sz_lo.len > 0 {
+                $ch0 := sz_lo[0] & 255
+                if (ch0 >= 48 && ch0 <= 57) || ch0 == 46 {
+                    px_v = hcore.br_css_parse_f64(&sz_lo)
+                }
+            }
+            if px_v > 0.0 && px_v <= 1000.0 {
+                size_found = true
+                size_ti = ti
+                f_size_px = px_v
+                f_lh = lh_raw + ""
+            }
+        }
+    }
+    if !size_found { << "" }
+    if *prop_kebab == "font-size" {
+        if f_size_px == f64(int(f_size_px)) { << str(int(f_size_px)) + "px" }
+        << str(int(f_size_px + 0.5)) + "px"
+    }
+    if *prop_kebab == "font-weight" { << f_weight }
+    if *prop_kebab == "font-style" { << f_style }
+    if *prop_kebab == "line-height" {
+        if f_lh.len == 0 || f_lh == "normal" { << "normal" }
+        lh_lo := hcore.br_to_lower_ascii(&f_lh)
+        if hcore.aq_ends_with(&lh_lo, "px") || hcore.aq_ends_with(&lh_lo, "rem") || hcore.aq_ends_with(&lh_lo, "em") {
+            << f_lh
+        }
+        lh_m := hcore.br_css_parse_f64(&lh_lo)
+        if lh_m > 0.0 {
+            lh_px := f_size_px * lh_m
+            << str(int(lh_px + 0.5)) + "px"
+        }
+        << f_lh
+    }
+    if *prop_kebab == "font-family" && size_ti + 1 < ftoks.len {
+        $fam := ""
+        for ti in (size_ti + 1):ftoks.len {
+            if fam.len > 0 { fam.push_byte(32) }
+            fam.push_str(ftoks[ti])
+        }
+        << fam
+    }
+    << ""
+}
+
+fn js_cs_raw_own_prop(vm $&JsVm, nid int, prop_kebab &string, out_found $&bool) string {
+    res := js_cs_raw_own_prop_inner(vm, nid, prop_kebab, out_found)
+    if !*out_found && (*prop_kebab == "font-size" || *prop_kebab == "line-height" || *prop_kebab == "font-family" || *prop_kebab == "font-weight" || *prop_kebab == "font-style") {
+        $f_found := false
+        font_sh := js_cs_raw_own_prop_inner(vm, nid, &"font", $&f_found)
+        if f_found && font_sh.len > 0 {
+            $exp := js_cs_extract_font_shorthand(&font_sh, prop_kebab)
+            if exp.len == 0 && hcore.br_index_of(&font_sh, "var(", 0) >= 0 {
+                res_sh := js_cs_resolve_vars(vm, nid, &font_sh, 0)
+                exp = js_cs_extract_font_shorthand(&res_sh, prop_kebab)
+            }
+            if exp.len > 0 {
+                *out_found = true
+                << exp
+            }
+        }
+    }
+    if *out_found && hcore.aq_starts_with(prop_kebab, "--") {
+        $inh := true
+        $syn := "*"
+        $init_v := ""
+        if js_cs_lookup_prop_meta(vm, prop_kebab, $&inh, $&syn, $&init_v) {
+            if !hstyle.br_css_validate_typed_val(&syn, &res) {
+                *out_found = false
+                << ""
+            }
+        }
+    }
+    << res
+}
+
+fn js_cs_is_inherited(prop &string) bool {
+    if hcore.aq_starts_with(prop, "--") { << true }
+    << *prop == "color" || *prop == "font-size" || *prop == "font-family" ||
+       *prop == "font-weight" || *prop == "font-style" || *prop == "line-height" ||
+       *prop == "text-align" || *prop == "text-transform" || *prop == "letter-spacing" ||
+       *prop == "visibility" || *prop == "cursor" || *prop == "white-space"
+}
+
+fn js_cs_resolve_var_chain(vm $&JsVm, nid int, vname &string) string {
+    $inh := true
+    $syn := "*"
+    $init_v := ""
+    is_reg := js_cs_lookup_prop_meta(vm, vname, $&inh, $&syn, $&init_v)
+    if is_reg && !inh {
+        $f_own := false
+        ov := js_cs_raw_own_prop(vm, nid, vname, $&f_own)
+        if f_own { << ov }
+        << init_v
+    }
+    $cur := nid
+    for g in 0:32 {
+        if cur <= 0 || cur >= vm.dom.nodes.len { <- }
+        $f_var := false
+        vv := js_cs_raw_own_prop(vm, cur, vname, $&f_var)
+        if f_var { << vv }
+        cur = vm.dom.nodes[cur].parent
+    }
+    if is_reg && init_v.len > 0 { << init_v }
+    << ""
+}
+
+fn js_cs_resolve_vars(vm $&JsVm, nid int, raw_v &string, depth int) string {
+    if depth > 8 || hcore.br_index_of(raw_v, "var(", 0) < 0 { << *raw_v + "" }
+    $out := ""
+    $i := 0
+    n := raw_v.len
+    while i < n {
+        vp := hcore.br_index_of(raw_v, "var(", i)
+        if vp < 0 {
+            out = out + (*raw_v)[i:n]
+            <-
+        }
+        out = out + (*raw_v)[i:vp]
+        $j := vp + 4
+        $pd := 1
+        $comma := -1
+        while j < n && pd > 0 {
+            c := (*raw_v)[j] & 255
+            if c == 40 { pd += 1 }
+            else if c == 41 { pd -= 1 }
+            else if c == 44 && pd == 1 && comma < 0 { comma = j }
+            if pd > 0 { j += 1 }
+        }
+        $vname := ""
+        $fb := ""
+        if comma >= 0 && comma < j {
+            vname = strings.trim_space(&(*raw_v)[vp + 4 : comma])
+            fb = strings.trim_space(&(*raw_v)[comma + 1 : j])
+        } else {
+            vname = strings.trim_space(&(*raw_v)[vp + 4 : j])
+        }
+        $res := ""
+        if vname.len > 2 {
+            res = js_cs_resolve_var_chain(vm, nid, &vname)
+        }
+        if res.len == 0 && fb.len > 0 { res = fb }
+        res = js_cs_resolve_vars(vm, nid, &res, depth + 1)
+        out = out + res
+        i = hcore.aq_min_i(n, j + 1)
+    }
+    << out
+}
+
+fn js_dom_parse_css_len(raw_v &string, ref_dim f64, vw f64, vh f64, out_ok $&bool) f64 {
+    *out_ok = false
+    s := hcore.br_to_lower_ascii(&strings.trim_space(raw_v))
+    if s.len == 0 || s == "auto" || s == "none" || s == "inherit" || s == "initial" {
+        << 0.0
+    }
+    if hcore.aq_ends_with(&s, "px") {
+        *out_ok = true
+        << hcore.br_css_parse_f64(&s)
+    }
+    if hcore.aq_ends_with(&s, "vw") {
+        *out_ok = true
+        << vw * hcore.br_css_parse_f64(&s) / 100.0
+    }
+    if hcore.aq_ends_with(&s, "vh") {
+        *out_ok = true
+        << vh * hcore.br_css_parse_f64(&s) / 100.0
+    }
+    if hcore.aq_ends_with(&s, "%") {
+        if ref_dim > 0.0 {
+            *out_ok = true
+            << ref_dim * hcore.br_css_parse_f64(&s) / 100.0
+        }
+        << 0.0
+    }
+    if s == "0" || s == "-0" || s == "+0" {
+        *out_ok = true
+        << 0.0
+    }
+    << 0.0
+}
+
+fn js_dom_estimate_dim(vm $&JsVm, nid int, is_w bool, depth int) f64 {
+    if depth > 16 || nid < 0 || nid >= vm.dom.nodes.len { << -1.0 }
+    $rx := 0
+    $ry := 0
+    $rw := 0
+    $rh := 0
+    if js_dom_rect_find(vm, nid, $&rx, $&ry, $&rw, $&rh) {
+        if is_w && rw > 0 { << f64(rw) }
+        if !is_w && rh > 0 { << f64(rh) }
+    }
+    $vw := 1200.0
+    $vh := 720.0
+    if vm.window_obj >= 0 && vm.window_obj < vm.objs.len {
+        iw_v := js_obj_get(vm, vm.window_obj, &"innerWidth")
+        if iw_v.kind == JS_NUM && iw_v.n > 0.0 { vw = iw_v.n }
+        ih_v := js_obj_get(vm, vm.window_obj, &"innerHeight")
+        if ih_v.kind == JS_NUM && ih_v.n > 0.0 { vh = ih_v.n }
+    }
+    tg := vm.dom.nodes[nid].tag
+    if tg == "html" || tg == "body" {
+        << hcore.aq_sel_f(is_w, vw, vh)
+    }
+    if hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+        dim_prop := hcore.aq_sel_s(is_w, "width", "height")
+        $found := false
+        $raw_v := js_cs_raw_own_prop(vm, nid, &dim_prop, $&found)
+        if found && raw_v.len > 0 {
+            raw_v = strings.trim_space(&js_cs_resolve_vars(vm, nid, &raw_v, 0))
+            $cb := hcore.aq_sel_f(is_w, vw, vh)
+            if hcore.aq_ends_with(&raw_v, "%") {
+                par_dim := js_dom_estimate_dim(vm, vm.dom.nodes[nid].parent, is_w, depth + 1)
+                if par_dim > 0.0 { cb = par_dim }
+            }
+            $ok := false
+            v := js_dom_parse_css_len(&raw_v, cb, vw, vh, $&ok)
+            if ok && v >= 0.0 { << v }
+        }
+        $pos_f := false
+        pos_raw := js_cs_raw_own_prop(vm, nid, &"position", $&pos_f)
+        pos_v := hcore.br_to_lower_ascii(&strings.trim_space(&pos_raw))
+        if pos_f && (pos_v == "absolute" || pos_v == "fixed") {
+            p1 := hcore.aq_sel_s(is_w, "left", "top")
+            p2 := hcore.aq_sel_s(is_w, "right", "bottom")
+            $f1 := false
+            $f2 := false
+            r1 := js_cs_raw_own_prop(vm, nid, &p1, $&f1)
+            r2 := js_cs_raw_own_prop(vm, nid, &p2, $&f2)
+            if f1 && f2 {
+                $cb := hcore.aq_sel_f(is_w, vw, vh)
+                if pos_v != "fixed" {
+                    par_dim := js_dom_estimate_dim(vm, vm.dom.nodes[nid].parent, is_w, depth + 1)
+                    if par_dim > 0.0 { cb = par_dim }
+                }
+                v1_s := js_cs_resolve_vars(vm, nid, &r1, 0)
+                v2_s := js_cs_resolve_vars(vm, nid, &r2, 0)
+                $ok1 := false
+                $ok2 := false
+                o1 := js_dom_parse_css_len(&v1_s, cb, vw, vh, $&ok1)
+                o2 := js_dom_parse_css_len(&v2_s, cb, vw, vh, $&ok2)
+                if ok1 && ok2 {
+                    $rem := cb - o1 - o2
+                    if rem < 0.0 { rem = 0.0 }
+                    << rem
+                }
+            }
+        }
+    }
+    attr_k := hcore.aq_sel_s(is_w, "width", "height")
+    av := hdom.js_dom_get_attr(&vm.dom, nid, attr_k + "")
+    if av.len > 0 {
+        an := hcore.aq_parse_int(&av)
+        if an > 0 { << f64(an) }
+    }
+    << -1.0
+}
+
+pub fn js_compute_style_prop(vm $&JsVm, nid int, prop_kebab &string) string {
+    $raw_v := ""
+    $found := false
+    if nid >= 0 && nid < vm.dom.nodes.len && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+        if *prop_kebab == "display" && (hdom.js_dom_has_attr(&vm.dom, nid, "hidden") || (hdom.js_dom_has_attr(&vm.dom, nid, "popover") && !hdom.js_dom_is_popover_open(&vm.dom, nid))) {
+            << "none"
+        }
+        raw_v = js_cs_raw_own_prop(vm, nid, prop_kebab, $&found)
+        $reg_inh := true
+        $reg_syn := "*"
+        $reg_init := ""
+        is_reg_p := hcore.aq_starts_with(prop_kebab, "--") && js_cs_lookup_prop_meta(vm, prop_kebab, $&reg_inh, $&reg_syn, $&reg_init)
+        if !found && (!is_reg_p || reg_inh) && js_cs_is_inherited(prop_kebab) {
+            $cur := vm.dom.nodes[nid].parent
+            for g in 0:64 {
+                if cur <= 0 || cur >= vm.dom.nodes.len { <- }
+                if vm.dom.nodes[cur].tag == "#shadow-root" {
+                    cur = hdom.js_dom_get_shadow_host(&vm.dom, cur)
+                    ->
+                }
+                $pf := false
+                pv := js_cs_raw_own_prop(vm, cur, prop_kebab, $&pf)
+                if pf && pv != "inherit" {
+                    raw_v = pv
+                    found = true
+                    <-
+                }
+                cur = vm.dom.nodes[cur].parent
+            }
+        }
+        if !found && is_reg_p && reg_init.len > 0 {
+            << reg_init
+        }
+        if found {
+            raw_v = js_cs_resolve_vars(vm, nid, &raw_v, 0)
+            if raw_v == "inherit" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+                par := vm.dom.nodes[nid].parent
+                if par > 0 { << js_compute_style_prop(vm, par, prop_kebab) }
+            }
+            if raw_v.len > 0 {
+                if *prop_kebab == "transform" {
+                    rl_l := hcore.br_to_lower_ascii(&raw_v)
+                    if hcore.br_index_of(&rl_l, "rotatex", 0) >= 0 || hcore.br_index_of(&rl_l, "rotatey", 0) >= 0 ||
+                       hcore.br_index_of(&rl_l, "rotate3d", 0) >= 0 || hcore.br_index_of(&rl_l, "translatez", 0) >= 0 ||
+                       hcore.br_index_of(&rl_l, "translate3d", 0) >= 0 || hcore.br_index_of(&rl_l, "scale3d", 0) >= 0 ||
+                       hcore.br_index_of(&rl_l, "perspective", 0) >= 0 || hcore.br_index_of(&rl_l, "matrix3d", 0) >= 0 {
+                        $tr := hstyle.br_empty_rule("")
+                        hstyle.br_parse_css_transform(&raw_v, vm.vp_w, vm.vp_h, $&tr)
+                        if tr.has_3d_tx {
+                            rad_f := 3.141592653589793 / 180.0
+                            cx := math.cos(tr.rot_x_deg * rad_f)
+                            sx := math.sin(tr.rot_x_deg * rad_f)
+                            cy := math.cos(tr.rot_y_deg * rad_f)
+                            sy := math.sin(tr.rot_y_deg * rad_f)
+                            cz := math.cos(tr.rotate_deg * rad_f)
+                            sz := math.sin(tr.rotate_deg * rad_f)
+                            m00 := cy * cz * tr.scale_x
+                            m01 := (sx * sy * cz + cx * sz) * tr.scale_x
+                            m02 := (-cx * sy * cz + sx * sz) * tr.scale_x
+                            m10 := -cy * sz * tr.scale_y
+                            m11 := (-sx * sy * sz + cx * cz) * tr.scale_y
+                            m12 := (cx * sy * sz + sx * cz) * tr.scale_y
+                            m20 := sy * tr.scale_z
+                            m21 := -sx * cy * tr.scale_z
+                            m22 := cx * cy * tr.scale_z
+                            m23 := hcore.aq_sel_f(tr.tx_persp_px > 0.0, -1.0 / tr.tx_persp_px, 0.0)
+                            << "matrix3d(" + js_format_num(m00) + ", " + js_format_num(m01) + ", " + js_format_num(m02) + ", 0, " +
+                                js_format_num(m10) + ", " + js_format_num(m11) + ", " + js_format_num(m12) + ", 0, " +
+                                js_format_num(m20) + ", " + js_format_num(m21) + ", " + js_format_num(m22) + ", " + js_format_num(m23) + ", " +
+                                js_format_num(f64(tr.tx_dx)) + ", " + js_format_num(f64(tr.tx_dy)) + ", " + js_format_num(tr.tx_dz) + ", 1)"
+                        }
+                    }
+                }
+                << raw_v
+            }
+        }
+    }
+    if *prop_kebab == "width" || *prop_kebab == "height" {
+        $rx := 0
+        $ry := 0
+        $rw := 0
+        $rh := 0
+        if js_dom_rect_find(vm, nid, $&rx, $&ry, $&rw, $&rh) {
+            if *prop_kebab == "width" { << str(rw) + "px" }
+            << str(rh) + "px"
+        }
+        est := js_dom_estimate_dim(vm, nid, *prop_kebab == "width", 0)
+        if est > 0.0 { << str(int(est)) + "px" }
+    }
+    $tg_s := ""
+    if nid >= 0 && nid < vm.dom.nodes.len { tg_s = vm.dom.nodes[nid].tag + "" }
+    if *prop_kebab == "display" {
+        if tg_s == "rp" || tg_s == "head" || tg_s == "script" || tg_s == "style" || tg_s == "meta" || tg_s == "link" || tg_s == "title" || tg_s == "template" { << "none" }
+        if tg_s == "span" || tg_s == "a" || tg_s == "mark" || tg_s == "time" || tg_s == "data" || tg_s == "wbr" || tg_s == "ruby" || tg_s == "rt" || tg_s == "em" || tg_s == "strong" || tg_s == "b" || tg_s == "i" || tg_s == "code" || tg_s == "small" || tg_s == "label" { << "inline" }
+        if tg_s == "button" || tg_s == "input" || tg_s == "select" || tg_s == "textarea" || tg_s == "img" || tg_s == "canvas" || tg_s == "svg" { << "inline-block" }
+        if tg_s == "li" { << "list-item" }
+        if tg_s == "table" { << "table" }
+        if tg_s == "tr" { << "table-row" }
+        if tg_s == "td" || tg_s == "th" { << "table-cell" }
+        << "block"
+    }
+    if *prop_kebab == "visibility" { << "visible" }
+    if *prop_kebab == "opacity" { << "1" }
+    if *prop_kebab == "position" { << "static" }
+    if *prop_kebab == "z-index" { << "auto" }
+    if *prop_kebab == "color" { << "rgb(228, 228, 231)" }
+    if *prop_kebab == "background-color" {
+        if tg_s == "mark" { << "rgb(255, 255, 0)" }
+        << "rgba(0, 0, 0, 0)"
+    }
+    if *prop_kebab == "font-size" { << "14px" }
+    if *prop_kebab == "transform" || *prop_kebab == "animation-name" || *prop_kebab == "perspective" { << "none" }
+    if *prop_kebab == "transform-style" { << "flat" }
+    if *prop_kebab == "backface-visibility" || *prop_kebab == "-webkit-backface-visibility" { << "visible" }
+    if *prop_kebab == "direction" {
+        if hdom.js_dom_effective_dir(&vm.dom, nid) == 2 { << "rtl" }
+        << "ltr"
+    }
+    if *prop_kebab == "animation-duration" || *prop_kebab == "animation-delay" || *prop_kebab == "transition-duration" || *prop_kebab == "transition-delay" { << "0s" }
+    if *prop_kebab == "animation-play-state" { << "running" }
+    if *prop_kebab == "transition-property" { << "all" }
+    if *prop_kebab == "text-transform" { << "none" }
+    if *prop_kebab == "cursor" { << "auto" }
+    if *prop_kebab == "white-space" { << "normal" }
+    if *prop_kebab == "float" { << "none" }
+    << ""
+}
+fn js_build_cssom_style_obj(vm $&JsVm, ctor &string, decls &string) int {
+    so := js_new_obj(vm, -1)
+    js_obj_set(vm, so, "__ctor", jv_str("CSSStyleDeclaration"))
+    js_obj_set(vm, so, "cssText", jv_str(*decls + ""))
+    $cnt := 0
+    $pos := 0
+    n := decls.len
+    while pos < n {
+        $semi := hcore.br_index_of(decls, ";", pos)
+        if semi < 0 { semi = n }
+        part := strings.trim_space(&(*decls)[pos:semi])
+        if part.len > 0 {
+            col := hcore.br_index_of(&part, ":", 0)
+            if col > 0 {
+                pk := hcore.br_to_lower_ascii(&strings.trim_space(&part[0:col]))
+                pv := strings.trim_space(&part[col + 1 : part.len])
+                if hstyle.js_css_validate_decl_for_rule(ctor, &pk, &pv) {
+                    js_obj_set(vm, so, pk + "", jv_str(pv + ""))
+                    js_obj_set(vm, so, hdom.js_dom_kebab_to_camel(&pk), jv_str(pv + ""))
+                    cnt += 1
+                }
+            }
+        }
+        pos = semi + 1
+    }
+    js_obj_set(vm, so, "length", jv_num(f64(cnt)))
+    << so
+}
+
+fn js_init_css_stylesheet_obj(vm $&JsVm, sh int, r_items []JsVal, owner_node JsVal) {
+    r_arr_id := js_new_arr(vm, r_items)
+    on_is_dom := owner_node.kind == JS_DOM
+    on_nid := owner_node.id
+    js_obj_set(vm, sh, "__ctor", jv_str("CSSStyleSheet"))
+    js_obj_set(vm, sh, "cssRules", jv_arr(r_arr_id))
+    js_obj_set(vm, sh, "rules", jv_arr(r_arr_id))
+    js_obj_set(vm, sh, "ownerRule", jv_null())
+    js_obj_set(vm, sh, "ownerNode", owner_node)
+    if on_is_dom {
+        js_obj_set(vm, sh, "__owner_nid", jv_num(f64(on_nid)))
+        if on_nid >= 0 && on_nid < vm.dom.nodes.len && vm.dom.nodes[on_nid].tag == "link" {
+            lhref := hdom.js_dom_get_attr(&vm.dom, on_nid, "href")
+            js_obj_set(vm, sh, "href", jv_str(lhref))
+        } else {
+            js_obj_set(vm, sh, "href", jv_null())
+        }
+    } else {
+        js_obj_set(vm, sh, "href", jv_null())
+    }
+    js_obj_set(vm, sh, "disabled", jv_bool(false))
+    js_obj_set(vm, sh, "insertRule", jv_native("ss.insertRule", sh))
+    js_obj_set(vm, sh, "deleteRule", jv_native("ss.deleteRule", sh))
+    js_obj_set(vm, sh, "replaceSync", jv_native("ss.replaceSync", sh))
+    js_obj_set(vm, sh, "replace", jv_native("ss.replace", sh))
+}
+
+fn js_sync_style_sheet(vm $&JsVm, sid int) {
+    if sid < 0 || sid >= vm.dom.nodes.len { << }
+    if vm.dom.nodes[sid].tag != "style" { << }
+    eoid := js_dom_find_exp(vm, sid)
+    if eoid < 0 { << }
+    shv := js_obj_get(vm, eoid, &"__sheet_oid")
+    if shv.kind != JS_NUM || shv.n < 0.0 { << }
+    sh := int(shv.n)
+    if sh < 0 || sh >= vm.objs.len { << }
+    crv := js_obj_get(vm, sh, &"cssRules")
+    if crv.kind == JS_ARR && crv.id >= 0 && crv.id < vm.arrs.len {
+        css_txt := hdom.js_dom_get_text(&vm.dom, sid)
+        vm.arrs[crv.id].items = js_build_cssom_rules(vm, &css_txt, 0)
+    }
+}
+
+fn js_get_or_create_style_sheet(vm $&JsVm, sid int) int {
+    eoid := js_dom_ensure_exp(vm, sid)
+    shv := js_obj_get(vm, eoid, &"__sheet_oid")
+    if shv.kind == JS_NUM && shv.n >= 0.0 && int(shv.n) < vm.objs.len {
+        js_sync_style_sheet(vm, sid)
+        << int(shv.n)
+    }
+    $r_items := []JsVal{}
+    if sid >= 0 && sid < vm.dom.nodes.len && vm.dom.nodes[sid].tag == "style" {
+        css_txt := hdom.js_dom_get_text(&vm.dom, sid)
+        r_items = js_build_cssom_rules(vm, &css_txt, 0)
+    }
+    sh := js_new_obj(vm, -1)
+    js_init_css_stylesheet_obj(vm, sh, r_items, jv_dom(sid))
+    js_obj_set(vm, eoid, "__sheet_oid", jv_num(f64(sh)))
+    << sh
+}
+
+fn js_build_cssom_rules(vm $&JsVm, css_txt &string, depth int) []JsVal {
+    if depth > 4 { << []JsVal{} }
+    raw_rules := hstyle.js_css_parse_sheet_rules(css_txt)
+    $items := []JsVal{}
+    for ri in 0:raw_rules.len {
+        row := &raw_rules[ri]
+        t1 := hcore.br_index_of(row, "\t", 0)
+        if t1 <= 0 { -> }
+        t2 := hcore.br_index_of(row, "\t", t1 + 1)
+        if t2 < 0 { -> }
+        ctor := (*row)[0:t1]
+        hdr := (*row)[t1 + 1 : t2]
+        body := (*row)[t2 + 1 : row.len]
+        ro := js_new_obj(vm, -1)
+        js_obj_set(vm, ro, "__ctor", jv_str(ctor + ""))
+        js_obj_set(vm, ro, "cssText", jv_str(hdr + " { " + body + " }"))
+        if ctor == "CSSMediaRule" || ctor == "CSSSupportsRule" || ctor == "CSSLayerBlockRule" ||
+           ctor == "CSSContainerRule" || ctor == "CSSScopeRule" || ctor == "CSSStartingStyleRule" {
+            sub := js_build_cssom_rules(vm, &body, depth + 1)
+            sub_arr := jv_arr(js_new_arr(vm, sub))
+            js_obj_set(vm, ro, "cssRules", jv_clone(&sub_arr))
+            js_obj_set(vm, ro, "rules", sub_arr)
+            js_obj_set(vm, ro, "conditionText", jv_str(hdr + ""))
+            js_obj_set(vm, ro, "insertRule", jv_native("v7o.cssg.insertRule", ro))
+            js_obj_set(vm, ro, "deleteRule", jv_native("v7o.cssg.deleteRule", ro))
+            if ctor == "CSSMediaRule" {
+                ml := js_new_obj(vm, -1)
+                js_obj_set(vm, ml, "__ctor", jv_str("MediaList"))
+                js_obj_set(vm, ml, "mediaText", jv_str(hdr + ""))
+                js_obj_set(vm, ro, "media", jv_obj(ml))
+            }
+            if ctor == "CSSLayerBlockRule" { js_obj_set(vm, ro, "name", jv_str(hdr + "")) }
+            if ctor == "CSSContainerRule" {
+                js_obj_set(vm, ro, "containerName", jv_str(""))
+                js_obj_set(vm, ro, "containerQuery", jv_str(hdr + ""))
+            }
+        } else if ctor == "CSSKeyframesRule" {
+            js_obj_set(vm, ro, "name", jv_str(hdr + ""))
+            sub_kf := js_build_cssom_rules(vm, &body, depth + 1)
+            for ki in 0:sub_kf.len {
+                if sub_kf[ki].kind == JS_OBJ && sub_kf[ki].id >= 0 && sub_kf[ki].id < vm.objs.len {
+                    kfo := sub_kf[ki].id
+                    js_obj_set(vm, kfo, "__ctor", jv_str("CSSKeyframeRule"))
+                    kt_raw := js_obj_get(vm, kfo, &"selectorText")
+                    if kt_raw.kind == JS_STR && kt_raw.s.len > 0 {
+                        js_obj_set(vm, kfo, "keyText", jv_str(kt_raw.s + ""))
+                    } else {
+                        ct_s := js_obj_get(vm, kfo, &"cssText").s
+                        bi_k := hcore.br_index_of(&ct_s, "{", 0)
+                        if bi_k > 0 {
+                            js_obj_set(vm, kfo, "keyText", jv_str(strings.trim_space(&ct_s[0:bi_k])))
+                        } else {
+                            js_obj_set(vm, kfo, "keyText", jv_str(""))
+                        }
+                    }
+                }
+            }
+            js_obj_set(vm, ro, "cssRules", jv_arr(js_new_arr(vm, sub_kf)))
+            js_obj_set(vm, ro, "appendRule", jv_native("v7o.csskf.appendRule", ro))
+            js_obj_set(vm, ro, "deleteRule", jv_native("v7o.csskf.deleteRule", ro))
+            js_obj_set(vm, ro, "findRule", jv_native("v7o.csskf.findRule", ro))
+        } else if ctor == "CSSImportRule" {
+            js_obj_set(vm, ro, "href", jv_str(hdr + ""))
+        } else if ctor == "CSSNamespaceRule" {
+            js_obj_set(vm, ro, "namespaceURI", jv_str(hdr + ""))
+            js_obj_set(vm, ro, "prefix", jv_str(""))
+        } else if ctor == "CSSLayerStatementRule" {
+            js_obj_set(vm, ro, "nameList", jv_arr(js_new_arr(vm, [jv_str(hdr + "")])))
+        } else {
+            if ctor == "CSSStyleRule" || ctor == "CSSPageRule" {
+                js_obj_set(vm, ro, "selectorText", jv_str(hdr + ""))
+            }
+            if ctor == "CSSPositionTryRule" {
+                js_obj_set(vm, ro, "name", jv_str(hdr + ""))
+            }
+            if ctor == "CSSViewTransitionRule" {
+                $vt_nav := "none"
+                if hcore.br_index_of(&body, "auto", 0) >= 0 { vt_nav = "auto" }
+                js_obj_set(vm, ro, "navigation", jv_str(vt_nav))
+                $vt_types := []JsVal{}
+                tp_idx := hcore.br_index_of(&body, "types", 0)
+                if tp_idx >= 0 {
+                    col_i := hcore.br_index_of(&body, ":", tp_idx)
+                    if col_i >= 0 {
+                        $end_i := hcore.br_index_of(&body, ";", col_i)
+                        if end_i < 0 { end_i = body.len }
+                        raw_t := strings.trim_space(&body[(col_i + 1):end_i])
+                        $ti := 0
+                        while ti < raw_t.len {
+                            while ti < raw_t.len && (raw_t[ti] & 255) <= 32 { ti += 1 }
+                            t0 := ti
+                            while ti < raw_t.len && (raw_t[ti] & 255) > 32 { ti += 1 }
+                            if ti > t0 { vt_types.push(jv_str(raw_t[t0:ti])) }
+                        }
+                    }
+                }
+                js_obj_set(vm, ro, "types", jv_arr(js_new_arr(vm, vt_types)))
+            }
+            if ctor == "CSSPropertyRule" {
+                js_obj_set(vm, ro, "name", jv_str(hdr + ""))
+                $syn := "*"
+                $inh := false
+                $has_init := false
+                $init_v := ""
+                $ppos := 0
+                blen := body.len
+                while ppos < blen {
+                    $psemi := hcore.br_index_of(&body, ";", ppos)
+                    if psemi < 0 { psemi = blen }
+                    ppart := strings.trim_space(&body[ppos:psemi])
+                    if ppart.len > 0 {
+                        pcol := hcore.br_index_of(&ppart, ":", 0)
+                        if pcol > 0 {
+                            pnl := hcore.br_to_lower_ascii(&strings.trim_space(&ppart[0:pcol]))
+                            pv := strings.trim_space(&ppart[pcol + 1 : ppart.len])
+                            if pnl == "syntax" {
+                                $sv := pv + ""
+                                if sv.len >= 2 && (((sv[0] & 255) == 34 && (sv[sv.len - 1] & 255) == 34) || ((sv[0] & 255) == 39 && (sv[sv.len - 1] & 255) == 39)) {
+                                    sv = sv[1 : sv.len - 1]
+                                }
+                                syn = sv
+                            } else if pnl == "inherits" {
+                                inh = hcore.br_to_lower_ascii(&pv) == "true"
+                            } else if pnl == "initial-value" {
+                                init_v = pv
+                                has_init = true
+                            }
+                        }
+                    }
+                    ppos = psemi + 1
+                }
+                js_obj_set(vm, ro, "syntax", jv_str(syn))
+                js_obj_set(vm, ro, "inherits", jv_bool(inh))
+                if has_init { js_obj_set(vm, ro, "initialValue", jv_str(init_v)) }
+                else { js_obj_set(vm, ro, "initialValue", jv_null()) }
+            }
+            so := js_build_cssom_style_obj(vm, &ctor, &body)
+            js_obj_set(vm, ro, "style", jv_obj(so))
+        }
+        items.push(jv_obj(ro))
+    }
+    << items
+}

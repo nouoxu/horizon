@@ -1,0 +1,1112 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+pub const WASM_T_I32 = 0x7F
+
+pub const WASM_T_I64 = 0x7E
+
+pub const WASM_T_F32 = 0x7D
+
+pub const WASM_T_F64 = 0x7C
+
+pub const WASM_T_VOID = 0x40
+
+pub const WASM_T_FUNCREF = 0x70
+
+pub const WASM_T_EXTERNREF = 0x6F
+
+pub const WASM_T_V128 = 0x7B
+
+const WASM_T_UNKNOWN = -1
+
+pub const WASM_MAX_PAGES = 4096
+
+pub const WASM_XUOS_MAX_PAGES = 2048
+
+pub const WASM_PAGE_SIZE = 65536
+
+const WASM_MAX_STEPS = 16000000000
+
+const WASM_XUOS_PLAYGROUND_MAX_STEPS = 16000000000
+
+const WASM_INSPECT_MAX_STEPS = 2000000
+
+const WASM_MAX_CALL_DEPTH = 1024
+
+// Tier 1 Inline Hot/Warm opcodes (0..70 consecutive -> flat O(1) jump-table dispatch)
+const WOP_LOCAL_GET = 0
+
+const WOP_LGET_I64_LOAD = 1
+
+const WOP_CONST = 2
+
+const WOP_I64_LOAD = 3
+
+const WOP_I64_STORE = 4
+
+const WOP_JMP = 5
+
+const WOP_BR_IF_ELSE = 6
+
+const WOP_I64_CMP_BR2 = 7
+
+const WOP_LOCAL_SET = 8
+
+const WOP_LOCAL_TEE = 9
+
+const WOP_LGET2 = 10
+
+const WOP_LGET_I64_LOAD_LSET = 11
+
+const WOP_LGET_LGET_I64_STORE = 12
+
+const WOP_LGET_CONST_I64_STORE = 13
+
+const WOP_LGET_I64_LOAD_STORE = 14
+
+const WOP_CONST_I64_STORE = 15
+
+const WOP_LGET_ADD_C = 16
+
+const WOP_I64_ADD_C = 17
+
+const WOP_I32_ADD_C = 18
+
+const WOP_I64_CMP_C = 19
+
+const WOP_SP_SUB = 20
+
+const WOP_SP_ADD = 21
+
+const WOP_CONV32 = 22
+
+const WOP_I64_ADD = 23
+
+const WOP_DROP = 24
+
+const WOP_SELECT = 25
+
+const WOP_BR_COND = 26
+
+const WOP_SELECT_BT = 27
+
+const WOP_BR_TABLE = 28
+
+const WOP_CALL = 29
+
+const WOP_RET = 30
+
+const WOP_GLOBAL_GET = 31
+
+const WOP_GLOBAL_SET = 32
+
+const WOP_I32_LOAD = 33
+
+const WOP_I32_LOAD8_U = 34
+
+const WOP_I32_STORE = 35
+
+const WOP_I32_STORE8 = 36
+
+const WOP_LGET_I32_LOAD = 37
+
+const WOP_LOCAL_MOV = 38
+
+const WOP_CONST_LSET = 39
+
+const WOP_I32_ADD = 40
+
+const WOP_I32_SUB = 41
+
+const WOP_I32_MUL = 42
+
+const WOP_I32_AND = 43
+
+const WOP_I32_OR = 44
+
+const WOP_I32_XOR = 45
+
+const WOP_I32_SHL = 46
+
+const WOP_I32_SHR_S = 47
+
+const WOP_I32_SHR_U = 48
+
+const WOP_I32_EQZ = 49
+
+const WOP_I32_CMP = 50
+
+const WOP_I64_SUB = 51
+
+const WOP_I64_MUL = 52
+
+const WOP_I64_AND = 53
+
+const WOP_I64_OR = 54
+
+const WOP_I64_XOR = 55
+
+const WOP_I64_SHL = 56
+
+const WOP_I64_SHR_S = 57
+
+const WOP_I64_SHR_U = 58
+
+const WOP_I64_EQZ = 59
+
+const WOP_I64_CMP = 60
+
+const WOP_I32_CMP_JZ = 61
+
+const WOP_I64_CMP_JZ = 62
+
+const WOP_MEMCPY_Q = 63
+
+const WOP_LGET_DEREF_LOAD = 64
+
+const WOP_LGET_ADD_C_TEE = 65
+
+const WOP_LGET_I64_LOAD2 = 66
+
+const WOP_I64_CMP_C_BR2 = 67
+
+const WOP_I64_CMP_C_JZ = 68
+
+const WOP_I64_ADD_LOAD = 69
+
+const WOP_LGET_I64_STORE = 70
+
+// Tier 2 Cold Out-of-Line opcodes (71..77 in wasm_exec_cold_op)
+const WOP_JNZ_RET = 71
+
+const WOP_CALL_IND = 72
+
+const WOP_COLD_MEM = 73
+
+const WOP_COLD_ALU = 74
+
+const WOP_COLD_FLOAT = 75
+
+const WOP_COLD_SIMD = 76
+
+const WOP_COLD_REF_TBL = 77
+
+const WOP_DEAD_NOP = 255
+
+const WSUB_FC_TRUNC = 0x106
+
+const WSUB_MEM_INIT = 0x107
+
+const WSUB_MEM_COPY = 0x108
+
+const WSUB_MEM_FILL = 0x109
+
+const WSUB_DATA_DROP = 0x10A
+
+const WSUB_TBL_INIT = 0x110
+
+const WSUB_ELEM_DROP = 0x111
+
+const WSUB_TBL_COPY = 0x112
+
+const WSUB_TBL_GROW = 0x113
+
+const WSUB_TBL_SIZE = 0x114
+
+const WSUB_TBL_FILL = 0x115
+
+const WSUB_REF_IS_NULL = 0x116
+
+const WSUB_REF_FUNC = 0x117
+
+const WSUB_TBL_GET = 0x118
+
+const WSUB_TBL_SET = 0x119
+
+const WSUB_BR_TABLE = 0x105
+
+const WHOST_NONE = 0
+
+const WHOST_FD_WRITE = 1
+
+const WHOST_FD_READ = 2
+
+const WHOST_FD_SEEK = 3
+
+const WHOST_FD_CLOSE = 4
+
+const WHOST_FD_PRESTAT_GET = 5
+
+const WHOST_FD_PRESTAT_DIR_NAME = 6
+
+const WHOST_FD_FDSTAT_GET = 7
+
+const WHOST_FD_FILESTAT_GET = 8
+
+const WHOST_PATH_FILESTAT_GET = 9
+
+const WHOST_PATH_OPEN = 10
+
+const WHOST_ARGS_SIZES_GET = 11
+
+const WHOST_ARGS_GET = 12
+
+const WHOST_ENVIRON_SIZES_GET = 13
+
+const WHOST_ENVIRON_GET = 14
+
+const WHOST_CLOCK_TIME_GET = 15
+
+const WHOST_RANDOM_GET = 16
+
+const WHOST_SCHED_YIELD = 17
+
+const WHOST_PROC_EXIT = 18
+
+const WHOST_PRINT_I32 = 19
+
+const WHOST_PRINT_STR = 20
+
+const WHOST_WASI_STUB = 21
+
+// Compact 16-byte packed IR instruction: meta = op[0..7] | aux[8..31] | ext[32..63]
+pub struct WasmIr {
+    pub meta u64
+    pub imm i64
+}
+
+pub struct WasmCompFrame {
+    pub op int
+    pub param_arity int
+    pub result_arity int
+    pub entry_sp int
+    pub outer_unreachable bool
+    pub ir_start int
+    pub jz_ir int
+    pub has_else bool
+    pub ip_fixups []int
+    pub bt_fixups []int
+}
+
+pub struct WasmFuncType {
+    pub params []int
+    pub results []int
+}
+
+pub struct WasmImport {
+    pub mod_name string
+    pub field_name string
+    pub kind int
+    pub type_idx int
+    pub mem_min int
+    pub mem_max int
+    pub mem_has_max bool
+    pub table_elem int
+    pub table_min int
+    pub table_max int
+    pub table_has_max bool
+    pub global_type int
+    pub global_mut bool
+}
+
+pub struct WasmExport {
+    pub name string
+    pub kind int
+    pub idx int
+}
+
+pub struct WasmGlobalDef {
+    pub val_type int
+    pub is_mut bool
+    pub init_iv i64
+    pub init_fv f64
+    pub init_hi i64
+    pub init_global_idx int
+}
+
+pub struct WasmDataSeg {
+    pub mem_idx int
+    pub offset int
+    pub offset_global_idx int
+    pub data_start int
+    pub data_len int
+}
+
+pub struct WasmTableDef {
+    pub elem_type int
+    pub min_len int
+    pub max_len int
+    pub has_max bool
+    pub is_imported bool
+}
+
+pub struct WasmTable {
+    pub elem_type int
+    pub entries []i64
+    pub has_max bool
+    pub max_len int
+}
+
+pub struct WasmElemSeg {
+    pub mode int
+    pub elem_type int
+    pub table_idx int
+    pub offset int
+    pub offset_global_idx int
+    pub func_idxs []int
+    pub item_refs []i64
+    pub item_gidxs []int
+}
+
+pub struct WasmJumpEntry {
+    pub pc int
+    pub else_pc int
+    pub end_pc int
+}
+
+pub struct WasmCodeBody {
+    pub local_types []int
+    pub code_start int
+    pub code_end int
+    pub jumps []WasmJumpEntry
+    pub jumps_ready bool
+    pub ir []WasmIr
+    pub bt_ips []int
+    pub bt_drops []int
+    pub bt_arities []int
+    pub max_sp int
+    pub ir_ready bool
+}
+
+pub struct WasmModule {
+    pub ok bool
+    pub err string
+    pub raw string
+    pub version int
+    pub types []WasmFuncType
+    pub imports []WasmImport
+    pub func_types []int
+    pub num_imported_funcs int
+    pub mem_min_pages int
+    pub mem_max_pages int
+    pub has_mem bool
+    pub has_table bool
+    pub table_min int
+    pub globals []WasmGlobalDef
+    pub exports []WasmExport
+    pub start_func int
+    pub elems []WasmElemSeg
+    pub codes []WasmCodeBody
+    pub datas []WasmDataSeg
+    pub custom_names []string
+    pub import_host_ids []int
+    pub import_type_idxs []int
+    pub type_canon []int
+    pub func_canon []int
+    pub fn_np []int
+    pub fn_nr []int
+    pub fn_nlocals []int
+    pub fn_total_locals []int
+    pub fast_fn []u64
+    pub jit_fn_addrs []u64
+    pub has_jit bool
+    pub num_imported_globals int
+    pub mem_is_imported bool
+    pub table_is_imported bool
+    pub table_has_max bool
+    pub table_max int
+    pub data_count int
+    pub custom_starts []int
+    pub custom_lens []int
+    pub tables []WasmTableDef
+    pub declared_funcs []bool
+    pub global_slot_offs []int
+    pub jit_disabled bool
+}
+
+pub struct WasmImportBindings {
+    pub func_host_ids []int
+    pub has_mem bool
+    pub mem []u8
+    pub mem_pages int
+    pub mem_max_pages int
+    pub has_table bool
+    pub table []int
+    pub table_max int
+    pub tables []WasmTable
+    pub global_vals []WasmVal
+}
+
+pub struct WasmVal {
+    pub kind int
+    pub iv i64
+    pub fv f64
+    pub hi i64
+}
+
+pub struct WasmInstance {
+    pub ok bool
+    pub err string
+    pub halted bool
+    pub exit_code int
+    pub steps int
+    pub step_limit int
+    pub mem []u8
+    pub mem_pages int
+    pub mem_max_pages int
+    pub globals []WasmVal
+    pub table []int
+    pub stdout string
+    pub stderr string
+    pub wasi_argv []string
+    pub wasi_env []string
+    pub wasi_input string
+    pub wasi_input_pos int
+    pub wasi_input_open bool
+    pub wasi_events string
+    pub wasi_events_pos int
+    pub wasi_events_open bool
+    pub draw_out string
+    pub draw_committed string
+    pub draw_pending string
+    pub draw_partial string
+    pub draw_in_frame bool
+    pub stdout_trunc bool
+    pub stderr_trunc bool
+    pub mode_out string
+    pub rng_state u64
+    pub vm_stk []i64
+    pub vm_globals []i64
+    pub cf_raw []u64
+    pub rt_pc usize
+    pub rt_spp usize
+    pub rt_lbp usize
+    pub rt_ir_u usize
+    pub rt_bt_u usize
+    pub rt_stk_u usize
+    pub rt_mem_u usize
+    pub rt_gl_u usize
+    pub rt_cf_u usize
+    pub rt_cfp usize
+    pub rt_stk_cap int
+    pub rt_mem_len i64
+    pub rt_cur_def int
+    pub rt_ret_arity int
+    pub rt_cf_depth int
+    pub rt_steps int
+    pub rt_next_poll int
+    pub rt_bb_pc usize
+    pub rt_done bool
+    pub use_host_yield bool
+    pub host_func_ids []int
+    pub table_max int
+    pub yield_active bool
+    pub yield_callee int
+    pub yield_host_id int
+    pub yield_drop_ret bool
+    pub yield_args []WasmVal
+    pub yield_res_types []int
+    pub tables []WasmTable
+    pub data_dropped []bool
+    pub elem_dropped []bool
+}
+
+pub struct WasmExecCheckpoint {
+    pub active bool
+    pub yielded bool
+    pub done bool
+    pub ok bool
+    pub err string
+    pub func_idx int
+    pub entry_sp int
+    pub depth int
+    pub res_types []int
+    pub results []WasmVal
+    pub saved_stk []i64
+    pub saved_cf []u64
+    pub pc_off int
+    pub bb_off int
+    pub sp_idx int
+    pub lb_idx int
+    pub cur_def int
+    pub ret_arity int
+    pub cf_depth int
+    pub steps int
+    pub next_poll int
+    pub yield_callee int
+    pub yield_host_id int
+    pub yield_drop_ret bool
+    pub yield_args []WasmVal
+    pub yield_res_types []int
+}
+
+pub struct WasmExecReport {
+    pub ok bool
+    pub err string
+    pub func_name string
+    pub steps int
+    pub exit_code int
+    pub results []WasmVal
+    pub stdout string
+    pub stderr string
+    pub draw_out string
+    pub mode_out string
+    pub truncated bool
+}
+
+pub struct WasmPlaygroundSession {
+    pub ready bool
+    pub prepared bool
+    pub mir_addr i64
+    pub state_addr i64
+    pub inst WasmInstance
+    pub err string
+    pub steps int
+    pub exit_code int
+    pub stdout string
+    pub stderr string
+    pub draw_out string
+    pub mode_out string
+    pub truncated bool
+    pub source string
+    pub prepared_bytes int
+    pub prep_stdout string
+    pub prep_stderr string
+    pub prep_stdout_trunc bool
+    pub prep_stderr_trunc bool
+    pub has_checkpoint bool
+    pub ckpt_events_bin string
+    pub ckpt_stdout string
+    pub ckpt_stderr string
+    pub ckpt_mode_out string
+    pub ckpt_stdout_trunc bool
+    pub ckpt_stderr_trunc bool
+    pub ckpt_draw_committed string
+    pub ckpt_draw_pending string
+    pub ckpt_draw_partial string
+    pub ckpt_draw_in_frame bool
+    pub cache_hit bool
+    pub resume_hit bool
+}
+
+fn wasm_mk_ir(op int, imm i64, aux int, ext int) WasmIr {
+    << WasmIr{
+        meta: u64(op & 255) | (u64(aux & 0xFFFFFF) << u64(8)) | (u64(u32(ext)) << u64(32)),
+        imm: imm
+    }
+}
+
+fn wasm_fast_fill(dst usize, vb u8, n int) {
+    if n <= 0 || dst == usize(0) { << }
+    b64 := u64(vb)
+    w := b64 | (b64 << u64(8)) | (b64 << u64(16)) | (b64 << u64(24)) |
+         (b64 << u64(32)) | (b64 << u64(40)) | (b64 << u64(48)) | (b64 << u64(56))
+    unsafe {
+        $p := dst
+        end32 := dst + usize(n - (n & 31))
+        while p < end32 {
+            *(p as *raw u64) = w
+            *((p + usize(8)) as *raw u64) = w
+            *((p + usize(16)) as *raw u64) = w
+            *((p + usize(24)) as *raw u64) = w
+            p += usize(32)
+        }
+        end8 := dst + usize(n - (n & 7))
+        while p < end8 {
+            *(p as *raw u64) = w
+            p += usize(8)
+        }
+        end1 := dst + usize(n)
+        while p < end1 {
+            *(p as *raw u8) = vb
+            p += usize(1)
+        }
+    }
+}
+
+fn wasm_fast_zero(dst usize, n int) {
+    wasm_fast_fill(dst, u8(0), n)
+}
+
+fn wasm_fast_copy(dst usize, src usize, n int) {
+    if n <= 0 || dst == usize(0) || src == usize(0) || dst == src { << }
+    unsafe {
+        if dst < src || dst >= src + usize(n) {
+            $d := dst
+            $s := src
+            end32 := dst + usize(n - (n & 31))
+            while d < end32 {
+                *(d as *raw u64) = *(s as *raw u64)
+                *((d + usize(8)) as *raw u64) = *((s + usize(8)) as *raw u64)
+                *((d + usize(16)) as *raw u64) = *((s + usize(16)) as *raw u64)
+                *((d + usize(24)) as *raw u64) = *((s + usize(24)) as *raw u64)
+                d += usize(32)
+                s += usize(32)
+            }
+            end8 := dst + usize(n - (n & 7))
+            while d < end8 {
+                *(d as *raw u64) = *(s as *raw u64)
+                d += usize(8)
+                s += usize(8)
+            }
+            end1 := dst + usize(n)
+            while d < end1 {
+                *(d as *raw u8) = *(s as *raw u8)
+                d += usize(1)
+                s += usize(1)
+            }
+        } else {
+            $d := dst + usize(n)
+            $s := src + usize(n)
+            while d >= dst + usize(8) {
+                d -= usize(8)
+                s -= usize(8)
+                *(d as *raw u64) = *(s as *raw u64)
+            }
+            while d > dst {
+                d -= usize(1)
+                s -= usize(1)
+                *(d as *raw u8) = *(s as *raw u8)
+            }
+        }
+    }
+}
+
+pub fn wasm_clone_module(src &WasmModule) WasmModule {
+    $ts := []WasmFuncType{}
+    for i in 0:src.types.len {
+        $ps := []int{}
+        for k in 0:src.types[i].params.len { ps.push(src.types[i].params[k]) }
+        $rs := []int{}
+        for k in 0:src.types[i].results.len { rs.push(src.types[i].results[k]) }
+        ts.push(WasmFuncType{params: ps, results: rs})
+    }
+    $imps := []WasmImport{}
+    for i in 0:src.imports.len {
+        im := &src.imports[i]
+        imps.push(WasmImport{
+            mod_name: im.mod_name + "", field_name: im.field_name + "",
+            kind: im.kind, type_idx: im.type_idx,
+            mem_min: im.mem_min, mem_max: im.mem_max, mem_has_max: im.mem_has_max,
+            table_elem: im.table_elem, table_min: im.table_min, table_max: im.table_max, table_has_max: im.table_has_max,
+            global_type: im.global_type, global_mut: im.global_mut
+        })
+    }
+    $ft := []int{}
+    for i in 0:src.func_types.len { ft.push(src.func_types[i]) }
+    $gl := []WasmGlobalDef{}
+    for i in 0:src.globals.len { gl.push(src.globals[i]) }
+    $ex := []WasmExport{}
+    for i in 0:src.exports.len {
+        e := &src.exports[i]
+        ex.push(WasmExport{name: e.name + "", kind: e.kind, idx: e.idx})
+    }
+    $el := []WasmElemSeg{}
+    for i in 0:src.elems.len {
+        $fis := []int{}
+        for k in 0:src.elems[i].func_idxs.len { fis.push(src.elems[i].func_idxs[k]) }
+        $irs := []i64{}
+        for k in 0:src.elems[i].item_refs.len { irs.push(src.elems[i].item_refs[k]) }
+        $igs := []int{}
+        for k in 0:src.elems[i].item_gidxs.len { igs.push(src.elems[i].item_gidxs[k]) }
+        el.push(WasmElemSeg{
+            mode: src.elems[i].mode,
+            elem_type: src.elems[i].elem_type,
+            table_idx: src.elems[i].table_idx,
+            offset: src.elems[i].offset,
+            offset_global_idx: src.elems[i].offset_global_idx,
+            func_idxs: fis,
+            item_refs: irs,
+            item_gidxs: igs
+        })
+    }
+    $cds := []WasmCodeBody{}
+    for i in 0:src.codes.len {
+        $lts := []int{}
+        for k in 0:src.codes[i].local_types.len { lts.push(src.codes[i].local_types[k]) }
+        $jmps := []WasmJumpEntry{}
+        for k in 0:src.codes[i].jumps.len { jmps.push(src.codes[i].jumps[k]) }
+        $irs := []WasmIr{}
+        for k in 0:src.codes[i].ir.len { irs.push(src.codes[i].ir[k]) }
+        $bips := []int{}
+        for k in 0:src.codes[i].bt_ips.len { bips.push(src.codes[i].bt_ips[k]) }
+        $bdrp := []int{}
+        for k in 0:src.codes[i].bt_drops.len { bdrp.push(src.codes[i].bt_drops[k]) }
+        $bart := []int{}
+        for k in 0:src.codes[i].bt_arities.len { bart.push(src.codes[i].bt_arities[k]) }
+        cds.push(WasmCodeBody{
+            local_types: lts, code_start: src.codes[i].code_start, code_end: src.codes[i].code_end,
+            jumps: jmps, jumps_ready: src.codes[i].jumps_ready,
+            ir: irs, bt_ips: bips, bt_drops: bdrp, bt_arities: bart,
+            max_sp: src.codes[i].max_sp, ir_ready: src.codes[i].ir_ready
+        })
+    }
+    $dts := []WasmDataSeg{}
+    for i in 0:src.datas.len { dts.push(src.datas[i]) }
+    $cns := []string{}
+    for i in 0:src.custom_names.len { cns.push(src.custom_names[i] + "") }
+    $csts := []int{}
+    for i in 0:src.custom_starts.len { csts.push(src.custom_starts[i]) }
+    $clns := []int{}
+    for i in 0:src.custom_lens.len { clns.push(src.custom_lens[i]) }
+    $ihids := []int{}
+    for i in 0:src.import_host_ids.len { ihids.push(src.import_host_ids[i]) }
+    $itidxs := []int{}
+    for i in 0:src.import_type_idxs.len { itidxs.push(src.import_type_idxs[i]) }
+    $tcan := []int{}
+    for i in 0:src.type_canon.len { tcan.push(src.type_canon[i]) }
+    $fcan := []int{}
+    for i in 0:src.func_canon.len { fcan.push(src.func_canon[i]) }
+    $fnp := []int{}
+    for i in 0:src.fn_np.len { fnp.push(src.fn_np[i]) }
+    $fnr := []int{}
+    for i in 0:src.fn_nr.len { fnr.push(src.fn_nr[i]) }
+    $fnl := []int{}
+    for i in 0:src.fn_nlocals.len { fnl.push(src.fn_nlocals[i]) }
+    $fntl := []int{}
+    for i in 0:src.fn_total_locals.len { fntl.push(src.fn_total_locals[i]) }
+    $ffn := []u64{}
+    ffn.reserve(cds.len * 4)
+    for i in 0:cds.len {
+        $iru := u64(0)
+        $btu := u64(0)
+        if cds[i].ir_ready {
+            unsafe {
+                iru = *(&cds[i].ir as *raw u64)
+                btu = *(&cds[i].bt_ips as *raw u64)
+            }
+        }
+        ffn.push(iru)
+        ffn.push(btu)
+        $p2 := u64(0)
+        $p3 := u64(0)
+        if i * 4 + 3 < src.fast_fn.len {
+            p2 = src.fast_fn[i * 4 + 2]
+            p3 = src.fast_fn[i * 4 + 3]
+        }
+        ffn.push(p2)
+        ffn.push(p3)
+    }
+    $jfa := []u64{}
+    jfa.reserve(cds.len)
+    for i in 0:cds.len {
+        if i < src.jit_fn_addrs.len {
+            jfa.push(src.jit_fn_addrs[i])
+        } else {
+            jfa.push(u64(0))
+        }
+    }
+    $tdefs := []WasmTableDef{}
+    for i in 0:src.tables.len { tdefs.push(src.tables[i]) }
+    $dfuncs := []bool{}
+    for i in 0:src.declared_funcs.len { dfuncs.push(src.declared_funcs[i]) }
+    $gsoffs := []int{}
+    for i in 0:src.global_slot_offs.len { gsoffs.push(src.global_slot_offs[i]) }
+    if src.has_jit { wasm_jit_mod_acquire() }
+    << WasmModule{
+        ok: src.ok, err: src.err + "", raw: src.raw + "", version: src.version,
+        types: ts, imports: imps, func_types: ft, num_imported_funcs: src.num_imported_funcs,
+        mem_min_pages: src.mem_min_pages, mem_max_pages: src.mem_max_pages, has_mem: src.has_mem,
+        has_table: src.has_table, table_min: src.table_min, globals: gl, exports: ex, start_func: src.start_func,
+        elems: el, codes: cds, datas: dts, custom_names: cns,
+        import_host_ids: ihids, import_type_idxs: itidxs, type_canon: tcan, func_canon: fcan,
+        fn_np: fnp, fn_nr: fnr, fn_nlocals: fnl, fn_total_locals: fntl,
+        fast_fn: ffn, jit_fn_addrs: jfa,
+        has_jit: src.has_jit,
+        num_imported_globals: src.num_imported_globals,
+        mem_is_imported: src.mem_is_imported,
+        table_is_imported: src.table_is_imported,
+        table_has_max: src.table_has_max,
+        table_max: src.table_max,
+        data_count: src.data_count,
+        custom_starts: csts,
+        custom_lens: clns,
+        tables: tdefs,
+        declared_funcs: dfuncs,
+        global_slot_offs: gsoffs,
+        jit_disabled: src.jit_disabled
+    }
+}
+
+pub fn wasm_module_release_jit(m $&WasmModule) {
+    if m.has_jit {
+        m.jit_fn_addrs = []u64{}
+        m.has_jit = false
+        wasm_jit_mod_release()
+    }
+}
+
+pub fn wasm_swap_module(a $&WasmModule, b $&WasmModule) {
+    t_ok := a.ok
+    a.ok = b.ok
+    b.ok = t_ok
+    t_ver := a.version
+    a.version = b.version
+    b.version = t_ver
+    t_nif := a.num_imported_funcs
+    a.num_imported_funcs = b.num_imported_funcs
+    b.num_imported_funcs = t_nif
+    t_mmin := a.mem_min_pages
+    a.mem_min_pages = b.mem_min_pages
+    b.mem_min_pages = t_mmin
+    t_mmax := a.mem_max_pages
+    a.mem_max_pages = b.mem_max_pages
+    b.mem_max_pages = t_mmax
+    t_hm := a.has_mem
+    a.has_mem = b.has_mem
+    b.has_mem = t_hm
+    t_ht := a.has_table
+    a.has_table = b.has_table
+    b.has_table = t_ht
+    t_tm := a.table_min
+    a.table_min = b.table_min
+    b.table_min = t_tm
+    t_sf := a.start_func
+    a.start_func = b.start_func
+    b.start_func = t_sf
+    t_hj := a.has_jit
+    a.has_jit = b.has_jit
+    b.has_jit = t_hj
+    t_nig := a.num_imported_globals
+    a.num_imported_globals = b.num_imported_globals
+    b.num_imported_globals = t_nig
+    t_mi := a.mem_is_imported
+    a.mem_is_imported = b.mem_is_imported
+    b.mem_is_imported = t_mi
+    t_ti := a.table_is_imported
+    a.table_is_imported = b.table_is_imported
+    b.table_is_imported = t_ti
+    t_thm := a.table_has_max
+    a.table_has_max = b.table_has_max
+    b.table_has_max = t_thm
+    t_tx := a.table_max
+    a.table_max = b.table_max
+    b.table_max = t_tx
+    t_dc := a.data_count
+    a.data_count = b.data_count
+    b.data_count = t_dc
+    t_jd := a.jit_disabled
+    a.jit_disabled = b.jit_disabled
+    b.jit_disabled = t_jd
+    unsafe {
+        hcore.wasm_swap_desc((&a.err) as *raw u64, (&b.err) as *raw u64)
+        hcore.wasm_swap_desc((&a.raw) as *raw u64, (&b.raw) as *raw u64)
+        hcore.wasm_swap_desc((&a.types) as *raw u64, (&b.types) as *raw u64)
+        hcore.wasm_swap_desc((&a.imports) as *raw u64, (&b.imports) as *raw u64)
+        hcore.wasm_swap_desc((&a.func_types) as *raw u64, (&b.func_types) as *raw u64)
+        hcore.wasm_swap_desc((&a.globals) as *raw u64, (&b.globals) as *raw u64)
+        hcore.wasm_swap_desc((&a.exports) as *raw u64, (&b.exports) as *raw u64)
+        hcore.wasm_swap_desc((&a.elems) as *raw u64, (&b.elems) as *raw u64)
+        hcore.wasm_swap_desc((&a.codes) as *raw u64, (&b.codes) as *raw u64)
+        hcore.wasm_swap_desc((&a.datas) as *raw u64, (&b.datas) as *raw u64)
+        hcore.wasm_swap_desc((&a.custom_names) as *raw u64, (&b.custom_names) as *raw u64)
+        hcore.wasm_swap_desc((&a.custom_starts) as *raw u64, (&b.custom_starts) as *raw u64)
+        hcore.wasm_swap_desc((&a.custom_lens) as *raw u64, (&b.custom_lens) as *raw u64)
+        hcore.wasm_swap_desc((&a.import_host_ids) as *raw u64, (&b.import_host_ids) as *raw u64)
+        hcore.wasm_swap_desc((&a.import_type_idxs) as *raw u64, (&b.import_type_idxs) as *raw u64)
+        hcore.wasm_swap_desc((&a.type_canon) as *raw u64, (&b.type_canon) as *raw u64)
+        hcore.wasm_swap_desc((&a.func_canon) as *raw u64, (&b.func_canon) as *raw u64)
+        hcore.wasm_swap_desc((&a.fn_np) as *raw u64, (&b.fn_np) as *raw u64)
+        hcore.wasm_swap_desc((&a.fn_nr) as *raw u64, (&b.fn_nr) as *raw u64)
+        hcore.wasm_swap_desc((&a.fn_nlocals) as *raw u64, (&b.fn_nlocals) as *raw u64)
+        hcore.wasm_swap_desc((&a.fn_total_locals) as *raw u64, (&b.fn_total_locals) as *raw u64)
+        hcore.wasm_swap_desc((&a.fast_fn) as *raw u64, (&b.fast_fn) as *raw u64)
+        hcore.wasm_swap_desc((&a.jit_fn_addrs) as *raw u64, (&b.jit_fn_addrs) as *raw u64)
+        hcore.wasm_swap_desc((&a.tables) as *raw u64, (&b.tables) as *raw u64)
+        hcore.wasm_swap_desc((&a.declared_funcs) as *raw u64, (&b.declared_funcs) as *raw u64)
+        hcore.wasm_swap_desc((&a.global_slot_offs) as *raw u64, (&b.global_slot_offs) as *raw u64)
+    }
+}
+
+pub fn wasm_instance_empty() WasmInstance {
+    << WasmInstance{
+        ok: false, err: "", halted: false, exit_code: 0, steps: 0, step_limit: WASM_MAX_STEPS,
+        mem: []u8{}, mem_pages: 0, mem_max_pages: 0,
+        globals: []WasmVal{}, table: []int{}, stdout: "", stderr: "",
+        wasi_argv: []string{}, wasi_env: []string{},
+        wasi_input: "", wasi_input_pos: 0, wasi_input_open: false,
+        wasi_events: "", wasi_events_pos: 0, wasi_events_open: false,
+        draw_out: "", draw_committed: "", draw_pending: "", draw_partial: "",
+        draw_in_frame: false, stdout_trunc: false, stderr_trunc: false,
+        mode_out: "", rng_state: u64(0),
+        vm_stk: []i64{}, vm_globals: []i64{},
+        cf_raw: []u64{},
+        rt_pc: usize(0), rt_spp: usize(0), rt_lbp: usize(0), rt_ir_u: usize(0), rt_bt_u: usize(0),
+        rt_stk_u: usize(0), rt_mem_u: usize(0), rt_gl_u: usize(0),
+        rt_cf_u: usize(0), rt_cfp: usize(0),
+        rt_stk_cap: 0, rt_mem_len: i64(0), rt_cur_def: 0, rt_ret_arity: 0,
+        rt_cf_depth: 0, rt_steps: 0, rt_next_poll: 0, rt_bb_pc: usize(0), rt_done: false,
+        use_host_yield: false, host_func_ids: []int{}, table_max: 65536,
+        yield_active: false, yield_callee: -1, yield_host_id: -1, yield_drop_ret: false,
+        yield_args: []WasmVal{}, yield_res_types: []int{},
+        tables: []WasmTable{}, data_dropped: []bool{}, elem_dropped: []bool{}
+    }
+}
+
+pub fn wasm_swap_instance(a $&WasmInstance, b $&WasmInstance) {
+    t_ok := a.ok
+    a.ok = b.ok
+    b.ok = t_ok
+    t_h := a.halted
+    a.halted = b.halted
+    b.halted = t_h
+    t_ec := a.exit_code
+    a.exit_code = b.exit_code
+    b.exit_code = t_ec
+    t_st := a.steps
+    a.steps = b.steps
+    b.steps = t_st
+    t_sl := a.step_limit
+    a.step_limit = b.step_limit
+    b.step_limit = t_sl
+    t_mp := a.mem_pages
+    a.mem_pages = b.mem_pages
+    b.mem_pages = t_mp
+    t_mmp := a.mem_max_pages
+    a.mem_max_pages = b.mem_max_pages
+    b.mem_max_pages = t_mmp
+    t_wip := a.wasi_input_pos
+    a.wasi_input_pos = b.wasi_input_pos
+    b.wasi_input_pos = t_wip
+    t_wio := a.wasi_input_open
+    a.wasi_input_open = b.wasi_input_open
+    b.wasi_input_open = t_wio
+    t_wep := a.wasi_events_pos
+    a.wasi_events_pos = b.wasi_events_pos
+    b.wasi_events_pos = t_wep
+    t_weo := a.wasi_events_open
+    a.wasi_events_open = b.wasi_events_open
+    b.wasi_events_open = t_weo
+    t_dif := a.draw_in_frame
+    a.draw_in_frame = b.draw_in_frame
+    b.draw_in_frame = t_dif
+    t_ot := a.stdout_trunc
+    a.stdout_trunc = b.stdout_trunc
+    b.stdout_trunc = t_ot
+    t_et := a.stderr_trunc
+    a.stderr_trunc = b.stderr_trunc
+    b.stderr_trunc = t_et
+    t_rng := a.rng_state
+    a.rng_state = b.rng_state
+    b.rng_state = t_rng
+    t_uhy := a.use_host_yield
+    a.use_host_yield = b.use_host_yield
+    b.use_host_yield = t_uhy
+    t_tm := a.table_max
+    a.table_max = b.table_max
+    b.table_max = t_tm
+    t_ya := a.yield_active
+    a.yield_active = b.yield_active
+    b.yield_active = t_ya
+    t_yc := a.yield_callee
+    a.yield_callee = b.yield_callee
+    b.yield_callee = t_yc
+    t_yh := a.yield_host_id
+    a.yield_host_id = b.yield_host_id
+    b.yield_host_id = t_yh
+    t_ydr := a.yield_drop_ret
+    a.yield_drop_ret = b.yield_drop_ret
+    b.yield_drop_ret = t_ydr
+    unsafe {
+        hcore.wasm_swap_desc((&a.err) as *raw u64, (&b.err) as *raw u64)
+        hcore.wasm_swap_desc((&a.mem) as *raw u64, (&b.mem) as *raw u64)
+        hcore.wasm_swap_desc((&a.globals) as *raw u64, (&b.globals) as *raw u64)
+        hcore.wasm_swap_desc((&a.table) as *raw u64, (&b.table) as *raw u64)
+        hcore.wasm_swap_desc((&a.stdout) as *raw u64, (&b.stdout) as *raw u64)
+        hcore.wasm_swap_desc((&a.stderr) as *raw u64, (&b.stderr) as *raw u64)
+        hcore.wasm_swap_desc((&a.wasi_argv) as *raw u64, (&b.wasi_argv) as *raw u64)
+        hcore.wasm_swap_desc((&a.wasi_env) as *raw u64, (&b.wasi_env) as *raw u64)
+        hcore.wasm_swap_desc((&a.wasi_input) as *raw u64, (&b.wasi_input) as *raw u64)
+        hcore.wasm_swap_desc((&a.wasi_events) as *raw u64, (&b.wasi_events) as *raw u64)
+        hcore.wasm_swap_desc((&a.draw_out) as *raw u64, (&b.draw_out) as *raw u64)
+        hcore.wasm_swap_desc((&a.draw_committed) as *raw u64, (&b.draw_committed) as *raw u64)
+        hcore.wasm_swap_desc((&a.draw_pending) as *raw u64, (&b.draw_pending) as *raw u64)
+        hcore.wasm_swap_desc((&a.draw_partial) as *raw u64, (&b.draw_partial) as *raw u64)
+        hcore.wasm_swap_desc((&a.mode_out) as *raw u64, (&b.mode_out) as *raw u64)
+        hcore.wasm_swap_desc((&a.vm_stk) as *raw u64, (&b.vm_stk) as *raw u64)
+        hcore.wasm_swap_desc((&a.vm_globals) as *raw u64, (&b.vm_globals) as *raw u64)
+        hcore.wasm_swap_desc((&a.cf_raw) as *raw u64, (&b.cf_raw) as *raw u64)
+        hcore.wasm_swap_desc((&a.host_func_ids) as *raw u64, (&b.host_func_ids) as *raw u64)
+        hcore.wasm_swap_desc((&a.yield_args) as *raw u64, (&b.yield_args) as *raw u64)
+        hcore.wasm_swap_desc((&a.yield_res_types) as *raw u64, (&b.yield_res_types) as *raw u64)
+        hcore.wasm_swap_desc((&a.tables) as *raw u64, (&b.tables) as *raw u64)
+        hcore.wasm_swap_desc((&a.data_dropped) as *raw u64, (&b.data_dropped) as *raw u64)
+        hcore.wasm_swap_desc((&a.elem_dropped) as *raw u64, (&b.elem_dropped) as *raw u64)
+    }
+}
+
+pub fn wasm_clone_instance(src &WasmInstance) WasmInstance {
+    $mem_c := []u8{}
+    if src.mem.len > 0 {
+        mem_c.reserve(src.mem.len)
+        unsafe {
+            d_ptr := *(&mem_c as *raw u64)
+            d_cap := *((( (&mem_c as *raw u64) as usize ) + usize(16)) as *raw u64)
+            s_ptr := *(&src.mem as *raw u64)
+            if d_ptr != u64(0) && s_ptr != u64(0) && int(d_cap) >= src.mem.len {
+                wasm_fast_copy(usize(d_ptr), usize(s_ptr), src.mem.len)
+                *((( (&mem_c as *raw u64) as usize ) + usize(8)) as *raw u64) = u64(src.mem.len)
+            } else {
+                for i in 0:src.mem.len { mem_c.push(src.mem[i]) }
+            }
+        }
+    }
+    $gl_c := []WasmVal{}
+    for i in 0:src.globals.len { gl_c.push(src.globals[i]) }
+    $tb_c := []int{}
+    for i in 0:src.table.len { tb_c.push(src.table[i]) }
+    $av := []string{}
+    for i in 0:src.wasi_argv.len { av.push(src.wasi_argv[i] + "") }
+    $ev := []string{}
+    for i in 0:src.wasi_env.len { ev.push(src.wasi_env[i] + "") }
+    $vstk := []i64{}
+    for i in 0:src.vm_stk.len { vstk.push(src.vm_stk[i]) }
+    $vg := []i64{}
+    for i in 0:src.vm_globals.len { vg.push(src.vm_globals[i]) }
+    $cfrw := []u64{}
+    cfrw.reserve(src.cf_raw.len)
+    for i in 0:src.cf_raw.len { cfrw.push(src.cf_raw[i]) }
+    $hfids := []int{}
+    for i in 0:src.host_func_ids.len { hfids.push(src.host_func_ids[i]) }
+    $tbls_c := []WasmTable{}
+    for i in 0:src.tables.len {
+        $ents_c := []i64{}
+        for k in 0:src.tables[i].entries.len { ents_c.push(src.tables[i].entries[k]) }
+        tbls_c.push(WasmTable{
+            elem_type: src.tables[i].elem_type,
+            entries: ents_c,
+            has_max: src.tables[i].has_max,
+            max_len: src.tables[i].max_len
+        })
+    }
+    $dd_c := []bool{}
+    for i in 0:src.data_dropped.len { dd_c.push(src.data_dropped[i]) }
+    $ed_c := []bool{}
+    for i in 0:src.elem_dropped.len { ed_c.push(src.elem_dropped[i]) }
+    << WasmInstance{
+        ok: src.ok, err: src.err + "", halted: src.halted, exit_code: src.exit_code,
+        steps: src.steps, step_limit: src.step_limit, mem: mem_c,
+        mem_pages: src.mem_pages, mem_max_pages: src.mem_max_pages,
+        globals: gl_c, table: tb_c, stdout: src.stdout + "", stderr: src.stderr + "",
+        wasi_argv: av, wasi_env: ev,
+        wasi_input: src.wasi_input + "", wasi_input_pos: src.wasi_input_pos, wasi_input_open: src.wasi_input_open,
+        wasi_events: src.wasi_events + "", wasi_events_pos: src.wasi_events_pos, wasi_events_open: src.wasi_events_open,
+        draw_out: src.draw_out + "", draw_committed: src.draw_committed + "",
+        draw_pending: src.draw_pending + "", draw_partial: src.draw_partial + "",
+        draw_in_frame: src.draw_in_frame, stdout_trunc: src.stdout_trunc, stderr_trunc: src.stderr_trunc,
+        mode_out: src.mode_out + "", rng_state: src.rng_state,
+        vm_stk: vstk, vm_globals: vg,
+        cf_raw: cfrw,
+        rt_pc: usize(0), rt_spp: usize(0), rt_lbp: usize(0), rt_ir_u: usize(0), rt_bt_u: usize(0),
+        rt_stk_u: usize(0), rt_mem_u: usize(0), rt_gl_u: usize(0),
+        rt_cf_u: usize(0), rt_cfp: usize(0),
+        rt_stk_cap: 0, rt_mem_len: i64(0), rt_cur_def: 0, rt_ret_arity: 0,
+        rt_cf_depth: 0, rt_steps: 0, rt_next_poll: 0, rt_bb_pc: usize(0), rt_done: false,
+        use_host_yield: src.use_host_yield, host_func_ids: hfids, table_max: src.table_max,
+        yield_active: false, yield_callee: -1, yield_host_id: -1, yield_drop_ret: false,
+        yield_args: []WasmVal{}, yield_res_types: []int{},
+        tables: tbls_c, data_dropped: dd_c, elem_dropped: ed_c
+    }
+}
+

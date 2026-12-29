@@ -1,0 +1,647 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#crypto/aes
+#crypto/cipher
+#hash/crc32
+
+pub fn rtc_sctp_new() RtcSctpState {
+    vtag := (rtc_rand_u32() & 0x7FFFFFFF) | 1
+    tsn := rtc_rand_u32() & 0x3FFFFFFF
+    << RtcSctpState{
+        state: RTC_SCTP_CLOSED, local_port: 5000, remote_port: 5000,
+        local_vtag: vtag, remote_vtag: 0, tx_tsn: tsn, peer_cum_tsn: 0, has_peer_tsn: false,
+        ssn_sids: []int{}, ssn_vals: []int{},
+        reasm_active: false, reasm_sid: -1, reasm_ppid: 0, reasm_buf: ""
+    }
+}
+
+pub fn rtc_sctp_build_pkt(src_port int, dst_port int, vtag int, chunks &string) string {
+    $out := ""
+    rtc_push_be16($&out, src_port & 65535)
+    rtc_push_be16($&out, dst_port & 65535)
+    rtc_push_be32($&out, vtag)
+    rtc_push_be32($&out, 0)
+    out.push_str(*chunks)
+    csum := crc32.checksum_castagnoli(&out)
+    $final := out[0:8]
+    rtc_push_le32($&final, csum)
+    final.push_str(out[12 : out.len])
+    << final
+}
+
+pub fn rtc_sctp_verify_crc32c(pkt &string) bool {
+    if pkt.len < 12 { << false }
+    got := rtc_le32(pkt, 8)
+    $zeroed := (*pkt)[0:8]
+    rtc_push_be32($&zeroed, 0)
+    zeroed.push_str((*pkt)[12 : pkt.len])
+    want := crc32.checksum_castagnoli(&zeroed)
+    << got == want
+}
+
+fn rtc_sctp_chunk(ctype int, cflags int, val &string) string {
+    $c := ""
+    c.push_byte(ctype & 255)
+    c.push_byte(cflags & 255)
+    rtc_push_be16($&c, 4 + val.len)
+    c.push_str(*val)
+    while (c.len % 4) != 0 { c.push_byte(0) }
+    << c
+}
+
+fn rtc_sctp_next_ssn(s $&RtcSctpState, sid int) int {
+    for i in 0:s.ssn_sids.len {
+        if s.ssn_sids[i] == sid {
+            v := s.ssn_vals[i]
+            s.ssn_vals[i] = (v + 1) & 65535
+            << v
+        }
+    }
+    s.ssn_sids.push(sid)
+    s.ssn_vals.push(1)
+    << 0
+}
+
+pub fn rtc_sctp_start(s $&RtcSctpState, out_pkts $&[]string) {
+    if s.state != RTC_SCTP_CLOSED { << }
+    $init_b := ""
+    rtc_push_be32($&init_b, s.local_vtag)
+    rtc_push_be32($&init_b, 262144)
+    rtc_push_be16($&init_b, 1024)
+    rtc_push_be16($&init_b, 1024)
+    rtc_push_be32($&init_b, s.tx_tsn)
+    ch := rtc_sctp_chunk(1, 0, &init_b)
+    out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, 0, &ch))
+    s.state = RTC_SCTP_COOKIE_WAIT
+}
+
+pub fn rtc_sctp_send_data(s $&RtcSctpState, sid int, ppid int, unordered bool, payload &string, out_pkts $&[]string) {
+    if s.state != RTC_SCTP_ESTABLISHED { << }
+    $ssn := 0
+    if !unordered { ssn = rtc_sctp_next_ssn(s, sid) }
+    $mtu := 960
+    if payload.len <= mtu {
+        $flags := 3 // B=2 | E=1
+        if unordered { flags = flags | 4 }
+        $db := ""
+        rtc_push_be32($&db, s.tx_tsn)
+        s.tx_tsn += 1
+        rtc_push_be16($&db, sid & 65535)
+        rtc_push_be16($&db, ssn & 65535)
+        rtc_push_be32($&db, ppid)
+        db.push_str(*payload)
+        ch := rtc_sctp_chunk(0, flags, &db)
+        out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+        <<
+    }
+    $off := 0
+    while off < payload.len {
+        $end := off + mtu
+        if end > payload.len { end = payload.len }
+        $flags := 0
+        if off == 0 { flags = flags | 2 }
+        if end >= payload.len { flags = flags | 1 }
+        if unordered { flags = flags | 4 }
+        seg := (*payload)[off:end]
+        $db := ""
+        rtc_push_be32($&db, s.tx_tsn)
+        s.tx_tsn += 1
+        rtc_push_be16($&db, sid & 65535)
+        rtc_push_be16($&db, ssn & 65535)
+        rtc_push_be32($&db, ppid)
+        db.push_str(seg)
+        ch := rtc_sctp_chunk(0, flags, &db)
+        out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+        off = end
+    }
+}
+
+pub fn rtc_sctp_feed_packet(s $&RtcSctpState, pkt &string, out_pkts $&[]string, out_sids $&[]int, out_ppids $&[]int, out_msgs $&[]string) {
+    if !rtc_sctp_verify_crc32c(pkt) { << }
+    src_p := rtc_be16(pkt, 0)
+    dst_p := rtc_be16(pkt, 2)
+    if src_p > 0 { s.remote_port = src_p }
+    if dst_p > 0 && s.local_port == 5000 { s.local_port = dst_p }
+    $pos := 12
+    $need_sack := false
+    while pos + 4 <= pkt.len {
+        ctype := (*pkt)[pos] & 255
+        cflags := (*pkt)[pos + 1] & 255
+        clen := rtc_be16(pkt, pos + 2)
+        if clen < 4 || pos + clen > pkt.len { <- }
+        cval := (*pkt)[pos + 4 : pos + clen]
+        padded := ((clen + 3) / 4) * 4
+        pos += padded
+
+        if ctype == 1 && cval.len >= 16 {
+            // INIT -> INIT-ACK
+            s.remote_vtag = rtc_be32(&cval, 0)
+            $ack_b := ""
+            rtc_push_be32($&ack_b, s.local_vtag)
+            rtc_push_be32($&ack_b, 262144)
+            rtc_push_be16($&ack_b, 1024)
+            rtc_push_be16($&ack_b, 1024)
+            rtc_push_be32($&ack_b, s.tx_tsn)
+            // Cookie param (type=7, len=16)
+            cookie := rtc_rand_bytes(12)
+            rtc_push_be16($&ack_b, 7)
+            rtc_push_be16($&ack_b, 4 + cookie.len)
+            ack_b.push_str(cookie)
+            ch := rtc_sctp_chunk(2, 0, &ack_b)
+            out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+        } else if ctype == 2 && cval.len >= 16 {
+            // INIT-ACK -> COOKIE-ECHO
+            s.remote_vtag = rtc_be32(&cval, 0)
+            $cookie := "XUCOOKIE0001"
+            $ppos := 16
+            while ppos + 4 <= cval.len {
+                pt := rtc_be16(&cval, ppos)
+                pl := rtc_be16(&cval, ppos + 2)
+                if pl >= 4 && ppos + pl <= cval.len && pt == 7 {
+                    cookie = cval[ppos + 4 : ppos + pl]
+                    <-
+                }
+                ppos += ((hcore.aq_max_i(4, pl) + 3) / 4) * 4
+            }
+            ch := rtc_sctp_chunk(10, 0, &cookie)
+            out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+            s.state = RTC_SCTP_COOKIE_ECHOED
+        } else if ctype == 10 {
+            // COOKIE-ECHO -> COOKIE-ACK + established
+            empty_c := ""
+            ch := rtc_sctp_chunk(11, 0, &empty_c)
+            out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+            s.state = RTC_SCTP_ESTABLISHED
+        } else if ctype == 11 {
+            s.state = RTC_SCTP_ESTABLISHED
+        } else if ctype == 0 && cval.len >= 12 {
+            tsn := rtc_be32(&cval, 0)
+            sid := rtc_be16(&cval, 4)
+            ppid := rtc_be32(&cval, 8)
+            user_data := cval[12 : cval.len]
+            s.peer_cum_tsn = tsn
+            s.has_peer_tsn = true
+            need_sack = true
+            is_b := (cflags & 2) != 0
+            is_e := (cflags & 1) != 0
+            if is_b && is_e {
+                out_sids.push(sid)
+                out_ppids.push(ppid)
+                out_msgs.push(user_data)
+            } else {
+                if is_b || !s.reasm_active {
+                    s.reasm_active = true
+                    s.reasm_sid = sid
+                    s.reasm_ppid = ppid
+                    s.reasm_buf = user_data + ""
+                } else if s.reasm_sid == sid {
+                    s.reasm_buf = s.reasm_buf + user_data
+                }
+                if is_e && s.reasm_active {
+                    out_sids.push(s.reasm_sid)
+                    out_ppids.push(s.reasm_ppid)
+                    out_msgs.push(s.reasm_buf + "")
+                    s.reasm_active = false
+                    s.reasm_buf = ""
+                }
+            }
+        } else if ctype == 4 {
+            ch := rtc_sctp_chunk(5, 0, &cval)
+            out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+        } else if ctype == 7 {
+            empty_s := ""
+            ch := rtc_sctp_chunk(8, 0, &empty_s)
+            out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+            s.state = RTC_SCTP_CLOSED
+        } else if ctype == 8 {
+            empty_c := ""
+            ch := rtc_sctp_chunk(14, 0, &empty_c)
+            out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+            s.state = RTC_SCTP_CLOSED
+        }
+    }
+    if need_sack && s.has_peer_tsn {
+        $sb := ""
+        rtc_push_be32($&sb, s.peer_cum_tsn)
+        rtc_push_be32($&sb, 262144)
+        rtc_push_be16($&sb, 0)
+        rtc_push_be16($&sb, 0)
+        ch := rtc_sctp_chunk(3, 0, &sb)
+        out_pkts.push(rtc_sctp_build_pkt(s.local_port, s.remote_port, s.remote_vtag, &ch))
+    }
+}
+
+pub fn rtc_dcep_build_open(label &string, proto &string, ordered bool, max_retx int, max_life int) string {
+    $ctype := hcore.aq_sel_i(ordered, 0x00, 0x80)
+    $rel_param := 0
+    if max_retx >= 0 {
+        ctype = hcore.aq_sel_i(ordered, 0x01, 0x81)
+        rel_param = max_retx
+    } else if max_life >= 0 {
+        ctype = hcore.aq_sel_i(ordered, 0x02, 0x82)
+        rel_param = max_life
+    }
+    $out := ""
+    out.push_byte(0x03)
+    out.push_byte(ctype)
+    rtc_push_be16($&out, 256)
+    rtc_push_be32($&out, rel_param)
+    rtc_push_be16($&out, label.len)
+    rtc_push_be16($&out, proto.len)
+    out.push_str(*label)
+    out.push_str(*proto)
+    << out
+}
+
+pub fn rtc_dcep_build_ack() string {
+    $out := ""
+    out.push_byte(2)
+    << out
+}
+
+pub fn rtc_dcep_parse_open(msg &string, out_label $&string, out_proto $&string, out_ordered $&bool, out_max_retx $&int, out_max_life $&int) bool {
+    if msg.len < 12 || ((*msg)[0] & 255) != 0x03 { << false }
+    ctype := (*msg)[1] & 255
+    rel_p := rtc_be32(msg, 4)
+    llen := rtc_be16(msg, 8)
+    plen := rtc_be16(msg, 10)
+    if 12 + llen + plen > msg.len { << false }
+    *out_ordered = (ctype & 0x80) == 0
+    $mretx := -1
+    $mlife := -1
+    base_ct := ctype & 0x7F
+    if base_ct == 0x01 { mretx = rel_p }
+    else if base_ct == 0x02 { mlife = rel_p }
+    *out_max_retx = mretx
+    *out_max_life = mlife
+    *out_label = (*msg)[12 : 12 + llen]
+    *out_proto = (*msg)[12 + llen : 12 + llen + plen]
+    << true
+}
+
+pub fn rtc_srtp_dir_empty() RtcSrtpDir {
+    << RtcSrtpDir{
+        ready: false, profile: 0,
+        enc_key: "", auth_key: "", salt: "",
+        rtcp_enc_key: "", rtcp_auth_key: "", rtcp_salt: "",
+        roc: 0, last_seq: 0, has_seq: false, srtcp_idx: 0,
+        replay_mask: u64(0), replay_top: u64(0), replay_inited: false
+    }
+}
+
+fn rtc_bytes_zero_arr(n int) []int {
+    $b := []int{}
+    b.reserve(n)
+    for i in 0:n {
+        _ := i
+        b.push(0)
+    }
+    << b
+}
+
+fn rtc_bytes_arr_to_str(b &[]int) string {
+    $s := ""
+    for i in 0:b.len { s.push_byte(b[i] & 255) }
+    << s
+}
+
+fn rtc_zeros_str(n int) string {
+    $s := ""
+    for i in 0:n {
+        _ := i
+        s.push_byte(0)
+    }
+    << s
+}
+
+fn rtc_srtp_kdf(mkey &string, msalt &string, label int, out_len int) string {
+    $ivb := rtc_bytes_zero_arr(16)
+    n := hcore.aq_min_i(14, msalt.len)
+    for i in 0:n { ivb[i] = (*msalt)[i] & 255 }
+    ivb[7] = (ivb[7] & 255) ^ (label & 255)
+    iv := rtc_bytes_arr_to_str(&ivb)
+    cph := aes.new_cipher(mkey) >>> (err) { _ := err
+        << rtc_zeros_str(out_len) }
+    zeros := rtc_zeros_str(out_len)
+    << cipher.encrypt_ctr(&cph, &iv, &zeros) >>> (err) { _ := err
+        << rtc_zeros_str(out_len) }
+}
+
+pub fn rtc_srtp_init_dir(dir $&RtcSrtpDir, profile int, mkey &string, msalt &string) {
+    dir.ready = false
+    dir.profile = 0
+    dir.enc_key = ""
+    dir.auth_key = ""
+    dir.salt = ""
+    dir.rtcp_enc_key = ""
+    dir.rtcp_auth_key = ""
+    dir.rtcp_salt = ""
+    dir.roc = 0
+    dir.last_seq = 0
+    dir.has_seq = false
+    dir.srtcp_idx = 0
+    if mkey.len != 16 { << }
+    dir.profile = profile
+    slen := hcore.aq_sel_i(profile == RTC_SRTP_AEAD_AES_128_GCM, 12, 14)
+    $s_in := msalt + ""
+    if s_in.len > slen { s_in = s_in[0:slen] }
+    dir.enc_key = rtc_srtp_kdf(mkey, &s_in, 0, 16)
+    dir.auth_key = hcore.aq_sel_s(profile == RTC_SRTP_AEAD_AES_128_GCM, "", rtc_srtp_kdf(mkey, &s_in, 1, 20))
+    dir.salt = rtc_srtp_kdf(mkey, &s_in, 2, slen)
+    dir.rtcp_enc_key = rtc_srtp_kdf(mkey, &s_in, 3, 16)
+    dir.rtcp_auth_key = hcore.aq_sel_s(profile == RTC_SRTP_AEAD_AES_128_GCM, "", rtc_srtp_kdf(mkey, &s_in, 4, 20))
+    dir.rtcp_salt = rtc_srtp_kdf(mkey, &s_in, 5, slen)
+    dir.ready = true
+}
+
+fn rtc_rtp_hdr_len(pkt &string) int {
+    if pkt.len < 12 { << -1 }
+    v := ((*pkt)[0] & 255) >> 6
+    if v != 2 { << -1 }
+    cc := (*pkt)[0] & 15
+    x := (((*pkt)[0] & 255) >> 4) & 1
+    $hl := 12 + cc * 4
+    if hl > pkt.len { << -1 }
+    if x == 1 {
+        if hl + 4 > pkt.len { << -1 }
+        ext_words := rtc_be16(pkt, hl + 2)
+        hl += 4 + ext_words * 4
+    }
+    if hl > pkt.len { << -1 }
+    << hl
+}
+
+fn rtc_srtp_est_roc(dir &RtcSrtpDir, seq int) int {
+    if !dir.has_seq { << dir.roc }
+    $est_roc := dir.roc
+    if dir.last_seq < 32768 {
+        if seq - dir.last_seq > 32768 {
+            est_roc = hcore.aq_max_i(0, dir.roc - 1)
+        }
+    } else {
+        if dir.last_seq - seq > 32768 {
+            est_roc = dir.roc + 1
+        }
+    }
+    << est_roc
+}
+
+fn rtc_srtp_commit_seq(dir $&RtcSrtpDir, est_roc int, seq int) {
+    if !dir.has_seq {
+        dir.has_seq = true
+        dir.last_seq = seq
+        <<
+    }
+    if est_roc > dir.roc || (est_roc == dir.roc && seq > dir.last_seq) {
+        dir.roc = est_roc
+        dir.last_seq = seq
+    }
+}
+
+fn rtc_srtp_update_seq(dir $&RtcSrtpDir, seq int) int {
+    est_roc := rtc_srtp_est_roc(dir, seq)
+    rtc_srtp_commit_seq(dir, est_roc, seq)
+    << est_roc
+}
+
+fn rtc_arr_be32(buf $&[]int, off int, v int) {
+    buf[off] = (v >> 24) & 255
+    buf[off + 1] = (v >> 16) & 255
+    buf[off + 2] = (v >> 8) & 255
+    buf[off + 3] = v & 255
+}
+
+fn rtc_arr_be16(buf $&[]int, off int, v int) {
+    buf[off] = (v >> 8) & 255
+    buf[off + 1] = v & 255
+}
+
+fn rtc_srtp_cm_iv(salt &string, ssrc int, roc int, seq int) string {
+    $iv := rtc_bytes_zero_arr(16)
+    for i in 0:hcore.aq_min_i(14, salt.len) { iv[i] = (*salt)[i] & 255 }
+    $k := rtc_bytes_zero_arr(16)
+    rtc_arr_be32($&k, 4, ssrc)
+    rtc_arr_be32($&k, 8, roc)
+    rtc_arr_be16($&k, 12, seq)
+    for i in 0:16 { iv[i] = (iv[i] & 255) ^ (k[i] & 255) }
+    << rtc_bytes_arr_to_str(&iv)
+}
+
+fn rtc_srtp_gcm_iv(salt &string, ssrc int, roc int, seq int) string {
+    $iv := rtc_bytes_zero_arr(12)
+    for i in 0:hcore.aq_min_i(12, salt.len) { iv[i] = (*salt)[i] & 255 }
+    $k := rtc_bytes_zero_arr(12)
+    rtc_arr_be32($&k, 2, ssrc)
+    rtc_arr_be32($&k, 6, roc)
+    rtc_arr_be16($&k, 10, seq)
+    for i in 0:12 { iv[i] = (iv[i] & 255) ^ (k[i] & 255) }
+    << rtc_bytes_arr_to_str(&iv)
+}
+
+pub fn rtc_srtp_protect(dir $&RtcSrtpDir, rtp &string) string {
+    if !dir.ready { << "" }
+    hl := rtc_rtp_hdr_len(rtp)
+    if hl < 12 { << "" }
+    seq := rtc_be16(rtp, 2)
+    ssrc := rtc_be32(rtp, 8)
+    roc := rtc_srtp_update_seq(dir, seq)
+    hdr := (*rtp)[0:hl]
+    pay := (*rtp)[hl : rtp.len]
+    if dir.profile == RTC_SRTP_AEAD_AES_128_GCM {
+        iv := rtc_srtp_gcm_iv(&dir.salt, ssrc, roc, seq)
+        cph := aes.new_cipher(&dir.enc_key) >>> (err) { _ := err
+            << "" }
+        gcm := cipher.new_gcm(cph) >>> (err) { _ := err
+            << "" }
+        ct := gcm.seal(&iv, &pay, &hdr) >>> (err) { _ := err
+            << "" }
+        $out := hdr + ""
+        out.push_str(ct)
+        << out
+    }
+    iv := rtc_srtp_cm_iv(&dir.salt, ssrc, roc, seq)
+    cph := aes.new_cipher(&dir.enc_key) >>> (err) { _ := err
+        << "" }
+    enc := cipher.encrypt_ctr(&cph, &iv, &pay) >>> (err) { _ := err
+        << "" }
+    $ap := hdr + ""
+    ap.push_str(enc)
+    $auth_in := ap + ""
+    rtc_push_be32($&auth_in, roc)
+    tag := rtc_hmac_sha1(&dir.auth_key, &auth_in)
+    ap.push_str(tag[0:10])
+    << ap
+}
+
+fn rtc_srtp_replay_check(dir &RtcSrtpDir, pkt_index u64) bool {
+    if !dir.replay_inited { << true }
+    if pkt_index > dir.replay_top { << true }
+    diff := dir.replay_top - pkt_index
+    if diff >= u64(64) { << false }
+    << (dir.replay_mask & (u64(1) << diff)) == u64(0)
+}
+
+fn rtc_srtp_replay_record(dir $&RtcSrtpDir, pkt_index u64) {
+    if !dir.replay_inited {
+        dir.replay_inited = true
+        dir.replay_top = pkt_index
+        dir.replay_mask = u64(1)
+        <<
+    }
+    if pkt_index > dir.replay_top {
+        shift := pkt_index - dir.replay_top
+        if shift >= u64(64) {
+            dir.replay_mask = u64(1)
+        } else {
+            dir.replay_mask = (dir.replay_mask << shift) | u64(1)
+        }
+        dir.replay_top = pkt_index
+        <<
+    }
+    diff := dir.replay_top - pkt_index
+    if diff < u64(64) {
+        dir.replay_mask = dir.replay_mask | (u64(1) << diff)
+    }
+}
+
+pub fn rtc_srtp_unprotect(dir $&RtcSrtpDir, srtp &string) string {
+    if !dir.ready { << "" }
+    hl := rtc_rtp_hdr_len(srtp)
+    if hl < 12 { << "" }
+    seq := rtc_be16(srtp, 2)
+    ssrc := rtc_be32(srtp, 8)
+    roc := rtc_srtp_est_roc(dir, seq)
+    pkt_index := (u64(roc) << u64(16)) | u64(seq & 0xFFFF)
+    if !rtc_srtp_replay_check(dir, pkt_index) { << "" }
+    hdr := (*srtp)[0:hl]
+    if dir.profile == RTC_SRTP_AEAD_AES_128_GCM {
+        if srtp.len < hl + 16 { << "" }
+        ct := (*srtp)[hl : srtp.len]
+        iv := rtc_srtp_gcm_iv(&dir.salt, ssrc, roc, seq)
+        cph := aes.new_cipher(&dir.enc_key) >>> (err) { _ := err
+            << "" }
+        gcm := cipher.new_gcm(cph) >>> (err) { _ := err
+            << "" }
+        pt := gcm.open(&iv, &ct, &hdr) >>> (err) { _ := err
+            << "" }
+        rtc_srtp_commit_seq(dir, roc, seq)
+        rtc_srtp_replay_record(dir, pkt_index)
+        $out := hdr + ""
+        out.push_str(pt)
+        << out
+    }
+    if srtp.len < hl + 10 { << "" }
+    body := (*srtp)[0 : srtp.len - 10]
+    got_tag := (*srtp)[srtp.len - 10 : srtp.len]
+    $auth_in := body + ""
+    rtc_push_be32($&auth_in, roc)
+    want_tag := rtc_hmac_sha1(&dir.auth_key, &auth_in)[0:10]
+    if !rtc_ct_eq(&got_tag, &want_tag) { << "" }
+    enc := body[hl : body.len]
+    iv := rtc_srtp_cm_iv(&dir.salt, ssrc, roc, seq)
+    cph := aes.new_cipher(&dir.enc_key) >>> (err) { _ := err
+        << "" }
+    dec := cipher.encrypt_ctr(&cph, &iv, &enc) >>> (err) { _ := err
+        << "" }
+    rtc_srtp_commit_seq(dir, roc, seq)
+    rtc_srtp_replay_record(dir, pkt_index)
+    $out := hdr + ""
+    out.push_str(dec)
+    << out
+}
+
+pub fn rtc_srtcp_protect(dir $&RtcSrtpDir, rtcp &string) string {
+    if !dir.ready || rtcp.len < 8 { << "" }
+    idx := dir.srtcp_idx & 0x7FFFFFFF
+    dir.srtcp_idx += 1
+    e_idx := idx | 0x80000000
+    ssrc := rtc_be32(rtcp, 4)
+    hdr := (*rtcp)[0:8]
+    pay := (*rtcp)[8 : rtcp.len]
+    if dir.profile == RTC_SRTP_AEAD_AES_128_GCM {
+        $ivb := rtc_bytes_zero_arr(12)
+        for i in 0:hcore.aq_min_i(12, dir.rtcp_salt.len) { ivb[i] = dir.rtcp_salt[i] & 255 }
+        $k := rtc_bytes_zero_arr(12)
+        rtc_arr_be32($&k, 2, ssrc)
+        rtc_arr_be32($&k, 8, idx)
+        for i in 0:12 { ivb[i] = (ivb[i] & 255) ^ (k[i] & 255) }
+        iv := rtc_bytes_arr_to_str(&ivb)
+        $aad := hdr + ""
+        rtc_push_be32($&aad, e_idx)
+        cph := aes.new_cipher(&dir.rtcp_enc_key) >>> (err) { _ := err
+            << "" }
+        gcm := cipher.new_gcm(cph) >>> (err) { _ := err
+            << "" }
+        ct := gcm.seal(&iv, &pay, &aad) >>> (err) { _ := err
+            << "" }
+        $out := hdr + ""
+        out.push_str(ct)
+        rtc_push_be32($&out, e_idx)
+        << out
+    }
+    iv := rtc_srtp_cm_iv(&dir.rtcp_salt, ssrc, 0, idx)
+    cph := aes.new_cipher(&dir.rtcp_enc_key) >>> (err) { _ := err
+        << "" }
+    enc := cipher.encrypt_ctr(&cph, &iv, &pay) >>> (err) { _ := err
+        << "" }
+    $ap := hdr + ""
+    ap.push_str(enc)
+    rtc_push_be32($&ap, e_idx)
+    tag := rtc_hmac_sha1(&dir.rtcp_auth_key, &ap)
+    ap.push_str(tag[0:10])
+    << ap
+}
+
+pub fn rtc_srtcp_unprotect(dir &RtcSrtpDir, srtcp &string) string {
+    if !dir.ready { << "" }
+    if dir.profile == RTC_SRTP_AEAD_AES_128_GCM {
+        if srtcp.len < 28 { << "" }
+        hdr := (*srtcp)[0:8]
+        e_idx := rtc_be32(srtcp, srtcp.len - 4)
+        idx := e_idx & 0x7FFFFFFF
+        ssrc := rtc_be32(srtcp, 4)
+        ct := (*srtcp)[8 : srtcp.len - 4]
+        $ivb := rtc_bytes_zero_arr(12)
+        for i in 0:hcore.aq_min_i(12, dir.rtcp_salt.len) { ivb[i] = dir.rtcp_salt[i] & 255 }
+        $k := rtc_bytes_zero_arr(12)
+        rtc_arr_be32($&k, 2, ssrc)
+        rtc_arr_be32($&k, 8, idx)
+        for i in 0:12 { ivb[i] = (ivb[i] & 255) ^ (k[i] & 255) }
+        iv := rtc_bytes_arr_to_str(&ivb)
+        $aad := hdr + ""
+        rtc_push_be32($&aad, e_idx)
+        cph := aes.new_cipher(&dir.rtcp_enc_key) >>> (err) { _ := err
+            << "" }
+        gcm := cipher.new_gcm(cph) >>> (err) { _ := err
+            << "" }
+        pt := gcm.open(&iv, &ct, &aad) >>> (err) { _ := err
+            << "" }
+        $out := hdr + ""
+        out.push_str(pt)
+        << out
+    }
+    if srtcp.len < 22 { << "" }
+    body_idx := (*srtcp)[0 : srtcp.len - 10]
+    got_tag := (*srtcp)[srtcp.len - 10 : srtcp.len]
+    want_tag := rtc_hmac_sha1(&dir.rtcp_auth_key, &body_idx)[0:10]
+    if !rtc_ct_eq(&got_tag, &want_tag) { << "" }
+    e_idx := rtc_be32(&body_idx, body_idx.len - 4)
+    hdr := body_idx[0:8]
+    enc := body_idx[8 : body_idx.len - 4]
+    if (e_idx & 0x80000000) == 0 {
+        $out := hdr + ""
+        out.push_str(enc)
+        << out
+    }
+    idx := e_idx & 0x7FFFFFFF
+    ssrc := rtc_be32(&hdr, 4)
+    iv := rtc_srtp_cm_iv(&dir.rtcp_salt, ssrc, 0, idx)
+    cph := aes.new_cipher(&dir.rtcp_enc_key) >>> (err) { _ := err
+        << "" }
+    dec := cipher.encrypt_ctr(&cph, &iv, &enc) >>> (err) { _ := err
+        << "" }
+    $out := hdr + ""
+    out.push_str(dec)
+    << out
+}

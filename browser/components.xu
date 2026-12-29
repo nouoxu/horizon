@@ -47,8 +47,8 @@ pub fn ui_draw_icon_btn(
         hgfx.aq_fill_rrect(base, f64(x), f64(y), f64(w), f64(h), rad, bg_hov, 225)
     }
     glyph := hcore.br_encode_utf8(icon_cp)
-    tx := x + hcore.aq_max_i(4, (w - int(icon_sz + 0.5)) / 2)
-    ty := y + hcore.aq_max_i(2, (h - int(icon_sz + 2.5)) / 2)
+    tx := x + hcore.aq_max_i(3, (w - int(icon_sz + 0.5)) / 2)
+    ty := y + hcore.aq_max_i(2, (h - int(icon_sz + 1.5)) / 2)
     hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx), f64(ty), icon_sz, fg, 245, false, &glyph, x, y, x + w, y + h)
 }
 
@@ -75,13 +75,15 @@ pub fn ui_draw_hover_link_pill(
 ) {
     if lay.status_visible || url_text.len == 0 || lay.vp_h < 40 { << }
     max_w := hcore.aq_max_i(120, lay.ww - 24)
-    txt_w := int(hgfx.aq_text_width(fstack, atl, 11.0, url_text) + 0.5)
-    pw := hcore.aq_clamp_i(txt_w + 20, 84, hcore.aq_min_i(520, max_w))
+    cap_w := hcore.aq_min_i(520, max_w)
+    disp_u := br_ellipsize_text(fstack, atl, 11.0, url_text, cap_w - 20)
+    txt_w := int(hgfx.aq_text_width(fstack, atl, 11.0, &disp_u) + 0.5)
+    pw := hcore.aq_clamp_i(txt_w + 20, 84, cap_w)
     px := lay.wx + 8
     ph := 22
     py := lay.vp_bot - ph - 6
     ui_draw_surface_card(base, px, py, pw, ph, 6.0, th.bg_elevated, th.border_hairline, th.popover_alpha, hcore.aq_sel_i(th.dark, 90, 32))
-    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 10), f64(py + 4), 11.0, th.ink_secondary, 245, false, url_text, px + 8, py, px + pw - 8, py + ph)
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 10), f64(py + 4), 11.0, th.ink_secondary, 245, false, &disp_u, px + 8, py, px + pw - 8, py + ph)
 }
 
 pub fn ui_draw_hud_toast(
@@ -95,12 +97,15 @@ pub fn ui_draw_hud_toast(
 ) {
     if msg.len == 0 { << }
     th := br_theme_resolve(dark, false)
-    tw := int(hgfx.aq_text_width(fstack, atl, 12.0, msg) + 0.5)
-    hw := hcore.aq_clamp_i(tw + 28, 140, hcore.aq_max_i(160, hcore.aq_min_i(620, win_w - 32)))
+    max_hw := hcore.aq_max_i(160, hcore.aq_min_i(620, win_w - 32))
+    disp_msg := br_ellipsize_text(fstack, atl, 12.0, msg, max_hw - 38)
+    tw := int(hgfx.aq_text_width(fstack, atl, 12.0, &disp_msg) + 0.5)
+    hw := hcore.aq_clamp_i(tw + 40, 148, max_hw)
     hx := (win_w - hw) / 2
-    hy := win_h - 46
-    ui_draw_surface_card(base, hx, hy, hw, 28, 8.0, th.bg_elevated, th.border_strong, 245, th.shadow_alpha)
-    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(hx + 14), f64(hy + 6), 12.0, th.ink_primary, 255, false, msg, hx + 6, hy, hx + hw - 6, hy + 28)
+    hy := win_h - 48
+    ui_draw_surface_card(base, hx, hy, hw, 30, 10.0, th.bg_elevated, th.border_strong, 248, th.shadow_alpha)
+    hgfx.aq_fill_circle(base, f64(hx + 14), f64(hy + 15), 3.0, th.accent_brand, 245)
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(hx + 24), f64(hy + 7), 12.0, th.ink_primary, 255, false, &disp_msg, hx + 22, hy, hx + hw - 8, hy + 30)
 }
 
 pub fn br_ellipsize_text(

@@ -1,0 +1,338 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+#strings
+
+fn js_pad_n(v int, width int) string {
+    $s := str(hcore.aq_abs_i(v))
+    while s.len < width { s = "0" + s }
+    << s
+}
+
+fn js_floor_div_i64(a i64, d i64) i64 {
+    if d <= 0 { << 0 }
+    $q := a / d
+    $r := a % d
+    if r < 0 { q -= 1 }
+    << q
+}
+
+fn js_days_from_civil(y_in int, m int, d int) i64 {
+    y := i64(y_in - hcore.aq_sel_i(m <= 2, 1, 0))
+    era := js_floor_div_i64(y, 400)
+    yoe := y - era * 400
+    doy := i64((153 * (m + hcore.aq_sel_i(m > 2, -3, 9)) + 2) / 5 + d - 1)
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    << era * 146097 + doe - 719468
+}
+
+fn js_civil_from_days(z_in i64) []int {
+    z := z_in + 719468
+    era := js_floor_div_i64(z, 146097)
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    $y := int(yoe + era * 400)
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := int((5 * doy + 2) / 153)
+    d := int(doy - i64((153 * mp + 2) / 5) + 1)
+    m := mp + hcore.aq_sel_i(mp < 10, 3, -9)
+    if m <= 2 { y += 1 }
+    $dow := int((z_in + 4) % 7)
+    if dow < 0 { dow += 7 }
+    << [y, m, d, dow]
+}
+
+fn js_date_parts(ms f64) []int {
+    if ms != ms { << [1970, 0, 1, 4, 0, 0, 0, 0] }
+    sec_tot := i64(math.floor(ms / 1000.0))
+    $rem_ms := int(math.round(ms - f64(sec_tot) * 1000.0))
+    $days := js_floor_div_i64(sec_tot, 86400)
+    $sec_day := int(sec_tot - days * 86400)
+    if rem_ms >= 1000 {
+        rem_ms -= 1000
+        sec_day += 1
+    }
+    if sec_day >= 86400 {
+        sec_day -= 86400
+        days += 1
+    }
+    if rem_ms < 0 { rem_ms = 0 }
+    if sec_day < 0 { sec_day = 0 }
+    civ := js_civil_from_days(days)
+    hr := sec_day / 3600
+    rem_s := sec_day % 3600
+    mn := rem_s / 60
+    sc := rem_s % 60
+    << [civ[0], civ[1] - 1, civ[2], civ[3], hr, mn, sc, rem_ms]
+}
+
+fn js_date_format_iso(ms f64) string {
+    if ms != ms { << "Invalid Date" }
+    ps := js_date_parts(ms)
+    << js_pad_n(ps[0], 4) + "-" + js_pad_n(ps[1] + 1, 2) + "-" + js_pad_n(ps[2], 2) + "T" +
+       js_pad_n(ps[4], 2) + ":" + js_pad_n(ps[5], 2) + ":" + js_pad_n(ps[6], 2) + "." + js_pad_n(ps[7], 3) + "Z"
+}
+
+fn js_date_month_idx(tok &string) int {
+    low := hcore.br_to_lower_ascii(tok)
+    if hcore.aq_starts_with(&low, "jan") { << 1 }
+    if hcore.aq_starts_with(&low, "feb") { << 2 }
+    if hcore.aq_starts_with(&low, "mar") { << 3 }
+    if hcore.aq_starts_with(&low, "apr") { << 4 }
+    if hcore.aq_starts_with(&low, "may") { << 5 }
+    if hcore.aq_starts_with(&low, "jun") { << 6 }
+    if hcore.aq_starts_with(&low, "jul") { << 7 }
+    if hcore.aq_starts_with(&low, "aug") { << 8 }
+    if hcore.aq_starts_with(&low, "sep") { << 9 }
+    if hcore.aq_starts_with(&low, "oct") { << 10 }
+    if hcore.aq_starts_with(&low, "nov") { << 11 }
+    if hcore.aq_starts_with(&low, "dec") { << 12 }
+    << 0
+}
+
+fn js_date_parse_hms(tok &string, out_h $&int, out_m $&int, out_s $&int) bool {
+    parts := strings.split(tok, ":")
+    if parts.len < 2 { << false }
+    *out_h = hcore.aq_parse_int(&parts[0])
+    *out_m = hcore.aq_parse_int(&parts[1])
+    if parts.len >= 3 { *out_s = hcore.aq_parse_int(&parts[2]) }
+    << true
+}
+
+fn js_date_parse_iso(s_in &string) f64 {
+    s := strings.trim_space(s_in)
+    if s.len < 4 { << math.nan() }
+    // YYYY/MM/DD [HH:MM:SS]
+    if js_is_digit(s[0] & 255) && s.len >= 8 && hcore.br_index_of(&s, "/", 0) > 0 {
+        sp_pos := hcore.br_index_of(&s, " ", 0)
+        $dpart := s + ""
+        if sp_pos > 0 { dpart = s[0:sp_pos] }
+        dps := strings.split(&dpart, "/")
+        if dps.len == 3 {
+            yr := hcore.aq_parse_int(&dps[0])
+            mo := hcore.aq_parse_int(&dps[1])
+            dy := hcore.aq_parse_int(&dps[2])
+            if mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 {
+                $hr := 0
+                $mn := 0
+                $sc := 0
+                if sp_pos > 0 && sp_pos + 1 < s.len {
+                    tp := strings.trim_space(&s[sp_pos + 1 : s.len])
+                    _ := js_date_parse_hms(&tp, $&hr, $&mn, $&sc)
+                }
+                << f64(js_days_from_civil(yr, mo, dy)) * 86400000.0 + f64(hr) * 3600000.0 + f64(mn) * 60000.0 + f64(sc) * 1000.0
+            }
+        }
+        << math.nan()
+    }
+    // RFC 2822 / Month-name formats: "Mon, 07 Dec 2026 12:00:00 GMT", "Dec 7, 2026", "07 Dec 2026 ..."
+    if !js_is_digit(s[0] & 255) || hcore.br_index_of(&s, " ", 0) >= 0 && !js_is_digit(s[s.len - 1] & 255) || (js_is_digit(s[0] & 255) && hcore.br_index_of(&s, "-", 0) < 0 && hcore.br_index_of(&s, " ", 0) > 0) {
+        $toks := []string{}
+        $ti := 0
+        while ti < s.len {
+            while ti < s.len && ((s[ti] & 255) == 32 || (s[ti] & 255) == 9 || (s[ti] & 255) == 44) { ti += 1 }
+            ts := ti
+            while ti < s.len && (s[ti] & 255) != 32 && (s[ti] & 255) != 9 && (s[ti] & 255) != 44 { ti += 1 }
+            if ti > ts { toks.push(s[ts:ti]) }
+        }
+        $mo_idx := 0
+        $mo_ti := -1
+        for k in 0:toks.len {
+            mi := js_date_month_idx(&toks[k])
+            if mi > 0 {
+                mo_idx = mi
+                mo_ti = k
+                <-
+            }
+        }
+        if mo_idx > 0 {
+            $yr := 0
+            $dy := 0
+            $hr := 0
+            $mn := 0
+            $sc := 0
+            $tz_off := 0.0
+            for k in 0:toks.len {
+                if k == mo_ti { -> }
+                tk := &toks[k]
+                if hcore.br_index_of(tk, ":", 0) >= 0 {
+                    _ := js_date_parse_hms(tk, $&hr, $&mn, $&sc)
+                } else if ((*tk)[0] & 255) == 43 || ((*tk)[0] & 255) == 45 {
+                    if tk.len >= 5 {
+                        sgn := hcore.aq_sel_f(((*tk)[0] & 255) == 43, -1.0, 1.0)
+                        oh_s := (*tk)[1:3]
+                        om_s := (*tk)[3:5]
+                        tz_off = sgn * (f64(hcore.aq_parse_int(&oh_s)) * 60.0 + f64(hcore.aq_parse_int(&om_s))) * 60000.0
+                    }
+                } else if js_is_digit((*tk)[0] & 255) {
+                    nv := hcore.aq_parse_int(tk)
+                    if tk.len == 4 || nv > 31 { yr = nv }
+                    else if dy == 0 { dy = nv }
+                }
+            }
+            if yr > 0 && dy >= 1 && dy <= 31 {
+                << f64(js_days_from_civil(yr, mo_idx, dy)) * 86400000.0 + f64(hr) * 3600000.0 + f64(mn) * 60000.0 + f64(sc) * 1000.0 + tz_off
+            }
+        }
+    }
+    if !js_is_digit(s[0] & 255) || !js_is_digit(s[1] & 255) || !js_is_digit(s[2] & 255) || !js_is_digit(s[3] & 255) {
+        << math.nan()
+    }
+    $sub4 := s[0:4]
+    yr := hcore.aq_parse_int(&sub4)
+    $mo := 1
+    $dy := 1
+    $hr := 0
+    $mn := 0
+    $sc := 0
+    $ms := 0
+    $i := 4
+    if i + 2 < s.len && (s[i] & 255) == 45 {
+        $sm := s[i + 1 : i + 3]
+        mo = hcore.aq_parse_int(&sm)
+        i += 3
+    }
+    if i + 2 < s.len && (s[i] & 255) == 45 {
+        $sd := s[i + 1 : i + 3]
+        dy = hcore.aq_parse_int(&sd)
+        i += 3
+    }
+    if i < s.len && ((s[i] & 255) == 84 || (s[i] & 255) == 116 || (s[i] & 255) == 32) {
+        i += 1
+        if i + 4 < s.len && (s[i + 2] & 255) == 58 {
+            $sh := s[i : i + 2]
+            $smn := s[i + 3 : i + 5]
+            hr = hcore.aq_parse_int(&sh)
+            mn = hcore.aq_parse_int(&smn)
+            i += 5
+        }
+        if i + 2 < s.len && (s[i] & 255) == 58 {
+            $ssc := s[i + 1 : i + 3]
+            sc = hcore.aq_parse_int(&ssc)
+            i += 3
+        }
+        if i < s.len && (s[i] & 255) == 46 {
+            i += 1
+            $f := ""
+            while i < s.len && js_is_digit(s[i] & 255) {
+                if f.len < 3 { f.push_byte(s[i] & 255) }
+                i += 1
+            }
+            while f.len < 3 { f.push_byte(48) }
+            ms = hcore.aq_parse_int(&f)
+        }
+    }
+    if mo < 1 || mo > 12 || dy < 1 || dy > 31 { << math.nan() }
+    days := js_days_from_civil(yr, mo, dy)
+    $tot := f64(days) * 86400000.0 + f64(hr) * 3600000.0 + f64(mn) * 60000.0 + f64(sc) * 1000.0 + f64(ms)
+    if i < s.len && ((s[i] & 255) == 43 || (s[i] & 255) == 45) && i + 5 < s.len {
+        sgn := hcore.aq_sel_f((s[i] & 255) == 43, -1.0, 1.0)
+        $oh := s[i + 1 : i + 3]
+        $om := s[i + 4 : i + 6]
+        off_ms := (f64(hcore.aq_parse_int(&oh)) * 60.0 + f64(hcore.aq_parse_int(&om))) * 60000.0
+        tot += sgn * off_ms
+    }
+    << tot
+}
+
+fn js_date_ms_from_parts(yr int, mo0 int, dy int, hr int, mn int, sc int, ms0 int) f64 {
+    $y := yr
+    $m := mo0
+    while m >= 12 {
+        m -= 12
+        y += 1
+    }
+    while m < 0 {
+        m += 12
+        y -= 1
+    }
+    days := js_days_from_civil(y, m + 1, dy)
+    << f64(days) * 86400000.0 + f64(hr) * 3600000.0 + f64(mn) * 60000.0 + f64(sc) * 1000.0 + f64(ms0)
+}
+
+fn js_date_month_name(m int) string {
+    names := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    if m >= 0 && m < 12 { << names[m] }
+    << "Jan"
+}
+
+fn js_date_day_name(d int) string {
+    names := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    if d >= 0 && d < 7 { << names[d] }
+    << "Thu"
+}
+
+fn js_make_date_obj(vm $&JsVm, ms f64) JsVal {
+    dt := js_new_obj(vm, -1)
+    js_obj_set(vm, dt, "__ctor", jv_str("Date"))
+    js_obj_set(vm, dt, "__ms", jv_num(ms))
+    js_obj_set(vm, dt, "getTime", jv_native("date.getTime", dt))
+    js_obj_set(vm, dt, "valueOf", jv_native("date.getTime", dt))
+    js_obj_set(vm, dt, "setTime", jv_native("date.setTime", dt))
+    js_obj_set(vm, dt, "toISOString", jv_native("date.iso", dt))
+    js_obj_set(vm, dt, "toTemporalInstant", jv_native("date.toTemporalInstant", dt))
+    js_obj_set(vm, dt, "toJSON", jv_native("date.toJSON", dt))
+    js_obj_set(vm, dt, "toString", jv_native("date.toString", dt))
+    js_obj_set(vm, dt, "toUTCString", jv_native("date.toUTCString", dt))
+    js_obj_set(vm, dt, "toDateString", jv_native("date.toDateString", dt))
+    js_obj_set(vm, dt, "toTimeString", jv_native("date.toTimeString", dt))
+    js_obj_set(vm, dt, "toLocaleString", jv_native("date.toLocaleString", dt))
+    js_obj_set(vm, dt, "toLocaleDateString", jv_native("date.toLocaleDateString", dt))
+    js_obj_set(vm, dt, "toLocaleTimeString", jv_native("date.toLocaleTimeString", dt))
+    js_obj_set(vm, dt, js_sym_key(JS_SYM_TO_PRIMITIVE), jv_native("date.toPrimitive", dt))
+    js_obj_set(vm, dt, "getUTCFullYear", jv_native("date.year", dt))
+    js_obj_set(vm, dt, "getFullYear", jv_native("date.year", dt))
+    js_obj_set(vm, dt, "getUTCMonth", jv_native("date.month", dt))
+    js_obj_set(vm, dt, "getMonth", jv_native("date.month", dt))
+    js_obj_set(vm, dt, "getUTCDate", jv_native("date.date", dt))
+    js_obj_set(vm, dt, "getDate", jv_native("date.date", dt))
+    js_obj_set(vm, dt, "getUTCDay", jv_native("date.day", dt))
+    js_obj_set(vm, dt, "getDay", jv_native("date.day", dt))
+    js_obj_set(vm, dt, "getUTCHours", jv_native("date.hours", dt))
+    js_obj_set(vm, dt, "getHours", jv_native("date.hours", dt))
+    js_obj_set(vm, dt, "getUTCMinutes", jv_native("date.minutes", dt))
+    js_obj_set(vm, dt, "getMinutes", jv_native("date.minutes", dt))
+    js_obj_set(vm, dt, "getUTCSeconds", jv_native("date.seconds", dt))
+    js_obj_set(vm, dt, "getSeconds", jv_native("date.seconds", dt))
+    js_obj_set(vm, dt, "getUTCMilliseconds", jv_native("date.ms", dt))
+    js_obj_set(vm, dt, "getMilliseconds", jv_native("date.ms", dt))
+    js_obj_set(vm, dt, "getTimezoneOffset", jv_native("date.tz", dt))
+    js_obj_set(vm, dt, "setUTCFullYear", jv_native("date.setYear", dt))
+    js_obj_set(vm, dt, "setFullYear", jv_native("date.setYear", dt))
+    js_obj_set(vm, dt, "setUTCMonth", jv_native("date.setMonth", dt))
+    js_obj_set(vm, dt, "setMonth", jv_native("date.setMonth", dt))
+    js_obj_set(vm, dt, "setUTCDate", jv_native("date.setDate", dt))
+    js_obj_set(vm, dt, "setDate", jv_native("date.setDate", dt))
+    js_obj_set(vm, dt, "setUTCHours", jv_native("date.setHours", dt))
+    js_obj_set(vm, dt, "setHours", jv_native("date.setHours", dt))
+    js_obj_set(vm, dt, "setUTCMinutes", jv_native("date.setMinutes", dt))
+    js_obj_set(vm, dt, "setMinutes", jv_native("date.setMinutes", dt))
+    js_obj_set(vm, dt, "setUTCSeconds", jv_native("date.setSeconds", dt))
+    js_obj_set(vm, dt, "setSeconds", jv_native("date.setSeconds", dt))
+    js_obj_set(vm, dt, "setUTCMilliseconds", jv_native("date.setMs", dt))
+    js_obj_set(vm, dt, "setMilliseconds", jv_native("date.setMs", dt))
+    << jv_obj(dt)
+}
+
+fn js_to_fixed_str(val f64, digits int) string {
+    if val != val { << "NaN" }
+    if val > 1.0e20 || val < -1.0e20 { << js_format_num(val) }
+    d := hcore.aq_clamp_i(digits, 0, 12)
+    $neg := val < 0.0
+    av := math.abs(val)
+    $p := i64(1)
+    for i in 0:d { p *= i64(10) }
+    if p <= 0 { << "0" }
+    scaled := i64(math.round(av * f64(p)))
+    ip := scaled / p
+    fp := scaled % p
+    if scaled == 0 { neg = false }
+    $out := hcore.aq_sel_s(neg, "-", "") + str(ip)
+    if d > 0 {
+        $fs := str(fp)
+        while fs.len < d { fs = "0" + fs }
+        out = out + "." + fs
+    }
+    << out
+}

@@ -1,0 +1,612 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hplat #"github.com/xulang-org/horizon/platform"
+#math
+#strings
+
+fn br_strip_css_comments(css &string) string {
+    if hcore.br_index_of(css, "/*", 0) < 0 {
+        if css.len == 0 { << "" }
+        << (*css)[0:css.len]
+    }
+    $out := ""
+    $pos := 0
+    while pos < css.len {
+        c0 := hcore.br_index_of(css, "/*", pos)
+        if c0 < 0 {
+            out.push_str((*css)[pos:css.len])
+            <-
+        }
+        if c0 > pos { out.push_str((*css)[pos:c0]) }
+        c1 := hcore.br_index_of(css, "*/", c0 + 2)
+        if c1 < 0 { <- }
+        pos = c1 + 2
+    }
+    << out
+}
+
+fn br_css_find_match_brace(s &string, open_pos int) int {
+    $d := 1
+    $qc := 0
+    $esc := false
+    $i := open_pos + 1
+    while i < s.len {
+        c := (*s)[i] & 255
+        if esc {
+            esc = false
+            i += 1
+            ->
+        }
+        if c == 92 {
+            esc = true
+            i += 1
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            i += 1
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 123 { d += 1 }
+        else if c == 125 {
+            d -= 1
+            if d == 0 { << i }
+        }
+        i += 1
+    }
+    << -1
+}
+
+fn br_parse_media_res_dppx(s &string, ok_out $&bool) f64 {
+    st := hcore.br_to_lower_ascii(&strings.trim_space(s))
+    *ok_out = false
+    if st.len == 0 { << 0.0 }
+    if hcore.aq_ends_with(&st, "dppx") {
+        ns := strings.trim_space(&st[0 : st.len - 4])
+        v := hcore.br_css_parse_f64(&ns)
+        if v > 0.0 {
+            *ok_out = true
+            << v
+        }
+    } else if hcore.aq_ends_with(&st, "x") && !hcore.aq_ends_with(&st, "px") {
+        ns := strings.trim_space(&st[0 : st.len - 1])
+        v := hcore.br_css_parse_f64(&ns)
+        if v > 0.0 {
+            *ok_out = true
+            << v
+        }
+    } else if hcore.aq_ends_with(&st, "dpi") {
+        ns := strings.trim_space(&st[0 : st.len - 3])
+        v := hcore.br_css_parse_f64(&ns)
+        if v > 0.0 {
+            *ok_out = true
+            << v / 96.0
+        }
+    } else if hcore.aq_ends_with(&st, "dpcm") {
+        ns := strings.trim_space(&st[0 : st.len - 4])
+        v := hcore.br_css_parse_f64(&ns)
+        if v > 0.0 {
+            *ok_out = true
+            << v / 37.79527559
+        }
+    }
+    << 0.0
+}
+
+fn br_parse_media_ratio_f64(s &string, ok_out $&bool) f64 {
+    st := strings.trim_space(s)
+    *ok_out = false
+    sl := hcore.br_index_of(&st, "/", 0)
+    if sl > 0 {
+        ls := strings.trim_space(&st[0:sl])
+        rs := strings.trim_space(&st[sl + 1 : st.len])
+        lv := hcore.br_css_parse_f64(&ls)
+        rv := hcore.br_css_parse_f64(&rs)
+        if lv > 0.0 && rv > 0.0 && !math.is_nan(lv) && !math.is_nan(rv) {
+            *ok_out = true
+            << lv / rv
+        }
+        << 0.0
+    }
+    if st.len > 0 && (st[0] & 255) >= 48 && (st[0] & 255) <= 57 && hcore.br_css_parse_f64(&st) > 0.0 {
+        *ok_out = true
+        << hcore.br_css_parse_f64(&st)
+    }
+    << 0.0
+}
+
+fn br_eval_media_range_val_f64(tok &string, vw int, vh int, dpr f64, ok_out $&bool) f64 {
+    t := strings.trim_space(tok)
+    if t == "width" || t == "device-width" {
+        *ok_out = true
+        << f64(vw)
+    }
+    if t == "height" || t == "device-height" {
+        *ok_out = true
+        << f64(vh)
+    }
+    if t == "aspect-ratio" || t == "device-aspect-ratio" {
+        *ok_out = true
+        << f64(vw) / f64(hcore.aq_max_i(1, vh))
+    }
+    if t == "resolution" {
+        *ok_out = true
+        << hcore.aq_sel_f(dpr > 0.0, dpr, 1.0)
+    }
+    if t == "color" {
+        *ok_out = true
+        << 8.0
+    }
+    if t == "monochrome" {
+        *ok_out = true
+        << 0.0
+    }
+    $res_ok := false
+    res_v := br_parse_media_res_dppx(&t, $&res_ok)
+    if res_ok {
+        *ok_out = true
+        << res_v
+    }
+    if hcore.br_index_of(&t, "/", 0) > 0 && hcore.br_index_of(&t, "calc(", 0) < 0 {
+        $rat_ok := false
+        rat_v := br_parse_media_ratio_f64(&t, $&rat_ok)
+        if rat_ok {
+            *ok_out = true
+            << rat_v
+        }
+    }
+    << br_parse_css_len_rec_ok_rem_f64(&t, 16.0, 16.0, vw, vh, 0, ok_out)
+}
+
+fn br_eval_media_range(inner &string, vw int, vh int, dpr f64) bool {
+    $has_op := false
+    $pd_c := 0
+    for ci in 0:inner.len {
+        ch := (*inner)[ci] & 255
+        if ch == 40 { pd_c += 1 }
+        else if ch == 41 && pd_c > 0 { pd_c -= 1 }
+        else if pd_c == 0 && (ch == 60 || ch == 62 || ch == 61) {
+            has_op = true
+            <-
+        }
+    }
+    if !has_op { << true }
+    $vals := []f64{}
+    $ops := []int{}
+    $s := 0
+    $i := 0
+    n := inner.len
+    while i < n {
+        c := (*inner)[i] & 255
+        if c == 60 || c == 62 || c == 61 {
+            $op := 5
+            $nxt := i + 1
+            if c == 60 {
+                op = 1
+                if nxt < n && ((*inner)[nxt] & 255) == 61 {
+                    op = 2
+                    nxt += 1
+                }
+            } else if c == 62 {
+                op = 3
+                if nxt < n && ((*inner)[nxt] & 255) == 61 {
+                    op = 4
+                    nxt += 1
+                }
+            }
+            part := (*inner)[s:i]
+            $vok := false
+            v := br_eval_media_range_val_f64(&part, vw, vh, dpr, $&vok)
+            if !vok { << false }
+            vals.push(v)
+            ops.push(op)
+            s = nxt
+            i = nxt
+        } else {
+            i += 1
+        }
+    }
+    last_part := (*inner)[s:n]
+    $lok := false
+    lv := br_eval_media_range_val_f64(&last_part, vw, vh, dpr, $&lok)
+    if !lok { << false }
+    vals.push(lv)
+    for oi in 0:ops.len {
+        a := vals[oi]
+        b := vals[oi + 1]
+        op := ops[oi]
+        if op == 1 && !(a < b) { << false }
+        if op == 2 && !(a <= b) { << false }
+        if op == 3 && !(a > b) { << false }
+        if op == 4 && !(a >= b) { << false }
+        if op == 5 && math.abs(a - b) > 0.01 { << false }
+    }
+    << true
+}
+
+fn br_parse_media_f64(s &string) f64 {
+    st := strings.trim_space(s)
+    $i := 0
+    $num := 0.0
+    $has_dot := false
+    $frac := 0.1
+    $got := false
+    while i < st.len {
+        c := st[i] & 255
+        if c >= 48 && c <= 57 {
+            got = true
+            if !has_dot {
+                num = num * 10.0 + f64(c - 48)
+            } else {
+                num = num + f64(c - 48) * frac
+                frac *= 0.1
+            }
+            i += 1
+        } else if c == 46 && !has_dot {
+            has_dot = true
+            i += 1
+        } else {
+            <-
+        }
+    }
+    if !got { << 0.0 }
+    rest_s := strings.trim_space(&st[i:st.len])
+    if rest_s.len >= 2 && (rest_s[0] & 255) == 47 {
+        den_s := rest_s[1:rest_s.len]
+        den := br_parse_media_f64(&den_s)
+        if den > 0.0 { << num / den }
+    }
+    << num
+}
+
+fn br_find_top_level_media_op(s &string, want_or bool, out_len $&int) int {
+    kw := hcore.aq_sel_s(want_or, "or", "and")
+    kw_len := kw.len
+    $pd := 0
+    $i := 0
+    while i + kw_len < s.len {
+        c := (*s)[i] & 255
+        if c == 40 { pd += 1 }
+        else if c == 41 && pd > 0 { pd -= 1 }
+        if pd == 0 && i > 0 {
+            prev_c := (*s)[i - 1] & 255
+            if (prev_c == 32 || prev_c == 41) && (*s)[i : i + kw_len] == kw {
+                next_c := (*s)[i + kw_len] & 255
+                if next_c == 32 || next_c == 40 {
+                    *out_len = kw_len
+                    << i
+                }
+            }
+        }
+        i += 1
+    }
+    << -1
+}
+
+fn br_has_top_level_kw(s &string, kw &string) int {
+    $pd := 0
+    $i := 0
+    while i + kw.len <= s.len {
+        c := (*s)[i] & 255
+        if c == 40 { pd += 1 }
+        else if c == 41 && pd > 0 { pd -= 1 }
+        else if pd == 0 && (*s)[i : i + kw.len] == *kw {
+            << i
+        }
+        i += 1
+    }
+    << -1
+}
+
+fn br_has_top_level_range_op(s &string) bool {
+    $pd := 0
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 40 { pd += 1 }
+        else if c == 41 && pd > 0 { pd -= 1 }
+        else if pd == 0 && (c == 60 || c == 62 || c == 61) { << true }
+    }
+    << false
+}
+
+fn br_eval_media_feature(inner &string, dark bool, vw int, vh int, dpr f64) bool {
+    t := strings.trim_space(inner)
+    if t.len == 0 { << true }
+    if br_has_top_level_range_op(&t) {
+        << br_eval_media_range(&t, vw, vh, dpr)
+    }
+    eff_dpr := hcore.aq_sel_f(dpr > 0.0, dpr, 1.0)
+    col := hcore.br_index_of(&t, ":", 0)
+    if col < 0 {
+        if t == "monochrome" || t == "grid" { << false }
+        if t == "color" || t == "hover" || t == "any-hover" || t == "pointer" || t == "any-pointer" { << true }
+        if t == "width" || t == "device-width" { << vw > 0 }
+        if t == "height" || t == "device-height" { << vh > 0 }
+        << true
+    }
+    fnm := strings.trim_space(&t[0:col])
+    fvl := strings.trim_space(&t[col + 1 : t.len])
+    if fnm == "prefers-color-scheme" {
+        if fvl == "dark" { << dark }
+        if fvl == "light" { << !dark }
+        << false
+    }
+    if fnm == "orientation" {
+        if fvl == "landscape" { << vw >= vh }
+        if fvl == "portrait" { << vw < vh }
+        << false
+    }
+    if fnm == "min-width" || fnm == "min-device-width" {
+        mw := br_parse_css_len_ex(&fvl, 16.0, 0, vw, vh)
+        << vw >= mw
+    }
+    if fnm == "max-width" || fnm == "max-device-width" {
+        mw := br_parse_css_len_ex(&fvl, 16.0, 999999, vw, vh)
+        << vw <= mw
+    }
+    if fnm == "width" || fnm == "device-width" {
+        mw := br_parse_css_len_ex(&fvl, 16.0, -1, vw, vh)
+        << vw == mw
+    }
+    if fnm == "min-height" || fnm == "min-device-height" {
+        mh := br_parse_css_len_ex(&fvl, 16.0, 0, vw, vh)
+        << vh >= mh
+    }
+    if fnm == "max-height" || fnm == "max-device-height" {
+        mh := br_parse_css_len_ex(&fvl, 16.0, 999999, vw, vh)
+        << vh <= mh
+    }
+    if fnm == "height" || fnm == "device-height" {
+        mh := br_parse_css_len_ex(&fvl, 16.0, -1, vw, vh)
+        << vh == mh
+    }
+    if fnm == "aspect-ratio" || fnm == "min-aspect-ratio" || fnm == "max-aspect-ratio" || fnm == "device-aspect-ratio" || fnm == "min-device-aspect-ratio" || fnm == "max-device-aspect-ratio" {
+        $rok := false
+        target_r := br_parse_media_ratio_f64(&fvl, $&rok)
+        if !rok { << false }
+        cur_r := f64(vw) / f64(hcore.aq_max_i(1, vh))
+        if hcore.aq_starts_with(&fnm, "min-") { << cur_r >= target_r - 0.001 }
+        if hcore.aq_starts_with(&fnm, "max-") { << cur_r <= target_r + 0.001 }
+        << math.abs(cur_r - target_r) < 0.02
+    }
+    if fnm == "min-device-pixel-ratio" || fnm == "-webkit-min-device-pixel-ratio" || fnm == "min--moz-device-pixel-ratio" {
+        req_d := br_parse_media_f64(&fvl)
+        << eff_dpr + 0.001 >= req_d
+    }
+    if fnm == "max-device-pixel-ratio" || fnm == "-webkit-max-device-pixel-ratio" || fnm == "max--moz-device-pixel-ratio" {
+        req_d := br_parse_media_f64(&fvl)
+        << eff_dpr - 0.001 <= req_d
+    }
+    if fnm == "min-resolution" || fnm == "max-resolution" || fnm == "resolution" {
+        $rok := false
+        req_d := br_parse_media_res_dppx(&fvl, $&rok)
+        if !rok { << false }
+        if fnm == "min-resolution" { << eff_dpr + 0.001 >= req_d }
+        if fnm == "max-resolution" { << eff_dpr - 0.001 <= req_d }
+        << math.abs(eff_dpr - req_d) < 0.05
+    }
+    if fnm == "min-color" {
+        if fvl.len == 0 || (fvl[0] & 255) < 48 || (fvl[0] & 255) > 57 { << false }
+        << 8 >= hcore.aq_parse_int(&fvl)
+    }
+    if fnm == "max-color" {
+        if fvl.len == 0 || (fvl[0] & 255) < 48 || (fvl[0] & 255) > 57 { << false }
+        << 8 <= hcore.aq_parse_int(&fvl)
+    }
+    if fnm == "color" {
+        if fvl.len == 0 || (fvl[0] & 255) < 48 || (fvl[0] & 255) > 57 { << false }
+        << hcore.aq_parse_int(&fvl) == 8
+    }
+    if fnm == "min-monochrome" {
+        if fvl.len == 0 || (fvl[0] & 255) < 48 || (fvl[0] & 255) > 57 { << false }
+        << 0 >= hcore.aq_parse_int(&fvl)
+    }
+    if fnm == "max-monochrome" {
+        if fvl.len == 0 || (fvl[0] & 255) < 48 || (fvl[0] & 255) > 57 { << false }
+        << 0 <= hcore.aq_parse_int(&fvl)
+    }
+    if fnm == "monochrome" {
+        if fvl.len == 0 || (fvl[0] & 255) < 48 || (fvl[0] & 255) > 57 { << false }
+        << hcore.aq_parse_int(&fvl) == 0
+    }
+    if fnm == "hover" || fnm == "any-hover" { << fvl == "hover" }
+    if fnm == "pointer" || fnm == "any-pointer" { << fvl == "fine" }
+    if fnm == "forced-colors" { << fvl == "none" }
+    if fnm == "prefers-reduced-motion" { << fvl == "no-preference" }
+    if fnm == "prefers-contrast" { << fvl == "no-preference" }
+    if fnm == "prefers-reduced-transparency" || fnm == "prefers-reduced-data" { << fvl == "no-preference" }
+    if fnm == "inverted-colors" { << fvl == "none" }
+    if fnm == "scripting" { << fvl == "enabled" }
+    if fnm == "display-mode" { << fvl == "browser" }
+    if fnm == "dynamic-range" || fnm == "video-dynamic-range" { << fvl == "standard" }
+    if fnm == "color-gamut" { << fvl == "srgb" }
+    if fnm == "update" { << fvl == "fast" }
+    << true
+}
+
+fn br_media_unwrap_balanced(s &string) string {
+    $q := strings.trim_space(s)
+    while q.len >= 2 && (q[0] & 255) == 40 && (q[q.len - 1] & 255) == 41 {
+        $d := 0
+        $wraps := true
+        for i in 0:(q.len - 1) {
+            c := q[i] & 255
+            if c == 40 { d += 1 }
+            else if c == 41 { d -= 1 }
+            if d == 0 {
+                wraps = false
+                <-
+            }
+        }
+        if !wraps { <- }
+        inner := q[1 : q.len - 1]
+        q = strings.trim_space(&inner)
+    }
+    << q
+}
+
+fn br_eval_media_single_d(q_in &string, dark bool, vw int, vh int, dpr f64, depth int) bool {
+    if depth > 12 { << false }
+    $q := strings.trim_space(q_in)
+    if q.len == 0 { << true }
+    if depth == 0 && !br_is_valid_media_query(&q) { << false }
+    if hcore.br_index_of(&q, "\\0", 0) >= 0 || hcore.br_index_of(&q, "-ms-high-contrast", 0) >= 0 {
+        << false
+    }
+    if hcore.aq_starts_with(&q, "only ") {
+        q = strings.trim_space(&q[5:q.len])
+    }
+    if depth == 0 && hcore.aq_starts_with(&q, "not ") {
+        rest_t := strings.trim_space(&q[4:q.len])
+        if rest_t.len > 0 && (rest_t[0] & 255) != 40 {
+            << !br_eval_media_single_d(&rest_t, dark, vw, vh, dpr, depth + 1)
+        }
+    }
+    $op_len := 0
+    or_idx := br_find_top_level_media_op(&q, true, $&op_len)
+    if or_idx > 0 {
+        lhs := q[0:or_idx]
+        rhs := q[or_idx + op_len : q.len]
+        << br_eval_media_single_d(&lhs, dark, vw, vh, dpr, depth + 1) || br_eval_media_single_d(&rhs, dark, vw, vh, dpr, depth + 1)
+    }
+    and_idx := br_find_top_level_media_op(&q, false, $&op_len)
+    if and_idx > 0 {
+        lhs := q[0:and_idx]
+        rhs := q[and_idx + op_len : q.len]
+        << br_eval_media_single_d(&lhs, dark, vw, vh, dpr, depth + 1) && br_eval_media_single_d(&rhs, dark, vw, vh, dpr, depth + 1)
+    }
+    if hcore.aq_starts_with(&q, "not ") {
+        rest := strings.trim_space(&q[4:q.len])
+        << !br_eval_media_single_d(&rest, dark, vw, vh, dpr, depth + 1)
+    }
+    if hcore.aq_starts_with(&q, "not(") {
+        rest := strings.trim_space(&q[3:q.len])
+        << !br_eval_media_single_d(&rest, dark, vw, vh, dpr, depth + 1)
+    }
+    if q.len >= 2 && (q[0] & 255) == 40 && (q[q.len - 1] & 255) == 41 {
+        unw := br_media_unwrap_balanced(&q)
+        if unw.len > 0 {
+            c0 := unw[0] & 255
+            $tmp_len := 0
+            is_comp := c0 == 40 || hcore.aq_starts_with(&unw, "not ") || hcore.aq_starts_with(&unw, "not(") ||
+                       br_find_top_level_media_op(&unw, true, $&tmp_len) >= 0 || br_find_top_level_media_op(&unw, false, $&tmp_len) >= 0
+            if is_comp {
+                << br_eval_media_single_d(&unw, dark, vw, vh, dpr, depth + 1)
+            }
+            << br_eval_media_feature(&unw, dark, vw, vh, dpr)
+        }
+        << false
+    }
+    if q == "all" || q == "screen" { << true }
+    if q == "print" || q == "braille" || q == "embossed" || q == "speech" || q == "tty" || q == "aural" || q == "projection" || q == "handheld" || q == "tv" {
+        << false
+    }
+    << true
+}
+
+fn br_norm_media_query(q_raw &string) string {
+    low := hcore.br_to_lower_ascii(q_raw)
+    $out := ""
+    $sp := false
+    for i in 0:low.len {
+        c := low[i] & 255
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            if out.len > 0 { sp = true }
+            ->
+        }
+        if c == 58 {
+            sp = false
+            out.push_byte(c)
+            ->
+        }
+        if sp {
+            out.push_byte(32)
+            sp = false
+        }
+        out.push_byte(c)
+    }
+    << out
+}
+
+pub fn br_eval_media_query_full(q_raw &string, dark bool, vw int, vh int, dpr f64) bool {
+    q := br_norm_media_query(q_raw)
+    parts := hcore.br_css_split_top_level_commas(&q)
+    if parts.len == 0 { << true }
+    for pi in 0:parts.len {
+        if br_eval_media_single_d(&parts[pi], dark, vw, vh, dpr, 0) { << true }
+    }
+    << false
+}
+
+pub fn br_eval_media_query_vh(q_raw &string, dark bool, vw int, vh int) bool {
+    eff_dpr := f64(hcore.aq_max_i(1, hplat.aq_fb_dpr()))
+    << br_eval_media_query_full(q_raw, dark, vw, vh, eff_dpr)
+}
+
+pub fn br_eval_media_query(q_raw &string, dark bool, vw int) bool {
+    eff_vh := hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720)
+    << br_eval_media_query_vh(q_raw, dark, vw, eff_vh)
+}
+
+pub fn br_eval_container_query_dims(q_raw &string, dark bool, container_w int, container_h int) bool {
+    q_low := hcore.br_to_lower_ascii(q_raw)
+    q := strings.trim_space(&q_low)
+    if q.len == 0 { << true }
+    norm0 := strings.replace(&q, "inline-size", "width", -1)
+    norm := strings.replace(&norm0, "block-size", "height", -1)
+    << br_eval_media_query_vh(&norm, dark, container_w, container_h)
+}
+
+pub fn br_eval_supports_cond(cond_raw &string, depth int) bool {
+    if depth > 6 { << false }
+    low_cond := hcore.br_to_lower_ascii(cond_raw)
+    $s := strings.trim_space(&low_cond)
+    while s.len >= 2 && (s[0] & 255) == 40 && (s[s.len - 1] & 255) == 41 {
+        $d := 0
+        $wraps := true
+        for i in 0:(s.len - 1) {
+            c := s[i] & 255
+            if c == 40 { d += 1 }
+            else if c == 41 { d -= 1 }
+            if d == 0 {
+                wraps = false
+                <-
+            }
+        }
+        if !wraps { <- }
+        inner := s[1 : s.len - 1]
+        s = strings.trim_space(&inner)
+    }
+    if s.len == 0 { << false }
+    $op_len := 0
+    or_idx := br_find_top_level_media_op(&s, true, $&op_len)
+    if or_idx > 0 {
+        lhs := s[0:or_idx]
+        rhs := s[or_idx + op_len : s.len]
+        << br_eval_supports_cond(&lhs, depth + 1) || br_eval_supports_cond(&rhs, depth + 1)
+    }
+    and_idx := br_find_top_level_media_op(&s, false, $&op_len)
+    if and_idx > 0 {
+        lhs := s[0:and_idx]
+        rhs := s[and_idx + op_len : s.len]
+        << br_eval_supports_cond(&lhs, depth + 1) && br_eval_supports_cond(&rhs, depth + 1)
+    }
+    if hcore.aq_starts_with(&s, "not ") || hcore.aq_starts_with(&s, "not(") {
+        rest_s := s[3:s.len]
+        rest := strings.trim_space(&rest_s)
+        << !br_eval_supports_cond(&rest, depth + 1)
+    }
+    if hcore.aq_starts_with(&s, "selector(") && hcore.aq_ends_with(&s, ")") && s.len > 10 {
+        sel_s := s[9 : s.len - 1]
+        << js_css_supports_selector(&sel_s)
+    }
+    col := hcore.br_index_of(&s, ":", 0)
+    if col <= 0 { << false }
+    pk_s := s[0:col]
+    pv_s := s[col + 1 : s.len]
+    pk := strings.trim_space(&pk_s)
+    pv := strings.trim_space(&pv_s)
+    << js_css_supports(&pk, &pv)
+}

@@ -512,73 +512,14 @@ fn simd_trunc_sat_u32(a f64) i64 {
     << i64(tr) & i64(0xFFFFFFFF)
 }
 
-fn wasm_exec_simd_op(
+fn wasm_exec_simd_mem_lane(
     m &WasmModule,
     inst $&WasmInstance,
-    meta u64,
+    sub int,
+    ext int,
     imm i64,
-    lb_idx int,
     sp $&int
-) {
-    sub := int((meta >> u64(8)) & u64(0xFFFFFF))
-    ext := int(meta >> u64(32))
-
-    if sub == WSIMD_V128_LOCAL_GET {
-        slot := int(imm)
-        lo := inst.vm_stk[lb_idx + slot]
-        hi := inst.vm_stk[lb_idx + slot + 1]
-        inst.vm_stk[*sp] = lo
-        inst.vm_stk[*sp + 1] = hi
-        *sp += 2
-        <<
-    }
-    if sub == WSIMD_V128_LOCAL_SET {
-        slot := int(imm)
-        *sp -= 2
-        lo := inst.vm_stk[*sp]
-        hi := inst.vm_stk[*sp + 1]
-        inst.vm_stk[lb_idx + slot] = lo
-        inst.vm_stk[lb_idx + slot + 1] = hi
-        <<
-    }
-    if sub == WSIMD_V128_LOCAL_TEE {
-        slot := int(imm)
-        lo := inst.vm_stk[*sp - 2]
-        hi := inst.vm_stk[*sp - 1]
-        inst.vm_stk[lb_idx + slot] = lo
-        inst.vm_stk[lb_idx + slot + 1] = hi
-        <<
-    }
-    if sub == WSIMD_V128_GLOBAL_GET {
-        slot := int(imm)
-        lo := inst.vm_globals[slot]
-        hi := inst.vm_globals[slot + 1]
-        inst.vm_stk[*sp] = lo
-        inst.vm_stk[*sp + 1] = hi
-        *sp += 2
-        <<
-    }
-    if sub == WSIMD_V128_GLOBAL_SET {
-        slot := int(imm)
-        *sp -= 2
-        lo := inst.vm_stk[*sp]
-        hi := inst.vm_stk[*sp + 1]
-        inst.vm_globals[slot] = lo
-        inst.vm_globals[slot + 1] = hi
-        <<
-    }
-    if sub == WSIMD_V128_SELECT {
-        *sp -= 3
-        cond := inst.vm_stk[*sp + 2] & i64(0xFFFFFFFF)
-        if cond == i64(0) {
-            v1_lo := inst.vm_stk[*sp]
-            v1_hi := inst.vm_stk[*sp + 1]
-            inst.vm_stk[*sp - 2] = v1_lo
-            inst.vm_stk[*sp - 1] = v1_hi
-        }
-        <<
-    }
-
+) bool {
     if simd_is_memop(sub) {
         $acc_sz := 16
         if sub >= 0x01 && sub <= 0x06 { acc_sz = 8 }
@@ -596,7 +537,7 @@ fn wasm_exec_simd_op(
             if ea64 < i64(0) || ea64 + i64(acc_sz) > i64(inst.mem.len) {
                 inst.err = "out of bounds memory access"
                 inst.halted = true
-                <<
+                << true
             }
             ea := int(ea64)
             if sub == 0x0B {
@@ -614,7 +555,7 @@ fn wasm_exec_simd_op(
                 v := wasm_sel_i64(ext == 0, lo, hi)
                 wasm_mem_write_u64(inst, ea, v)
             }
-            <<
+            << true
         }
         if sub >= 0x54 && sub <= 0x57 {
             *sp -= 1
@@ -625,7 +566,7 @@ fn wasm_exec_simd_op(
             if ea64 < i64(0) || ea64 + i64(acc_sz) > i64(inst.mem.len) {
                 inst.err = "out of bounds memory access"
                 inst.halted = true
-                <<
+                << true
             }
             ea := int(ea64)
             if sub == 0x54 {
@@ -641,14 +582,14 @@ fn wasm_exec_simd_op(
             }
             inst.vm_stk[*sp - 2] = lo
             inst.vm_stk[*sp - 1] = hi
-            <<
+            << true
         }
         addr_v := inst.vm_stk[*sp - 1]
         ea64 := wasm_u32(addr_v) + wasm_u32(imm)
         if ea64 < i64(0) || ea64 + i64(acc_sz) > i64(inst.mem.len) {
             inst.err = "out of bounds memory access"
             inst.halted = true
-            <<
+            << true
         }
         ea := int(ea64)
         $r_lo := i64(0)
@@ -698,7 +639,7 @@ fn wasm_exec_simd_op(
         inst.vm_stk[*sp - 1] = r_lo
         inst.vm_stk[*sp] = r_hi
         *sp += 1
-        <<
+        << true
     }
 
     if sub == 0x0C {
@@ -708,7 +649,7 @@ fn wasm_exec_simd_op(
         inst.vm_stk[*sp] = r_lo
         inst.vm_stk[*sp + 1] = r_hi
         *sp += 2
-        <<
+        << true
     }
     if sub == 0x0D {
         off := int(imm)
@@ -728,7 +669,7 @@ fn wasm_exec_simd_op(
         }
         inst.vm_stk[*sp - 2] = r_lo
         inst.vm_stk[*sp - 1] = r_hi
-        <<
+        << true
     }
     if sub == 0x0E {
         *sp -= 2
@@ -744,7 +685,7 @@ fn wasm_exec_simd_op(
         }
         inst.vm_stk[*sp - 2] = r_lo
         inst.vm_stk[*sp - 1] = r_hi
-        <<
+        << true
     }
     if sub >= 0x0F && sub <= 0x14 {
         v := inst.vm_stk[*sp - 1]
@@ -766,7 +707,7 @@ fn wasm_exec_simd_op(
         inst.vm_stk[*sp - 1] = r_lo
         inst.vm_stk[*sp] = r_hi
         *sp += 1
-        <<
+        << true
     }
     if sub >= 0x15 && sub <= 0x22 {
         is_rep := sub == 0x17 || sub == 0x1A || sub == 0x1C || sub == 0x1E || sub == 0x20 || sub == 0x22
@@ -783,7 +724,7 @@ fn wasm_exec_simd_op(
             }
             inst.vm_stk[*sp - 2] = a_lo
             inst.vm_stk[*sp - 1] = a_hi
-            <<
+            << true
         }
         *sp -= 1
         a_lo := inst.vm_stk[*sp - 1]
@@ -796,9 +737,17 @@ fn wasm_exec_simd_op(
         else if sub == 0x1B || sub == 0x1F { res = simd_get_s32(a_lo, a_hi, ext) }
         else { res = wasm_sel_i64(ext == 0, a_lo, a_hi) }
         inst.vm_stk[*sp - 1] = res
-        <<
+        << true
     }
 
+    << false
+}
+
+fn wasm_exec_simd_shuffle_cmp(
+    inst $&WasmInstance,
+    sub int,
+    sp $&int
+) bool {
     if sub == 0x52 {
         *sp -= 4
         a_lo := inst.vm_stk[*sp - 2]
@@ -809,7 +758,7 @@ fn wasm_exec_simd_op(
         c_hi := inst.vm_stk[*sp + 3]
         inst.vm_stk[*sp - 2] = (a_lo & c_lo) | (b_lo & (c_lo ^ i64(-1)))
         inst.vm_stk[*sp - 1] = (a_hi & c_hi) | (b_hi & (c_hi ^ i64(-1)))
-        <<
+        << true
     }
 
     if sub == 0x53 || sub == 0x63 || sub == 0x64 || sub == 0x83 || sub == 0x84 || sub == 0xA3 || sub == 0xA4 || sub == 0xC3 || sub == 0xC4 {
@@ -841,7 +790,7 @@ fn wasm_exec_simd_op(
             if a_hi < i64(0) { res = res | i64(2) }
         }
         inst.vm_stk[*sp - 1] = res
-        <<
+        << true
     }
 
     if (sub >= 0x6B && sub <= 0x6D) || (sub >= 0x8B && sub <= 0x8D) || (sub >= 0xAB && sub <= 0xAD) || (sub >= 0xCB && sub <= 0xCD) {
@@ -893,9 +842,17 @@ fn wasm_exec_simd_op(
         }
         inst.vm_stk[*sp - 2] = r_lo
         inst.vm_stk[*sp - 1] = r_hi
-        <<
+        << true
     }
 
+    << false
+}
+
+fn wasm_exec_simd_float_conv(
+    inst $&WasmInstance,
+    sub int,
+    sp $&int
+) bool {
     is_unary := sub == 0x4D || sub == 0x5E || sub == 0x5F || (sub >= 0x60 && sub <= 0x62) || (sub >= 0x67 && sub <= 0x6A) ||
         sub == 0x74 || sub == 0x75 || sub == 0x7A || sub == 0x94 || (sub >= 0x7C && sub <= 0x81) ||
         (sub >= 0x87 && sub <= 0x8A) || sub == 0xA0 || sub == 0xA1 || (sub >= 0xA7 && sub <= 0xAA) ||
@@ -1056,9 +1013,17 @@ fn wasm_exec_simd_op(
         }
         inst.vm_stk[*sp - 2] = r_lo
         inst.vm_stk[*sp - 1] = r_hi
-        <<
+        << true
     }
 
+    << false
+}
+
+fn wasm_exec_simd_int_arith(
+    inst $&WasmInstance,
+    sub int,
+    sp $&int
+) {
     // Binary [v128, v128] -> [v128]
     *sp -= 2
     a_lo := inst.vm_stk[*sp - 2]
@@ -1323,4 +1288,77 @@ fn wasm_exec_simd_op(
     }
     inst.vm_stk[*sp - 2] = r_lo
     inst.vm_stk[*sp - 1] = r_hi
+}
+
+fn wasm_exec_simd_op(
+    m &WasmModule,
+    inst $&WasmInstance,
+    meta u64,
+    imm i64,
+    lb_idx int,
+    sp $&int
+) {
+    sub := int((meta >> u64(8)) & u64(0xFFFFFF))
+    ext := int(meta >> u64(32))
+
+    if sub == WSIMD_V128_LOCAL_GET {
+        slot := int(imm)
+        lo := inst.vm_stk[lb_idx + slot]
+        hi := inst.vm_stk[lb_idx + slot + 1]
+        inst.vm_stk[*sp] = lo
+        inst.vm_stk[*sp + 1] = hi
+        *sp += 2
+        <<
+    }
+    if sub == WSIMD_V128_LOCAL_SET {
+        slot := int(imm)
+        *sp -= 2
+        lo := inst.vm_stk[*sp]
+        hi := inst.vm_stk[*sp + 1]
+        inst.vm_stk[lb_idx + slot] = lo
+        inst.vm_stk[lb_idx + slot + 1] = hi
+        <<
+    }
+    if sub == WSIMD_V128_LOCAL_TEE {
+        slot := int(imm)
+        lo := inst.vm_stk[*sp - 2]
+        hi := inst.vm_stk[*sp - 1]
+        inst.vm_stk[lb_idx + slot] = lo
+        inst.vm_stk[lb_idx + slot + 1] = hi
+        <<
+    }
+    if sub == WSIMD_V128_GLOBAL_GET {
+        slot := int(imm)
+        lo := inst.vm_globals[slot]
+        hi := inst.vm_globals[slot + 1]
+        inst.vm_stk[*sp] = lo
+        inst.vm_stk[*sp + 1] = hi
+        *sp += 2
+        <<
+    }
+    if sub == WSIMD_V128_GLOBAL_SET {
+        slot := int(imm)
+        *sp -= 2
+        lo := inst.vm_stk[*sp]
+        hi := inst.vm_stk[*sp + 1]
+        inst.vm_globals[slot] = lo
+        inst.vm_globals[slot + 1] = hi
+        <<
+    }
+    if sub == WSIMD_V128_SELECT {
+        *sp -= 3
+        cond := inst.vm_stk[*sp + 2] & i64(0xFFFFFFFF)
+        if cond == i64(0) {
+            v1_lo := inst.vm_stk[*sp]
+            v1_hi := inst.vm_stk[*sp + 1]
+            inst.vm_stk[*sp - 2] = v1_lo
+            inst.vm_stk[*sp - 1] = v1_hi
+        }
+        <<
+    }
+
+    if wasm_exec_simd_mem_lane(m, inst, sub, ext, imm, sp) { << }
+    if wasm_exec_simd_shuffle_cmp(inst, sub, sp) { << }
+    if wasm_exec_simd_float_conv(inst, sub, sp) { << }
+    wasm_exec_simd_int_arith(inst, sub, sp)
 }

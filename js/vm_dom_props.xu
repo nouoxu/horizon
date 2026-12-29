@@ -1,0 +1,2129 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+#math
+#strings
+
+fn js_svg_canonical_tag(tl &string) string {
+    if *tl == "lineargradient" { << "linearGradient" }
+    if *tl == "radialgradient" { << "radialGradient" }
+    if *tl == "clippath" { << "clipPath" }
+    if *tl == "foreignobject" { << "foreignObject" }
+    if *tl == "textpath" { << "textPath" }
+    if *tl == "fegaussianblur" { << "feGaussianBlur" }
+    if *tl == "fecolormatrix" { << "feColorMatrix" }
+    if *tl == "fedropshadow" { << "feDropShadow" }
+    if *tl == "feoffset" { << "feOffset" }
+    if *tl == "feblend" { << "feBlend" }
+    if *tl == "fecomposite" { << "feComposite" }
+    if *tl == "feflood" { << "feFlood" }
+    if *tl == "femerge" { << "feMerge" }
+    if *tl == "femergenode" { << "feMergeNode" }
+    if *tl == "animatemotion" { << "animateMotion" }
+    if *tl == "animatetransform" { << "animateTransform" }
+    << *tl + ""
+}
+
+fn js_dom_is_mathml_node(vm &JsVm, nid int) bool {
+    if nid < 0 || nid >= vm.dom.nodes.len { << false }
+    if !hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << false }
+    eoid := js_dom_find_exp(vm, nid)
+    if eoid >= 0 {
+        nsv := js_obj_get(vm, eoid, &"__ns")
+        if nsv.kind == JS_STR && nsv.s.len > 0 {
+            << nsv.s == "http://www.w3.org/1998/Math/MathML"
+        }
+    }
+    if vm.dom.nodes[nid].tag == "math" { << true }
+    $cur := vm.dom.nodes[nid].parent
+    for _ in 0:32 {
+        if cur <= 0 || cur >= vm.dom.nodes.len { <- }
+        ct := &vm.dom.nodes[cur].tag
+        if *ct == "svg" { << false }
+        if *ct == "math" { << true }
+        cur = vm.dom.nodes[cur].parent
+    }
+    << false
+}
+
+fn js_dom_is_svg_node(vm &JsVm, nid int) bool {
+    if nid < 0 || nid >= vm.dom.nodes.len { << false }
+    if !hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << false }
+    eoid := js_dom_find_exp(vm, nid)
+    if eoid >= 0 {
+        nsv := js_obj_get(vm, eoid, &"__ns")
+        if nsv.kind == JS_STR && nsv.s.len > 0 {
+            << nsv.s == "http://www.w3.org/2000/svg"
+        }
+    }
+    tg := &vm.dom.nodes[nid].tag
+    if *tg == "svg" { << true }
+    if *tg == "path" || *tg == "rect" || *tg == "circle" || *tg == "ellipse" ||
+       *tg == "line" || *tg == "polyline" || *tg == "polygon" || *tg == "defs" ||
+       *tg == "symbol" || *tg == "use" || *tg == "g" || *tg == "tspan" ||
+       *tg == "lineargradient" || *tg == "radialgradient" || *tg == "stop" ||
+       *tg == "clippath" || *tg == "mask" || *tg == "pattern" || *tg == "marker" ||
+       *tg == "foreignobject" || *tg == "textpath" || *tg == "fegaussianblur" ||
+       *tg == "fecolormatrix" || *tg == "fedropshadow" || *tg == "feoffset" {
+        << true
+    }
+    $cur := vm.dom.nodes[nid].parent
+    for g in 0:32 {
+        if cur <= 0 || cur >= vm.dom.nodes.len { <- }
+        ct := &vm.dom.nodes[cur].tag
+        if *ct == "foreignobject" { << false }
+        if *ct == "svg" { << true }
+        cur = vm.dom.nodes[cur].parent
+    }
+    << false
+}
+fn js_get_prop_recv(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVal {
+    if obj.kind == JS_UNDEF || obj.kind == JS_NULL { << jv_undef() }
+    if js_is_priv_key(key) {
+        if vm.cur_class_id <= 0 {
+            << js_throw_error(vm, "SyntaxError", "Private field '" + js_priv_display(key) + "' must be declared in an enclosing class")
+        }
+        pk := js_priv_key(vm, key)
+        << js_get_prop_recv_impl(vm, obj, &pk, receiver)
+    }
+    if *key != "__proto__" && js_is_internal_non_sym_key(key) { << jv_undef() }
+    << js_get_prop_recv_impl(vm, obj, key, receiver)
+}
+
+fn js_get_prop_recv_impl(vm $&JsVm, obj JsVal, key &string, receiver JsVal) JsVal {
+    if obj.kind == JS_UNDEF || obj.kind == JS_NULL { << jv_undef() }
+
+    if obj.kind == JS_OBJ {
+        pid := js_proxy_id(vm, &obj)
+        if pid >= 0 {
+            $tgt := jv_undef()
+            $ok := false
+            tr := js_proxy_trap(vm, pid, &"get", $&tgt, $&ok)
+            if !ok || vm.sig != JS_SIG_NONE { << jv_undef() }
+            if tr.kind != JS_UNDEF {
+                kv := js_key_to_val(vm, key)
+                << js_call_val(vm, tr, jv_clone(&vm.proxies[pid].handler), &[tgt, kv, receiver])
+            }
+            << js_get_prop_recv(vm, tgt, key, receiver)
+        }
+        if obj.id >= 0 && obj.id < vm.objs.len && vm.objs[obj.id].has_special_prop && !js_is_internal_non_sym_key(key) {
+            ifn_v := js_obj_get(vm, obj.id, &"__iframe_nid")
+            if ifn_v.kind == JS_NUM {
+                if_nid := int(ifn_v.n)
+                is_so := js_subdoc_is_same_origin(vm, if_nid)
+                if !is_so {
+                    allowed_xo := *key == "postMessage" || *key == "closed" || *key == "frames" || *key == "length" ||
+                                  *key == "top" || *key == "parent" || *key == "window" || *key == "self" ||
+                                  *key == "opener" || *key == "blur" || *key == "focus" || *key == "close" || *key == "then"
+                    if !allowed_xo {
+                        << js_throw_dom_exc(vm, "SecurityError", 18, "Blocked a frame from accessing a cross-origin frame.")
+                    }
+                    if *key == "then" { << jv_undef() }
+                } else {
+                    if *key == "document" {
+                        sd_id := js_ensure_subdoc(vm, if_nid)
+                        if sd_id >= 0 { << jv_dom(sd_id) }
+                        << jv_null()
+                    }
+                    if *key == "location" {
+                        sd_id := js_ensure_subdoc(vm, if_nid)
+                        $du := "about:blank"
+                        if sd_id >= 0 {
+                            s_eoid := js_dom_find_exp(vm, sd_id)
+                            if s_eoid >= 0 {
+                                duv := js_obj_get(vm, s_eoid, &"__doc_url")
+                                if duv.kind == JS_STR && duv.s.len > 0 { du = duv.s + "" }
+                            }
+                        }
+                        vm_base_u := vm.url + ""
+                        << js_make_url_obj(vm, &du, &vm_base_u)
+                    }
+                    if *key == "getComputedStyle" {
+                        << jv_native("getComputedStyle", 0)
+                    }
+                }
+            }
+            if obj.id == vm.window_obj && *key == "frames" {
+                $fr_arr := []JsVal{}
+                for fi in 1:vm.dom.nodes.len {
+                    if !vm.dom.nodes[fi].is_text && vm.dom.nodes[fi].tag == "iframe" && hdom.js_dom_is_connected(&vm.dom, fi) {
+                        fr_arr.push(jv_obj(js_ensure_iframe_window(vm, fi)))
+                    }
+                }
+                << jv_arr(js_new_arr(vm, fr_arr))
+            }
+        }
+        if *key == "size" && obj.id >= 0 && obj.id < vm.objs.len {
+            ct := js_obj_get(vm, obj.id, &"__ctor")
+            if ct.s == "Map" || ct.s == "Set" {
+                ks_v := js_obj_get(vm, obj.id, &"__keys")
+                if ks_v.kind == JS_ARR && ks_v.id >= 0 && ks_v.id < vm.arrs.len {
+                    << jv_num(f64(vm.arrs[ks_v.id].items.len))
+                }
+            }
+        }
+        if obj.id >= 0 && obj.id < vm.objs.len && (*key == "buffer" || *key == "length" || *key == "value") {
+            ct_w := js_obj_get(vm, obj.id, &"__ctor")
+            if *key == "buffer" && ct_w.kind == JS_STR && ct_w.s == "WebAssembly.Memory" {
+                wmid := int(js_obj_get(vm, obj.id, &"__wmid").n)
+                if wmid >= 0 && wmid < vm.wasm_mems.len {
+                    << jv_obj(vm.wasm_mems[wmid].ab_oid)
+                }
+            } else if *key == "length" && ct_w.kind == JS_STR && ct_w.s == "WebAssembly.Table" {
+                wtid := int(js_obj_get(vm, obj.id, &"__wtid").n)
+                if wtid >= 0 && wtid < vm.wasm_tables.len {
+                    << jv_num(f64(vm.wasm_tables[wtid].entries.len))
+                }
+            } else if *key == "value" && ct_w.kind == JS_STR && ct_w.s == "WebAssembly.Global" {
+                wgid := int(js_obj_get(vm, obj.id, &"__wgid").n)
+                if wgid >= 0 && wgid < vm.wasm_globals.len {
+                    << js_wasm_global_get_val(vm, wgid)
+                }
+            }
+        }
+        if *key == "__proto__" && obj.id >= 0 && obj.id < vm.objs.len {
+            pr0 := vm.objs[obj.id].proto
+            if pr0 == -1 {
+                if vm.obj_proto_obj >= 0 { << jv_obj(vm.obj_proto_obj) }
+                << jv_null()
+            }
+            if pr0 != -2 && pr0 >= 0 && pr0 < vm.objs.len {
+                << jv_obj(pr0)
+            }
+        }
+        $cur := obj.id
+        for g in 0:64 {
+            if cur == -2 || cur >= vm.objs.len { <- }
+            if cur == -1 {
+                cur = vm.obj_proto_obj
+                if cur < 0 || cur >= vm.objs.len { <- }
+            }
+            ki := js_obj_find_idx(&vm.objs[cur], key)
+            if ki >= 0 {
+                pf := js_obj_pflag(&vm.objs[cur], ki)
+                if (pf & JS_PF_ACCESSOR) != 0 {
+                    gkey := "__get_" + *key
+                    gfn := js_obj_get(vm, cur, &gkey)
+                    if js_is_callable_vm(vm, &gfn) {
+                        << js_call_val(vm, gfn, jv_clone(&receiver), &[]JsVal{})
+                    }
+                    << jv_undef()
+                }
+                << jv_clone(&vm.objs[cur].vals[ki])
+            }
+            if vm.objs[cur].has_accessors {
+                gkey := "__get_" + *key
+                gi := js_obj_find_idx(&vm.objs[cur], &gkey)
+                if gi >= 0 {
+                    gfn := jv_clone(&vm.objs[cur].vals[gi])
+                    if js_is_callable_vm(vm, &gfn) {
+                        << js_call_val(vm, gfn, jv_clone(&receiver), &[]JsVal{})
+                    }
+                    << jv_undef()
+                }
+            }
+            if cur == vm.obj_proto_obj { <- }
+            cur = vm.objs[cur].proto
+        }
+        if *key == "constructor" {
+            ct_v := js_obj_get(vm, obj.id, &"__ctor")
+            if ct_v.kind == JS_STR && ct_v.s.len > 0 {
+                << jv_native(ct_v.s + "", 0)
+            }
+            if obj.id == vm.obj_proto_obj {
+                << jv_native("Object", 0)
+            }
+            $ccur := obj.id
+            for cg in 0:64 {
+                if ccur == -2 || ccur >= vm.objs.len { <- }
+                if ccur == -1 || ccur == vm.obj_proto_obj {
+                    << jv_native("Object", 0)
+                }
+                ccur = vm.objs[ccur].proto
+            }
+        }
+        if *key == "toString" {
+            << jv_native("obj.toString", obj.id)
+        }
+        if obj.id >= 0 && obj.id < vm.objs.len && js_obj_get(vm, obj.id, &"__ctor").s == "ElementInternals" {
+            enid := int(js_obj_get(vm, obj.id, &"__ei_nid").n)
+            if *key == "shadowRoot" {
+                srs := hdom.js_dom_get_attr(&vm.dom, enid, "__xjs_shadow_root")
+                if srs.len > 0 {
+                    srid := hcore.aq_parse_int(&srs)
+                    if srid >= 0 && srid < vm.dom.nodes.len { << jv_dom(srid) }
+                }
+                << jv_null()
+            }
+            if *key == "form" {
+                fnid := hdom.js_dom_find_form_owner(&vm.dom, enid)
+                if fnid >= 0 { << jv_dom(fnid) }
+                << jv_null()
+            }
+            ei_aria := js_aria_prop_to_attr(key)
+            if ei_aria.len > 0 {
+                ea_k := "__xjs_ei_" + ei_aria
+                if hdom.js_dom_has_attr(&vm.dom, enid, ea_k + "") {
+                    << jv_str(hdom.js_dom_get_attr(&vm.dom, enid, ea_k))
+                }
+                << jv_null()
+            }
+        }
+        if obj.id >= 0 && obj.id < vm.objs.len && vm.objs[obj.id].cs_nid >= 0 && !js_is_internal_key(key) && *key != "getPropertyValue" {
+            cs_nid := vm.objs[obj.id].cs_nid
+            kb_k := hdom.js_dom_camel_to_kebab(key)
+            << jv_str(js_compute_style_prop(vm, cs_nid, &kb_k))
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_ARR {
+        aid := obj.id
+        if aid < 0 || aid >= vm.arrs.len { << jv_undef() }
+        if *key == "length" {
+            if vm.arrs[aid].virt_len >= 0 { << jv_num(f64(vm.arrs[aid].virt_len)) }
+            << jv_num(f64(vm.arrs[aid].items.len))
+        }
+        if js_is_all_digits(key) {
+            idx := hcore.aq_parse_int(key)
+            if idx >= 0 && idx < vm.arrs[aid].items.len {
+                if vm.arrs[aid].items[idx].extra == "__hole" { << jv_undef() }
+                << jv_clone(&vm.arrs[aid].items[idx])
+            }
+            << jv_undef()
+        }
+        poid := vm.arrs[obj.id].props_obj
+        if poid >= 0 && poid < vm.objs.len {
+            pv := js_obj_get(vm, poid, key)
+            if pv.kind != JS_UNDEF { << pv }
+        }
+        if *key == "input" {
+            rid_in := vm.arrs[obj.id].re_input_id
+            if rid_in >= 0 && rid_in < vm.re_inputs.len {
+                << jv_str(vm.re_inputs[rid_in] + "")
+            }
+        }
+        if vm.arr_proto_obj >= 0 && vm.arr_proto_obj < vm.objs.len {
+            apv := js_obj_get(vm, vm.arr_proto_obj, key)
+            if apv.kind != JS_UNDEF {
+                if apv.kind == JS_NATIVE && hcore.aq_starts_with(&apv.s, "arrp.") {
+                    << jv_native("arr." + apv.s[5:apv.s.len], obj.id)
+                }
+                << apv
+            }
+        }
+        if js_is_arr_builtin_method(key) {
+            << jv_native("arr." + *key, obj.id)
+        }
+        if *key == "constructor" {
+            << jv_native("Array", 0)
+        }
+        if vm.obj_proto_obj >= 0 && vm.obj_proto_obj < vm.objs.len {
+            opv := js_obj_get(vm, vm.obj_proto_obj, key)
+            if opv.kind != JS_UNDEF { << opv }
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_NUM {
+        if *key == "constructor" { << jv_native("Number", 0) }
+        if *key == "toString" || *key == "toLocaleString" || *key == "toFixed" || *key == "toExponential" || *key == "toPrecision" || *key == "valueOf" {
+            << JsVal{kind: JS_NATIVE, b: false, n: obj.n, s: "num." + *key, extra: "", id: 0, aux: 0}
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_SYMBOL {
+        if *key == "description" {
+            if obj.extra == "1" { << jv_undef() }
+            << jv_str(obj.s + "")
+        }
+        if *key == "toString" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "sym.toString", extra: obj.s + "", id: obj.id, aux: hcore.aq_sel_i(obj.extra == "1", 1, 0)}
+        }
+        if *key == "valueOf" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "sym.valueOf", extra: obj.s + "", id: obj.id, aux: hcore.aq_sel_i(obj.extra == "1", 1, 0)}
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_BIGINT {
+        if *key == "toString" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "bi.toString", extra: obj.s + "", id: 0, aux: 0}
+        }
+        if *key == "toLocaleString" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "bi.toLocaleString", extra: obj.s + "", id: 0, aux: 0}
+        }
+        if *key == "valueOf" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "bi.valueOf", extra: obj.s + "", id: 0, aux: 0}
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_STR {
+        if *key == "length" { << jv_num(f64(js_utf16_len(&obj.s))) }
+        if js_is_sym_key(key) && *key == js_sym_key(JS_SYM_ITERATOR) {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "str.iter", extra: obj.s + "", id: 0, aux: 0}
+        }
+        if js_is_all_digits(key) {
+            idx := hcore.aq_parse_int(key)
+            u_len := js_utf16_len(&obj.s)
+            if idx >= 0 && idx < u_len { << jv_str(js_utf16_slice(&obj.s, idx, idx + 1)) }
+            << jv_undef()
+        }
+        if vm.str_proto_obj >= 0 && vm.str_proto_obj < vm.objs.len {
+            chk := "__has_chk_" + *key
+            if !js_obj_has_own(vm, vm.str_proto_obj, &chk) {
+                spv := js_obj_get(vm, vm.str_proto_obj, key)
+                if spv.kind != JS_UNDEF && (spv.kind != JS_NATIVE || !hcore.aq_starts_with(&spv.s, "strp.")) {
+                    << spv
+                }
+            }
+        }
+        if js_is_str_builtin_method(key) {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "str." + *key, extra: obj.s + "", id: 0, aux: 0}
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_REGEX {
+        $pat := obj.s + ""
+        $fl := obj.extra + ""
+        $li := 0
+        js_get_regex_info(vm, &obj, $&pat, $&fl, $&li)
+        if *key == "source" { << jv_str(hcore.aq_sel_s(pat.len == 0, "(?:)", pat)) }
+        if *key == "flags" { << jv_str(fl) }
+        if *key == "lastIndex" { << jv_num(f64(li)) }
+        if *key == "global" { << jv_bool(hcore.br_index_of(&fl, "g", 0) >= 0) }
+        if *key == "ignoreCase" { << jv_bool(hcore.br_index_of(&fl, "i", 0) >= 0) }
+        if *key == "multiline" { << jv_bool(hcore.br_index_of(&fl, "m", 0) >= 0) }
+        if *key == "dotAll" { << jv_bool(hcore.br_index_of(&fl, "s", 0) >= 0) }
+        if *key == "sticky" { << jv_bool(hcore.br_index_of(&fl, "y", 0) >= 0) }
+        if *key == "unicode" { << jv_bool(hcore.br_index_of(&fl, "u", 0) >= 0) }
+        if *key == "hasIndices" { << jv_bool(hcore.br_index_of(&fl, "d", 0) >= 0) }
+        if *key == "unicodeSets" { << jv_bool(hcore.br_index_of(&fl, "v", 0) >= 0) }
+        if *key == "test" || *key == "exec" || *key == "toString" {
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "re." + *key, extra: pat + "\n" + fl, id: obj.id, aux: 0}
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_TYPED_ARR && obj.id >= 0 && obj.id < vm.typed_arrs.len {
+        tid := obj.id
+        if *key == "length" { << jv_num(f64(vm.typed_arrs[tid].length)) }
+        if *key == "byteLength" { << jv_num(f64(vm.typed_arrs[tid].length * vm.typed_arrs[tid].elem_size)) }
+        if *key == "byteOffset" { << jv_num(f64(vm.typed_arrs[tid].byte_offset)) }
+        if *key == "BYTES_PER_ELEMENT" { << jv_num(f64(vm.typed_arrs[tid].elem_size)) }
+        if *key == "buffer" { << jv_obj(vm.typed_arrs[tid].ab_oid) }
+        if *key == js_sym_key(JS_SYM_TO_STRING_TAG) { << jv_str(js_ta_name(vm.typed_arrs[tid].kind)) }
+        if *key == js_sym_key(JS_SYM_ITERATOR) { << jv_native("ta.values", tid) }
+        if js_is_all_digits(key) { << js_ta_read(vm, tid, hcore.aq_parse_int(key)) }
+        << jv_native("ta." + *key, tid)
+    }
+
+    if obj.kind == JS_FUNC || obj.kind == JS_NATIVE {
+        if *key == "name" {
+            if obj.kind == JS_FUNC && obj.id >= 0 && obj.id < vm.funcs.len {
+                << jv_str(vm.funcs[obj.id].name + "")
+            }
+            dot := hcore.br_index_of(&obj.s, ".", 0)
+            if dot >= 0 && dot + 1 < obj.s.len {
+                << jv_str(obj.s[dot + 1 : obj.s.len])
+            }
+            << jv_str(obj.s + "")
+        }
+        if *key == "length" && obj.kind == JS_FUNC {
+            << jv_num(f64(js_fn_arity(vm, obj.id)))
+        }
+        if obj.kind == JS_FUNC && obj.id >= 0 && obj.id < vm.funcs.len {
+            if *key == "prototype" && !vm.funcs[obj.id].is_arrow && vm.funcs[obj.id].proto_obj >= 0 {
+                << jv_obj(vm.funcs[obj.id].proto_obj)
+            }
+            if *key != "call" && *key != "apply" && *key != "bind" && vm.funcs[obj.id].static_obj >= 0 {
+                sv := js_get_prop(vm, jv_obj(vm.funcs[obj.id].static_obj), key)
+                if sv.kind != JS_UNDEF { << sv }
+            }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Array" && *key != "call" && *key != "apply" && *key != "bind" {
+            av := js_get_prop(vm, jv_obj(vm.arr_ctor_obj), key)
+            if av.kind != JS_UNDEF { << av }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Object" && *key != "call" && *key != "apply" && *key != "bind" {
+            ov := js_get_prop(vm, jv_obj(vm.obj_ctor_obj), key)
+            if ov.kind != JS_UNDEF { << ov }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Error" && *key == "isError" {
+            << jv_native("Error.isError", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "RegExp" && *key == "escape" {
+            << jv_native("RegExp.escape", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Iterator" {
+            if *key == "prototype" { << jv_obj(vm.iter_proto_obj) }
+            if *key == "from" { << jv_native("Iterator.from", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Document" {
+            if *key == "parseHTMLUnsafe" { << jv_native("Document.parseHTMLUnsafe", 0) }
+            if *key == "parseHTML" { << jv_native("Document.parseHTML", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "PublicKeyCredential" {
+            if *key == "isUserVerifyingPlatformAuthenticatorAvailable" { << jv_native("PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable", 0) }
+            if *key == "isConditionalMediationAvailable" { << jv_native("PublicKeyCredential.isConditionalMediationAvailable", 0) }
+            if *key == "parseCreationOptionsFromJSON" { << jv_native("PublicKeyCredential.parseCreationOptionsFromJSON", 0) }
+            if *key == "parseRequestOptionsFromJSON" { << jv_native("PublicKeyCredential.parseRequestOptionsFromJSON", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Notification" {
+            if *key == "permission" { << jv_str("granted") }
+            if *key == "maxActions" { << jv_num(2.0) }
+            if *key == "requestPermission" { << jv_native("Notification.requestPermission", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "AbortSignal" {
+            if *key == "abort" { << jv_native("AbortSignal.abort", 0) }
+            if *key == "any" { << jv_native("AbortSignal.any", 0) }
+            if *key == "timeout" { << jv_native("AbortSignal.timeout", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "RTCPeerConnection" && *key == "generateCertificate" {
+            << jv_native("RTCPeerConnection.generateCertificate", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Response" {
+            if *key == "json" { << jv_native("Response.json", 0) }
+            if *key == "error" { << jv_native("Response.error", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "TaskSignal" && *key == "any" {
+            << jv_native("TaskSignal.any", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DeviceOrientationEvent" && *key == "requestPermission" {
+            << jv_native("DeviceOrientationEvent.requestPermission", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DeviceMotionEvent" && *key == "requestPermission" {
+            << jv_native("DeviceMotionEvent.requestPermission", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Observer" && obj.aux == 3 && *key == "supportedEntryTypes" {
+            << jv_arr(js_new_arr(vm, [
+                jv_str("navigation"), jv_str("mark"), jv_str("measure"),
+                jv_str("paint"), jv_str("longtask"), jv_str("largest-contentful-paint"),
+                jv_str("layout-shift"), jv_str("resource")
+            ]))
+        }
+        if obj.kind == JS_NATIVE && *key == "prototype" {
+            if obj.s == "Error" || obj.s == "TypeError" || obj.s == "ReferenceError" ||
+               obj.s == "RangeError" || obj.s == "SyntaxError" || obj.s == "URIError" ||
+               obj.s == "EvalError" || obj.s == "AggregateError" || obj.s == "SuppressedError" ||
+               obj.s == "WebAssembly.CompileError" || obj.s == "WebAssembly.LinkError" || obj.s == "WebAssembly.RuntimeError" {
+                << jv_obj(js_err_proto_for_name(vm, &obj.s))
+            }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "WebAssembly.Module" {
+            if *key == "exports" || *key == "imports" || *key == "customSections" {
+                << jv_native("WebAssembly.Module." + *key, 0)
+            }
+        }
+        if obj.kind == JS_NATIVE && hcore.aq_starts_with(&obj.s, "Temporal.") {
+            tm_sp := js_temporal_handle_static_prop(&obj.s, key)
+            if tm_sp.kind != JS_UNDEF { << tm_sp }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Promise" {
+            if *key == "resolve" || *key == "reject" || *key == "all" || *key == "race" || *key == "allSettled" || *key == "any" || *key == "withResolvers" || *key == "try" {
+                << jv_native("Promise." + *key, 0)
+            }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Proxy" && *key == "revocable" {
+            << jv_native("Proxy.revocable", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ArrayBuffer" && *key == "isView" {
+            << jv_native("ArrayBuffer.isView", 0)
+        }
+        if obj.kind == JS_NATIVE && js_ta_kind_by_name(&obj.s) >= 0 {
+            tk := js_ta_kind_by_name(&obj.s)
+            if *key == "BYTES_PER_ELEMENT" { << jv_num(f64(js_ta_elem_size(tk))) }
+            if *key == "from" { << jv_native("ta.from", tk) }
+            if *key == "of" { << jv_native("ta.of", tk) }
+            if tk == TA_U8 && *key == "fromBase64" { << jv_native("u8.fromBase64", 0) }
+            if tk == TA_U8 && *key == "fromHex" { << jv_native("u8.fromHex", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Map" && *key == "groupBy" {
+            << jv_native("Map.groupBy", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "URL" {
+            if *key == "createObjectURL" { << jv_native("URL.createObjectURL", 0) }
+            if *key == "revokeObjectURL" { << jv_native("URL.revokeObjectURL", 0) }
+            if *key == "parse" { << jv_native("URL.parse", 0) }
+            if *key == "canParse" { << jv_native("URL.canParse", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ReadableStream" && *key == "from" {
+            << jv_native("ReadableStream.from", 0)
+        }
+        if obj.kind == JS_NATIVE && (obj.s == "DOMPoint" || obj.s == "DOMPointReadOnly") && *key == "fromPoint" {
+            << jv_native(obj.s + ".fromPoint", 0)
+        }
+        if obj.kind == JS_NATIVE && (obj.s == "DOMRect" || obj.s == "DOMRectReadOnly") && *key == "fromRect" {
+            << jv_native(obj.s + ".fromRect", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DOMQuad" && (*key == "fromRect" || *key == "fromQuad") {
+            << jv_native("DOMQuad." + *key, 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ImageDecoder" && *key == "isTypeSupported" {
+            << jv_native("ImageDecoder.isTypeSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "HTMLScriptElement" && *key == "supports" {
+            << jv_native("HTMLScriptElement.supports", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "IdleDetector" && *key == "requestPermission" {
+            << jv_native("IdleDetector.requestPermission", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "PressureObserver" && *key == "knownSources" {
+            << jv_arr(js_new_arr(vm, [jv_str("cpu")]))
+        }
+        if obj.kind == JS_NATIVE && (obj.s == "DOMMatrix" || obj.s == "DOMMatrixReadOnly") &&
+           (*key == "fromMatrix" || *key == "fromFloat32Array" || *key == "fromFloat64Array") {
+            << jv_native(obj.s + "." + *key, 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "MediaSource" && *key == "isTypeSupported" {
+            << jv_native("MediaSource.isTypeSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "MediaRecorder" && *key == "isTypeSupported" {
+            << jv_native("MediaRecorder.isTypeSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "CSSStyleValue" {
+            if *key == "parse" { << jv_native("CSSStyleValue.parse", 0) }
+            if *key == "parseAll" { << jv_native("CSSStyleValue.parseAll", 0) }
+        }
+        if obj.kind == JS_NATIVE && (*key == "isConfigSupported") &&
+           (obj.s == "VideoEncoder" || obj.s == "VideoDecoder" || obj.s == "AudioEncoder" || obj.s == "AudioDecoder") {
+            << jv_native(obj.s + ".isConfigSupported", 0)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Number" {
+            if *key == "isNaN" { << jv_native("Number.isNaN", 0) }
+            if *key == "isFinite" { << jv_native("Number.isFinite", 0) }
+            if *key == "isInteger" { << jv_native("Number.isInteger", 0) }
+            if *key == "isSafeInteger" { << jv_native("Number.isSafeInteger", 0) }
+            if *key == "parseInt" { << jv_native("parseInt", 0) }
+            if *key == "parseFloat" { << jv_native("parseFloat", 0) }
+            if *key == "MAX_SAFE_INTEGER" { << jv_num(9007199254740991.0) }
+            if *key == "MIN_SAFE_INTEGER" { << jv_num(-9007199254740991.0) }
+            if *key == "EPSILON" { << jv_num(2.220446049250313e-16) }
+            if *key == "MAX_VALUE" { << jv_num(1.7976931348623157e308) }
+            if *key == "MIN_VALUE" { << jv_num(5.0e-324) }
+            if *key == "POSITIVE_INFINITY" { << jv_num(math.inf(1)) }
+            if *key == "NEGATIVE_INFINITY" { << jv_num(math.inf(-1)) }
+            if *key == "NaN" { << jv_num(math.nan()) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "String" {
+            if *key == "fromCharCode" { << jv_native("String.fromCharCode", 0) }
+            if *key == "fromCodePoint" { << jv_native("String.fromCodePoint", 0) }
+            if *key == "raw" { << jv_native("String.raw", 0) }
+            if *key == "prototype" {
+                << jv_obj(vm.str_proto_obj)
+            }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Function" && *key == "prototype" {
+            << jv_obj(vm.fn_proto_obj)
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Date" {
+            if *key == "now" { << jv_native("Date.now", 0) }
+            if *key == "UTC" { << jv_native("Date.UTC", 0) }
+            if *key == "parse" { << jv_native("Date.parse", 0) }
+            if *key == "prototype" {
+                << jv_obj(vm.date_proto_obj)
+            }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Symbol" {
+            if *key == "for" { << jv_native("Symbol.for", 0) }
+            if *key == "keyFor" { << jv_native("Symbol.keyFor", 0) }
+            if *key == "iterator" { << jv_sym(JS_SYM_ITERATOR, "Symbol.iterator", false) }
+            if *key == "asyncIterator" { << jv_sym(JS_SYM_ASYNC_ITER, "Symbol.asyncIterator", false) }
+            if *key == "toStringTag" { << jv_sym(JS_SYM_TO_STRING_TAG, "Symbol.toStringTag", false) }
+            if *key == "toPrimitive" { << jv_sym(JS_SYM_TO_PRIMITIVE, "Symbol.toPrimitive", false) }
+            if *key == "hasInstance" { << jv_sym(JS_SYM_HAS_INSTANCE, "Symbol.hasInstance", false) }
+            if *key == "species" { << jv_sym(JS_SYM_SPECIES, "Symbol.species", false) }
+            if *key == "isConcatSpreadable" { << jv_sym(JS_SYM_IS_CONCAT, "Symbol.isConcatSpreadable", false) }
+            if *key == "match" { << jv_sym(JS_SYM_MATCH, "Symbol.match", false) }
+            if *key == "replace" { << jv_sym(JS_SYM_REPLACE, "Symbol.replace", false) }
+            if *key == "split" { << jv_sym(JS_SYM_SPLIT, "Symbol.split", false) }
+            if *key == "search" { << jv_sym(JS_SYM_SEARCH, "Symbol.search", false) }
+            if *key == "unscopables" { << jv_sym(JS_SYM_UNSCOPABLES, "Symbol.unscopables", false) }
+            if *key == "dispose" { << jv_sym(JS_SYM_DISPOSE, "Symbol.dispose", false) }
+            if *key == "asyncDispose" { << jv_sym(JS_SYM_ASYNC_DISPOSE, "Symbol.asyncDispose", false) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "BigInt" {
+            if *key == "asIntN" { << jv_native("BigInt.asIntN", 0) }
+            if *key == "asUintN" { << jv_native("BigInt.asUintN", 0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Node" {
+            if *key == "ELEMENT_NODE" { << jv_num(1.0) }
+            if *key == "ATTRIBUTE_NODE" { << jv_num(2.0) }
+            if *key == "TEXT_NODE" { << jv_num(3.0) }
+            if *key == "COMMENT_NODE" { << jv_num(8.0) }
+            if *key == "DOCUMENT_NODE" { << jv_num(9.0) }
+            if *key == "DOCUMENT_TYPE_NODE" { << jv_num(10.0) }
+            if *key == "DOCUMENT_FRAGMENT_NODE" { << jv_num(11.0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "WebSocket" {
+            if *key == "CONNECTING" { << jv_num(0.0) }
+            if *key == "OPEN" { << jv_num(1.0) }
+            if *key == "CLOSING" { << jv_num(2.0) }
+            if *key == "CLOSED" { << jv_num(3.0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "Range" {
+            if *key == "START_TO_START" { << jv_num(0.0) }
+            if *key == "START_TO_END" { << jv_num(1.0) }
+            if *key == "END_TO_END" { << jv_num(2.0) }
+            if *key == "END_TO_START" { << jv_num(3.0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "SVGFEColorMatrixElement" {
+            if *key == "SVG_FECOLORMATRIX_TYPE_UNKNOWN" { << jv_num(0.0) }
+            if *key == "SVG_FECOLORMATRIX_TYPE_MATRIX" { << jv_num(1.0) }
+            if *key == "SVG_FECOLORMATRIX_TYPE_SATURATE" { << jv_num(2.0) }
+            if *key == "SVG_FECOLORMATRIX_TYPE_HUEROTATE" { << jv_num(3.0) }
+            if *key == "SVG_FECOLORMATRIX_TYPE_LUMINANCETOALPHA" { << jv_num(4.0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "DOMException" {
+            if *key == "INDEX_SIZE_ERR" { << jv_num(1.0) }
+            if *key == "DOMSTRING_SIZE_ERR" { << jv_num(2.0) }
+            if *key == "HIERARCHY_REQUEST_ERR" { << jv_num(3.0) }
+            if *key == "WRONG_DOCUMENT_ERR" { << jv_num(4.0) }
+            if *key == "INVALID_CHARACTER_ERR" { << jv_num(5.0) }
+            if *key == "NO_DATA_ALLOWED_ERR" { << jv_num(6.0) }
+            if *key == "NO_MODIFICATION_ALLOWED_ERR" { << jv_num(7.0) }
+            if *key == "NOT_FOUND_ERR" { << jv_num(8.0) }
+            if *key == "NOT_SUPPORTED_ERR" { << jv_num(9.0) }
+            if *key == "INUSE_ATTRIBUTE_ERR" { << jv_num(10.0) }
+            if *key == "INVALID_STATE_ERR" { << jv_num(11.0) }
+            if *key == "SYNTAX_ERR" { << jv_num(12.0) }
+            if *key == "INVALID_MODIFICATION_ERR" { << jv_num(13.0) }
+            if *key == "NAMESPACE_ERR" { << jv_num(14.0) }
+            if *key == "INVALID_ACCESS_ERR" { << jv_num(15.0) }
+            if *key == "VALIDATION_ERR" { << jv_num(16.0) }
+            if *key == "TYPE_MISMATCH_ERR" { << jv_num(17.0) }
+            if *key == "SECURITY_ERR" { << jv_num(18.0) }
+            if *key == "NETWORK_ERR" { << jv_num(19.0) }
+            if *key == "ABORT_ERR" { << jv_num(20.0) }
+            if *key == "URL_MISMATCH_ERR" { << jv_num(21.0) }
+            if *key == "QUOTA_EXCEEDED_ERR" { << jv_num(22.0) }
+            if *key == "TIMEOUT_ERR" { << jv_num(23.0) }
+            if *key == "INVALID_NODE_TYPE_ERR" { << jv_num(24.0) }
+            if *key == "DATA_CLONE_ERR" { << jv_num(25.0) }
+        }
+        if obj.kind == JS_NATIVE && obj.s == "ClipboardItem" && *key == "supports" {
+            << jv_native("ClipboardItem.supports", 0)
+        }
+        if obj.s == "WebGLRenderingContext" || obj.s == "WebGL2RenderingContext" {
+            wc := js_webgl_static_const(key, obj.s == "WebGL2RenderingContext")
+            if wc >= 0 { << jv_num(f64(wc)) }
+        }
+        if *key == "call" || *key == "apply" || *key == "bind" {
+            tgt_ref := hcore.aq_sel_i(obj.kind == JS_NATIVE, obj.aux, obj.id)
+            << JsVal{kind: JS_NATIVE, b: false, n: 0.0, s: "fn." + *key, extra: obj.s + "", id: obj.kind, aux: tgt_ref}
+        }
+        if vm.fn_proto_obj >= 0 {
+            fpv := js_obj_get(vm, vm.fn_proto_obj, key)
+            if fpv.kind != JS_UNDEF { << fpv }
+        }
+        << jv_undef()
+    }
+
+    if obj.kind == JS_DOM_CLASSLIST {
+        if *key == "length" {
+            cls_raw := hdom.js_dom_get_attr(&vm.dom, obj.id, "class")
+            toks := js_split_ws_tokens(&cls_raw)
+            << jv_num(f64(toks.len))
+        }
+        if *key == "value" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, obj.id, "class"))
+        }
+        if *key == js_sym_key(JS_SYM_ITERATOR) {
+            << jv_native("cl.values", obj.id)
+        }
+        if js_is_all_digits(key) {
+            idx := hcore.aq_parse_int(key)
+            cls_raw := hdom.js_dom_get_attr(&vm.dom, obj.id, "class")
+            toks := js_split_ws_tokens(&cls_raw)
+            if idx >= 0 && idx < toks.len { << jv_str(toks[idx]) }
+            << jv_undef()
+        }
+        << jv_native("cl." + *key, obj.id)
+    }
+    if obj.kind == JS_DOM_STYLE {
+        if *key == "setProperty" || *key == "getPropertyValue" || *key == "removeProperty" {
+            << jv_native("sty." + *key, obj.id)
+        }
+        if *key == "cssText" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, obj.id, "style"))
+        }
+        if *key == "length" {
+            << jv_num(f64(hdom.js_dom_style_count(&vm.dom, obj.id)))
+        }
+        if *key == "cssFloat" || *key == "styleFloat" {
+            << jv_str(hdom.js_dom_style_get(&vm.dom, obj.id, "float"))
+        }
+        << jv_str(hdom.js_dom_style_get(&vm.dom, obj.id, hdom.js_dom_camel_to_kebab(key)))
+    }
+    if obj.kind == JS_DOM_DATASET {
+        dk := "data-" + hdom.js_dom_camel_to_kebab(key)
+        if !hdom.js_dom_has_attr(&vm.dom, obj.id, dk + "") { << jv_undef() }
+        << jv_str(hdom.js_dom_get_attr(&vm.dom, obj.id, dk))
+    }
+
+    if obj.kind == JS_DOM {
+        nid := obj.id
+        if nid == 0 || (nid > 0 && nid < vm.dom.nodes.len && vm.dom.nodes[nid].tag == "#document") {
+            if *key == "doctype" {
+                for di in 0:vm.dom.nodes[nid].children.len {
+                    dcid := vm.dom.nodes[nid].children[di]
+                    if dcid >= 0 && dcid < vm.dom.nodes.len && vm.dom.nodes[dcid].tag == "!doctype" {
+                        << jv_dom(dcid)
+                    }
+                }
+                << jv_null()
+            }
+            if *key == "documentElement" {
+                if nid == 0 && vm.dom.html_id >= 0 { << jv_dom(vm.dom.html_id) }
+                for ei in 0:vm.dom.nodes[nid].children.len {
+                    ecid := vm.dom.nodes[nid].children[ei]
+                    if ecid >= 0 && ecid < vm.dom.nodes.len && hdom.js_dom_is_elem_node(&vm.dom.nodes[ecid]) {
+                        << jv_dom(ecid)
+                    }
+                }
+                if nid == 0 { << jv_dom(hcore.aq_max_i(0, vm.dom.html_id)) }
+                << jv_null()
+            }
+            if *key == "body" {
+                if nid == 0 { << jv_dom(hcore.aq_max_i(0, vm.dom.body_id)) }
+                sub_b := hdom.js_dom_query_one(&vm.dom, nid, &"body")
+                if sub_b >= 0 { << jv_dom(sub_b) }
+                << jv_null()
+            }
+            if *key == "head" {
+                if nid == 0 { << jv_dom(hcore.aq_max_i(0, vm.dom.head_id)) }
+                sub_hd := hdom.js_dom_query_one(&vm.dom, nid, &"head")
+                if sub_hd >= 0 { << jv_dom(sub_hd) }
+                << jv_null()
+            }
+            if *key == "forms" || *key == "links" || *key == "images" || *key == "scripts" {
+                $col := []JsVal{}
+                $qsel := "form"
+                if *key == "links" { qsel = "a[href], area[href]" }
+                else if *key == "images" { qsel = "img" }
+                else if *key == "scripts" { qsel = "scr" + "ipt" }
+                ids := hdom.js_dom_query_all(&vm.dom, nid, &qsel)
+                for ci in 0:ids.len { col.push(jv_dom(ids[ci])) }
+                aid := js_new_arr(vm, col)
+                po := js_new_obj(vm, -1)
+                for ci in 0:ids.len {
+                    nm_s := hdom.js_dom_get_attr(&vm.dom, ids[ci], "name")
+                    id_s := hdom.js_dom_get_attr(&vm.dom, ids[ci], "id")
+                    if nm_s.len > 0 && js_obj_get(vm, po, &nm_s).kind == JS_UNDEF {
+                        js_obj_set(vm, po, nm_s, jv_dom(ids[ci]))
+                    }
+                    if id_s.len > 0 && js_obj_get(vm, po, &id_s).kind == JS_UNDEF {
+                        js_obj_set(vm, po, id_s, jv_dom(ids[ci]))
+                    }
+                }
+                vm.arrs[aid].props_obj = po
+                << jv_arr(aid)
+            }
+            if *key == "styleSheets" {
+                sids := hdom.js_dom_query_all(&vm.dom, nid, &"style, link[rel=stylesheet]")
+                $sheets := []JsVal{}
+                for si in 0:sids.len {
+                    sheets.push(jv_obj(js_get_or_create_style_sheet(vm, sids[si])))
+                }
+                << jv_arr(js_new_arr(vm, sheets))
+            }
+            if *key == "cookie" { << jv_str(vm.doc_cookie + "") }
+            if *key == "readyState" {
+                if vm.ready_state == 0 { << jv_str("loading") }
+                if vm.ready_state == 1 { << jv_str("interactive") }
+                << jv_str("complete")
+            }
+            if *key == "compatMode" { << jv_str("CSS1Compat") }
+            if *key == "visibilityState" { << jv_str(hcore.aq_sel_s(vm.doc_hidden, "hidden", "visible")) }
+            if *key == "hidden" { << jv_bool(vm.doc_hidden) }
+            if *key == "characterSet" || *key == "charset" || *key == "inputEncoding" {
+                if vm.doc_charset.len > 0 { << jv_str(vm.doc_charset + "") }
+                << jv_str("UTF-8")
+            }
+            if *key == "contentType" { << jv_str("text/html") }
+            if *key == "URL" || *key == "documentURI" || *key == "baseURI" {
+                if *key == "baseURI" {
+                    << jv_str(hdom.js_dom_extract_base_href(&vm.dom, &vm.url))
+                }
+                if nid > 0 {
+                    deoid := js_dom_find_exp(vm, nid)
+                    if deoid >= 0 {
+                        duv := js_obj_get(vm, deoid, &"__doc_url")
+                        if duv.kind == JS_STR { << duv }
+                    }
+                }
+                << jv_str(vm.url + "")
+            }
+            if *key == "defaultView" { << jv_obj(vm.window_obj) }
+            if *key == "timeline" && nid == 0 { << js_make_doc_timeline(vm) }
+            if *key == "fullscreenEnabled" || *key == "webkitFullscreenEnabled" { << jv_bool(true) }
+            if *key == "fullscreenElement" || *key == "webkitFullscreenElement" {
+                if vm.fullscreen_nid >= 0 && vm.fullscreen_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.fullscreen_nid)
+                }
+                << jv_null()
+            }
+            if *key == "fullscreen" { << jv_bool(vm.fullscreen_nid >= 0) }
+            if *key == "prerendering" && nid == 0 { << jv_bool(vm.doc_prerendering) }
+            if *key == "pointerLockElement" {
+                if vm.pointer_lock_nid >= 0 && vm.pointer_lock_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.pointer_lock_nid)
+                }
+                << jv_null()
+            }
+            if *key == "pictureInPictureEnabled" { << jv_bool(true) }
+            if *key == "pictureInPictureElement" {
+                if vm.pip_elem_nid >= 0 && vm.pip_elem_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.pip_elem_nid)
+                }
+                << jv_null()
+            }
+            if *key == "exitPictureInPicture" { << jv_native("v6n.doc.exitPiP", 0) }
+            if *key == "fonts" { << js_make_fonts_obj(vm) }
+            if *key == "implementation" {
+                imp := js_new_obj(vm, -1)
+                js_obj_set(vm, imp, "hasFeature", jv_native("dom.hasFeature", 0))
+                js_obj_set(vm, imp, "createHTMLDocument", jv_native("dom.createHTMLDocument", 0))
+                js_obj_set(vm, imp, "createDocumentType", jv_native("dom.createDocumentType", 0))
+                js_obj_set(vm, imp, "createDocument", jv_native("dom.createDocument", 0))
+                << jv_obj(imp)
+            }
+            if *key == "title" {
+                tid := hdom.js_dom_query_one(&vm.dom, nid, &"title")
+                if tid >= 0 { << jv_str(hdom.js_dom_get_text(&vm.dom, tid)) }
+                << jv_str("")
+            }
+            if *key == "currentScript" {
+                if vm.cur_script_nid >= 0 && vm.cur_script_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.cur_script_nid)
+                }
+                << jv_null()
+            }
+            if *key == "activeElement" {
+                if vm.active_nid >= 0 && vm.active_nid < vm.dom.nodes.len {
+                    << jv_dom(vm.active_nid)
+                }
+                if vm.dom.body_id >= 0 { << jv_dom(vm.dom.body_id) }
+                << jv_null()
+            }
+        }
+        if nid < 0 || nid >= vm.dom.nodes.len { << jv_undef() }
+        if *key == "ELEMENT_NODE" { << jv_num(1.0) }
+        if *key == "ATTRIBUTE_NODE" { << jv_num(2.0) }
+        if *key == "TEXT_NODE" { << jv_num(3.0) }
+        if *key == "COMMENT_NODE" { << jv_num(8.0) }
+        if *key == "DOCUMENT_NODE" { << jv_num(9.0) }
+        if *key == "DOCUMENT_TYPE_NODE" { << jv_num(10.0) }
+        if *key == "DOCUMENT_FRAGMENT_NODE" { << jv_num(11.0) }
+        if *key == "checked" {
+            << jv_bool(hdom.js_dom_is_checked(&vm.dom, nid))
+        }
+        if *key == "indeterminate" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "indeterminate"))
+        }
+        if *key == "selected" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "selected"))
+        }
+        if *key == "defaultValue" {
+            if vm.dom.nodes[nid].def_value_saved {
+                << jv_str(vm.dom.nodes[nid].def_value + "")
+            }
+            if vm.dom.nodes[nid].tag == "textarea" {
+                << jv_str(hdom.js_dom_get_text(&vm.dom, nid))
+            }
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "value"))
+        }
+        if *key == "defaultSelected" && vm.dom.nodes[nid].tag == "option" {
+            eoid := js_dom_find_exp(vm, nid)
+            if eoid >= 0 {
+                ds := js_obj_get(vm, eoid, &"__def_sel")
+                if ds.kind == JS_BOOL { << ds }
+            }
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "selected"))
+        }
+        if *key == "defaultChecked" {
+            if vm.dom.nodes[nid].def_checked_saved {
+                << jv_bool(vm.dom.nodes[nid].def_checked)
+            }
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "checked"))
+        }
+        if *key == "options" && vm.dom.nodes[nid].tag == "select" {
+            opts := js_dom_select_options(&vm.dom, nid)
+            $items := []JsVal{}
+            for oi in 0:opts.len { items.push(jv_dom(opts[oi])) }
+            << jv_arr(js_new_arr(vm, items))
+        }
+        if *key == "selectedIndex" && vm.dom.nodes[nid].tag == "select" {
+            opts := js_dom_select_options(&vm.dom, nid)
+            $sel_idx := -1
+            for oi in 0:opts.len {
+                if hdom.js_dom_has_attr(&vm.dom, opts[oi], "selected") { sel_idx = oi }
+            }
+            if sel_idx >= 0 { << jv_num(f64(sel_idx)) }
+            if opts.len > 0 && !hdom.js_dom_has_attr(&vm.dom, nid, "multiple") { << jv_num(0.0) }
+            << jv_num(-1.0)
+        }
+        if *key == "disabled" {
+            << jv_bool(hdom.js_dom_is_control_disabled(&vm.dom, nid))
+        }
+        if *key == "required" || *key == "multiple" || *key == "readonly" || *key == "readOnly" || *key == "noValidate" || *key == "formNoValidate" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, hcore.br_to_lower_ascii(key)))
+        }
+        if *key == "id" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "id")) }
+        if *key == "className" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "class")) }
+        if *key == "href" {
+            raw_href := hdom.js_dom_get_attr(&vm.dom, nid, "href")
+            tg_h := vm.dom.nodes[nid].tag
+            if raw_href.len > 0 && (tg_h == "a" || tg_h == "area" || tg_h == "link" || tg_h == "base") {
+                eff_b := hdom.js_dom_extract_base_href(&vm.dom, &vm.url)
+                << jv_str(hcore.br_resolve_url(&eff_b, &raw_href))
+            }
+            << jv_str(raw_href)
+        }
+        if (*key == "hash" || *key == "search" || *key == "pathname" || *key == "origin" || *key == "protocol" || *key == "host" || *key == "hostname" || *key == "port") &&
+           (vm.dom.nodes[nid].tag == "a" || vm.dom.nodes[nid].tag == "area") {
+            raw_href := hdom.js_dom_get_attr(&vm.dom, nid, "href")
+            if raw_href.len == 0 { << jv_str("") }
+            eff_b := hdom.js_dom_extract_base_href(&vm.dom, &vm.url)
+            resolved := hcore.br_resolve_url(&eff_b, &raw_href)
+            $frag_u := ""
+            no_frag := hcore.br_split_frag(&resolved, $&frag_u)
+            if *key == "hash" {
+                if frag_u.len > 0 { << jv_str("#" + frag_u) }
+                << jv_str("")
+            }
+            $srch_u := ""
+            qm_u := hcore.br_index_of(&no_frag, "?", 0)
+            if qm_u >= 0 {
+                srch_u = no_frag[qm_u : no_frag.len]
+            }
+            if *key == "search" {
+                if srch_u.len > 1 { << jv_str(srch_u) }
+                << jv_str("")
+            }
+            if *key == "origin" {
+                << jv_str(hcore.br_url_origin(&resolved))
+            }
+            $is_tls_u := false
+            $host_u := ""
+            $port_u := 80
+            $path_q_u := "/"
+            res_lo := hcore.br_to_lower_ascii(&resolved)
+            if hcore.aq_starts_with(&res_lo, "file://") {
+                if *key == "protocol" { << jv_str("file:") }
+                if *key == "host" || *key == "hostname" || *key == "port" { << jv_str("") }
+                if *key == "pathname" {
+                    $fp_u := no_frag[7 : no_frag.len]
+                    if qm_u >= 7 { fp_u = no_frag[7 : qm_u] }
+                    << jv_str(fp_u)
+                }
+            } else if hcore.br_parse_net_url(&resolved, $&is_tls_u, $&host_u, $&port_u, $&path_q_u) {
+                if *key == "protocol" { << jv_str(hcore.aq_sel_s(is_tls_u, "https:", "http:")) }
+                if *key == "hostname" { << jv_str(host_u) }
+                if *key == "port" {
+                    is_def := (is_tls_u && port_u == 443) || (!is_tls_u && port_u == 80)
+                    << jv_str(hcore.aq_sel_s(is_def, "", str(port_u)))
+                }
+                if *key == "host" {
+                    is_def := (is_tls_u && port_u == 443) || (!is_tls_u && port_u == 80)
+                    << jv_str(hcore.aq_sel_s(is_def, host_u, host_u + ":" + str(port_u)))
+                }
+                if *key == "pathname" {
+                    pq_qm := hcore.br_index_of(&path_q_u, "?", 0)
+                    if pq_qm >= 0 { << jv_str(path_q_u[0 : pq_qm]) }
+                    << jv_str(path_q_u)
+                }
+            }
+            << jv_str("")
+        }
+        if *key == "src" {
+            raw_src := hdom.js_dom_get_attr(&vm.dom, nid, "src")
+            if raw_src.len > 0 && vm.dom.nodes[nid].tag == "script" {
+                eff_b := hdom.js_dom_extract_base_href(&vm.dom, &vm.url)
+                << jv_str(hcore.br_resolve_url(&eff_b, &raw_src))
+            }
+            << jv_str(raw_src)
+        }
+        if *key == "lang" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "lang")) }
+        if *key == "dir" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "dir")) }
+        if *key == "title" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "title")) }
+        if *key == "name" && hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "name")) }
+        if *key == "value" {
+            if vm.dom.nodes[nid].tag == "select" && !hdom.js_dom_has_attr(&vm.dom, nid, "value") {
+                $first_v := ""
+                $has_first := false
+                n_sn := vm.dom.nodes.len
+                for ni in 0:n_sn {
+                    if vm.dom.nodes[ni].tag != "option" { -> }
+                    op_p := vm.dom.nodes[ni].parent
+                    is_own_opt := op_p == nid || (op_p >= 0 && op_p < n_sn && vm.dom.nodes[op_p].tag == "optgroup" && vm.dom.nodes[op_p].parent == nid)
+                    if is_own_opt {
+                        ov := hdom.js_dom_get_attr(&vm.dom, ni, "value")
+                        eff_ov := hcore.aq_sel_s(ov.len > 0 || hdom.js_dom_has_attr(&vm.dom, ni, "value"), ov, strings.trim_space(&hdom.js_dom_get_text(&vm.dom, ni)))
+                        if !has_first {
+                            first_v = eff_ov + ""
+                            has_first = true
+                        }
+                        if hdom.js_dom_has_attr(&vm.dom, ni, "selected") { << jv_str(eff_ov) }
+                    }
+                }
+                << jv_str(first_v)
+            }
+            if vm.dom.nodes[nid].tag == "input" || vm.dom.nodes[nid].tag == "textarea" {
+                << jv_str(js_ctrl_value(vm, nid))
+            }
+            if vm.dom.nodes[nid].tag == "button" {
+                if hdom.js_dom_has_attr(&vm.dom, nid, "value") { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "value")) }
+                << jv_str("")
+            }
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "value"))
+        }
+        if *key == "type" {
+            tv := hdom.js_dom_get_attr(&vm.dom, nid, "type")
+            tv_l := hcore.br_to_lower_ascii(&tv)
+            if vm.dom.nodes[nid].tag == "button" {
+                if tv_l == "button" || tv_l == "reset" || tv_l == "submit" { << jv_str(tv_l) }
+                << jv_str("submit")
+            }
+            if vm.dom.nodes[nid].tag == "input" {
+                if tv_l.len > 0 { << jv_str(tv_l) }
+                << jv_str("text")
+            }
+            if tv.len > 0 { << jv_str(tv) }
+            << jv_str("")
+        }
+        if *key == "httpEquiv" && vm.dom.nodes[nid].tag == "meta" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "http-equiv"))
+        }
+        if *key == "data" && vm.dom.nodes[nid].tag == "object" {
+            rd := hdom.js_dom_get_attr(&vm.dom, nid, "data")
+            if rd.len > 0 { << jv_str(hcore.br_resolve_url(&vm.url, &rd)) }
+            << jv_str("")
+        }
+        if *key == "willValidate" {
+            tg_w := &vm.dom.nodes[nid].tag
+            can_v := (*tg_w == "input" || *tg_w == "select" || *tg_w == "textarea" || *tg_w == "button") &&
+                     !hdom.js_dom_has_attr(&vm.dom, nid, "disabled") && !hdom.js_dom_has_attr(&vm.dom, nid, "readonly")
+            << jv_bool(can_v)
+        }
+        if *key == "validationMessage" {
+            $vflags := []bool{}
+            $vmsg := ""
+            _ := js_compute_validity(vm, nid, $&vflags, $&vmsg)
+            << jv_str(vmsg)
+        }
+        if *key == "namespaceURI" {
+            tg_ns := vm.dom.nodes[nid].tag + ""
+            if !hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) { << jv_null() }
+            eoid := js_dom_find_exp(vm, nid)
+            if eoid >= 0 {
+                nsv := js_obj_get(vm, eoid, &"__ns")
+                if nsv.kind == JS_STR && nsv.s.len > 0 { << jv_str(nsv.s + "") }
+            }
+            if js_dom_is_svg_node(vm, nid) { << jv_str("http://www.w3.org/2000/svg") }
+            if js_dom_is_mathml_node(vm, nid) { << jv_str("http://www.w3.org/1998/Math/MathML") }
+            << jv_str("http://www.w3.org/1999/xhtml")
+        }
+        if *key == "validity" {
+            $vflags := []bool{}
+            $vmsg := ""
+            is_val := js_compute_validity(vm, nid, $&vflags, $&vmsg)
+            vo := js_new_obj(vm, -1)
+            js_obj_set(vm, vo, "valid", jv_bool(is_val))
+            js_obj_set(vm, vo, "valueMissing", jv_bool(vflags.len > 0 && vflags[0]))
+            js_obj_set(vm, vo, "typeMismatch", jv_bool(vflags.len > 1 && vflags[1]))
+            js_obj_set(vm, vo, "patternMismatch", jv_bool(vflags.len > 2 && vflags[2]))
+            js_obj_set(vm, vo, "tooLong", jv_bool(vflags.len > 3 && vflags[3]))
+            js_obj_set(vm, vo, "tooShort", jv_bool(vflags.len > 4 && vflags[4]))
+            js_obj_set(vm, vo, "rangeUnderflow", jv_bool(vflags.len > 5 && vflags[5]))
+            js_obj_set(vm, vo, "rangeOverflow", jv_bool(vflags.len > 6 && vflags[6]))
+            js_obj_set(vm, vo, "stepMismatch", jv_bool(vflags.len > 7 && vflags[7]))
+            js_obj_set(vm, vo, "badInput", jv_bool(vflags.len > 8 && vflags[8]))
+            js_obj_set(vm, vo, "customError", jv_bool(vflags.len > 9 && vflags[9]))
+            << jv_obj(vo)
+        }
+        if *key == "content" && vm.dom.nodes[nid].tag == "template" {
+            tf_id := vm.dom.nodes[nid].template_frag
+            if tf_id >= 0 && tf_id < vm.dom.nodes.len {
+                << jv_dom(tf_id)
+            }
+            frag := hdom.js_dom_create_elem($&vm.dom, "#fragment")
+            $old_kids := []int{}
+            for i in 0:vm.dom.nodes[nid].children.len { old_kids.push(vm.dom.nodes[nid].children[i]) }
+            vm.dom.nodes[nid].children = []int{}
+            for i in 0:old_kids.len {
+                _ := hdom.js_dom_append_child($&vm.dom, frag, old_kids[i])
+            }
+            vm.dom.nodes[nid].template_frag = frag
+            << jv_dom(frag)
+        }
+        if *key == "contentDocument" && (vm.dom.nodes[nid].tag == "iframe" || vm.dom.nodes[nid].tag == "object") {
+            if !js_subdoc_is_same_origin(vm, nid) { << jv_null() }
+            sd_id := js_ensure_subdoc(vm, nid)
+            if sd_id >= 0 { << jv_dom(sd_id) }
+            << jv_null()
+        }
+        if *key == "contentWindow" && vm.dom.nodes[nid].tag == "iframe" {
+            if !hdom.js_dom_is_connected(&vm.dom, nid) { << jv_null() }
+            << jv_obj(js_ensure_iframe_window(vm, nid))
+        }
+        if vm.dom.nodes[nid].tag == "!doctype" {
+            if *key == "name" {
+                dt_n := hdom.js_dom_get_attr(&vm.dom, nid, "__dt_name")
+                if dt_n.len > 0 { << jv_str(dt_n) }
+                << jv_str("html")
+            }
+            if *key == "publicId" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "__dt_pub")) }
+            if *key == "systemId" { << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "__dt_sys")) }
+            if *key == "internalSubset" { << jv_null() }
+        }
+        if *key == "ownerDocument" {
+            if nid == 0 || vm.dom.nodes[nid].tag == "#document" { << jv_null() }
+            od := hdom.js_dom_owner_doc_root(&vm.dom, nid)
+            if od >= 0 { << jv_dom(od) }
+            eoid_od := js_dom_find_exp(vm, nid)
+            if eoid_od >= 0 {
+                odv := js_obj_get(vm, eoid_od, &"__owner_doc")
+                if odv.kind == JS_NUM && odv.n >= 0.0 { << jv_dom(int(odv.n)) }
+            }
+            << jv_dom(0)
+        }
+        if *key == "isConnected" { << jv_bool(hdom.js_dom_is_connected(&vm.dom, nid)) }
+        if *key == "firstElementChild" {
+            for i in 0:vm.dom.nodes[nid].children.len {
+                cid := vm.dom.nodes[nid].children[i]
+                if hdom.js_dom_is_elem_node(&vm.dom.nodes[cid]) { << jv_dom(cid) }
+            }
+            << jv_null()
+        }
+        if *key == "lastElementChild" {
+            $i := vm.dom.nodes[nid].children.len - 1
+            while i >= 0 {
+                cid := vm.dom.nodes[nid].children[i]
+                if hdom.js_dom_is_elem_node(&vm.dom.nodes[cid]) { << jv_dom(cid) }
+                i -= 1
+            }
+            << jv_null()
+        }
+        if *key == "childElementCount" {
+            $ec := 0
+            for i in 0:vm.dom.nodes[nid].children.len {
+                cid := vm.dom.nodes[nid].children[i]
+                if hdom.js_dom_is_elem_node(&vm.dom.nodes[cid]) { ec += 1 }
+            }
+            << jv_num(f64(ec))
+        }
+        if *key == "elements" && vm.dom.nodes[nid].tag == "form" {
+            << js_build_form_elements(vm, nid)
+        }
+        if *key == "length" && vm.dom.nodes[nid].tag == "form" {
+            fctrls := hdom.js_dom_query_all(&vm.dom, nid, &"input, select, textarea, button, fieldset, object, output")
+            $cnt := 0
+            for fi in 0:fctrls.len {
+                fnid := fctrls[fi]
+                if vm.dom.nodes[fnid].tag == "input" && hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, fnid, "type")) == "image" { -> }
+                cnt += 1
+            }
+            << jv_num(f64(cnt))
+        }
+        if vm.dom.nodes[nid].tag == "table" {
+            if *key == "caption" {
+                for ci in 0:vm.dom.nodes[nid].children.len {
+                    cid := vm.dom.nodes[nid].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == "caption" { << jv_dom(cid) }
+                }
+                << jv_null()
+            }
+            if *key == "tHead" {
+                for ci in 0:vm.dom.nodes[nid].children.len {
+                    cid := vm.dom.nodes[nid].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == "thead" { << jv_dom(cid) }
+                }
+                << jv_null()
+            }
+            if *key == "tFoot" {
+                for ci in 0:vm.dom.nodes[nid].children.len {
+                    cid := vm.dom.nodes[nid].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == "tfoot" { << jv_dom(cid) }
+                }
+                << jv_null()
+            }
+            if *key == "tBodies" {
+                $tbs := []JsVal{}
+                for ci in 0:vm.dom.nodes[nid].children.len {
+                    cid := vm.dom.nodes[nid].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && vm.dom.nodes[cid].tag == "tbody" { tbs.push(jv_dom(cid)) }
+                }
+                << jv_arr(js_new_arr(vm, tbs))
+            }
+            if *key == "rows" {
+                rids := js_table_rows(&vm.dom, nid)
+                $ritems := []JsVal{}
+                for ri in 0:rids.len { ritems.push(jv_dom(rids[ri])) }
+                << jv_arr(js_new_arr(vm, ritems))
+            }
+        }
+        if *key == "rows" && (vm.dom.nodes[nid].tag == "thead" || vm.dom.nodes[nid].tag == "tbody" || vm.dom.nodes[nid].tag == "tfoot") {
+            rids := js_section_rows(&vm.dom, nid)
+            $ritems := []JsVal{}
+            for ri in 0:rids.len { ritems.push(jv_dom(rids[ri])) }
+            << jv_arr(js_new_arr(vm, ritems))
+        }
+        if vm.dom.nodes[nid].tag == "tr" {
+            if *key == "cells" {
+                $citems := []JsVal{}
+                for ci in 0:vm.dom.nodes[nid].children.len {
+                    cid := vm.dom.nodes[nid].children[ci]
+                    if cid >= 0 && cid < vm.dom.nodes.len && (vm.dom.nodes[cid].tag == "td" || vm.dom.nodes[cid].tag == "th") {
+                        citems.push(jv_dom(cid))
+                    }
+                }
+                << jv_arr(js_new_arr(vm, citems))
+            }
+            if *key == "rowIndex" || *key == "sectionRowIndex" {
+                $p := vm.dom.nodes[nid].parent
+                if p < 0 || p >= vm.dom.nodes.len { << jv_num(-1.0) }
+                if *key == "sectionRowIndex" {
+                    srows := js_section_rows(&vm.dom, p)
+                    for si in 0:srows.len {
+                        if srows[si] == nid { << jv_num(f64(si)) }
+                    }
+                    << jv_num(-1.0)
+                }
+                $tbl := -1
+                if vm.dom.nodes[p].tag == "table" { tbl = p }
+                else if vm.dom.nodes[p].tag == "thead" || vm.dom.nodes[p].tag == "tbody" || vm.dom.nodes[p].tag == "tfoot" {
+                    gp := vm.dom.nodes[p].parent
+                    if gp >= 0 && gp < vm.dom.nodes.len && vm.dom.nodes[gp].tag == "table" { tbl = gp }
+                }
+                if tbl < 0 { << jv_num(-1.0) }
+                trows := js_table_rows(&vm.dom, tbl)
+                for ti in 0:trows.len {
+                    if trows[ti] == nid { << jv_num(f64(ti)) }
+                }
+                << jv_num(-1.0)
+            }
+        }
+        if *key == "width" || *key == "height" {
+            if vm.dom.nodes[nid].tag == "canvas" {
+                for ci in 0:vm.canvases.len {
+                    if vm.canvases[ci].dom_nid == nid {
+                        << jv_num(f64(hcore.aq_sel_i(*key == "width", vm.canvases[ci].w, vm.canvases[ci].h)))
+                    }
+                }
+                av_c := hdom.js_dom_get_attr(&vm.dom, nid, *key + "")
+                if av_c.len > 0 {
+                    cv_n := hcore.aq_clamp_i(hcore.aq_parse_int(&av_c), 1, hcore.aq_sel_i(*key == "width", js_canvas_max_w(), js_canvas_max_h()))
+                    << jv_num(f64(cv_n))
+                }
+                << jv_num(hcore.aq_sel_f(*key == "width", 300.0, 150.0))
+            }
+            av := hdom.js_dom_get_attr(&vm.dom, nid, *key + "")
+            if av.len > 0 { << jv_num(f64(hcore.aq_parse_int(&av))) }
+            if vm.dom.nodes[nid].tag == "img" {
+                csv := js_compute_style_prop(vm, nid, key)
+                if csv.len > 0 && (csv[0] & 255) >= 48 && (csv[0] & 255) <= 57 {
+                    << jv_num(f64(int(hcore.br_css_parse_f64(&csv))))
+                }
+                eoid_i := js_dom_find_exp(vm, nid)
+                if eoid_i >= 0 {
+                    nk := hcore.aq_sel_s(*key == "width", "__nat_w", "__nat_h")
+                    nv := js_obj_get(vm, eoid_i, &nk)
+                    if nv.kind == JS_NUM { << nv }
+                }
+                << jv_num(0.0)
+            }
+            << jv_num(hcore.aq_sel_f(*key == "width", 300.0, 150.0))
+        }
+        if *key == "currentSrc" && vm.dom.nodes[nid].tag == "img" {
+            << jv_str(js_v060_img_current_src(vm, nid))
+        }
+        if *key == "decode" && vm.dom.nodes[nid].tag == "img" {
+            << jv_native("v6n.img.decode", nid)
+        }
+        if *key == "disablePictureInPicture" && vm.dom.nodes[nid].tag == "video" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "disablepictureinpicture"))
+        }
+        if *key == "requestPictureInPicture" && vm.dom.nodes[nid].tag == "video" {
+            << jv_native("v6n.video.requestPiP", nid)
+        }
+        if *key == "setHTML" {
+            << jv_native("v6n.dom.setHTML", nid)
+        }
+        if *key == "paused" || *key == "ended" || *key == "currentTime" || *key == "duration" ||
+           *key == "volume" || *key == "muted" || *key == "loop" || *key == "autoplay" ||
+           *key == "controls" || *key == "playbackRate" || *key == "readyState" || *key == "networkState" ||
+           *key == "videoWidth" || *key == "videoHeight" || *key == "currentSrc" || *key == "error" || *key == "seeking" {
+            midx := js_media_ensure(vm, nid)
+            if midx >= 0 {
+                if *key == "error" {
+                    ec := vm.media_players[midx].error_code
+                    if ec == 0 { << jv_null() }
+                    eo := js_new_obj(vm, -1)
+                    js_obj_set(vm, eo, "code", jv_num(f64(ec)))
+                    js_obj_set(vm, eo, "message", jv_str("MediaError"))
+                    << jv_obj(eo)
+                }
+                mp := &vm.media_players[midx]
+                if *key == "seeking" { << jv_bool(mp.seeking) }
+                if *key == "paused" { << jv_bool(mp.paused) }
+                if *key == "ended" { << jv_bool(mp.ended) }
+                if *key == "currentTime" { << jv_num(f64(mp.current_time_ms) / 1000.0) }
+                if *key == "duration" {
+                    if mp.ready_state == 0 && mp.duration_ms == 0 { << jv_num(math.nan()) }
+                    << jv_num(f64(mp.duration_ms) / 1000.0)
+                }
+                if *key == "volume" { << jv_num(mp.volume) }
+                if *key == "muted" { << jv_bool(mp.muted) }
+                if *key == "loop" { << jv_bool(mp.looped) }
+                if *key == "autoplay" { << jv_bool(mp.autoplay) }
+                if *key == "controls" { << jv_bool(mp.controls) }
+                if *key == "playbackRate" { << jv_num(mp.playback_rate) }
+                if *key == "readyState" { << jv_num(f64(mp.ready_state)) }
+                if *key == "networkState" { << jv_num(f64(mp.network_state)) }
+                if *key == "videoWidth" { << jv_num(f64(mp.video_width)) }
+                if *key == "videoHeight" { << jv_num(f64(mp.video_height)) }
+                if *key == "currentSrc" { << jv_str(mp.src + "") }
+            }
+            if *key == "paused" { << jv_bool(true) }
+            if *key == "ended" || *key == "muted" || *key == "loop" || *key == "autoplay" || *key == "controls" || *key == "seeking" { << jv_bool(false) }
+            if *key == "volume" || *key == "playbackRate" { << jv_num(1.0) }
+            if *key == "currentSrc" { << jv_str("") }
+            if *key == "error" { << jv_null() }
+            << jv_num(0.0)
+        }
+        if *key == "srcObject" {
+            << js_rtc_get_src_object(vm, nid)
+        }
+        if *key == "tagName" || *key == "nodeName" || *key == "localName" || *key == "prefix" {
+            tg_s := vm.dom.nodes[nid].tag + ""
+            if !hdom.js_dom_is_elem_node(&vm.dom.nodes[nid]) {
+                if *key == "tagName" || *key == "localName" || *key == "prefix" { << jv_undef() }
+                if vm.dom.nodes[nid].is_text || tg_s == "#text" { << jv_str("#text") }
+                if tg_s == "#comment" { << jv_str("#comment") }
+                if tg_s == "#fragment" || tg_s == "#shadow-root" { << jv_str("#document-fragment") }
+                if tg_s == "!doctype" {
+                    dt_n := hdom.js_dom_get_attr(&vm.dom, nid, "__dt_name")
+                    if dt_n.len > 0 { << jv_str(dt_n) }
+                    << jv_str("html")
+                }
+                if nid == 0 || tg_s == "#document" { << jv_str("#document") }
+                << jv_str(tg_s)
+            }
+            eoid_t := js_dom_find_exp(vm, nid)
+            $ns_s := ""
+            $qn_s := ""
+            if eoid_t >= 0 {
+                nsv_t := js_obj_get(vm, eoid_t, &"__ns")
+                if nsv_t.kind == JS_STR { ns_s = nsv_t.s + "" }
+                qnv_t := js_obj_get(vm, eoid_t, &"__orig_tag")
+                if qnv_t.kind == JS_STR { qn_s = qnv_t.s + "" }
+            }
+            if *key == "prefix" {
+                if qn_s.len > 0 {
+                    cp := hcore.br_index_of(&qn_s, ":", 0)
+                    if cp > 0 { << jv_str(qn_s[0:cp]) }
+                }
+                << jv_null()
+            }
+            if ns_s.len > 0 && ns_s != "http://www.w3.org/1999/xhtml" && qn_s.len > 0 {
+                if *key == "localName" {
+                    cp := hcore.br_index_of(&qn_s, ":", 0)
+                    if cp >= 0 && cp + 1 < qn_s.len { << jv_str(qn_s[cp + 1 : qn_s.len]) }
+                    << jv_str(qn_s + "")
+                }
+                << jv_str(qn_s + "")
+            }
+            if js_dom_is_svg_node(vm, nid) {
+                if qn_s.len > 0 { << jv_str(qn_s + "") }
+                if vm.dom.nodes[nid].orig_tag.len > 0 { << jv_str(vm.dom.nodes[nid].orig_tag + "") }
+                << jv_str(js_svg_canonical_tag(&tg_s))
+            }
+            if *key == "localName" { << jv_str(tg_s) }
+            $up_t := ""
+            for ti in 0:tg_s.len {
+                tc := tg_s[ti] & 255
+                if tc >= 97 && tc <= 122 { up_t.push_byte(tc - 32) } else { up_t.push_byte(tc) }
+            }
+            << jv_str(up_t)
+        }
+        if *key == "attributes" {
+            $alist := []JsVal{}
+            n_ak := vm.dom.nodes[nid].attr_keys.len
+            for ai in 0:n_ak {
+                ao := js_new_obj(vm, -1)
+                ak_s := vm.dom.nodes[nid].attr_keys[ai] + ""
+                av_s := vm.dom.nodes[nid].attr_vals[ai] + ""
+                js_obj_set(vm, ao, "name", jv_str(ak_s + ""))
+                js_obj_set(vm, ao, "nodeName", jv_str(ak_s))
+                js_obj_set(vm, ao, "value", jv_str(av_s))
+                alist.push(jv_obj(ao))
+            }
+            << jv_arr(js_new_arr(vm, alist))
+        }
+        if *key == "nodeType" {
+            if vm.dom.nodes[nid].is_text { << jv_num(3.0) }
+            if vm.dom.nodes[nid].tag == "#comment" { << jv_num(8.0) }
+            if vm.dom.nodes[nid].tag == "!doctype" { << jv_num(10.0) }
+            if vm.dom.nodes[nid].tag == "#fragment" || vm.dom.nodes[nid].tag == "#shadow-root" { << jv_num(11.0) }
+            if nid == 0 || vm.dom.nodes[nid].tag == "#document" { << jv_num(9.0) }
+            << jv_num(1.0)
+        }
+        if *key == "nodeValue" || (*key == "data" && (vm.dom.nodes[nid].is_text || vm.dom.nodes[nid].tag == "#comment")) {
+            if vm.dom.nodes[nid].is_text || vm.dom.nodes[nid].tag == "#comment" {
+                << jv_str(vm.dom.nodes[nid].text + "")
+            }
+            << jv_null()
+        }
+        if *key == "textContent" || *key == "innerText" {
+            if *key == "textContent" && vm.dom.nodes[nid].tag == "#comment" {
+                << jv_str(vm.dom.nodes[nid].text + "")
+            }
+            << jv_str(hdom.js_dom_get_text(&vm.dom, nid))
+        }
+        if *key == "innerHTML" {
+            << jv_str(hdom.js_dom_inner_html(&vm.dom, nid))
+        }
+        if *key == "hidden" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "hidden"))
+        }
+        if *key == "inert" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "inert"))
+        }
+        if *key == "open" && (vm.dom.nodes[nid].tag == "details" || vm.dom.nodes[nid].tag == "dialog") {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "open"))
+        }
+        if *key == "closedBy" && vm.dom.nodes[nid].tag == "dialog" {
+            << jv_str(hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, nid, "closedby"))))
+        }
+        if *key == "classList" {
+            << JsVal{kind: JS_DOM_CLASSLIST, b: false, n: 0.0, s: "", extra: "", id: nid, aux: 0}
+        }
+        if *key == "style" {
+            << JsVal{kind: JS_DOM_STYLE, b: false, n: 0.0, s: "", extra: "", id: nid, aux: 0}
+        }
+        if *key == "dataset" {
+            << JsVal{kind: JS_DOM_DATASET, b: false, n: 0.0, s: "", extra: "", id: nid, aux: 0}
+        }
+        if *key == "parentNode" {
+            pid := vm.dom.nodes[nid].parent
+            if pid < 0 { << jv_null() }
+            << jv_dom(pid)
+        }
+        if *key == "parentElement" {
+            pid := vm.dom.nodes[nid].parent
+            if pid <= 0 || pid >= vm.dom.nodes.len || !hdom.js_dom_is_elem_node(&vm.dom.nodes[pid]) { << jv_null() }
+            << jv_dom(pid)
+        }
+        if *key == "firstChild" {
+            if vm.dom.nodes[nid].children.len > 0 { << jv_dom(vm.dom.nodes[nid].children[0]) }
+            << jv_null()
+        }
+        if *key == "children" {
+            $ch := []JsVal{}
+            for i in 0:vm.dom.nodes[nid].children.len {
+                cid := vm.dom.nodes[nid].children[i]
+                if hdom.js_dom_is_elem_node(&vm.dom.nodes[cid]) { ch.push(jv_dom(cid)) }
+            }
+            << jv_arr(js_new_arr(vm, ch))
+        }
+        if *key == "outerHTML" {
+            << jv_str(hdom.js_dom_outer_html(&vm.dom, nid))
+        }
+        if *key == "lastChild" {
+            nc := vm.dom.nodes[nid].children.len
+            if nc > 0 { << jv_dom(vm.dom.nodes[nid].children[nc - 1]) }
+            << jv_null()
+        }
+        if *key == "childNodes" {
+            $ch := []JsVal{}
+            for i in 0:vm.dom.nodes[nid].children.len {
+                ch.push(jv_dom(vm.dom.nodes[nid].children[i]))
+            }
+            << jv_arr(js_new_arr(vm, ch))
+        }
+        if *key == "previousSibling" {
+            pid := vm.dom.nodes[nid].parent
+            if pid >= 0 && pid < vm.dom.nodes.len {
+                $prev := -1
+                for i in 0:vm.dom.nodes[pid].children.len {
+                    cid := vm.dom.nodes[pid].children[i]
+                    if cid == nid { <- }
+                    prev = cid
+                }
+                if prev >= 0 { << jv_dom(prev) }
+            }
+            << jv_null()
+        }
+        if *key == "nextSibling" {
+            pid := vm.dom.nodes[nid].parent
+            if pid >= 0 && pid < vm.dom.nodes.len {
+                $seen := false
+                for i in 0:vm.dom.nodes[pid].children.len {
+                    cid := vm.dom.nodes[pid].children[i]
+                    if seen { << jv_dom(cid) }
+                    if cid == nid { seen = true }
+                }
+            }
+            << jv_null()
+        }
+        if *key == "previousElementSibling" {
+            pid := vm.dom.nodes[nid].parent
+            if pid >= 0 && pid < vm.dom.nodes.len {
+                $prev := -1
+                for i in 0:vm.dom.nodes[pid].children.len {
+                    cid := vm.dom.nodes[pid].children[i]
+                    if cid == nid { <- }
+                    if hdom.js_dom_is_elem_node(&vm.dom.nodes[cid]) { prev = cid }
+                }
+                if prev >= 0 { << jv_dom(prev) }
+            }
+            << jv_null()
+        }
+        if *key == "nextElementSibling" {
+            pid := vm.dom.nodes[nid].parent
+            if pid >= 0 && pid < vm.dom.nodes.len {
+                $seen := false
+                for i in 0:vm.dom.nodes[pid].children.len {
+                    cid := vm.dom.nodes[pid].children[i]
+                    if seen && hdom.js_dom_is_elem_node(&vm.dom.nodes[cid]) { << jv_dom(cid) }
+                    if cid == nid { seen = true }
+                }
+            }
+            << jv_null()
+        }
+        // Check per-node expando properties first
+        for ei in 0:vm.dom_exp_nids.len {
+            if vm.dom_exp_nids[ei] == nid {
+                ev := js_obj_get(vm, vm.dom_exp_oids[ei], key)
+                if ev.kind != JS_UNDEF { << ev }
+                <-
+            }
+        }
+        // HTML5 element properties & standard DOM methods
+        if *key == "contentEditable" {
+            if hdom.js_dom_has_attr(&vm.dom, nid, "contenteditable") {
+                ce_s := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, nid, "contenteditable"))
+                if ce_s == "false" { << jv_str("false") }
+                if ce_s == "plaintext-only" { << jv_str("plaintext-only") }
+                << jv_str("true")
+            }
+            << jv_str("inherit")
+        }
+        if *key == "isContentEditable" {
+            $ce_cur := nid
+            $ce_editable := false
+            for _ in 0:64 {
+                if ce_cur <= 0 || ce_cur >= vm.dom.nodes.len { <- }
+                if hdom.js_dom_has_attr(&vm.dom, ce_cur, "contenteditable") {
+                    ce_v := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, ce_cur, "contenteditable"))
+                    ce_editable = (ce_v != "false")
+                    <-
+                }
+                ce_cur = vm.dom.nodes[ce_cur].parent
+            }
+            << jv_bool(ce_editable)
+        }
+        if *key == "designMode" { << jv_str("off") }
+        if *key == "selectionDirection" { << jv_str("none") }
+        if *key == "keytype" { << jv_str("rsa") }
+        if *key == "autofocus" || *key == "reversed" || *key == "async" || *key == "defer" ||
+           *key == "scoped" || *key == "loop" || *key == "noModule" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, hcore.br_to_lower_ascii(key)))
+        }
+        if *key == "draggable" {
+            << jv_bool(hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, nid, "draggable")) == "true")
+        }
+        if *key == "spellcheck" {
+            sc_v := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, nid, "spellcheck"))
+            << jv_bool(sc_v != "false")
+        }
+        if *key == "translate" {
+            tr_v := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&vm.dom, nid, "translate"))
+            << jv_bool(tr_v != "no")
+        }
+        if *key == "webkitdirectory" || *key == "directory" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, hcore.br_to_lower_ascii(key)))
+        }
+        if *key == "itemScope" {
+            << jv_bool(hdom.js_dom_has_attr(&vm.dom, nid, "itemscope"))
+        }
+        if *key == "itemId" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "itemid"))
+        }
+        if *key == "itemRef" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "itemref"))
+        }
+        if *key == "itemType" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "itemtype"))
+        }
+        if *key == "itemProp" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "itemprop"))
+        }
+        if *key == "itemValue" {
+            << jv_str(hdom.js_dom_get_text(&vm.dom, nid))
+        }
+        if *key == "properties" {
+            << js_microdata_properties(vm, nid)
+        }
+        if *key == "import" && vm.dom.nodes[nid].tag == "link" {
+            << jv_dom(0)
+        }
+        if *key == "sheet" && vm.dom.nodes[nid].tag == "style" {
+            << jv_obj(js_get_or_create_style_sheet(vm, nid))
+        }
+        if *key == "rel" && (vm.dom.nodes[nid].tag == "a" || vm.dom.nodes[nid].tag == "area" || vm.dom.nodes[nid].tag == "link") {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "rel"))
+        }
+        if *key == "relList" && (vm.dom.nodes[nid].tag == "a" || vm.dom.nodes[nid].tag == "area" || vm.dom.nodes[nid].tag == "link") {
+            rl_o := js_new_obj(vm, -1)
+            rel_v := hdom.js_dom_get_attr(&vm.dom, nid, "rel")
+            rl_toks := js_split_ws_tokens(&rel_v)
+            js_obj_set(vm, rl_o, "value", jv_str(rel_v + ""))
+            js_obj_set(vm, rl_o, "length", jv_num(f64(rl_toks.len)))
+            for ri in 0:rl_toks.len {
+                js_obj_set(vm, rl_o, str(ri), jv_str(rl_toks[ri] + ""))
+            }
+            js_obj_set(vm, rl_o, "contains", jv_native("rl.contains", nid))
+            js_obj_set(vm, rl_o, "add", jv_native("rl.add", nid))
+            js_obj_set(vm, rl_o, "remove", jv_native("rl.remove", nid))
+            js_obj_set(vm, rl_o, "toggle", jv_native("rl.toggle", nid))
+            js_obj_set(vm, rl_o, "item", jv_native("rl.item", nid))
+            js_obj_set(vm, rl_o, "replace", jv_native("rl.replace", nid))
+            js_obj_set(vm, rl_o, "toString", jv_native("rl.toString", nid))
+            js_obj_set(vm, rl_o, "supports", jv_native("rellist.supports", nid))
+            << jv_obj(rl_o)
+        }
+        if vm.dom.nodes[nid].tag == "img" && (*key == "naturalWidth" || *key == "naturalHeight" || *key == "complete") {
+            eoid_i := js_dom_find_exp(vm, nid)
+            if *key == "complete" {
+                if eoid_i >= 0 {
+                    cv := js_obj_get(vm, eoid_i, &"__img_complete")
+                    if cv.kind == JS_BOOL { << cv }
+                }
+                << jv_bool(false)
+            }
+            if eoid_i >= 0 {
+                nkey := hcore.aq_sel_s(*key == "naturalWidth", "__nat_w", "__nat_h")
+                nv := js_obj_get(vm, eoid_i, &nkey)
+                if nv.kind == JS_NUM { << nv }
+            }
+            << jv_num(0.0)
+        }
+        if *key == "shadowRoot" {
+            srs := hdom.js_dom_get_attr(&vm.dom, nid, "__xjs_shadow_root")
+            if srs.len > 0 {
+                srid := hcore.aq_parse_int(&srs)
+                if srid >= 0 && srid < vm.dom.nodes.len && hdom.js_dom_get_attr(&vm.dom, srid, "__xjs_shadow_mode") != "closed" {
+                    << jv_dom(srid)
+                }
+            }
+            << jv_null()
+        }
+        if *key == "host" && vm.dom.nodes[nid].tag == "#shadow-root" {
+            hs := hdom.js_dom_get_attr(&vm.dom, nid, "__xjs_shadow_host")
+            if hs.len > 0 {
+                hnid := hcore.aq_parse_int(&hs)
+                if hnid >= 0 && hnid < vm.dom.nodes.len { << jv_dom(hnid) }
+            }
+            << jv_null()
+        }
+        if *key == "mode" && vm.dom.nodes[nid].tag == "#shadow-root" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "__xjs_shadow_mode"))
+        }
+        if *key == "adoptedStyleSheets" {
+            ad_eoid := js_dom_ensure_exp(vm, nid)
+            ad_v := js_obj_get(vm, ad_eoid, &"__adopted_sheets")
+            if ad_v.kind == JS_ARR { << ad_v }
+            na := js_new_arr(vm, []JsVal{})
+            js_obj_set(vm, ad_eoid, "__adopted_sheets", jv_arr(na))
+            << jv_arr(na)
+        }
+        if *key == "assignedSlot" {
+            sn := hdom.js_dom_node_assigned_slot(&vm.dom, nid)
+            if sn >= 0 {
+                sr_sn := hdom.js_dom_containing_shadow_root(&vm.dom, sn)
+                if sr_sn >= 0 && hdom.js_dom_get_attr(&vm.dom, sr_sn, "__xjs_shadow_mode") != "closed" {
+                    << jv_dom(sn)
+                }
+            }
+            << jv_null()
+        }
+        if *key == "slot" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "slot"))
+        }
+        if *key == "popover" {
+            if !hdom.js_dom_has_attr(&vm.dom, nid, "popover") { << jv_null() }
+            pv := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, nid, "popover")))
+            if pv == "manual" { << jv_str("manual") }
+            << jv_str("auto")
+        }
+        if *key == "popoverTargetElement" {
+            pt := hdom.js_dom_get_attr(&vm.dom, nid, "popovertarget")
+            if pt.len > 0 {
+                p_nid := hdom.js_dom_get_by_id(&vm.dom, &pt)
+                if p_nid >= 0 { << jv_dom(p_nid) }
+            }
+            << jv_null()
+        }
+        if *key == "popoverTargetAction" {
+            pa := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, nid, "popovertargetaction")))
+            if pa == "show" || pa == "hide" { << jv_str(pa) }
+            << jv_str("toggle")
+        }
+        if *key == "command" && vm.dom.nodes[nid].tag == "button" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "command"))
+        }
+        if *key == "commandForElement" && vm.dom.nodes[nid].tag == "button" {
+            ct_nid_s := hdom.js_dom_get_attr(&vm.dom, nid, "__xjs_cmd_target_nid")
+            if ct_nid_s.len > 0 {
+                c_nid := hcore.aq_parse_int(&ct_nid_s)
+                if c_nid >= 0 && c_nid < vm.dom.nodes.len { << jv_dom(c_nid) }
+            }
+            cf := hdom.js_dom_get_attr(&vm.dom, nid, "commandfor")
+            if cf.len > 0 {
+                $c_nid := -1
+                sr_w := hdom.js_dom_containing_shadow_root(&vm.dom, nid)
+                if sr_w >= 0 { c_nid = hdom.js_dom_get_by_id_in(&vm.dom, sr_w, &cf) }
+                if c_nid < 0 { c_nid = hdom.js_dom_get_by_id(&vm.dom, &cf) }
+                if c_nid >= 0 { << jv_dom(c_nid) }
+            }
+            << jv_null()
+        }
+        if *key == "ping" && (vm.dom.nodes[nid].tag == "a" || vm.dom.nodes[nid].tag == "area") {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "ping"))
+        }
+        if *key == "placeholder" || *key == "pattern" || *key == "min" || *key == "max" || *key == "step" ||
+           *key == "autocomplete" || *key == "download" || *key == "sandbox" ||
+           *key == "srcdoc" || *key == "sizes" || *key == "srcset" || *key == "poster" ||
+           *key == "formAction" || *key == "formEnctype" || *key == "formMethod" || *key == "formTarget" ||
+           *key == "accessKey" || *key == "dropzone" || *key == "wrap" || *key == "integrity" || *key == "preload" ||
+           *key == "challenge" || *key == "dateTime" || *key == "dirName" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, *key + ""))
+        }
+        if *key == "accessKeyLabel" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "accesskey"))
+        }
+        if *key == "htmlFor" {
+            << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, "for"))
+        }
+        if *key == "offsetParent" {
+            $op_c := vm.dom.nodes[nid].parent
+            for _ in 0:512 {
+                if op_c <= 0 || op_c >= vm.dom.nodes.len { <- }
+                optg := vm.dom.nodes[op_c].tag + ""
+                if optg == "body" { << jv_dom(op_c) }
+                pos_op := js_compute_style_prop(vm, op_c, &"position")
+                if pos_op == "relative" || pos_op == "absolute" || pos_op == "fixed" || pos_op == "sticky" ||
+                   optg == "td" || optg == "th" || optg == "table" {
+                    << jv_dom(op_c)
+                }
+                op_c = vm.dom.nodes[op_c].parent
+            }
+            << jv_null()
+        }
+        if *key == "offsetLeft" || *key == "offsetTop" {
+            $rx := 0
+            $ry := 0
+            $rw := 0
+            $rh := 0
+            if js_dom_rect_find(vm, nid, $&rx, $&ry, $&rw, $&rh) {
+                $px := 0
+                $py := 0
+                $op_c := vm.dom.nodes[nid].parent
+                for _ in 0:512 {
+                    if op_c <= 0 || op_c >= vm.dom.nodes.len { <- }
+                    optg := vm.dom.nodes[op_c].tag + ""
+                    pos_op := js_compute_style_prop(vm, op_c, &"position")
+                    is_op := pos_op == "relative" || pos_op == "absolute" || pos_op == "fixed" || pos_op == "sticky" ||
+                             optg == "td" || optg == "th" || optg == "table"
+                    if is_op {
+                        $prx := 0
+                        $pry := 0
+                        $prw := 0
+                        $prh := 0
+                        if js_dom_rect_find(vm, op_c, $&prx, $&pry, $&prw, $&prh) {
+                            px = prx
+                            py = pry
+                        }
+                        <-
+                    }
+                    if optg == "body" { <- }
+                    op_c = vm.dom.nodes[op_c].parent
+                }
+                if *key == "offsetLeft" { << jv_num(f64(rx - px)) }
+                << jv_num(f64(ry - py))
+            }
+            << jv_num(0.0)
+        }
+        if *key == "scrollWidth" || *key == "scrollHeight" {
+            $rx := 0
+            $ry := 0
+            $rw := 0
+            $rh := 0
+            if js_dom_rect_find(vm, nid, $&rx, $&ry, $&rw, $&rh) {
+                $max_r := rx + rw
+                $max_b := ry + rh
+                $stk_s := [nid]
+                while stk_s.len > 0 {
+                    cur_s := stk_s[stk_s.len - 1]
+                    stk_s = stk_s[0 : stk_s.len - 1]
+                    if cur_s != nid && cur_s >= 0 && cur_s < vm.dom.nodes.len {
+                        $drx := 0
+                        $dry := 0
+                        $drw := 0
+                        $drh := 0
+                        if js_dom_rect_find(vm, cur_s, $&drx, $&dry, $&drw, $&drh) {
+                            if drx + drw > max_r { max_r = drx + drw }
+                            if dry + drh > max_b { max_b = dry + drh }
+                        }
+                    }
+                    if cur_s >= 0 && cur_s < vm.dom.nodes.len {
+                        for sci in 0:vm.dom.nodes[cur_s].children.len {
+                            stk_s.push(vm.dom.nodes[cur_s].children[sci])
+                        }
+                    }
+                }
+                if *key == "scrollWidth" && max_r - rx > 0 { << jv_num(f64(max_r - rx)) }
+                if *key == "scrollHeight" && max_b - ry > 0 { << jv_num(f64(max_b - ry)) }
+            }
+            << jv_num(hcore.aq_sel_f(*key == "scrollWidth", 100.0, 20.0))
+        }
+        if *key == "scrollTop" {
+            << jv_num(f64(vm.dom.nodes[nid].scroll_top))
+        }
+        if *key == "scrollLeft" {
+            << jv_num(0.0)
+        }
+        if *key == "clientLeft" {
+            bw_l := js_compute_style_prop(vm, nid, &"border-left-width")
+            if bw_l.len > 0 { << jv_num(f64(hcore.br_parse_px_int(&bw_l, 0))) }
+            << jv_num(0.0)
+        }
+        if *key == "clientTop" {
+            bw_t := js_compute_style_prop(vm, nid, &"border-top-width")
+            if bw_t.len > 0 { << jv_num(f64(hcore.br_parse_px_int(&bw_t, 0))) }
+            << jv_num(0.0)
+        }
+        if *key == "offsetHeight" || *key == "clientHeight" {
+            if *key == "clientHeight" && nid == vm.dom.html_id {
+                << jv_num(f64(hcore.aq_max_i(1, vm.vp_h)))
+            }
+            $base_h := js_dom_estimate_dim(vm, nid, false, 0)
+            if base_h <= 0.0 {
+                if vm.dom.nodes[nid].tag == "details" && hdom.js_dom_has_attr(&vm.dom, nid, "open") { base_h = 44.0 }
+                else if vm.dom.nodes[nid].tag == "canvas" { base_h = 360.0 }
+                else { base_h = 20.0 }
+            }
+            if *key == "clientHeight" {
+                bt_v := hcore.br_parse_px_int(&js_compute_style_prop(vm, nid, &"border-top-width"), 0)
+                bb_v := hcore.br_parse_px_int(&js_compute_style_prop(vm, nid, &"border-bottom-width"), 0)
+                $ch_v := base_h - f64(bt_v + bb_v)
+                if ch_v < 0.0 { ch_v = 0.0 }
+                << jv_num(ch_v)
+            }
+            << jv_num(base_h)
+        }
+        if *key == "offsetWidth" || *key == "clientWidth" {
+            if *key == "clientWidth" && nid == vm.dom.html_id {
+                << jv_num(f64(hcore.aq_max_i(1, vm.vp_w)))
+            }
+            $base_w := js_dom_estimate_dim(vm, nid, true, 0)
+            if base_w <= 0.0 {
+                if vm.dom.nodes[nid].tag == "canvas" { base_w = 640.0 }
+                else { base_w = 100.0 }
+            }
+            if *key == "clientWidth" {
+                bl_v := hcore.br_parse_px_int(&js_compute_style_prop(vm, nid, &"border-left-width"), 0)
+                br_v := hcore.br_parse_px_int(&js_compute_style_prop(vm, nid, &"border-right-width"), 0)
+                $cw_v := base_w - f64(bl_v + br_v)
+                if cw_v < 0.0 { cw_v = 0.0 }
+                << jv_num(cw_v)
+            }
+            << jv_num(base_w)
+        }
+        if *key == "selectionStart" || *key == "selectionEnd" {
+            cur_v := js_ctrl_value(vm, nid)
+            << jv_num(f64(cur_v.len))
+        }
+        if *key == "tabIndex" {
+            if hdom.js_dom_has_attr(&vm.dom, nid, "tabindex") {
+                ti_s := hdom.js_dom_get_attr(&vm.dom, nid, "tabindex")
+                << jv_num(f64(hcore.aq_parse_int(&ti_s)))
+            }
+            tg_t := &vm.dom.nodes[nid].tag
+            if *tg_t == "a" || *tg_t == "button" || *tg_t == "input" || *tg_t == "select" || *tg_t == "textarea" || *tg_t == "summary" {
+                << jv_num(0.0)
+            }
+            << jv_num(-1.0)
+        }
+        if *key == "maxLength" || *key == "minLength" {
+            ak_m := hcore.br_to_lower_ascii(key)
+            if hdom.js_dom_has_attr(&vm.dom, nid, ak_m + "") {
+                mv := hcore.aq_parse_int(&hdom.js_dom_get_attr(&vm.dom, nid, ak_m))
+                << jv_num(f64(mv))
+            }
+            << jv_num(-1.0)
+        }
+        if *key == "valueAsNumber" {
+            vs_n := strings.trim_space(&js_ctrl_value(vm, nid))
+            if vs_n.len > 0 && (((vs_n[0] & 255) >= 48 && (vs_n[0] & 255) <= 57) || (vs_n[0] & 255) == 45 || (vs_n[0] & 255) == 46) {
+                << jv_num(hcore.br_css_parse_f64(&vs_n))
+            }
+            << jv_num(math.nan())
+        }
+        if *key == "low" || *key == "high" || *key == "optimum" || *key == "position" {
+            << jv_num(0.0)
+        }
+        if *key == "track" && vm.dom.nodes[nid].tag == "track" {
+            << jv_obj(js_new_obj(vm, -1))
+        }
+        if *key == "computedRole" {
+            cr := hdom.js_dom_computed_role(&vm.dom, nid)
+            if cr.len == 0 { << jv_null() }
+            << jv_str(cr)
+        }
+        if *key == "computedName" {
+            << jv_str(hdom.js_dom_computed_name(&vm.dom, nid))
+        }
+        if *key == "attributeStyleMap" {
+            << js_v050_make_style_prop_map(vm, nid, false)
+        }
+        dom_aria := js_aria_prop_to_attr(key)
+        if dom_aria.len > 0 {
+            if hdom.js_dom_has_attr(&vm.dom, nid, dom_aria) {
+                << jv_str(hdom.js_dom_get_attr(&vm.dom, nid, dom_aria))
+            }
+            << jv_null()
+        }
+        if *key == "draggable" {
+            if hdom.js_dom_has_attr(&vm.dom, nid, "draggable") {
+                dv := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, nid, "draggable")))
+                if dv == "true" { << jv_bool(true) }
+                if dv == "false" { << jv_bool(false) }
+            }
+            tg_d := &vm.dom.nodes[nid].tag
+            << jv_bool(*tg_d == "img" || (*tg_d == "a" && hdom.js_dom_has_attr(&vm.dom, nid, "href")))
+        }
+        if *key == "files" {
+            fl_eoid := js_dom_find_exp(vm, nid)
+            if fl_eoid >= 0 {
+                fx := js_obj_get(vm, fl_eoid, &"__xjs_files")
+                if fx.kind == JS_OBJ && fx.id >= 0 && fx.id < vm.objs.len { << fx }
+            }
+            empty_fl := []JsVal{}
+            << jv_obj(js_make_filelist(vm, &empty_fl))
+        }
+        if *key == "control" && vm.dom.nodes[nid].tag == "label" {
+            tid := hdom.js_dom_find_label_control(&vm.dom, nid)
+            if tid >= 0 { << jv_dom(tid) }
+            << jv_null()
+        }
+        if *key == "form" {
+            fid := hdom.js_dom_find_form_owner(&vm.dom, nid)
+            if fid >= 0 { << jv_dom(fid) }
+            << jv_null()
+        }
+        if *key == "labels" {
+            $larr := []JsVal{}
+            for li in 1:vm.dom.nodes.len {
+                if !vm.dom.nodes[li].is_text && vm.dom.nodes[li].tag == "label" {
+                    if hdom.js_dom_find_label_control(&vm.dom, li) == nid {
+                        larr.push(jv_dom(li))
+                    }
+                }
+            }
+            << jv_arr(js_new_arr(vm, larr))
+        }
+        if *key == "control" || *key == "list" || *key == "valueAsDate" || *key == "pointerLockElement" ||
+           *key == "onerror" || *key == "oninput" || *key == "onchange" || *key == "oninvalid" ||
+           *key == "onforminput" || *key == "onformchange" || *key == "onsearch" || *key == "onselect" ||
+           *key == "onsubmit" || *key == "onreset" || *key == "onload" || *key == "onabort" ||
+           *key == "ondrag" || *key == "ondragstart" || *key == "ondragenter" || *key == "ondragover" ||
+           *key == "ondragleave" || *key == "ondragend" || *key == "ondrop" ||
+           *key == "oncopy" || *key == "oncut" || *key == "onpaste" {
+            ev_eoid := js_dom_find_exp(vm, nid)
+            if ev_eoid >= 0 {
+                ev_fn := js_obj_get(vm, ev_eoid, key)
+                if ev_fn.kind != JS_UNDEF { << ev_fn }
+            }
+            << jv_null()
+        }
+        if *key == "onbeforescriptexecute" || *key == "onafterscriptexecute" {
+            << jv_null()
+        }
+        if *key == "buffered" || *key == "seekable" || *key == "played" {
+            midx := js_media_ensure(vm, nid)
+            if midx >= 0 {
+                dur_s := f64(vm.media_players[midx].duration_ms) / 1000.0
+                cur_s := f64(vm.media_players[midx].current_time_ms) / 1000.0
+                rs := vm.media_players[midx].ready_state
+                if *key == "buffered" && rs >= 2 && dur_s > 0.0 {
+                    << js_make_time_ranges(vm, 0.0, dur_s)
+                }
+                if *key == "seekable" && dur_s > 0.0 {
+                    << js_make_time_ranges(vm, 0.0, dur_s)
+                }
+                if *key == "played" && cur_s > 0.0 {
+                    << js_make_time_ranges(vm, 0.0, cur_s)
+                }
+            }
+            << js_make_time_ranges(vm, 0.0, 0.0)
+        }
+        if *key == "textTracks" || *key == "audioTracks" || *key == "videoTracks" || *key == "elements" {
+            << jv_arr(js_new_arr(vm, []JsVal{}))
+        }
+        if *key == "getElementById" || *key == "querySelector" || *key == "querySelectorAll" || *key == "closest" ||
+           *key == "createElement" || *key == "createElementNS" || *key == "createTextNode" || *key == "createComment" || *key == "createDocumentFragment" ||
+           *key == "appendChild" || *key == "insertBefore" || *key == "removeChild" || *key == "replaceChild" || *key == "replaceChildren" || *key == "hasChildNodes" ||
+           *key == "before" || *key == "after" || *key == "prepend" || *key == "append" || *key == "replaceWith" ||
+           *key == "getAttribute" || *key == "setAttribute" || *key == "hasAttribute" || *key == "removeAttribute" || *key == "toggleAttribute" || *key == "getAttributeNames" ||
+           *key == "addEventListener" || *key == "removeEventListener" || *key == "dispatchEvent" || *key == "click" || *key == "reset" ||
+           *key == "matches" || *key == "contains" || *key == "compareDocumentPosition" || *key == "remove" || *key == "cloneNode" || *key == "isSameNode" || *key == "isEqualNode" || *key == "normalize" ||
+           *key == "showModal" || *key == "show" || *key == "close" || *key == "focus" || *key == "blur" ||
+           *key == "setSelectionRange" || *key == "setRangeText" || *key == "select" ||
+           *key == "setPointerCapture" || *key == "releasePointerCapture" ||
+           *key == "scrollIntoView" || *key == "getElementsByTagName" || *key == "getElementsByClassName" ||
+           *key == "getBoundingClientRect" || *key == "getClientRects" || *key == "insertAdjacentHTML" || *key == "insertAdjacentElement" || *key == "insertAdjacentText" || *key == "getContext" ||
+           *key == "toDataURL" || *key == "toBlob" || *key == "captureStream" || *key == "canPlayType" || *key == "setMediaKeys" || *key == "play" || *key == "pause" || *key == "load" ||
+           *key == "addTextTrack" || *key == "checkValidity" || *key == "reportValidity" || *key == "setCustomValidity" ||
+           *key == "stepUp" || *key == "stepDown" || *key == "createSVGRect" || *key == "attachShadow" ||
+           *key == "assignedNodes" || *key == "assignedElements" || *key == "getRootNode" ||
+           *key == "showPopover" || *key == "hidePopover" || *key == "togglePopover" || *key == "getSelection" ||
+           *key == "requestFullscreen" || *key == "requestPointerLock" || *key == "animate" || *key == "getAnimations" || *key == "registerElement" ||
+           *key == "exitFullscreen" || *key == "exitPointerLock" || *key == "hasFocus" || *key == "execCommand" ||
+           *key == "queryCommandSupported" || *key == "queryCommandEnabled" || *key == "queryCommandIndeterm" ||
+           *key == "queryCommandState" || *key == "queryCommandValue" || *key == "elementsFromPoint" || *key == "createRange" ||
+           *key == "createNodeIterator" || *key == "createTreeWalker" || *key == "open" || *key == "close" || *key == "write" || *key == "writeln" || *key == "getSVGDocument" || *key == "getItems" || *key == "getNumberOfChars" || *key == "getComputedTextLength" || *key == "getSubStringLength" ||
+           *key == "createEvent" || *key == "splitText" || *key == "deleteData" || *key == "insertData" || *key == "replaceData" || *key == "appendData" ||
+           *key == "createTHead" || *key == "deleteTHead" || *key == "createTFoot" || *key == "deleteTFoot" || *key == "createCaption" || *key == "deleteCaption" ||
+           *key == "insertRow" || *key == "deleteRow" || *key == "insertCell" || *key == "deleteCell" || *key == "add" || *key == "submit" || *key == "requestSubmit" ||
+           *key == "attachInternals" || *key == "moveBefore" || *key == "setHTMLUnsafe" || *key == "getHTML" || *key == "startViewTransition" ||
+           *key == "computedStyleMap" || *key == "checkVisibility" || *key == "caretPositionFromPoint" || *key == "evaluate" || *key == "scrollIntoViewIfNeeded" ||
+           *key == "batchMutations" || *key == "applyBatch" {
+            << jv_native("dom." + *key, nid)
+        }
+        ce_eoid := js_dom_find_exp(vm, nid)
+        if ce_eoid >= 0 {
+            ce_c := js_obj_get(vm, ce_eoid, &"__ce_ctor")
+            if ce_c.kind == JS_FUNC && ce_c.id >= 0 && ce_c.id < vm.funcs.len {
+                poid := vm.funcs[ce_c.id].proto_obj
+                if poid >= 0 && poid < vm.objs.len {
+                    << js_get_prop_recv(vm, jv_obj(poid), key, receiver)
+                }
+            }
+        }
+        << jv_undef()
+    }
+
+    << jv_undef()
+}
+
+fn js_get_prop(vm $&JsVm, obj JsVal, key &string) JsVal {
+    recv := jv_clone(&obj)
+    << js_get_prop_recv(vm, obj, key, recv)
+}

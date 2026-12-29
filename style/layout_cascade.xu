@@ -1,0 +1,1860 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+#math
+#strings
+
+pub fn br_lay_build_dom(html &string, dark bool) hdom.JsDomDoc {
+    $doc := hdom.js_dom_parse_html(html)
+    hid := doc.html_id
+    if hid >= 0 && hid < doc.nodes.len {
+        if !hdom.js_dom_has_attr(&doc, hid, "data-theme") {
+            hdom.js_dom_set_attr($&doc, hid, "data-theme", hcore.aq_sel_s(dark, "dark", "light"))
+        }
+    }
+    << doc
+}
+
+// === Stage 2: Indexed Rule Matching, Scoped Variables & Style Cascade ===
+
+fn br_lay_build_rule_index(rules &[]AqCssRule) BrRuleIndex {
+    $id_b := [][]int{}
+    for i in 0:64 { id_b.push([]int{}) }
+    $cl_b := [][]int{}
+    for i in 0:512 { cl_b.push([]int{}) }
+    $tg_b := [][]int{}
+    for i in 0:64 { tg_b.push([]int{}) }
+    $un := []int{}
+    $bf := []int{}
+    $af := []int{}
+    $hv := []int{}
+    $ac := []int{}
+    $fc := []int{}
+    $pd := []int{}
+    $anc_m := []u64{}
+    anc_m.reserve(rules.len)
+    for ri in 0:rules.len {
+        r := &rules[ri]
+        if r.has_comb {
+            anc_m.push(br_sel_ancestor_bloom_mask(&r.sel))
+        } else {
+            anc_m.push(u64(0))
+        }
+        dm := r.dyn_mask
+        if (dm & 1) != 0 { hv.push(ri) }
+        if (dm & 16) != 0 { ac.push(ri) }
+        if (dm & 14) != 0 { fc.push(ri) }
+        if dm != 0 && r.has_comb && br_sel_has_non_subj_dyn(&r.sel) {
+            pd.push(ri)
+        }
+        if r.key_kind == 3 && r.key_str.len > 0 {
+            id_b[br_lay_hash_str(&r.key_str, 64)].push(ri)
+        } else if r.key_kind == 2 && r.key_str.len > 0 {
+            cl_b[br_lay_hash_str(&r.key_str, 512)].push(ri)
+        } else if r.key_kind == 1 && r.key_str.len > 0 {
+            tg_b[br_lay_hash_str(&r.key_str, 64)].push(ri)
+        } else {
+            un.push(ri)
+        }
+    }
+    << BrRuleIndex{
+        id_buckets: id_b, cls_buckets: cl_b, tag_buckets: tg_b,
+        univ: un, before_rules: bf, after_rules: af,
+        hover_rules: hv, active_rules: ac, focus_rules: fc,
+        post_dyn_rules: pd, rule_anc_masks: anc_m
+    }
+}
+
+fn br_lay_is_default_block_tag(tag &string) bool {
+    << *tag == "html" || *tag == "body" || *tag == "div" || *tag == "p" ||
+       *tag == "section" || *tag == "main" || *tag == "header" || *tag == "footer" ||
+       *tag == "nav" || *tag == "aside" || *tag == "article" || *tag == "figure" ||
+       *tag == "figcaption" || *tag == "blockquote" || *tag == "pre" || *tag == "ul" ||
+       *tag == "ol" || *tag == "li" || *tag == "dl" || *tag == "dt" || *tag == "dd" ||
+       *tag == "h1" || *tag == "h2" || *tag == "h3" || *tag == "h4" || *tag == "h5" || *tag == "h6" ||
+       *tag == "form" || *tag == "fieldset" || *tag == "legend" || *tag == "details" || *tag == "summary" ||
+       *tag == "hr" || *tag == "address" || *tag == "center" || *tag == "dialog"
+}
+
+fn br_lay_gather_rule_cands(rules &[]AqCssRule, ridx &BrRuleIndex, cls_toks &[]string, tag &string, id_val &string, has_active_pseudo bool) []int {
+    $cands := []int{}
+    for ui in 0:ridx.univ.len {
+        ri := ridx.univ[ui]
+        if !has_active_pseudo && rules[ri].dyn_mask != 0 && (rules[ri].dyn_mask & 32) == 0 { -> }
+        cands.push(ri)
+    }
+    th := br_lay_hash_str(tag, 64)
+    tb_len := ridx.tag_buckets[th].len
+    for ti in 0:tb_len {
+        ri := ridx.tag_buckets[th][ti]
+        if !has_active_pseudo && rules[ri].dyn_mask != 0 && (rules[ri].dyn_mask & 32) == 0 { -> }
+        if rules[ri].key_str == *tag { cands.push(ri) }
+    }
+    if id_val.len > 0 {
+        ih := br_lay_hash_str(id_val, 64)
+        ib_len := ridx.id_buckets[ih].len
+        for ii in 0:ib_len {
+            ri := ridx.id_buckets[ih][ii]
+            if !has_active_pseudo && rules[ri].dyn_mask != 0 && (rules[ri].dyn_mask & 32) == 0 { -> }
+            if rules[ri].key_str == *id_val { cands.push(ri) }
+        }
+    }
+    for ci in 0:cls_toks.len {
+        kh := br_lay_hash_str(&cls_toks[ci], 512)
+        cb_len := ridx.cls_buckets[kh].len
+        ct := &cls_toks[ci]
+        for ki in 0:cb_len {
+            ri := ridx.cls_buckets[kh][ki]
+            if !has_active_pseudo && rules[ri].dyn_mask != 0 && (rules[ri].dyn_mask & 32) == 0 { -> }
+            if rules[ri].key_str == *ct { cands.push(ri) }
+        }
+    }
+    // Insertion sort ascending by rule index (preserves specificity & source order)
+    for i in 1:cands.len {
+        v := cands[i]
+        $j := i - 1
+        while j >= 0 && cands[j] > v {
+            cands[j + 1] = cands[j]
+            j -= 1
+        }
+        cands[j + 1] = v
+    }
+    << cands
+}
+
+pub fn br_lay_apply_ua_defaults(r $&AqCssRule, tag &string, cls_toks &[]string, dark bool, pal_bdr int, pal_code int, pal_link int, pal_brand int, pal_fg int) {
+    if !r.has_display {
+        if *tag == "table" { r.display_mode = 7 }
+        else if *tag == "li" { r.display_mode = 8 }
+        else if *tag == "button" || *tag == "input" || *tag == "select" || *tag == "textarea" { r.display_mode = 2 }
+        else if br_lay_is_default_block_tag(tag) { r.display_mode = 1 }
+    }
+    if *tag == "button" || *tag == "input" || *tag == "select" || *tag == "textarea" {
+        if !r.has_box_sizing { r.box_border_box = true }
+    }
+    if *tag == "textarea" {
+        if !r.overflow_y_set {
+            r.overflow_y_hidden = true
+            r.overflow_y_scroll = true
+            r.overflow_hidden = true
+        }
+    }
+    if *tag == "body" {
+        if !r.has_ml { r.margin_l = 18 }
+        if !r.has_mr { r.margin_r = 18 }
+        if !r.has_mt { r.margin_top = 8 }
+        if !r.has_mb { r.margin_bottom = 8 }
+        if !r.has_fg {
+            r.fg = pal_fg
+            r.has_fg = true
+        }
+    }
+    if *tag == "h1" {
+        if r.font_sz <= 0.0 { r.font_sz = 32.0 }
+        if !r.has_bold { r.bold = true }
+        h1_m := hcore.aq_max_i(12, int(r.font_sz * 0.67 + 0.5))
+        if !r.has_mt { r.margin_top = h1_m }
+        if !r.has_mb { r.margin_bottom = h1_m }
+    } else if *tag == "h2" {
+        if r.font_sz <= 0.0 { r.font_sz = 24.0 }
+        if !r.has_bold { r.bold = true }
+        if !r.has_mt { r.margin_top = 12 }
+        if !r.has_mb { r.margin_bottom = 8 }
+    } else if *tag == "h3" {
+        if r.font_sz <= 0.0 { r.font_sz = 18.0 }
+        if !r.has_bold { r.bold = true }
+        if !r.has_mt { r.margin_top = 10 }
+        if !r.has_mb { r.margin_bottom = 6 }
+    } else if *tag == "h4" || *tag == "h5" || *tag == "h6" {
+        if r.font_sz <= 0.0 { r.font_sz = 15.5 }
+        if !r.has_bold { r.bold = true }
+        if !r.has_mt { r.margin_top = 8 }
+        if !r.has_mb { r.margin_bottom = 4 }
+    } else if *tag == "p" {
+        if !r.has_mb { r.margin_bottom = 10 }
+    } else if *tag == "ul" || *tag == "ol" {
+        if !r.has_mb { r.margin_bottom = 10 }
+        if !r.has_pad && !r.list_none { r.pad_l = 18 }
+    } else if *tag == "strong" || *tag == "b" || *tag == "dt" || *tag == "th" {
+        if !r.has_bold { r.bold = true }
+    } else if *tag == "em" || *tag == "i" {
+        $is_xi := false
+        for ct in cls_toks {
+            if ct == "xi" { is_xi = true
+                <- }
+        }
+        if !is_xi && !r.has_italic { r.is_italic = true }
+    } else if *tag == "code" || *tag == "kbd" || *tag == "samp" || *tag == "tt" {
+        r.is_mono = true
+        if r.font_sz <= 0.0 && (*tag == "code" || *tag == "kbd") {
+            r.font_sz = 12.2
+        }
+        if *tag == "kbd" && !r.has_bg && !r.bg_cleared {
+            r.bg = hcore.aq_sel_i(dark, 0x27272A, 0xF4F4F5)
+            r.has_bg = true
+            if !r.has_border && !r.border_cleared {
+                r.border = pal_bdr
+                r.has_border = true
+                r.border_w = 1
+            }
+            if !r.has_radius { r.radius = 4 }
+        }
+    } else if *tag == "pre" {
+        r.is_mono = true
+        if !r.has_white_space { r.nowrap = true }
+        if r.font_sz <= 0.0 { r.font_sz = 12.2 }
+        if !r.has_bg && !r.bg_cleared {
+            r.bg = pal_code
+            r.has_bg = true
+        }
+        if !r.has_pad {
+            r.pad_t = 12
+            r.pad_r = 14
+            r.pad_b = 12
+            r.pad_l = 14
+            r.has_pad = true
+        }
+        if !r.has_radius { r.radius = 8 }
+        if !r.has_mb { r.margin_bottom = 10 }
+    } else if *tag == "blockquote" {
+        if !r.has_bg && !r.bg_cleared {
+            r.bg = hcore.aq_sel_i(dark, 0x161422, 0xF8FAFC)
+            r.has_bg = true
+        }
+        if !r.has_border_l && !r.border_l_cleared {
+            r.border_l = pal_brand
+            r.has_border_l = true
+            r.border_l_w = 3
+        }
+        if !r.has_pad {
+            r.pad_t = 8
+            r.pad_r = 12
+            r.pad_b = 8
+            r.pad_l = 14
+            r.has_pad = true
+        }
+        if !r.has_mb { r.margin_bottom = 10 }
+    } else if *tag == "mark" {
+        if !r.has_bg && !r.bg_cleared {
+            r.bg = 0xFEF08A
+            r.has_bg = true
+        }
+        if !r.has_fg {
+            r.fg = 0x18181B
+            r.has_fg = true
+        }
+    } else if *tag == "del" || *tag == "s" {
+        if r.text_deco == 0 { r.text_deco = 2 }
+    } else if *tag == "u" || *tag == "ins" {
+        if r.text_deco == 0 { r.text_deco = 1 }
+    } else if *tag == "a" {
+        if r.text_deco == 0 { r.text_deco = 1 }
+        if !r.has_fg {
+            // Note: keep has_fg true only if non-empty href, or inherit if no href
+            _ := pal_link
+        }
+    } else if *tag == "button" {
+        if r.text_deco == 0 { r.text_deco = 3 }
+        if !r.has_align {
+            r.align = 1
+            r.has_align = true
+        }
+        if !r.has_pad {
+            r.pad_t = 6
+            r.pad_r = 12
+            r.pad_b = 6
+            r.pad_l = 12
+            r.has_pad = true
+        }
+        if !r.has_radius { r.radius = 6 }
+    } else if *tag == "summary" {
+        if r.text_deco == 0 { r.text_deco = 3 }
+    }
+}
+
+fn br_lay_rule_key_matches(cand &AqCssRule, cls_toks &[]string, tag &string, id_val &string) bool {
+    if cand.key_kind == 3 {
+        << id_val.len > 0 && *id_val == cand.key_str
+    }
+    if cand.key_kind == 2 {
+        for ct in cls_toks {
+            if ct == cand.key_str { << true }
+        }
+        << false
+    }
+    if cand.key_kind == 1 {
+        << *tag == cand.key_str
+    }
+    << true
+}
+
+fn br_lay_apply_pseudo_from_cands(
+    doc &hdom.JsDomDoc,
+    nid int,
+    rules &[]AqCssRule,
+    pidxs &[]int,
+    cls_toks &[]string,
+    tag &string,
+    id_val &string,
+    global_vars &[]AqCssVar,
+    global_vidx &BrCssVarIdx,
+    local_vars &[]AqCssVar,
+    bg_rgb int,
+    vw int,
+    vh int,
+    eff_dark bool,
+    out_list $&[]AqCssRule
+) int {
+    if pidxs.len == 0 { << -1 }
+    $r := br_empty_rule("")
+    $matched := false
+    $last_ri := -1
+    for k in 0:pidxs.len {
+        ri := pidxs[k]
+        if ri == last_ri { -> }
+        last_ri = ri
+        cand := &rules[ri]
+        if !br_lay_rule_key_matches(cand, cls_toks, tag, id_val) { -> }
+        if cand.key_simple || hdom.js_dom_matches(doc, 0, nid, &cand.sel) {
+            br_merge_rule($&r, cand)
+            matched = true
+        }
+    }
+    if !matched { << -1 }
+    if r.deferred_decls.len > 0 || r.deferred_imp_decls.len > 0 {
+        if local_vars.len == 0 {
+            if r.deferred_decls.len > 0 {
+                dd := r.deferred_decls + ""
+                br_apply_css_decls_mode_idx_scheme($&r, &dd, global_vars, global_vidx, bg_rgb, -1, vw, vh, eff_dark)
+            }
+            if r.deferred_imp_decls.len > 0 {
+                di := r.deferred_imp_decls + ""
+                br_apply_css_decls_mode_idx_scheme($&r, &di, global_vars, global_vidx, bg_rgb, 1, vw, vh, eff_dark)
+            }
+        } else {
+            $eff := br_lay_copy_vars(global_vars)
+            $eff_vidx := br_var_idx_build(&eff)
+            for li in 0:local_vars.len {
+                br_var_idx_set($&eff, $&eff_vidx, local_vars[li].name + "", local_vars[li].val + "")
+            }
+            if r.deferred_decls.len > 0 {
+                dd := r.deferred_decls + ""
+                br_apply_css_decls_mode_idx_scheme($&r, &dd, &eff, &eff_vidx, bg_rgb, -1, vw, vh, eff_dark)
+            }
+            if r.deferred_imp_decls.len > 0 {
+                di := r.deferred_imp_decls + ""
+                br_apply_css_decls_mode_idx_scheme($&r, &di, &eff, &eff_vidx, bg_rgb, 1, vw, vh, eff_dark)
+            }
+        }
+    }
+    p_idx := out_list.len
+    out_list.push(r)
+    << p_idx
+}
+
+fn br_lay_make_text_rule(pr &AqCssRule) AqCssRule {
+    $r := br_empty_rule("#text")
+    r.fg = pr.fg
+    r.has_fg = pr.has_fg
+    r.font_sz = pr.font_sz
+    r.bold = pr.bold
+    r.has_bold = pr.has_bold
+    r.is_italic = pr.is_italic
+    r.has_italic = pr.has_italic
+    r.is_mono = pr.is_mono
+    r.font_fam = pr.font_fam + ""
+    r.align = pr.align
+    r.has_align = pr.has_align
+    r.line_h_pct = pr.line_h_pct
+    r.line_h_px = pr.line_h_px
+    r.text_transform = pr.text_transform
+    r.text_deco = pr.text_deco
+    r.has_text_shadow = pr.has_text_shadow
+    r.text_shadow_rgb = pr.text_shadow_rgb
+    r.letter_sp = pr.letter_sp
+    r.nowrap = pr.nowrap
+    r.word_break = pr.word_break
+    r.vis_hidden = pr.vis_hidden
+    r.pointer_events_none = pr.pointer_events_none
+    << r
+}
+
+fn br_lay_blend_grad_text_rgb(r &AqCssRule) int {
+    if !r.has_grad2 { << r.bg }
+    r0 := (r.bg >> 16) & 255
+    g0 := (r.bg >> 8) & 255
+    b0 := r.bg & 255
+    r1 := (r.bg_grad2 >> 16) & 255
+    g1 := (r.bg_grad2 >> 8) & 255
+    b1 := r.bg_grad2 & 255
+    mr := (r0 * 55 + r1 * 45) / 100
+    mg := (g0 * 55 + g1 * 45) / 100
+    mb := (b0 * 55 + b1 * 45) / 100
+    << (mr << 16) | (mg << 8) | mb
+}
+
+fn br_lay_find_prop_meta(ctx &BrLayCtx, pname &string) int {
+    for pi in 0:ctx.prop_names.len {
+        if ctx.prop_names[pi] == *pname { << pi }
+    }
+    << -1
+}
+
+fn br_lay_matches_sel_list(doc &hdom.JsDomDoc, scope_nid int, nid int, sel_list &string) bool {
+    n := sel_list.len
+    if n == 0 { << false }
+    $st := 0
+    $pd := 0
+    $bd := 0
+    $q := 0
+    for i in 0:(n + 1) {
+        $is_end := i == n
+        $hit := is_end
+        if !is_end {
+            ch := (*sel_list)[i] & 255
+            if q != 0 {
+                if ch == q && (i == 0 || ((*sel_list)[i - 1] & 255) != 92) { q = 0 }
+            } else if ch == 34 || ch == 39 {
+                q = ch
+            } else if ch == 40 {
+                pd += 1
+            } else if ch == 41 {
+                if pd > 0 { pd -= 1 }
+            } else if ch == 91 {
+                bd += 1
+            } else if ch == 93 {
+                if bd > 0 { bd -= 1 }
+            } else if ch == 44 && pd == 0 && bd == 0 {
+                hit = true
+            }
+        }
+        if hit {
+            part := strings.trim_space(&(*sel_list)[st:i])
+            if part.len > 0 {
+                if part == ":scope" {
+                    if nid == scope_nid { << true }
+                } else if hdom.js_dom_matches(doc, scope_nid, nid, &part) {
+                    << true
+                }
+            }
+            st = i + 1
+        }
+    }
+    << false
+}
+
+fn br_lay_scope_distance(doc &hdom.JsDomDoc, nid int, scope_root &string, scope_limit &string, out_root_nid $&int) int {
+    *out_root_nid = 0
+    if scope_root.len == 0 { << 1000000 }
+    $cur := nid
+    $dist := 0
+    $found_root := -1
+    $found_dist := -1
+    for _ in 0:64 {
+        if cur <= 0 || cur >= doc.nodes.len { <- }
+        if br_lay_matches_sel_list(doc, 0, cur, scope_root) {
+            found_root = cur
+            found_dist = dist
+            <-
+        }
+        cur = doc.nodes[cur].parent
+        dist += 1
+    }
+    if found_root < 0 { << -1 }
+    if scope_limit.len > 0 {
+        $p := nid
+        for _ in 0:64 {
+            if p <= 0 || p >= doc.nodes.len || p == found_root { <- }
+            if br_lay_matches_sel_list(doc, found_root, p, scope_limit) {
+                << -1
+            }
+            p = doc.nodes[p].parent
+        }
+    }
+    *out_root_nid = found_root
+    << found_dist
+}
+
+fn br_lay_cq_name_matches(names_str &string, want &string) bool {
+    if want.len == 0 { << true }
+    if names_str.len == 0 { << false }
+    toks := br_lay_split_ws_tokens(names_str)
+    for ti in 0:toks.len {
+        if toks[ti] == *want { << true }
+    }
+    << false
+}
+
+fn br_lay_matches_cq(ctx &BrLayCtx, cq_name &string, cq_cond &string) bool {
+    if cq_cond.len == 0 { << true }
+    if ctx.active_cq_depth <= 0 { << false }
+    $idx := ctx.active_cq_depth - 1
+    while idx >= 0 {
+        if br_lay_cq_name_matches(&ctx.active_cq_names[idx], cq_name) {
+            << br_eval_container_query_dims(cq_cond, ctx.dark, ctx.active_cq_ws[idx], ctx.active_cq_hs[idx])
+        }
+        idx -= 1
+    }
+    << false
+}
+
+pub fn br_lay_starting_style_rule(doc &hdom.JsDomDoc, rules &[]AqCssRule, nid int, out_matched $&bool) AqCssRule {
+    *out_matched = false
+    $res := br_empty_rule("")
+    for ri in 0:rules.len {
+        if !rules[ri].is_starting_style || rules[ri].pseudo_kind != 0 { -> }
+        if rules[ri].cq_cond.len > 0 { -> }
+        $sroot := 0
+        if rules[ri].scope_root.len > 0 {
+            sd := br_lay_scope_distance(doc, nid, &rules[ri].scope_root, &rules[ri].scope_limit, $&sroot)
+            if sd < 0 { -> }
+        }
+        if br_lay_matches_sel_list(doc, sroot, nid, &rules[ri].sel) {
+            br_merge_rule($&res, &rules[ri])
+            *out_matched = true
+        }
+    }
+    << res
+}
+
+fn br_lay_sort_scoped_cands(rules &[]AqCssRule, cands $&[]int, sdists $&[]int) {
+    n := cands.len
+    if n <= 1 { << }
+    for i in 1:n {
+        ci_val := cands[i]
+        sd_val := sdists[i]
+        sp_val := rules[ci_val].spec
+        $j := i - 1
+        while j >= 0 {
+            pj_val := cands[j]
+            if rules[pj_val].spec != sp_val || sdists[j] >= sd_val { <- }
+            cands[j + 1] = cands[j]
+            sdists[j + 1] = sdists[j]
+            j -= 1
+        }
+        cands[j + 1] = ci_val
+        sdists[j + 1] = sd_val
+    }
+}
+
+fn br_lay_reapply_with_vars_rules(ctx &BrLayCtx, r_in &AqCssRule, tag &string, rules_src &[]AqCssRule, norm_cands &[]int, imp_cands &[]int, style_attr &string, vars &[]AqCssVar, vidx &BrCssVarIdx, bg_rgb int, eff_dark bool) AqCssRule {
+    $cq_w := 0
+    $cq_h := 0
+    if ctx.active_cq_depth > 0 {
+        top := ctx.active_cq_depth - 1
+        cq_w = ctx.active_cq_ws[top]
+        cq_h = ctx.active_cq_hs[top]
+    }
+    $res := br_clone_rule(r_in)
+    if r_in.deferred_decls.len > 0 {
+        $r_rep := br_empty_rule(*tag + "")
+        for nci in 0:norm_cands.len {
+            nri := norm_cands[nci]
+            br_merge_rule($&r_rep, &rules_src[nri])
+            if rules_src[nri].deferred_decls.len > 0 {
+                dd_n := rules_src[nri].deferred_decls + ""
+                br_apply_css_decls_mode_idx_scheme_cq($&r_rep, &dd_n, vars, vidx, bg_rgb, 0, ctx.vw, ctx.vh, eff_dark, cq_w, cq_h)
+            }
+        }
+        res = r_rep
+    }
+    if style_attr.len > 0 {
+        br_apply_css_decls_mode_idx_scheme_cq($&res, style_attr, vars, vidx, bg_rgb, 0, ctx.vw, ctx.vh, eff_dark, cq_w, cq_h)
+    }
+    for ici in 0:imp_cands.len {
+        iri := imp_cands[ici]
+        br_merge_rule($&res, &rules_src[iri])
+        if rules_src[iri].deferred_imp_decls.len > 0 {
+            di_n := rules_src[iri].deferred_imp_decls + ""
+            br_apply_css_decls_mode_idx_scheme_cq($&res, &di_n, vars, vidx, bg_rgb, 1, ctx.vw, ctx.vh, eff_dark, cq_w, cq_h)
+        }
+    }
+    if style_attr.len > 0 {
+        br_apply_css_decls_mode_idx_scheme_cq($&res, style_attr, vars, vidx, bg_rgb, 1, ctx.vw, ctx.vh, eff_dark, cq_w, cq_h)
+    }
+    << res
+}
+
+fn br_lay_reapply_with_vars(ctx &BrLayCtx, r_in &AqCssRule, tag &string, norm_cands &[]int, imp_cands &[]int, style_attr &string, vars &[]AqCssVar, vidx &BrCssVarIdx, bg_rgb int, eff_dark bool) AqCssRule {
+    << br_lay_reapply_with_vars_rules(ctx, r_in, tag, ctx.rules, norm_cands, imp_cands, style_attr, vars, vidx, bg_rgb, eff_dark)
+}
+
+fn br_lay_reapply_ctx(ctx &BrLayCtx, in_shadow bool, eff_lv_owner int, r_in &AqCssRule, tag &string, norm_cands &[]int, imp_cands &[]int, style_attr &string, bg_rgb int, eff_dark bool) AqCssRule {
+    if eff_lv_owner >= 0 {
+        if in_shadow {
+            << br_lay_reapply_with_vars_rules(ctx, r_in, tag, &ctx.shadow_all_rules, norm_cands, imp_cands, style_attr, &ctx.styles[eff_lv_owner].eff_vars, &ctx.styles[eff_lv_owner].eff_vidx, bg_rgb, eff_dark)
+        }
+        << br_lay_reapply_with_vars(ctx, r_in, tag, norm_cands, imp_cands, style_attr, &ctx.styles[eff_lv_owner].eff_vars, &ctx.styles[eff_lv_owner].eff_vidx, bg_rgb, eff_dark)
+    }
+    if in_shadow {
+        << br_lay_reapply_with_vars_rules(ctx, r_in, tag, &ctx.shadow_all_rules, norm_cands, imp_cands, style_attr, ctx.vars, &ctx.vidx, bg_rgb, eff_dark)
+    }
+    << br_lay_reapply_with_vars(ctx, r_in, tag, norm_cands, imp_cands, style_attr, ctx.vars, &ctx.vidx, bg_rgb, eff_dark)
+}
+
+fn br_lay_apply_style_attr_ctx(r $&AqCssRule, style_attr &string, ctx &BrLayCtx, bg_rgb int, mode int, eff_dark bool, cq_w int, cq_h int) {
+    br_apply_css_decls_mode_idx_scheme_cq(r, style_attr, ctx.vars, &ctx.vidx, bg_rgb, mode, ctx.vw, ctx.vh, eff_dark, cq_w, cq_h)
+}
+
+fn br_lay_apply_pseudo_ctx(
+    ctx &BrLayCtx,
+    in_shadow bool,
+    eff_lv_owner int,
+    nid int,
+    cands &[]int,
+    cls_toks &[]string,
+    tag &string,
+    id_val &string,
+    empty_lv &[]AqCssVar,
+    child_bg_rgb int,
+    eff_dark bool,
+    p_out $&[]AqCssRule
+) int {
+    if in_shadow {
+        if eff_lv_owner >= 0 {
+            << br_lay_apply_pseudo_from_cands(ctx.doc, nid, &ctx.shadow_all_rules, cands, cls_toks, tag, id_val, ctx.vars, &ctx.vidx, &ctx.styles[eff_lv_owner].local_vars, child_bg_rgb, ctx.vw, ctx.vh, eff_dark, p_out)
+        }
+        << br_lay_apply_pseudo_from_cands(ctx.doc, nid, &ctx.shadow_all_rules, cands, cls_toks, tag, id_val, ctx.vars, &ctx.vidx, empty_lv, child_bg_rgb, ctx.vw, ctx.vh, eff_dark, p_out)
+    }
+    if eff_lv_owner >= 0 {
+        << br_lay_apply_pseudo_from_cands(ctx.doc, nid, ctx.rules, cands, cls_toks, tag, id_val, ctx.vars, &ctx.vidx, &ctx.styles[eff_lv_owner].local_vars, child_bg_rgb, ctx.vw, ctx.vh, eff_dark, p_out)
+    }
+    << br_lay_apply_pseudo_from_cands(ctx.doc, nid, ctx.rules, cands, cls_toks, tag, id_val, ctx.vars, &ctx.vidx, empty_lv, child_bg_rgb, ctx.vw, ctx.vh, eff_dark, p_out)
+}
+
+fn br_lay_apply_ua_cursor(doc &hdom.JsDomDoc, nid int, tag &string, r $&AqCssRule) {
+    if r.has_cursor { << }
+    if (*tag == "button" || *tag == "input" || *tag == "select" || *tag == "textarea") && hdom.js_dom_has_attr(doc, nid, "disabled") {
+        r.cursor_kind = hcore.BR_CSS_CUR_NOT_ALLOWED
+        <<
+    }
+    if (*tag == "a" && hdom.js_dom_has_attr(doc, nid, "href")) || *tag == "button" || *tag == "summary" || *tag == "select" {
+        r.cursor_kind = hcore.BR_CSS_CUR_POINTER
+        <<
+    }
+    if *tag == "textarea" {
+        r.cursor_kind = hcore.BR_CSS_CUR_TEXT
+        <<
+    }
+    if *tag == "input" {
+        itype := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(doc, nid, "type")))
+        if itype == "button" || itype == "submit" || itype == "reset" || itype == "checkbox" || itype == "radio" || itype == "range" || itype == "color" || itype == "file" {
+            r.cursor_kind = hcore.BR_CSS_CUR_POINTER
+        } else if itype != "hidden" {
+            r.cursor_kind = hcore.BR_CSS_CUR_TEXT
+        }
+        <<
+    }
+}
+
+fn br_lay_apply_explicit_inherit(r $&AqCssRule, pr &AqCssRule) {
+    ip := &r.inherit_props
+    if ip.len == 0 { << }
+    if hcore.br_index_of(ip, ";background-color;", 0) >= 0 {
+        r.bg = pr.bg
+        r.bg_alpha = pr.bg_alpha
+        r.has_bg = pr.has_bg
+        r.bg_cleared = !pr.has_bg
+        r.has_grad2 = pr.has_grad2
+        r.bg_grad2 = pr.bg_grad2
+        r.has_grad3 = pr.has_grad3
+        r.bg_grad3 = pr.bg_grad3
+        r.grad_kind = pr.grad_kind
+        r.grad_angle = pr.grad_angle
+        r.grad_alphas = pr.grad_alphas
+    }
+    if hcore.br_index_of(ip, ";border-top;", 0) >= 0 {
+        r.has_border_t = pr.has_border_t || pr.has_border
+        r.border_t = hcore.aq_sel_i(pr.has_border_t, pr.border_t, pr.border)
+        r.border_t_w = hcore.aq_sel_i(pr.border_t_w > 0, pr.border_t_w, pr.border_w)
+        r.border_t_cleared = !r.has_border_t
+    }
+    if hcore.br_index_of(ip, ";border-right;", 0) >= 0 {
+        r.has_border_r = pr.has_border_r || pr.has_border
+        r.border_r = hcore.aq_sel_i(pr.has_border_r, pr.border_r, pr.border)
+        r.border_r_w = hcore.aq_sel_i(pr.border_r_w > 0, pr.border_r_w, pr.border_w)
+        r.border_r_cleared = !r.has_border_r
+    }
+    if hcore.br_index_of(ip, ";border-bottom;", 0) >= 0 {
+        r.has_border_b = pr.has_border_b || pr.has_border
+        r.border_b = hcore.aq_sel_i(pr.has_border_b, pr.border_b, pr.border)
+        r.border_b_w = hcore.aq_sel_i(pr.border_b_w > 0, pr.border_b_w, pr.border_w)
+        r.border_b_cleared = !r.has_border_b
+    }
+    if hcore.br_index_of(ip, ";border-left;", 0) >= 0 {
+        r.has_border_l = pr.has_border_l || pr.has_border
+        r.border_l = hcore.aq_sel_i(pr.has_border_l, pr.border_l, pr.border)
+        r.border_l_w = hcore.aq_sel_i(pr.border_l_w > 0, pr.border_l_w, pr.border_w)
+        r.border_l_cleared = !r.has_border_l
+    }
+    if hcore.br_index_of(ip, ";border-radius;", 0) >= 0 {
+        r.radius = pr.radius
+        r.has_radius = pr.has_radius
+    }
+    if hcore.br_index_of(ip, ";padding-top;", 0) >= 0 {
+        r.pad_t = pr.pad_t
+        r.pad_t_pct = pr.pad_t_pct
+        r.has_pad_t = true
+        r.has_pad = true
+    }
+    if hcore.br_index_of(ip, ";padding-right;", 0) >= 0 {
+        r.pad_r = pr.pad_r
+        r.has_pad_r = true
+        r.has_pad = true
+    }
+    if hcore.br_index_of(ip, ";padding-bottom;", 0) >= 0 {
+        r.pad_b = pr.pad_b
+        r.pad_b_pct = pr.pad_b_pct
+        r.has_pad_b = true
+        r.has_pad = true
+    }
+    if hcore.br_index_of(ip, ";padding-left;", 0) >= 0 {
+        r.pad_l = pr.pad_l
+        r.has_pad_l = true
+        r.has_pad = true
+    }
+    if hcore.br_index_of(ip, ";margin-top;", 0) >= 0 {
+        r.margin_top = pr.margin_top
+        r.margin_t_auto = pr.margin_t_auto
+        r.has_mt = true
+    }
+    if hcore.br_index_of(ip, ";margin-right;", 0) >= 0 {
+        r.margin_r = pr.margin_r
+        r.margin_r_auto = pr.margin_r_auto
+        r.has_mr = true
+    }
+    if hcore.br_index_of(ip, ";margin-bottom;", 0) >= 0 {
+        r.margin_bottom = pr.margin_bottom
+        r.margin_b_auto = pr.margin_b_auto
+        r.has_mb = true
+    }
+    if hcore.br_index_of(ip, ";margin-left;", 0) >= 0 {
+        r.margin_l = pr.margin_l
+        r.margin_l_auto = pr.margin_l_auto
+        r.has_ml = true
+    }
+    if hcore.br_index_of(ip, ";width;", 0) >= 0 || hcore.br_index_of(ip, ";inline-size;", 0) >= 0 {
+        r.width_px = pr.width_px
+        r.width_pct = pr.width_pct
+        r.width_em = pr.width_em
+        r.width_expr = pr.width_expr + ""
+        r.has_width = pr.has_width
+        r.width_cleared = !pr.has_width
+    }
+    if hcore.br_index_of(ip, ";min-width;", 0) >= 0 {
+        r.min_w = pr.min_w
+        r.min_w_pct = pr.min_w_pct
+        r.min_w_expr = pr.min_w_expr + ""
+        r.has_min_w = pr.has_min_w
+    }
+    if hcore.br_index_of(ip, ";max-width;", 0) >= 0 {
+        r.max_w = pr.max_w
+        r.max_w_pct = pr.max_w_pct
+        r.max_w_expr = pr.max_w_expr + ""
+        r.has_max_w = pr.has_max_w
+    }
+    if hcore.br_index_of(ip, ";height;", 0) >= 0 || hcore.br_index_of(ip, ";block-size;", 0) >= 0 {
+        r.height_px = pr.height_px
+        r.height_pct = pr.height_pct
+        r.height_expr = pr.height_expr + ""
+        r.has_height = pr.has_height
+        r.height_cleared = !pr.has_height
+    }
+    if hcore.br_index_of(ip, ";min-height;", 0) >= 0 {
+        r.min_h = pr.min_h
+        r.min_h_pct = pr.min_h_pct
+        r.min_h_expr = pr.min_h_expr + ""
+        r.has_min_h = pr.has_min_h
+    }
+    if hcore.br_index_of(ip, ";max-height;", 0) >= 0 {
+        r.max_h = pr.max_h
+        r.max_h_pct = pr.max_h_pct
+        r.max_h_expr = pr.max_h_expr + ""
+        r.has_max_h = pr.has_max_h
+    }
+    if hcore.br_index_of(ip, ";display;", 0) >= 0 {
+        r.display_mode = pr.display_mode
+        r.display_none = pr.display_none
+        r.has_display = pr.has_display
+    }
+    if hcore.br_index_of(ip, ";opacity;", 0) >= 0 {
+        r.opacity = pr.opacity
+        r.has_opacity = true
+    }
+    if hcore.br_index_of(ip, ";box-sizing;", 0) >= 0 {
+        r.box_border_box = pr.box_border_box
+        r.has_box_sizing = true
+    }
+    if hcore.br_index_of(ip, ";font;", 0) >= 0 {
+        r.font_sz = pr.font_sz
+        r.font_sz_rel = 0.0
+        r.bold = pr.bold
+        r.has_bold = pr.has_bold
+        r.is_italic = pr.is_italic
+        r.has_italic = pr.has_italic
+        r.is_mono = pr.is_mono
+        r.font_fam = pr.font_fam + ""
+        r.line_h_pct = pr.line_h_pct
+        r.line_h_px = pr.line_h_px
+    }
+    if hcore.br_index_of(ip, ";overflow;", 0) >= 0 {
+        r.overflow_hidden = pr.overflow_hidden
+        r.overflow_x_hidden = pr.overflow_x_hidden
+        r.overflow_y_hidden = pr.overflow_y_hidden
+        r.overflow_x_set = pr.overflow_x_set
+        r.overflow_y_set = pr.overflow_y_set
+        r.overflow_y_scroll = pr.overflow_y_scroll
+    }
+    if hcore.br_index_of(ip, ";position;", 0) >= 0 {
+        r.pos_kind = pr.pos_kind
+        r.pos_cleared = pr.pos_cleared
+    }
+    if hcore.br_index_of(ip, ";z-index;", 0) >= 0 {
+        r.z_index = pr.z_index
+        r.has_z = pr.has_z
+    }
+}
+
+fn br_lay_rule_sets_prop(src &AqCssRule, prop &string) bool {
+    if *prop == "color" { << src.has_fg || src.fg_inherit || src.fg_transparent }
+    if *prop == "background" || *prop == "background-color" { << src.has_bg || src.bg_cleared || src.bg_current_color }
+    if *prop == "display" { << src.has_display }
+    if *prop == "padding" { << src.has_pad }
+    if *prop == "padding-top" { << src.has_pad_t }
+    if *prop == "padding-right" { << src.has_pad_r }
+    if *prop == "padding-bottom" { << src.has_pad_b }
+    if *prop == "padding-left" { << src.has_pad_l }
+    if *prop == "margin" { << src.has_mt && src.has_mr && src.has_mb && src.has_ml }
+    if *prop == "margin-top" { << src.has_mt }
+    if *prop == "margin-right" { << src.has_mr }
+    if *prop == "margin-bottom" { << src.has_mb }
+    if *prop == "margin-left" { << src.has_ml }
+    if *prop == "width" { << src.has_width || src.width_cleared }
+    if *prop == "min-width" { << src.has_min_w }
+    if *prop == "max-width" { << src.has_max_w }
+    if *prop == "height" { << src.has_height || src.height_cleared }
+    if *prop == "min-height" { << src.has_min_h }
+    if *prop == "max-height" { << src.has_max_h }
+    if *prop == "font-size" { << src.font_sz > 0.0 || src.font_sz_rel > 0.0 }
+    if *prop == "font-weight" { << src.has_bold }
+    if *prop == "font-style" { << src.has_italic }
+    if *prop == "opacity" { << src.has_opacity }
+    if *prop == "visibility" { << src.has_vis }
+    if *prop == "cursor" { << src.has_cursor }
+    if *prop == "position" { << src.pos_kind != 0 || src.pos_cleared }
+    if *prop == "z-index" { << src.has_z }
+    if *prop == "border-radius" { << src.has_radius || src.radius_inherit }
+    if *prop == "text-align" { << src.has_align }
+    << false
+}
+
+fn br_lay_copy_single_prop(dst $&AqCssRule, src &AqCssRule, prop &string) {
+    if *prop == "color" {
+        dst.fg = src.fg
+        dst.has_fg = src.has_fg
+        dst.fg_inherit = src.fg_inherit
+        dst.fg_transparent = src.fg_transparent
+    } else if *prop == "background" || *prop == "background-color" {
+        dst.bg = src.bg
+        dst.bg_alpha = src.bg_alpha
+        dst.has_bg = src.has_bg
+        dst.bg_cleared = src.bg_cleared
+        dst.bg_current_color = src.bg_current_color
+    } else if *prop == "display" {
+        dst.display_mode = src.display_mode
+        dst.display_none = src.display_none
+        dst.has_display = src.has_display
+    } else if *prop == "padding" {
+        dst.pad = src.pad
+        dst.pad_t = src.pad_t
+        dst.pad_r = src.pad_r
+        dst.pad_b = src.pad_b
+        dst.pad_l = src.pad_l
+        dst.pad_t_pct = src.pad_t_pct
+        dst.pad_b_pct = src.pad_b_pct
+        dst.has_pad = src.has_pad
+        dst.has_pad_t = src.has_pad_t
+        dst.has_pad_r = src.has_pad_r
+        dst.has_pad_b = src.has_pad_b
+        dst.has_pad_l = src.has_pad_l
+    } else if *prop == "padding-top" {
+        dst.pad_t = src.pad_t
+        dst.pad_t_pct = src.pad_t_pct
+        dst.has_pad_t = src.has_pad_t
+    } else if *prop == "padding-right" {
+        dst.pad_r = src.pad_r
+        dst.has_pad_r = src.has_pad_r
+    } else if *prop == "padding-bottom" {
+        dst.pad_b = src.pad_b
+        dst.pad_b_pct = src.pad_b_pct
+        dst.has_pad_b = src.has_pad_b
+    } else if *prop == "padding-left" {
+        dst.pad_l = src.pad_l
+        dst.has_pad_l = src.has_pad_l
+    } else if *prop == "margin-top" {
+        dst.margin_top = src.margin_top
+        dst.margin_t_auto = src.margin_t_auto
+        dst.has_mt = src.has_mt
+    } else if *prop == "margin-right" {
+        dst.margin_r = src.margin_r
+        dst.margin_r_auto = src.margin_r_auto
+        dst.has_mr = src.has_mr
+    } else if *prop == "margin-bottom" {
+        dst.margin_bottom = src.margin_bottom
+        dst.margin_b_auto = src.margin_b_auto
+        dst.has_mb = src.has_mb
+    } else if *prop == "margin-left" {
+        dst.margin_l = src.margin_l
+        dst.margin_l_auto = src.margin_l_auto
+        dst.has_ml = src.has_ml
+    } else if *prop == "width" {
+        dst.width_px = src.width_px
+        dst.width_pct = src.width_pct
+        dst.width_em = src.width_em
+        dst.width_expr = src.width_expr + ""
+        dst.has_width = src.has_width
+        dst.width_cleared = src.width_cleared
+    } else if *prop == "min-width" {
+        dst.min_w = src.min_w
+        dst.min_w_pct = src.min_w_pct
+        dst.min_w_expr = src.min_w_expr + ""
+        dst.has_min_w = src.has_min_w
+    } else if *prop == "max-width" {
+        dst.max_w = src.max_w
+        dst.max_w_pct = src.max_w_pct
+        dst.max_w_expr = src.max_w_expr + ""
+        dst.has_max_w = src.has_max_w
+    } else if *prop == "height" {
+        dst.height_px = src.height_px
+        dst.height_pct = src.height_pct
+        dst.height_expr = src.height_expr + ""
+        dst.has_height = src.has_height
+        dst.height_cleared = src.height_cleared
+    } else if *prop == "min-height" {
+        dst.min_h = src.min_h
+        dst.min_h_pct = src.min_h_pct
+        dst.min_h_expr = src.min_h_expr + ""
+        dst.has_min_h = src.has_min_h
+    } else if *prop == "max-height" {
+        dst.max_h = src.max_h
+        dst.max_h_pct = src.max_h_pct
+        dst.max_h_expr = src.max_h_expr + ""
+        dst.has_max_h = src.has_max_h
+    } else if *prop == "font-size" {
+        dst.font_sz = src.font_sz
+        dst.font_sz_rel = src.font_sz_rel
+    } else if *prop == "font-weight" {
+        dst.bold = src.bold
+        dst.has_bold = src.has_bold
+    } else if *prop == "font-style" {
+        dst.is_italic = src.is_italic
+        dst.has_italic = src.has_italic
+    } else if *prop == "opacity" {
+        dst.opacity = src.opacity
+        dst.has_opacity = src.has_opacity
+    } else if *prop == "visibility" {
+        dst.vis_hidden = src.vis_hidden
+        dst.has_vis = src.has_vis
+    } else if *prop == "cursor" {
+        dst.cursor_kind = src.cursor_kind
+        dst.has_cursor = src.has_cursor
+    } else if *prop == "position" {
+        dst.pos_kind = src.pos_kind
+        dst.pos_cleared = src.pos_cleared
+    } else if *prop == "z-index" {
+        dst.z_index = src.z_index
+        dst.has_z = src.has_z
+    } else if *prop == "border-radius" {
+        dst.radius = src.radius
+        dst.has_radius = src.has_radius
+        dst.radius_inherit = src.radius_inherit
+    } else if *prop == "text-align" {
+        dst.align = src.align
+        dst.has_align = src.has_align
+    }
+}
+
+fn br_lay_apply_revert_layer(r $&AqCssRule, rules &[]AqCssRule, norm_cands &[]int, imp_cands &[]int) {
+    if r.revert_layer_props.len == 0 { << }
+    toks := strings.split(&r.revert_layer_props, ";")
+    for ti in 0:toks.len {
+        prop := toks[ti]
+        if prop.len == 0 { -> }
+        needle := ";" + prop + ";"
+        $win_tier := -1
+        for ci in 0:norm_cands.len {
+            ri := norm_cands[ci]
+            if hcore.br_index_of(&rules[ri].revert_layer_props, needle, 0) >= 0 {
+                win_tier = rules[ri].spec >> 30
+            }
+        }
+        for ci in 0:imp_cands.len {
+            ri := imp_cands[ci]
+            if hcore.br_index_of(&rules[ri].revert_layer_props, needle, 0) >= 0 {
+                win_tier = rules[ri].spec >> 30
+            }
+        }
+        if win_tier < 0 { -> }
+        $best_ri := -1
+        for ci in 0:norm_cands.len {
+            ri := norm_cands[ci]
+            rtier := rules[ri].spec >> 30
+            if rtier < win_tier && br_lay_rule_sets_prop(&rules[ri], &prop) {
+                best_ri = ri
+            }
+        }
+        for ci in 0:imp_cands.len {
+            ri := imp_cands[ci]
+            rtier := rules[ri].spec >> 30
+            if rtier < win_tier && br_lay_rule_sets_prop(&rules[ri], &prop) {
+                best_ri = ri
+            }
+        }
+        if best_ri >= 0 {
+            br_lay_copy_single_prop(r, &rules[best_ri], &prop)
+        } else {
+            br_apply_prop_clear_author(r, &prop)
+        }
+    }
+}
+
+fn br_lay_expand_content_attrs(doc &hdom.JsDomDoc, nid int, txt &string) string {
+    $mark := ""
+    mark.push_byte(1)
+    mark.push_str("ATTR:")
+    if hcore.br_index_of(txt, mark, 0) < 0 { << *txt + "" }
+    $end_ch := ""
+    end_ch.push_byte(2)
+    $out := ""
+    $pos := 0
+    while pos < txt.len {
+        idx := hcore.br_index_of(txt, mark, pos)
+        if idx < 0 {
+            out = out + (*txt)[pos:txt.len]
+            <-
+        }
+        if idx > pos { out = out + (*txt)[pos:idx] }
+        eidx := hcore.br_index_of(txt, end_ch, idx + mark.len)
+        if eidx < 0 {
+            out = out + (*txt)[idx:txt.len]
+            <-
+        }
+        aname := (*txt)[idx + mark.len : eidx]
+        if nid >= 0 && nid < doc.nodes.len && aname.len > 0 {
+            out = out + hdom.js_dom_get_attr(doc, nid, aname)
+        }
+        pos = eidx + 1
+    }
+    << out
+}
+
+fn br_lay_finish_pseudo_ctx(ctx &BrLayCtx, p_rule $&AqCssRule, nid int, si int, child_bg_rgb int, par_pos_kind int, par_solid_for_pseudo bool) {
+    br_lay_finish_pseudo(ctx, p_rule, nid, &ctx.styles[si].rule, child_bg_rgb, par_pos_kind, par_solid_for_pseudo, ctx.styles[si].eff_alpha)
+}
+
+fn br_lay_finish_pseudo(ctx &BrLayCtx, p_rule $&AqCssRule, nid int, host_r &AqCssRule, child_bg_rgb int, par_pos_kind int, par_solid_for_pseudo bool, eff_a int) {
+    if !p_rule.has_fg && host_r.has_fg {
+        p_rule.fg = host_r.fg
+        p_rule.has_fg = true
+    }
+    if p_rule.has_bg && !p_rule.has_grad2 && p_rule.bg_alpha > 0 && p_rule.bg_alpha < 255 {
+        p_solid := (p_rule.pos_kind < 2 || (p_rule.pos_kind == 2 && par_pos_kind >= 1)) && par_solid_for_pseudo && eff_a == 255
+        if p_solid {
+            p_rule.bg = hcore.br_blend_rgb_alpha(p_rule.bg, child_bg_rgb, f64(p_rule.bg_alpha) / 255.0)
+            p_rule.bg_alpha = 255
+        }
+    }
+    if p_rule.font_sz_rel > 0.0 {
+        base_f := hcore.aq_sel_f(host_r.font_sz > 0.0, host_r.font_sz, 14.0)
+        p_rule.font_sz = math.max(4.0, math.min(base_f * p_rule.font_sz_rel, 1000.0))
+    } else if p_rule.font_sz <= 0.0 {
+        p_rule.font_sz = host_r.font_sz
+    }
+    if !p_rule.has_bold && !p_rule.bold && host_r.bold { p_rule.bold = true }
+    if !p_rule.has_italic && !p_rule.is_italic && host_r.is_italic { p_rule.is_italic = true }
+    if !p_rule.is_mono && host_r.is_mono { p_rule.is_mono = true }
+    if p_rule.font_fam.len == 0 && host_r.font_fam.len > 0 { p_rule.font_fam = host_r.font_fam + "" }
+    if p_rule.line_h_pct <= 0 && p_rule.line_h_px <= 0 {
+        if host_r.line_h_px > 0 { p_rule.line_h_px = host_r.line_h_px }
+        else if host_r.line_h_pct > 0 { p_rule.line_h_pct = host_r.line_h_pct }
+    }
+    if !p_rule.has_text_transform && p_rule.text_transform == 0 && host_r.text_transform != 0 { p_rule.text_transform = host_r.text_transform }
+    if !p_rule.has_letter_sp && p_rule.letter_sp == 0 && host_r.letter_sp > 0 { p_rule.letter_sp = host_r.letter_sp }
+    if !p_rule.has_white_space && !p_rule.nowrap && host_r.nowrap { p_rule.nowrap = true }
+    if !p_rule.has_vis && host_r.vis_hidden { p_rule.vis_hidden = true }
+    if !p_rule.has_pointer_events && host_r.pointer_events_none { p_rule.pointer_events_none = true }
+    if !p_rule.has_cursor && p_rule.cursor_kind == 0 && host_r.cursor_kind != 0 { p_rule.cursor_kind = host_r.cursor_kind }
+    if p_rule.has_content && p_rule.content_text.len > 0 {
+        p_rule.content_text = br_lay_expand_content_attrs(ctx.doc, nid, &p_rule.content_text)
+    }
+}
+
+fn br_lay_collect_shadow_css_rec(doc &hdom.JsDomDoc, nid int, out $&string, depth int) {
+    if depth > 64 || nid < 0 || nid >= doc.nodes.len { << }
+    n := &doc.nodes[nid]
+    if n.is_text { << }
+    if n.tag == "style" {
+        out.push_str(hdom.js_dom_get_text(doc, nid))
+        out.push_byte(10)
+        <<
+    }
+    for ci in 0:n.children.len {
+        cid := n.children[ci]
+        if cid >= 0 && cid < doc.nodes.len && !doc.nodes[cid].is_text && doc.nodes[cid].tag != "#shadow-root" {
+            br_lay_collect_shadow_css_rec(doc, cid, out, depth + 1)
+        }
+    }
+}
+
+fn br_lay_ensure_shadow_sheet(ctx $&BrLayCtx, srid int) int {
+    for i in 0:ctx.shadow_sr_ids.len {
+        if ctx.shadow_sr_ids[i] == srid { << i }
+    }
+    $css_txt := ""
+    if srid >= 0 && srid < ctx.doc.nodes.len {
+        for ci in 0:ctx.doc.nodes[srid].children.len {
+            scid := ctx.doc.nodes[srid].children[ci]
+            br_lay_collect_shadow_css_rec(ctx.doc, scid, $&css_txt, 0)
+        }
+        ad_css := hdom.js_dom_get_attr(ctx.doc, srid, "__xjs_adopted_css")
+        if ad_css.len > 0 {
+            css_txt.push_byte(10)
+            css_txt.push_str(ad_css)
+        }
+    }
+    $s_vars := []AqCssVar{}
+    $s_rules := []AqCssRule{}
+    if css_txt.len > 0 {
+        s_rules = br_parse_stylesheet_ex(&css_txt, ctx.dark, ctx.vw, $&s_vars)
+    }
+    idx := ctx.shadow_sr_ids.len
+    r0 := ctx.shadow_all_rules.len
+    for i in 0:s_rules.len {
+        ctx.shadow_all_rules.push(br_clone_rule(&s_rules[i]))
+    }
+    v0 := ctx.shadow_all_vars.len
+    for i in 0:s_vars.len {
+        ctx.shadow_all_vars.push(AqCssVar{name: s_vars[i].name + "", val: s_vars[i].val + ""})
+    }
+    ctx.shadow_sr_ids.push(srid)
+    ctx.shadow_r_start.push(r0)
+    ctx.shadow_r_len.push(s_rules.len)
+    ctx.shadow_v_start.push(v0)
+    ctx.shadow_v_len.push(s_vars.len)
+    << idx
+}
+
+fn br_lay_is_host_sel(sel &string) bool {
+    << *sel == ":host" || hcore.aq_starts_with(sel, ":host(")
+}
+
+fn br_lay_extract_slotted_sel(sel &string) string {
+    idx := hcore.br_index_of(sel, "::slotted(", 0)
+    if idx < 0 { << "" }
+    start := idx + 10
+    $depth := 1
+    $i := start
+    while i < sel.len {
+        ch := (*sel)[i] & 255
+        if ch == 40 { depth += 1 }
+        else if ch == 41 {
+            depth -= 1
+            if depth == 0 {
+                << strings.trim_space(&(*sel)[start:i])
+            }
+        }
+        i += 1
+    }
+    << ""
+}
+
+fn br_lay_gather_rule_cands_ctx(ctx &BrLayCtx, cls_toks &[]string, tag &string, id_val &string, has_active_pseudo bool) []int {
+    << br_lay_gather_rule_cands(ctx.rules, ctx.ridx, cls_toks, tag, id_val, has_active_pseudo)
+}
+
+fn br_lay_starting_style_rule_ctx(ctx &BrLayCtx, nid int, out_matched $&bool) AqCssRule {
+    << br_lay_starting_style_rule(ctx.doc, ctx.rules, nid, out_matched)
+}
+
+fn br_lay_compute_node_style_rec(
+    ctx $&BrLayCtx,
+    nid int,
+    parent_nid int,
+    parent_bg_rgb int,
+    depth int
+) {
+    if nid < 0 || nid >= ctx.doc.nodes.len || nid >= ctx.style_map.len || depth > 72 { << }
+    if ctx.doc.nodes[nid].is_text { << }
+    tag := ctx.doc.nodes[nid].tag + ""
+    if tag == "head" || tag == "scr" + "ipt" || tag == "style" || tag == "template" || tag == "meta" || tag == "link" || tag == "title" || tag == "noscript" || tag == "datalist" || tag == "#comment" {
+        <<
+    }
+
+    si := ctx.styles.len
+    ctx.styles.push(BrComputedStyle{
+        rule: br_empty_rule(""), local_vars: []AqCssVar{}, local_vars_owner: -1, eff_alpha: 255,
+        before_idx: -1, after_idx: -1, own_has_fg: false,
+        has_eff_vars: false, eff_vars: []AqCssVar{}, eff_vidx: br_var_idx_empty()
+    })
+    ctx.style_map[nid] = si
+
+    bg_rgb := parent_bg_rgb
+    $p_si := -1
+    if parent_nid >= 0 && parent_nid < ctx.style_map.len {
+        p_si = ctx.style_map[parent_nid]
+    }
+    parent_has_r := p_si >= 0 && p_si < ctx.styles.len
+
+    $id_val := ""
+    $cls_attr := ""
+    $style_attr := ""
+    if true {
+        nd_a := &ctx.doc.nodes[nid]
+        for ai in 0:nd_a.attr_keys.len {
+            ak := &nd_a.attr_keys[ai]
+            if *ak == "id" { id_val = nd_a.attr_vals[ai] + "" }
+            else if *ak == "class" { cls_attr = nd_a.attr_vals[ai] + "" }
+            else if *ak == "style" { style_attr = nd_a.attr_vals[ai] + "" }
+        }
+    }
+    $cls_toks := []string{}
+    if cls_attr.len > 0 { cls_toks = br_lay_split_ws_tokens(&cls_attr) }
+
+    has_active_pseudo := ctx.doc.hover_nid >= 0 || ctx.doc.active_nid >= 0 || ctx.doc.focus_nid >= 0
+    in_shadow := ctx.cur_shadow_sr >= 0
+    $shadow_sidx := -1
+    if in_shadow {
+        shadow_sidx = br_lay_ensure_shadow_sheet(ctx, ctx.cur_shadow_sr)
+    }
+    $r_start := 0
+    $r_end := 0
+    $cands := []int{}
+    if in_shadow {
+        r_start = ctx.shadow_r_start[shadow_sidx]
+        r_end = r_start + ctx.shadow_r_len[shadow_sidx]
+    } else {
+        cands = br_lay_gather_rule_cands_ctx(ctx, &cls_toks, &tag, &id_val, has_active_pseudo)
+    }
+    $r := br_empty_rule(tag + "")
+    host_sr_self := hdom.js_dom_get_shadow_root(ctx.doc, nid)
+    $host_imp_rules := []int{}
+    if host_sr_self >= 0 {
+        hsidx := br_lay_ensure_shadow_sheet(ctx, host_sr_self)
+        hr0 := ctx.shadow_r_start[hsidx]
+        hr1 := hr0 + ctx.shadow_r_len[hsidx]
+        for hri in hr0:hr1 {
+            hsel := ctx.shadow_all_rules[hri].sel + ""
+            if br_lay_is_host_sel(&hsel) && hdom.js_dom_matches(ctx.doc, 0, nid, &hsel) {
+                if ctx.shadow_all_rules[hri].is_imp {
+                    host_imp_rules.push(hri)
+                } else {
+                    br_merge_rule($&r, &ctx.shadow_all_rules[hri])
+                }
+            }
+        }
+    }
+    $norm_cands := []int{}
+    $norm_sdists := []int{}
+    $before_cands := []int{}
+    $after_cands := []int{}
+    $imp_cands := []int{}
+    $imp_sdists := []int{}
+    $any_scoped := false
+    if in_shadow {
+        for ri in r_start:r_end {
+            if ctx.shadow_all_rules[ri].is_starting_style { -> }
+            rsel := ctx.shadow_all_rules[ri].sel + ""
+            if br_lay_is_host_sel(&rsel) || hcore.br_index_of(&rsel, "::slotted(", 0) >= 0 { -> }
+            pk := ctx.shadow_all_rules[ri].pseudo_kind
+            if pk == 1 {
+                before_cands.push(ri)
+                ->
+            }
+            if pk == 2 {
+                after_cands.push(ri)
+                ->
+            }
+            sr_cur := ctx.cur_shadow_sr
+            if hdom.js_dom_matches(ctx.doc, sr_cur, nid, &rsel) {
+                if ctx.shadow_all_rules[ri].is_imp {
+                    imp_cands.push(ri)
+                    imp_sdists.push(1000000)
+                } else {
+                    norm_cands.push(ri)
+                    norm_sdists.push(1000000)
+                }
+            }
+        }
+    } else {
+        use_bloom := ctx.doc.bloom_valid && nid >= 0 && nid < ctx.doc.anc_bloom.len
+        $node_anc_bloom := u64(0)
+        if use_bloom { node_anc_bloom = ctx.doc.anc_bloom[nid] }
+        $last_ri := -1
+        for ci in 0:cands.len {
+            ri := cands[ci]
+            if ri == last_ri { -> }
+            last_ri = ri
+            if ctx.rules[ri].is_starting_style { -> }
+            if use_bloom && ri < ctx.ridx.rule_anc_masks.len {
+                rmask := ctx.ridx.rule_anc_masks[ri]
+                if rmask != u64(0) && (node_anc_bloom & rmask) != rmask { -> }
+            }
+            if ctx.rules[ri].cq_cond.len > 0 && !br_lay_matches_cq(ctx, &ctx.rules[ri].cq_name, &ctx.rules[ri].cq_cond) { -> }
+            $sdist := 1000000
+            $sroot := 0
+            if ctx.rules[ri].scope_root.len > 0 {
+                sroot_sel := ctx.rules[ri].scope_root + ""
+                slim_sel := ctx.rules[ri].scope_limit + ""
+                sdist = br_lay_scope_distance(ctx.doc, nid, &sroot_sel, &slim_sel, $&sroot)
+                if sdist < 0 { -> }
+                any_scoped = true
+            }
+            pk := ctx.rules[ri].pseudo_kind
+            if pk == 1 {
+                before_cands.push(ri)
+                ->
+            }
+            if pk == 2 {
+                after_cands.push(ri)
+                ->
+            }
+            $matched := ctx.rules[ri].key_simple
+            if !matched {
+                slen := ctx.rules[ri].sel.len
+                rsel_m := ctx.rules[ri].sel[0:slen]
+                if sroot > 0 || hcore.br_index_of(&rsel_m, ":scope", 0) >= 0 {
+                    matched = br_lay_matches_sel_list(ctx.doc, sroot, nid, &rsel_m)
+                } else {
+                    matched = hdom.js_dom_matches(ctx.doc, 0, nid, &rsel_m)
+                }
+            }
+            if matched {
+                if ctx.rules[ri].is_imp {
+                    imp_cands.push(ri)
+                    imp_sdists.push(sdist)
+                } else {
+                    norm_cands.push(ri)
+                    norm_sdists.push(sdist)
+                }
+            }
+        }
+    }
+    if any_scoped {
+        br_lay_sort_scoped_cands(ctx.rules, $&norm_cands, $&norm_sdists)
+        br_lay_sort_scoped_cands(ctx.rules, $&imp_cands, $&imp_sdists)
+    }
+    for nci in 0:norm_cands.len {
+        nri := norm_cands[nci]
+        if in_shadow {
+            br_merge_rule($&r, &ctx.shadow_all_rules[nri])
+        } else {
+            br_merge_rule($&r, &ctx.rules[nri])
+        }
+    }
+    if !in_shadow && ctx.cur_slot_sr >= 0 {
+        sl_sidx := br_lay_ensure_shadow_sheet(ctx, ctx.cur_slot_sr)
+        sr0 := ctx.shadow_r_start[sl_sidx]
+        sr1 := sr0 + ctx.shadow_r_len[sl_sidx]
+        for sri in sr0:sr1 {
+            sl_inner := br_lay_extract_slotted_sel(&ctx.shadow_all_rules[sri].sel)
+            if sl_inner.len > 0 && hdom.js_dom_matches(ctx.doc, 0, nid, &sl_inner) {
+                br_merge_rule($&r, &ctx.shadow_all_rules[sri])
+            }
+        }
+    }
+
+    // Inherit and extend element-scoped custom properties lazily (Copy-on-Write owner chain!)
+    has_sty_v := style_attr.len > 0 && hcore.br_index_of(&style_attr, "--", 0) >= 0
+    $has_imp_lv := false
+    for ici in 0:imp_cands.len {
+        iri_c := imp_cands[ici]
+        $has_lvs := 0
+        if in_shadow { has_lvs = ctx.shadow_all_rules[iri_c].local_var_names.len }
+        else { has_lvs = ctx.rules[iri_c].local_var_names.len }
+        if has_lvs > 0 {
+            has_imp_lv = true
+            <-
+        }
+    }
+    $has_non_inh := false
+    is_non_root_elem := parent_nid >= 0 && nid != ctx.doc.html_id
+    if is_non_root_elem {
+        for pi in 0:ctx.prop_inh.len {
+            if !ctx.prop_inh[pi] {
+                has_non_inh = true
+                <-
+            }
+        }
+    }
+    $parent_lv_owner := -1
+    if parent_has_r { parent_lv_owner = ctx.styles[p_si].local_vars_owner }
+    $eff_lv_owner := parent_lv_owner
+    if r.local_var_names.len > 0 || has_sty_v || has_imp_lv || (has_non_inh && is_non_root_elem) {
+        if parent_lv_owner >= 0 && parent_lv_owner < ctx.styles.len {
+            plv_cnt := ctx.styles[parent_lv_owner].local_vars.len
+            for li in 0:plv_cnt {
+                pn := ctx.styles[parent_lv_owner].local_vars[li].name + ""
+                $skip_inh := false
+                if is_non_root_elem && ctx.prop_names.len > 0 {
+                    pmi := br_lay_find_prop_meta(ctx, &pn)
+                    if pmi >= 0 && !ctx.prop_inh[pmi] { skip_inh = true }
+                }
+                if !skip_inh {
+                    pv := ctx.styles[parent_lv_owner].local_vars[li].val + ""
+                    ctx.styles[si].local_vars.push(AqCssVar{name: pn, val: pv})
+                }
+            }
+        }
+        if is_non_root_elem && has_non_inh {
+            for pi in 0:ctx.prop_names.len {
+                if !ctx.prop_inh[pi] && ctx.prop_init[pi].len > 0 {
+                    br_css_var_set($&ctx.styles[si].local_vars, ctx.prop_names[pi] + "", ctx.prop_init[pi] + "")
+                }
+            }
+        }
+        for li in 0:r.local_var_names.len {
+            vn := r.local_var_names[li] + ""
+            vv := r.local_var_vals[li] + ""
+            $allow_v := true
+            if ctx.prop_names.len > 0 {
+                pmi := br_lay_find_prop_meta(ctx, &vn)
+                if pmi >= 0 && hcore.br_index_of_ci(&vv, "var(", 0) < 0 {
+                    allow_v = br_css_validate_typed_val(&ctx.prop_syn[pmi], &vv)
+                }
+            }
+            if allow_v {
+                br_css_var_set($&ctx.styles[si].local_vars, vn, vv)
+            }
+        }
+        if has_sty_v {
+            if ctx.prop_names.len > 0 {
+                $tmp_sv := []AqCssVar{}
+                br_css_extract_vars_from_decls_imp(&style_attr, $&tmp_sv, 0, true)
+                for ti in 0:tmp_sv.len {
+                    pmi := br_lay_find_prop_meta(ctx, &tmp_sv[ti].name)
+                    if pmi < 0 || hcore.br_index_of_ci(&tmp_sv[ti].val, "var(", 0) >= 0 || br_css_validate_typed_val(&ctx.prop_syn[pmi], &tmp_sv[ti].val) {
+                        br_css_var_set($&ctx.styles[si].local_vars, tmp_sv[ti].name + "", tmp_sv[ti].val + "")
+                    }
+                }
+            } else {
+                br_css_extract_vars_from_decls_imp(&style_attr, $&ctx.styles[si].local_vars, 0, true)
+            }
+        }
+        if has_imp_lv {
+            for ici in 0:imp_cands.len {
+                iri := imp_cands[ici]
+                $lvn := 0
+                if in_shadow { lvn = ctx.shadow_all_rules[iri].local_var_names.len }
+                else { lvn = ctx.rules[iri].local_var_names.len }
+                for li in 0:lvn {
+                    $vn := ""
+                    $vv := ""
+                    if in_shadow {
+                        vn = ctx.shadow_all_rules[iri].local_var_names[li] + ""
+                        vv = ctx.shadow_all_rules[iri].local_var_vals[li] + ""
+                    } else {
+                        vn = ctx.rules[iri].local_var_names[li] + ""
+                        vv = ctx.rules[iri].local_var_vals[li] + ""
+                    }
+                    $allow_v := true
+                    if ctx.prop_names.len > 0 {
+                        pmi := br_lay_find_prop_meta(ctx, &vn)
+                        if pmi >= 0 && hcore.br_index_of_ci(&vv, "var(", 0) < 0 {
+                            allow_v = br_css_validate_typed_val(&ctx.prop_syn[pmi], &vv)
+                        }
+                    }
+                    if allow_v {
+                        br_css_var_set($&ctx.styles[si].local_vars, vn, vv)
+                    }
+                }
+            }
+        }
+        if has_sty_v {
+            if ctx.prop_names.len > 0 {
+                $tmp_svi := []AqCssVar{}
+                br_css_extract_vars_from_decls_imp(&style_attr, $&tmp_svi, 1, true)
+                for ti in 0:tmp_svi.len {
+                    pmi := br_lay_find_prop_meta(ctx, &tmp_svi[ti].name)
+                    if pmi < 0 || hcore.br_index_of_ci(&tmp_svi[ti].val, "var(", 0) >= 0 || br_css_validate_typed_val(&ctx.prop_syn[pmi], &tmp_svi[ti].val) {
+                        br_css_var_set($&ctx.styles[si].local_vars, tmp_svi[ti].name + "", tmp_svi[ti].val + "")
+                    }
+                }
+            } else {
+                br_css_extract_vars_from_decls_imp(&style_attr, $&ctx.styles[si].local_vars, 1, true)
+            }
+        }
+        if ctx.styles[si].local_vars.len > 0 {
+            eff_lv_owner = si
+        }
+    }
+    ctx.styles[si].local_vars_owner = eff_lv_owner
+
+    $parent_cs := 0
+    if parent_has_r { parent_cs = ctx.styles[p_si].rule.color_scheme }
+    $eff_cs := hcore.aq_sel_i(r.color_scheme != 0, r.color_scheme, parent_cs)
+    if eff_cs != 0 && r.color_scheme == 0 { r.color_scheme = eff_cs }
+    eff_dark := eff_cs == 2 || (eff_cs != 1 && ctx.dark)
+    eff_pal_fg := hcore.aq_sel_i(eff_dark == ctx.dark, ctx.pal_fg, hcore.aq_sel_i(eff_dark, 0xFAFAFA, 0x09090B))
+    eff_pal_bdr := hcore.aq_sel_i(eff_dark == ctx.dark, ctx.pal_bdr, hcore.aq_sel_i(eff_dark, 0x27272A, 0xE4E4E7))
+    eff_pal_code := hcore.aq_sel_i(eff_dark == ctx.dark, ctx.pal_code, hcore.aq_sel_i(eff_dark, 0x0F0E15, 0xF4F4F5))
+    eff_pal_link := hcore.aq_sel_i(eff_dark == ctx.dark, ctx.pal_link, hcore.aq_sel_i(eff_dark, hcore.XU_SKY, 0x0369A1))
+    eff_pal_brand := hcore.aq_sel_i(eff_dark == ctx.dark, ctx.pal_brand, hcore.aq_sel_i(eff_dark, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500))
+    has_style_var := style_attr.len > 0 && (hcore.br_index_of(&style_attr, "var(", 0) >= 0 || hcore.br_index_of(&style_attr, "VAR(", 0) >= 0)
+    has_style_cq := style_attr.len > 0 && br_has_cq_unit_ci(&style_attr)
+    if has_style_cq { ctx.has_cq_rules = true }
+    $cq_w := 0
+    $cq_h := 0
+    if ctx.active_cq_depth > 0 {
+        cqt := ctx.active_cq_depth - 1
+        cq_w = ctx.active_cq_ws[cqt]
+        cq_h = ctx.active_cq_hs[cqt]
+    }
+    $has_imp_def := false
+    for ici in 0:imp_cands.len {
+        iri_d := imp_cands[ici]
+        $has_dd := 0
+        if in_shadow { has_dd = ctx.shadow_all_rules[iri_d].deferred_imp_decls.len }
+        else { has_dd = ctx.rules[iri_d].deferred_imp_decls.len }
+        if has_dd > 0 {
+            has_imp_def = true
+            <-
+        }
+    }
+    if eff_lv_owner >= 0 && (r.deferred_decls.len > 0 || r.deferred_imp_decls.len > 0 || has_style_var || has_style_cq || has_imp_def) {
+        if !ctx.styles[eff_lv_owner].has_eff_vars {
+            $eff_vars := br_lay_copy_vars(ctx.vars)
+            $eff_vidx := br_var_idx_build(&eff_vars)
+            lv_cnt := ctx.styles[eff_lv_owner].local_vars.len
+            for li in 0:lv_cnt {
+                br_var_idx_set($&eff_vars, $&eff_vidx, ctx.styles[eff_lv_owner].local_vars[li].name + "", ctx.styles[eff_lv_owner].local_vars[li].val + "")
+            }
+            ctx.styles[eff_lv_owner].eff_vars = eff_vars
+            ctx.styles[eff_lv_owner].eff_vidx = eff_vidx
+            ctx.styles[eff_lv_owner].has_eff_vars = true
+        }
+        r = br_lay_reapply_ctx(ctx, in_shadow, eff_lv_owner, &r, &tag, &norm_cands, &imp_cands, &style_attr, bg_rgb, eff_dark)
+    } else if (eff_dark != ctx.dark || cq_w > 0 || cq_h > 0) && (r.deferred_decls.len > 0 || r.deferred_imp_decls.len > 0 || style_attr.len > 0 || imp_cands.len > 0) {
+        r = br_lay_reapply_ctx(ctx, in_shadow, -1, &r, &tag, &norm_cands, &imp_cands, &style_attr, bg_rgb, eff_dark)
+    } else {
+        if style_attr.len > 0 {
+            br_lay_apply_style_attr_ctx($&r, &style_attr, ctx, bg_rgb, 0, eff_dark, cq_w, cq_h)
+        }
+        for hpi in 0:host_imp_rules.len {
+            hri_idx := host_imp_rules[hpi]
+            br_merge_rule($&r, &ctx.shadow_all_rules[hri_idx])
+        }
+        for ici in 0:imp_cands.len {
+            iri := imp_cands[ici]
+            if in_shadow {
+                br_merge_rule($&r, &ctx.shadow_all_rules[iri])
+                if ctx.shadow_all_rules[iri].deferred_imp_decls.len > 0 {
+                    di_n := ctx.shadow_all_rules[iri].deferred_imp_decls + ""
+                    br_lay_apply_style_attr_ctx($&r, &di_n, ctx, bg_rgb, 1, eff_dark, cq_w, cq_h)
+                }
+            } else {
+                br_merge_rule($&r, &ctx.rules[iri])
+                if ctx.rules[iri].deferred_imp_decls.len > 0 {
+                    di_n := ctx.rules[iri].deferred_imp_decls + ""
+                    br_lay_apply_style_attr_ctx($&r, &di_n, ctx, bg_rgb, 1, eff_dark, cq_w, cq_h)
+                }
+            }
+        }
+        if style_attr.len > 0 {
+            br_lay_apply_style_attr_ctx($&r, &style_attr, ctx, bg_rgb, 1, eff_dark, cq_w, cq_h)
+        }
+    }
+
+    // Quick semantic fallback colors for syntax tokens if CSS omitted
+    for ct in cls_toks {
+        if !r.has_fg {
+            if ct == "syn-kw" { r.fg = hcore.aq_sel_i(eff_dark, 0xFF385C, 0xBE123C)
+                r.has_fg = true
+                r.bold = true }
+            else if ct == "syn-flow" { r.fg = hcore.aq_sel_i(eff_dark, 0xF59E0B, 0xB45309)
+                r.has_fg = true
+                r.bold = true }
+            else if ct == "syn-type" { r.fg = hcore.aq_sel_i(eff_dark, 0x38BDF8, 0x0369A1)
+                r.has_fg = true }
+            else if ct == "syn-fn" { r.fg = hcore.aq_sel_i(eff_dark, 0xA855F7, 0x7E22CE)
+                r.has_fg = true }
+            else if ct == "syn-str" { r.fg = hcore.aq_sel_i(eff_dark, 0x34D399, 0x047857)
+                r.has_fg = true }
+            else if ct == "syn-num" { r.fg = hcore.aq_sel_i(eff_dark, 0xFBBF24, 0x92400E)
+                r.has_fg = true }
+            else if ct == "syn-cmt" { r.fg = hcore.aq_sel_i(eff_dark, 0x64748B, 0x78716C)
+                r.has_fg = true }
+        }
+    }
+
+    if r.revert_layer_props.len > 0 {
+        br_lay_apply_revert_layer($&r, ctx.rules, &norm_cands, &imp_cands)
+    }
+    br_lay_apply_ua_defaults($&r, &tag, &cls_toks, eff_dark, eff_pal_bdr, eff_pal_code, eff_pal_link, eff_pal_brand, eff_pal_fg)
+    if tag == "center" && !r.has_align {
+        r.align = 1
+        r.has_align = true
+    }
+    if tag == "table" || tag == "tr" || tag == "td" || tag == "th" {
+        bg_a := hdom.js_dom_get_attr(ctx.doc, nid, "bgcolor")
+        if bg_a.len > 0 && !r.has_bg {
+            if hcore.br_parse_css_color_bg(&bg_a, bg_rgb, $&r.bg) { r.has_bg = true }
+        }
+        w_a := strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "width"))
+        if w_a.len > 0 && !r.has_width {
+            if hcore.aq_ends_with(&w_a, "%") {
+                wp := hcore.br_css_parse_f64(&w_a)
+                if wp > 0.0 && wp <= 100.0 {
+                    r.width_pct = wp
+                    r.width_px = 0
+                    r.has_width = true
+                }
+            } else {
+                wpx := br_parse_css_len_ex(&w_a, 16.0, -1, ctx.vw, ctx.vh)
+                if wpx > 0 {
+                    r.width_px = wpx
+                    r.width_pct = 0.0
+                    r.has_width = true
+                }
+            }
+        }
+        if tag == "table" && parent_nid >= 0 && parent_nid < ctx.doc.nodes.len && ctx.doc.nodes[parent_nid].tag == "center" && !r.margin_l_auto && !r.margin_r_auto {
+            r.margin_l_auto = true
+            r.margin_r_auto = true
+        }
+    }
+    if !r.has_dir && hdom.js_dom_has_attr(ctx.doc, nid, "dir") {
+        dir_a := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "dir")))
+        if dir_a == "rtl" {
+            r.dir_mode = 2
+            r.has_dir = true
+        } else if dir_a == "ltr" {
+            r.dir_mode = 1
+            r.has_dir = true
+        } else if dir_a == "auto" {
+            dtxt := hdom.js_dom_get_text(ctx.doc, nid)
+            r.dir_mode = hcore.br_detect_auto_dir(&dtxt)
+            r.has_dir = true
+        }
+    }
+    if (tag == "td" || tag == "th" || tag == "p" || tag == "div" || tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || tag == "tr" || tag == "thead" || tag == "tbody" || tag == "header" || tag == "section" || tag == "article" || tag == "footer" || tag == "figure" || tag == "caption") && !r.has_align {
+        al_a := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "align")))
+        if al_a == "center" {
+            r.align = 1
+            r.has_align = true
+        } else if al_a == "right" {
+            r.align = 2
+            r.has_align = true
+        } else if al_a == "left" {
+            r.align = 0
+            r.has_align = true
+        } else if tag == "td" {
+            r.align = 0
+            r.has_align = true
+        }
+    }
+    if hdom.js_dom_has_attr(ctx.doc, nid, "hidden") && !r.has_explicit_hidden_display {
+        hv_lo := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "hidden")))
+        if hv_lo != "until-found" { r.display_none = true }
+    }
+    if r.bg_clip_text && r.has_bg {
+        r.fg = br_lay_blend_grad_text_rgb(&r)
+        r.has_fg = true
+        r.fg_transparent = false
+        r.fg_inherit = false
+        r.has_bg = false
+        r.has_grad2 = false
+        r.has_grad3 = false
+        r.grad_alphas = 0
+        r.bg_alpha = 255
+    }
+    ctx.styles[si].own_has_fg = r.has_fg
+
+    // CSS Property Inheritance (parent -> child when unset)
+    br_lay_apply_ua_cursor(ctx.doc, nid, &tag, $&r)
+    $parent_alpha := 255
+    is_a_href := tag == "a" && hdom.js_dom_has_attr(ctx.doc, nid, "href")
+    if parent_has_r {
+        pr := &ctx.styles[p_si].rule
+        parent_alpha = ctx.styles[p_si].eff_alpha
+        if !r.has_fg {
+            if pr.has_fg {
+                if r.fg_inherit || !is_a_href {
+                    r.fg = pr.fg
+                    r.has_fg = true
+                } else {
+                    r.fg = eff_pal_link
+                    r.has_fg = false
+                }
+            } else if r.fg_inherit && is_a_href {
+                r.fg = eff_pal_fg
+                r.has_fg = true
+            }
+        }
+        if r.font_sz_rel > 0.0 {
+            base_f := hcore.aq_sel_f(pr.font_sz > 0.0, pr.font_sz, 14.0)
+            r.font_sz = math.max(4.0, math.min(base_f * r.font_sz_rel, 1000.0))
+        } else if r.font_sz <= 0.0 && pr.font_sz > 0.0 {
+            r.font_sz = pr.font_sz
+        }
+        if r.inherit_props.len > 0 {
+            br_lay_apply_explicit_inherit($&r, pr)
+        }
+        if !r.has_bold && !r.bold && pr.bold { r.bold = true }
+        if !r.has_italic && !r.is_italic && pr.is_italic { r.is_italic = true }
+        if !r.is_mono && pr.is_mono { r.is_mono = true }
+        if r.font_fam.len == 0 && pr.font_fam.len > 0 { r.font_fam = pr.font_fam + "" }
+        if !r.has_align && pr.has_align {
+            r.align = pr.align
+            r.has_align = true
+        }
+        if !r.has_dir && pr.has_dir {
+            r.dir_mode = pr.dir_mode
+            r.has_dir = true
+        }
+        if r.line_h_pct <= 0 && r.line_h_px <= 0 {
+            if pr.line_h_px > 0 { r.line_h_px = pr.line_h_px }
+            else if pr.line_h_pct > 0 { r.line_h_pct = pr.line_h_pct }
+        }
+        if !r.has_text_transform && r.text_transform == 0 && pr.text_transform != 0 { r.text_transform = pr.text_transform }
+        if r.text_deco == 4 {
+            if pr.text_deco != 0 { r.text_deco = pr.text_deco }
+            else { r.text_deco = 3 }
+        } else if r.text_deco == 0 && pr.text_deco != 0 {
+            r.text_deco = pr.text_deco
+        }
+        if !r.has_text_shadow && pr.has_text_shadow {
+            r.has_text_shadow = true
+            r.text_shadow_rgb = pr.text_shadow_rgb
+        }
+        if !r.has_letter_sp && r.letter_sp == 0 && pr.letter_sp > 0 { r.letter_sp = pr.letter_sp }
+        if !r.has_white_space {
+            if !r.nowrap && pr.nowrap { r.nowrap = true }
+            if !r.pre_ws && pr.pre_ws { r.pre_ws = true }
+        }
+        if !r.has_word_break && !r.word_break && pr.word_break { r.word_break = true }
+        if !r.has_list_style && !r.list_none && pr.list_none { r.list_none = true }
+        if !r.has_vis && pr.vis_hidden { r.vis_hidden = true }
+        if !r.has_pointer_events && pr.pointer_events_none { r.pointer_events_none = true }
+        if !r.has_cursor && r.cursor_kind == 0 && pr.cursor_kind != 0 { r.cursor_kind = pr.cursor_kind }
+        if r.radius_inherit && !r.has_radius && pr.has_radius {
+            r.radius = pr.radius
+            r.has_radius = true
+        }
+        if r.color_scheme == 0 && pr.color_scheme != 0 {
+            r.color_scheme = pr.color_scheme
+        }
+        if !r.has_writing_mode && pr.writing_mode != 0 {
+            r.writing_mode = pr.writing_mode
+        }
+    } else if !r.has_fg {
+        r.fg = ctx.pal_fg
+        r.has_fg = true
+    }
+    if !parent_has_r && r.font_sz_rel > 0.0 {
+        r.font_sz = math.max(4.0, math.min(16.0 * r.font_sz_rel, 1000.0))
+    }
+    if r.bg_current_color {
+        r.bg = hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+    }
+    if r.border_current_color {
+        r.border = hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
+    }
+
+    if r.font_sz <= 0.0 { r.font_sz = 14.0 }
+    if r.has_width && r.width_em > 0.0 {
+        r.width_px = hcore.aq_max_i(1, int(r.width_em * r.font_sz + 0.5))
+    }
+    if r.has_bg && !r.has_grad2 && r.bg_alpha > 0 && r.bg_alpha < 255 {
+        solid_par := r.pos_kind < 2 && parent_has_r && ctx.styles[p_si].rule.has_bg && !ctx.styles[p_si].rule.has_grad2 && ctx.styles[p_si].rule.bg_img_url.len == 0 && !ctx.styles[p_si].rule.has_rad_glow && ctx.styles[p_si].rule.bg_alpha == 255 && ctx.styles[p_si].eff_alpha == 255
+        if solid_par {
+            r.bg = hcore.br_blend_rgb_alpha(r.bg, parent_bg_rgb, f64(r.bg_alpha) / 255.0)
+            r.bg_alpha = 255
+        }
+    }
+    if r.filter_kind != 0 {
+        if r.has_fg { r.fg = hcore.br_apply_filter_rgb(r.fg, r.filter_kind) }
+        if r.has_bg && r.filter_css.len == 0 { r.bg = hcore.br_apply_filter_rgb(r.bg, r.filter_kind) }
+    }
+    child_bg_rgb := hcore.aq_sel_i(r.has_bg, r.bg, parent_bg_rgb)
+    disp_none := r.display_none
+    par_solid_for_pseudo := r.has_bg && !r.has_grad2 && r.bg_img_url.len == 0 && !r.has_rad_glow && r.bg_alpha == 255
+    par_pos_kind := r.pos_kind
+    ctx.styles[si].eff_alpha = hcore.aq_clamp_i((parent_alpha * r.opacity) / 255, 0, 255)
+    ctx.styles[si].rule = r
+
+    // Resolve ::before and ::after into sparse side table (only skip when display: none!)
+    if disp_none {
+        <<
+    }
+    $empty_lv := []AqCssVar{}
+    if before_cands.len > 0 {
+        $b_out := []AqCssRule{}
+        bf_res := br_lay_apply_pseudo_ctx(ctx, in_shadow, eff_lv_owner, nid, &before_cands, &cls_toks, &tag, &id_val, &empty_lv, child_bg_rgb, eff_dark, $&b_out)
+        if bf_res >= 0 && b_out.len > 0 {
+            $br := br_clone_rule(&b_out[0])
+            br_lay_finish_pseudo_ctx(ctx, $&br, nid, si, child_bg_rgb, par_pos_kind, par_solid_for_pseudo)
+            ctx.styles[si].before_idx = ctx.pseudo_rules.len
+            ctx.pseudo_rules.push(br)
+        }
+    }
+    if after_cands.len > 0 {
+        $a_out := []AqCssRule{}
+        af_res := br_lay_apply_pseudo_ctx(ctx, in_shadow, eff_lv_owner, nid, &after_cands, &cls_toks, &tag, &id_val, &empty_lv, child_bg_rgb, eff_dark, $&a_out)
+        if af_res >= 0 && a_out.len > 0 {
+            $ar := br_clone_rule(&a_out[0])
+            br_lay_finish_pseudo_ctx(ctx, $&ar, nid, si, child_bg_rgb, par_pos_kind, par_solid_for_pseudo)
+            ctx.styles[si].after_idx = ctx.pseudo_rules.len
+            ctx.pseudo_rules.push(ar)
+        }
+    }
+
+    det_closed := tag == "details" && !hdom.js_dom_has_attr(ctx.doc, nid, "open")
+    if host_sr_self >= 0 {
+        prev_sr_h := ctx.cur_shadow_sr
+        ctx.cur_shadow_sr = host_sr_self
+        sr_len := ctx.doc.nodes[host_sr_self].children.len
+        for ci in 0:sr_len {
+            scid := ctx.doc.nodes[host_sr_self].children[ci]
+            if scid >= 0 && scid < ctx.doc.nodes.len && !ctx.doc.nodes[scid].is_text {
+                br_lay_compute_node_style_rec(ctx, scid, nid, child_bg_rgb, depth + 1)
+            }
+        }
+        ctx.cur_shadow_sr = prev_sr_h
+    } else if tag == "slot" && in_shadow {
+        raw_assigned := hdom.js_dom_slot_assigned_nodes(ctx.doc, nid, false)
+        if raw_assigned.len == 0 {
+            child_len := ctx.doc.nodes[nid].children.len
+            for ci in 0:child_len {
+                cid := ctx.doc.nodes[nid].children[ci]
+                if !ctx.doc.nodes[cid].is_text {
+                    br_lay_compute_node_style_rec(ctx, cid, nid, child_bg_rgb, depth + 1)
+                }
+            }
+        } else {
+            flat_assigned := hdom.js_dom_slot_assigned_nodes(ctx.doc, nid, true)
+            prev_sr_s := ctx.cur_shadow_sr
+            prev_sl_s := ctx.cur_slot_sr
+            ctx.cur_shadow_sr = -1
+            ctx.cur_slot_sr = prev_sr_s
+            for fi in 0:flat_assigned.len {
+                fcid := flat_assigned[fi]
+                if fcid >= 0 && fcid < ctx.doc.nodes.len && !ctx.doc.nodes[fcid].is_text {
+                    br_lay_compute_node_style_rec(ctx, fcid, nid, child_bg_rgb, depth + 1)
+                }
+            }
+            ctx.cur_shadow_sr = prev_sr_s
+            ctx.cur_slot_sr = prev_sl_s
+        }
+    } else {
+        child_len := ctx.doc.nodes[nid].children.len
+        for ci in 0:child_len {
+            cid := ctx.doc.nodes[nid].children[ci]
+            if ctx.doc.nodes[cid].is_text { -> }
+            if det_closed && ctx.doc.nodes[cid].tag != "summary" { -> }
+            br_lay_compute_node_style_rec(ctx, cid, nid, child_bg_rgb, depth + 1)
+        }
+    }
+}
+
+// === Stage 3: Box Tree Construction ===

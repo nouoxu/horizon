@@ -1,0 +1,361 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+// === Track C: Performance Timeline & PerformanceObserver ===
+
+fn js_perf_entry_to_obj(vm $&JsVm, pe &JsPerfEntry) JsVal {
+    o := js_new_obj(vm, -1)
+    $ctor := "PerformanceEntry"
+    if pe.entry_type == "navigation" { ctor = "PerformanceNavigationTiming" }
+    else if pe.entry_type == "resource" { ctor = "PerformanceResourceTiming" }
+    else if pe.entry_type == "paint" { ctor = "PerformancePaintTiming" }
+    else if pe.entry_type == "largest-contentful-paint" { ctor = "LargestContentfulPaint" }
+    else if pe.entry_type == "layout-shift" { ctor = "LayoutShift" }
+    else if pe.entry_type == "event" { ctor = "PerformanceEventTiming" }
+    else if pe.entry_type == "longtask" { ctor = "PerformanceLongTaskTiming" }
+    js_obj_set(vm, o, "__ctor", jv_str(ctor))
+    js_obj_set(vm, o, "name", jv_str(pe.name + ""))
+    js_obj_set(vm, o, "entryType", jv_str(pe.entry_type + ""))
+    js_obj_set(vm, o, "startTime", jv_num(pe.start_time))
+    js_obj_set(vm, o, "duration", jv_num(pe.duration))
+    js_obj_set(vm, o, "detail", jv_clone(&pe.detail))
+    if pe.entry_type == "navigation" {
+        js_obj_set(vm, o, "type", jv_str("navigate"))
+        js_obj_set(vm, o, "responseStart", jv_num(0.5))
+        js_obj_set(vm, o, "domInteractive", jv_num(1.0))
+        js_obj_set(vm, o, "domContentLoadedEventEnd", jv_num(2.0))
+        js_obj_set(vm, o, "loadEventEnd", jv_num(3.0))
+        js_obj_set(vm, o, "transferSize", jv_num(0.0))
+        js_obj_set(vm, o, "activationStart", jv_num(vm.activation_start_ms))
+    }
+    js_obj_set(vm, o, "toJSON", jv_native("perf.entry_json", o))
+    << jv_obj(o)
+}
+
+fn js_perf_entries_to_arr(vm $&JsVm, idxs &[]int) JsVal {
+    $items := []JsVal{}
+    for i in 0:idxs.len {
+        ei := idxs[i]
+        if ei >= 0 && ei < vm.perf_entries.len {
+            pe_cp := JsPerfEntry{
+                name: vm.perf_entries[ei].name + "",
+                entry_type: vm.perf_entries[ei].entry_type + "",
+                start_time: vm.perf_entries[ei].start_time,
+                duration: vm.perf_entries[ei].duration,
+                detail: jv_clone(&vm.perf_entries[ei].detail)
+            }
+            items.push(js_perf_entry_to_obj(vm, &pe_cp))
+        }
+    }
+    << jv_arr(js_new_arr(vm, items))
+}
+
+fn js_perf_filter_idxs(vm &JsVm, has_name bool, name &string, has_type bool, etype &string) []int {
+    $out := []int{}
+    for i in 0:vm.perf_entries.len {
+        if has_name && vm.perf_entries[i].name != *name { -> }
+        if has_type && vm.perf_entries[i].entry_type != *etype { -> }
+        out.push(i)
+    }
+    << out
+}
+
+fn js_perf_obs_wants_type(obs &JsPerfObs, et &string) bool {
+    for i in 0:obs.entry_types.len {
+        if obs.entry_types[i] == *et { << true }
+    }
+    << false
+}
+
+fn js_perf_record_entry(vm $&JsVm, pe JsPerfEntry) int {
+    max_e := hcore.aq_sel_i(xu_target_os() == 6, 128, 1024)
+    if vm.perf_entries.len >= max_e {
+        $trim := []JsPerfEntry{}
+        for i in 1:vm.perf_entries.len { trim.push(js_perf_entry_clone(&vm.perf_entries[i])) }
+        vm.perf_entries = trim
+    }
+    eidx := vm.perf_entries.len
+    etype := pe.entry_type + ""
+    vm.perf_entries.push(pe)
+    for oi in 0:vm.perf_obs.len {
+        if !vm.perf_obs[oi].active { -> }
+        if js_perf_obs_wants_type(&vm.perf_obs[oi], &etype) {
+            was_empty := vm.perf_obs[oi].pending.len == 0
+            vm.perf_obs[oi].pending.push(eidx)
+            if was_empty {
+                js_enqueue_microtask(vm, JsMicrotask{
+                    kind: 6, np: vm.perf_obs[oi].oid, cb: jv_undef(),
+                    arg: jv_undef(), arg2: jv_undef(), is_rej: false, is_fin: false
+                })
+            }
+        }
+    }
+    << eidx
+}
+
+fn js_perf_make_entry_list_obj(vm $&JsVm, entry_arr_val JsVal) int {
+    lo := js_new_obj(vm, -1)
+    js_obj_set(vm, lo, "__ctor", jv_str("PerformanceObserverEntryList"))
+    js_obj_set(vm, lo, "__entries", entry_arr_val)
+    js_obj_set(vm, lo, "getEntries", jv_native("po_list.getEntries", lo))
+    js_obj_set(vm, lo, "getEntriesByName", jv_native("po_list.getEntriesByName", lo))
+    js_obj_set(vm, lo, "getEntriesByType", jv_native("po_list.getEntriesByType", lo))
+    << lo
+}
+
+fn js_perf_obs_construct(vm $&JsVm, cb JsVal) int {
+    oid := js_new_obj(vm, -1)
+    js_obj_set(vm, oid, "__ctor", jv_str("PerformanceObserver"))
+    js_obj_set(vm, oid, "observe", jv_native("po.observe", oid))
+    js_obj_set(vm, oid, "disconnect", jv_native("po.disconnect", oid))
+    js_obj_set(vm, oid, "takeRecords", jv_native("po.takeRecords", oid))
+    vm.perf_obs.push(JsPerfObs{
+        oid: oid, cb: cb, entry_types: []string{}, pending: []int{}, active: false
+    })
+    << oid
+}
+
+fn js_perf_obs_find(vm &JsVm, oid int) int {
+    for i in 0:vm.perf_obs.len {
+        if vm.perf_obs[i].oid == oid { << i }
+    }
+    << -1
+}
+
+fn js_perf_obs_flush(vm $&JsVm, poid int) {
+    idx := js_perf_obs_find(vm, poid)
+    if idx < 0 || !vm.perf_obs[idx].active || vm.perf_obs[idx].pending.len == 0 { << }
+    $pend := []int{}
+    for i in 0:vm.perf_obs[idx].pending.len { pend.push(vm.perf_obs[idx].pending[i]) }
+    vm.perf_obs[idx].pending = []int{}
+    cb := jv_clone(&vm.perf_obs[idx].cb)
+    arr_v := js_perf_entries_to_arr(vm, &pend)
+    list_o := js_perf_make_entry_list_obj(vm, arr_v)
+    _ := js_call_val(vm, cb, jv_obj(poid), &[jv_obj(list_o), jv_obj(poid)])
+    if vm.sig == JS_SIG_THROW {
+        fe_s := js_format_err_val(vm, &vm.sig_val)
+vm.last_err = hcore.aq_sel_s(fe_s.len > 0, fe_s, js_to_str(vm, &vm.sig_val))
+        vm.sig = JS_SIG_NONE
+        vm.sig_val = jv_undef()
+    }
+}
+
+fn js_perf_resolve_mark_ts(vm &JsVm, name &string, out_ts $&f64) bool {
+    $i := vm.perf_entries.len - 1
+    while i >= 0 {
+        if vm.perf_entries[i].entry_type == "mark" && vm.perf_entries[i].name == *name {
+            *out_ts = vm.perf_entries[i].start_time
+            << true
+        }
+        i -= 1
+    }
+    << false
+}
+
+fn js_perf_dispatch(vm $&JsVm, nm &string, aux int, args &[]JsVal) JsVal {
+    if *nm == "perf.entry_json" {
+        if aux < 0 || aux >= vm.objs.len { << jv_obj(js_new_obj(vm, -1)) }
+        res := js_new_obj(vm, -1)
+        js_obj_set(vm, res, "name", jv_clone(&js_obj_get(vm, aux, &"name")))
+        js_obj_set(vm, res, "entryType", jv_clone(&js_obj_get(vm, aux, &"entryType")))
+        js_obj_set(vm, res, "startTime", jv_clone(&js_obj_get(vm, aux, &"startTime")))
+        js_obj_set(vm, res, "duration", jv_clone(&js_obj_get(vm, aux, &"duration")))
+        << jv_obj(res)
+    }
+    if *nm == "perf.mark" {
+        if args.len < 1 { << js_throw_error(vm, "TypeError", "performance.mark requires a name") }
+        mname := js_to_str(vm, &args[0])
+        $ts := js_perf_now_ms(vm)
+        $det := jv_null()
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            st_v := js_obj_get(vm, args[1].id, &"startTime")
+            if st_v.kind == JS_NUM { ts = st_v.n }
+            dt_v := js_obj_get(vm, args[1].id, &"detail")
+            if dt_v.kind != JS_UNDEF { det = js_structured_clone(vm, &dt_v, 0) }
+        }
+        pe := JsPerfEntry{name: mname, entry_type: "mark", start_time: ts, duration: 0.0, detail: jv_clone(&det)}
+        eidx := js_perf_record_entry(vm, pe)
+        if eidx >= 0 && eidx < vm.perf_entries.len {
+            pe_cp := JsPerfEntry{
+                name: vm.perf_entries[eidx].name + "",
+                entry_type: vm.perf_entries[eidx].entry_type + "",
+                start_time: vm.perf_entries[eidx].start_time,
+                duration: vm.perf_entries[eidx].duration,
+                detail: jv_clone(&vm.perf_entries[eidx].detail)
+            }
+            << js_perf_entry_to_obj(vm, &pe_cp)
+        }
+        << jv_undef()
+    }
+    if *nm == "perf.measure" {
+        if args.len < 1 { << js_throw_error(vm, "TypeError", "performance.measure requires a name") }
+        mname := js_to_str(vm, &args[0])
+        now_t := js_perf_now_ms(vm)
+        $t_start := 0.0
+        $t_end := now_t
+        $det := jv_null()
+        if args.len >= 2 && args[1].kind == JS_OBJ {
+            dt_v := js_obj_get(vm, args[1].id, &"detail")
+            if dt_v.kind != JS_UNDEF { det = js_structured_clone(vm, &dt_v, 0) }
+            sv := js_obj_get(vm, args[1].id, &"start")
+            if sv.kind == JS_STR {
+                if !js_perf_resolve_mark_ts(vm, &sv.s, $&t_start) {
+                    << js_throw_dom_exc(vm, "SyntaxError", 12, "Mark not found: " + sv.s)
+                }
+            } else if sv.kind == JS_NUM { t_start = sv.n }
+            ev := js_obj_get(vm, args[1].id, &"end")
+            if ev.kind == JS_STR {
+                if !js_perf_resolve_mark_ts(vm, &ev.s, $&t_end) {
+                    << js_throw_dom_exc(vm, "SyntaxError", 12, "Mark not found: " + ev.s)
+                }
+            } else if ev.kind == JS_NUM { t_end = ev.n }
+            dv := js_obj_get(vm, args[1].id, &"duration")
+            if dv.kind == JS_NUM && ev.kind == JS_UNDEF { t_end = t_start + dv.n }
+        } else {
+            if args.len >= 2 && args[1].kind != JS_UNDEF {
+                if args[1].kind == JS_NUM { t_start = args[1].n }
+                else {
+                    sm := js_to_str(vm, &args[1])
+                    if !js_perf_resolve_mark_ts(vm, &sm, $&t_start) {
+                        << js_throw_dom_exc(vm, "SyntaxError", 12, "Mark not found: " + sm)
+                    }
+                }
+            }
+            if args.len >= 3 && args[2].kind != JS_UNDEF {
+                if args[2].kind == JS_NUM { t_end = args[2].n }
+                else {
+                    em := js_to_str(vm, &args[2])
+                    if !js_perf_resolve_mark_ts(vm, &em, $&t_end) {
+                        << js_throw_dom_exc(vm, "SyntaxError", 12, "Mark not found: " + em)
+                    }
+                }
+            }
+        }
+        pe := JsPerfEntry{name: mname, entry_type: "measure", start_time: t_start, duration: t_end - t_start, detail: jv_clone(&det)}
+        eidx := js_perf_record_entry(vm, pe)
+        if eidx >= 0 && eidx < vm.perf_entries.len {
+            pe_cp := JsPerfEntry{
+                name: vm.perf_entries[eidx].name + "",
+                entry_type: vm.perf_entries[eidx].entry_type + "",
+                start_time: vm.perf_entries[eidx].start_time,
+                duration: vm.perf_entries[eidx].duration,
+                detail: jv_clone(&vm.perf_entries[eidx].detail)
+            }
+            << js_perf_entry_to_obj(vm, &pe_cp)
+        }
+        << jv_undef()
+    }
+    if *nm == "perf.getEntries" {
+        idxs := js_perf_filter_idxs(vm, false, &"", false, &"")
+        << js_perf_entries_to_arr(vm, &idxs)
+    }
+    if *nm == "perf.getEntriesByName" {
+        qname := js_arg_str(vm, args, 0, "")
+        has_t := args.len >= 2 && args[1].kind != JS_UNDEF
+        $qtype := ""
+        if has_t { qtype = js_to_str(vm, &args[1]) }
+        idxs := js_perf_filter_idxs(vm, true, &qname, has_t, &qtype)
+        << js_perf_entries_to_arr(vm, &idxs)
+    }
+    if *nm == "perf.getEntriesByType" {
+        qtype := js_arg_str(vm, args, 0, "")
+        idxs := js_perf_filter_idxs(vm, false, &"", true, &qtype)
+        << js_perf_entries_to_arr(vm, &idxs)
+    }
+    if *nm == "perf.clearMarks" || *nm == "perf.clearMeasures" {
+        target_t := hcore.aq_sel_s(*nm == "perf.clearMarks", "mark", "measure")
+        has_n := args.len >= 1 && args[0].kind != JS_UNDEF
+        $qname := ""
+        if has_n { qname = js_to_str(vm, &args[0]) }
+        $kept := []JsPerfEntry{}
+        for i in 0:vm.perf_entries.len {
+            drop := vm.perf_entries[i].entry_type == target_t && (!has_n || vm.perf_entries[i].name == qname)
+            if !drop { kept.push(js_perf_entry_clone(&vm.perf_entries[i])) }
+        }
+        vm.perf_entries = kept
+        << jv_undef()
+    }
+    if *nm == "perf.toJSON" {
+        o := js_new_obj(vm, -1)
+        js_obj_set(vm, o, "timeOrigin", jv_num(vm.perf_origin_epoch_ms))
+        << jv_obj(o)
+    }
+    if *nm == "po.observe" {
+        idx := js_perf_obs_find(vm, aux)
+        if idx < 0 || args.len < 1 || args[0].kind != JS_OBJ {
+            << js_throw_error(vm, "TypeError", "PerformanceObserver.observe requires an options object")
+        }
+        $ets := []string{}
+        et_arr := js_obj_get(vm, args[0].id, &"entryTypes")
+        if et_arr.kind == JS_ARR && et_arr.id >= 0 && et_arr.id < vm.arrs.len {
+            aid := et_arr.id
+            for i in 0:vm.arrs[aid].items.len {
+                t := js_to_str(vm, &vm.arrs[aid].items[i])
+                if t.len > 0 { ets.push(t) }
+            }
+        }
+        one_t := js_obj_get(vm, args[0].id, &"type")
+        if one_t.kind == JS_STR && one_t.s.len > 0 { ets.push(one_t.s + "") }
+        if ets.len == 0 {
+            << js_throw_error(vm, "TypeError", "PerformanceObserver.observe requires type or entryTypes")
+        }
+        vm.perf_obs[idx].entry_types = ets
+        vm.perf_obs[idx].active = true
+        if js_obj_get(vm, args[0].id, &"buffered").b {
+            for ei in 0:vm.perf_entries.len {
+                et := vm.perf_entries[ei].entry_type + ""
+                if js_perf_obs_wants_type(&vm.perf_obs[idx], &et) {
+                    vm.perf_obs[idx].pending.push(ei)
+                }
+            }
+            if vm.perf_obs[idx].pending.len > 0 {
+                js_enqueue_microtask(vm, JsMicrotask{
+                    kind: 6, np: aux, cb: jv_undef(),
+                    arg: jv_undef(), arg2: jv_undef(), is_rej: false, is_fin: false
+                })
+            }
+        }
+        << jv_undef()
+    }
+    if *nm == "po.disconnect" {
+        idx := js_perf_obs_find(vm, aux)
+        if idx >= 0 {
+            vm.perf_obs[idx].active = false
+            vm.perf_obs[idx].pending = []int{}
+        }
+        << jv_undef()
+    }
+    if *nm == "po.takeRecords" {
+        idx := js_perf_obs_find(vm, aux)
+        if idx < 0 { << jv_arr(js_new_arr(vm, []JsVal{})) }
+        $pend := []int{}
+        for i in 0:vm.perf_obs[idx].pending.len { pend.push(vm.perf_obs[idx].pending[i]) }
+        vm.perf_obs[idx].pending = []int{}
+        << js_perf_entries_to_arr(vm, &pend)
+    }
+    if *nm == "po_list.getEntries" || *nm == "po_list.getEntriesByName" || *nm == "po_list.getEntriesByType" {
+        if aux < 0 || aux >= vm.objs.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+        ev := js_obj_get(vm, aux, &"__entries")
+        if ev.kind != JS_ARR || ev.id < 0 || ev.id >= vm.arrs.len { << jv_arr(js_new_arr(vm, []JsVal{})) }
+        aid := ev.id
+        $res := []JsVal{}
+        for i in 0:vm.arrs[aid].items.len {
+            it_k := vm.arrs[aid].items[i].kind
+            it_id := vm.arrs[aid].items[i].id
+            if it_k != JS_OBJ { -> }
+            if *nm == "po_list.getEntriesByType" {
+                qt := js_arg_str(vm, args, 0, "")
+                if js_obj_get(vm, it_id, &"entryType").s != qt { -> }
+            } else if *nm == "po_list.getEntriesByName" {
+                qn := js_arg_str(vm, args, 0, "")
+                if js_obj_get(vm, it_id, &"name").s != qn { -> }
+                if args.len >= 2 && args[1].kind != JS_UNDEF && js_obj_get(vm, it_id, &"entryType").s != js_to_str(vm, &args[1]) { -> }
+            }
+            res.push(jv_clone(&vm.arrs[aid].items[i]))
+        }
+        << jv_arr(js_new_arr(vm, res))
+    }
+    << jv_undef()
+}
+

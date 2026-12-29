@@ -1,0 +1,743 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+
+// GLSL Value Kinds
+const GLT_VOID = 0
+const GLT_FLOAT = 1
+const GLT_INT = 2
+const GLT_BOOL = 3
+const GLT_VEC2 = 4
+const GLT_VEC3 = 5
+const GLT_VEC4 = 6
+const GLT_MAT3 = 7
+const GLT_MAT4 = 8
+const GLT_MAT2 = 9
+const GLT_SAMPLER2D = 10
+const GLT_UINT = 11
+const GLT_IVEC2 = 12
+const GLT_IVEC3 = 13
+const GLT_IVEC4 = 14
+const GLT_UVEC2 = 15
+const GLT_UVEC3 = 16
+const GLT_UVEC4 = 17
+const GLT_BVEC2 = 18
+const GLT_BVEC3 = 19
+const GLT_BVEC4 = 20
+const GLT_SAMPLER3D = 21
+const GLT_SAMPLER2DARRAY = 22
+const GLT_ISAMPLER2D = 23
+const GLT_USAMPLER2D = 24
+
+// GLSL Expression Node Kinds
+const GLE_NUM = 1
+const GLE_BOOL = 2
+const GLE_VAR = 3
+const GLE_UNARY = 4
+const GLE_BIN = 5
+const GLE_TERN = 6
+const GLE_FIELD = 7
+const GLE_CALL = 8
+const GLE_INDEX = 9
+const GLE_ASSIGN = 10
+
+// Pre-resolved GLSL operator opcodes
+const GLOP_NONE = 0
+const GLOP_ADD  = 1
+const GLOP_SUB  = 2
+const GLOP_MUL  = 3
+const GLOP_DIV  = 4
+const GLOP_AND  = 5
+const GLOP_OR   = 6
+const GLOP_EQ   = 7
+const GLOP_NE   = 8
+const GLOP_LT   = 9
+const GLOP_GT   = 10
+const GLOP_LE   = 11
+const GLOP_GE   = 12
+const GLOP_NEG  = 13
+const GLOP_NOT  = 14
+
+// Pre-resolved GLSL fast built-in opcodes (zero-heap-alloc dispatch)
+const GLBI_NONE        = 0
+const GLBI_FLOAT       = 1
+const GLBI_VEC2        = 2
+const GLBI_VEC3        = 3
+const GLBI_VEC4        = 4
+const GLBI_DOT         = 5
+const GLBI_CROSS       = 6
+const GLBI_LENGTH      = 7
+const GLBI_DISTANCE    = 8
+const GLBI_NORMALIZE   = 9
+const GLBI_REFLECT     = 10
+const GLBI_MIN         = 11
+const GLBI_MAX         = 12
+const GLBI_CLAMP       = 13
+const GLBI_MIX         = 14
+const GLBI_STEP        = 15
+const GLBI_SMOOTHSTEP  = 16
+const GLBI_POW         = 17
+const GLBI_SQRT        = 18
+const GLBI_INVERSESQRT = 19
+const GLBI_ABS         = 20
+const GLBI_SIGN        = 21
+const GLBI_FLOOR       = 22
+const GLBI_CEIL        = 23
+const GLBI_FRACT       = 24
+const GLBI_MOD         = 25
+const GLBI_SIN         = 26
+const GLBI_COS         = 27
+const GLBI_EXP         = 28
+const GLBI_LOG         = 29
+const GLBI_TEXTURE     = 30
+const GLBI_TEXTURE2D   = 31
+const GLBI_DFDX        = 32
+
+// GLSL Statement Node Kinds
+const GLS_BLOCK = 1
+const GLS_DECL = 2
+const GLS_EXPR = 3
+const GLS_IF = 4
+const GLS_FOR = 5
+const GLS_RETURN = 6
+const GLS_DISCARD = 7
+const GLS_WHILE = 8
+const GLS_BREAK = 9
+const GLS_CONTINUE = 10
+
+pub struct JsGlVal {
+    pub kind int
+    pub x f64
+    pub y f64
+    pub z f64
+    pub w f64
+    pub m []f64
+}
+
+pub struct JsGlExpr {
+    pub kind int
+    pub op string
+    pub num f64
+    pub a int
+    pub b int
+    pub c int
+    pub args []int
+    pub op_id int
+    pub fn_idx int
+    pub swz_len int
+    pub swz_mask int
+    pub var_slot int
+}
+
+pub struct JsGlStmt {
+    pub kind int
+    pub name string
+    pub typ int
+    pub e int
+    pub s1 int
+    pub s2 int
+    pub s3 int
+    pub kids []int
+    pub var_slot int
+}
+
+pub struct JsGlFn {
+    pub name string
+    pub ret_typ int
+    pub param_names []string
+    pub param_types []int
+    pub body_sid int
+    pub num_locals int
+}
+
+pub struct JsGlDeclVar {
+    pub name string
+    pub typ int
+    pub loc int
+    pub flat bool
+}
+
+pub struct JsGlUboMember {
+    pub name string
+    pub typ int
+    pub byte_off int
+}
+
+pub struct JsGlUboBlock {
+    pub name string
+    pub inst_name string
+    pub members []JsGlUboMember
+    pub byte_size int
+}
+
+pub struct JsGlConstDecl {
+    pub name string
+    pub typ int
+    pub expr_id int
+}
+
+pub struct JsGlShader {
+    pub kind int
+    pub src string
+    pub compiled bool
+    pub log string
+    pub version int
+    pub attrs []JsGlDeclVar
+    pub uniforms []JsGlDeclVar
+    pub varyings []JsGlDeclVar
+    pub frag_outs []JsGlDeclVar
+    pub ubo_blocks []JsGlUboBlock
+    pub consts []JsGlConstDecl
+    pub exprs []JsGlExpr
+    pub stmts []JsGlStmt
+    pub funcs []JsGlFn
+    pub main_idx int
+    pub has_discard bool
+    pub writes_frag_depth bool
+    pub num_globals int
+    pub attr_slots []int
+    pub varying_slots []int
+    pub frag_out_slots []int
+    pub uni_slots []int
+    pub const_slots []int
+}
+
+pub struct JsGlBuf {
+    pub data []u8
+}
+
+pub struct JsGlProgram {
+    pub vs_id int
+    pub fs_id int
+    pub linked bool
+    pub log string
+    pub attr_names []string
+    pub attr_locs []int
+    pub bound_attr_names []string
+    pub bound_attr_locs []int
+    pub uni_names []string
+    pub uni_vals []JsGlVal
+    pub ubo_names []string
+    pub ubo_bindings []int
+    pub ubo_blocks []JsGlUboBlock
+}
+
+pub struct JsGlTex {
+    pub target int
+    pub w int
+    pub h int
+    pub d int
+    pub min_filter int
+    pub mag_filter int
+    pub wrap_s int
+    pub wrap_t int
+    pub wrap_r int
+    pub internal_fmt int
+    pub immutable bool
+    pub rgba []u8
+    pub f32_data []f32
+}
+
+pub struct JsGlFbo {
+    pub color_tex_id int
+    pub color_tex_ids []int
+    pub color_layers []int
+    pub draw_bufs []int
+    pub read_buf int
+    pub rbo_color_ids []int
+    pub rbo_depth_id int
+    pub depth_buf []f32
+    pub w int
+    pub h int
+}
+
+pub struct JsGlAttrState {
+    pub enabled bool
+    pub buf_id int
+    pub size int
+    pub typ int
+    pub norm bool
+    pub stride int
+    pub offset int
+    pub divisor int
+    pub is_int bool
+    pub c0 f64
+    pub c1 f64
+    pub c2 f64
+    pub c3 f64
+}
+
+pub struct JsGlVao {
+    pub attrs []JsGlAttrState
+    pub elem_buf int
+}
+
+pub struct JsGlUboBind {
+    pub buf_id int
+    pub offset int
+    pub size int
+}
+
+pub struct JsGlSampler {
+    pub min_filter int
+    pub mag_filter int
+    pub wrap_s int
+    pub wrap_t int
+    pub wrap_r int
+}
+
+pub struct JsGlSync {
+    pub signaled bool
+    pub condition int
+    pub flags int
+}
+
+pub struct JsGlQuery {
+    pub target int
+    pub result int
+    pub available bool
+}
+
+pub struct JsGlRbo {
+    pub w int
+    pub h int
+    pub internal_fmt int
+    pub rgba []u8
+    pub depth_buf []f32
+}
+
+pub struct JsWebGlCtx {
+    pub version int
+    pub ctx_oid int
+    pub canvas_nid int
+    pub cid int
+    pub err int
+    pub vp_x int
+    pub vp_y int
+    pub vp_w int
+    pub vp_h int
+    pub sc_x int
+    pub sc_y int
+    pub sc_w int
+    pub sc_h int
+    pub clear_r f64
+    pub clear_g f64
+    pub clear_b f64
+    pub clear_a f64
+    pub clear_depth f64
+    pub depth_buf []f32
+    pub depth_w int
+    pub depth_h int
+    pub depth_test bool
+    pub depth_mask bool
+    pub blend bool
+    pub cull_face bool
+    pub scissor_test bool
+    pub mask_r bool
+    pub mask_g bool
+    pub mask_b bool
+    pub mask_a bool
+    pub depth_func int
+    pub cull_mode int
+    pub front_face int
+    pub blend_srgb int
+    pub blend_drgb int
+    pub blend_sa int
+    pub blend_da int
+    pub blend_eq_rgb int
+    pub blend_eq_a int
+    pub blend_cr f64
+    pub blend_cg f64
+    pub blend_cb f64
+    pub blend_ca f64
+    pub active_tex int
+    pub tex_units []int
+    pub tex_units_3d []int
+    pub tex_units_2da []int
+    pub sampler_units []int
+    pub bound_array_buf int
+    pub bound_elem_buf int
+    pub bound_ubo_buf int
+    pub bound_copy_read_buf int
+    pub bound_copy_write_buf int
+    pub bound_pixel_pack_buf int
+    pub bound_pixel_unpack_buf int
+    pub bound_tf_buf int
+    pub ubo_binds []JsGlUboBind
+    pub bound_fbo int
+    pub bound_read_fbo int
+    pub bound_rbo int
+    pub cur_prog int
+    pub bound_vao int
+    pub default_vao JsGlVao
+    pub unpack_flip_y bool
+    pub attrs []JsGlAttrState
+    pub bufs []JsGlBuf
+    pub shaders []JsGlShader
+    pub progs []JsGlProgram
+    pub texs []JsGlTex
+    pub fbos []JsGlFbo
+    pub rbos []JsGlRbo
+    pub vaos []JsGlVao
+    pub samplers []JsGlSampler
+    pub syncs []JsGlSync
+    pub queries []JsGlQuery
+    pub active_query_id int
+    pub samples_passed int
+    pub def_read_buf int
+    pub def_draw_bufs []int
+}
+
+fn gl_sel_f64(c bool, a f64, b f64) f64 {
+    if c { << a }
+    << b
+}
+
+fn gl_min_f64(a f64, b f64) f64 {
+    if a < b { << a }
+    << b
+}
+
+fn gl_max_f64(a f64, b f64) f64 {
+    if a > b { << a }
+    << b
+}
+
+fn gl_clamp_f64(x f64, lo f64, hi f64) f64 {
+    if x < lo { << lo }
+    if x > hi { << hi }
+    << x
+}
+
+fn gl_clone_decls(ds &[]JsGlDeclVar) []JsGlDeclVar {
+    $out := []JsGlDeclVar{}
+    for i in 0:ds.len {
+        out.push(JsGlDeclVar{name: ds[i].name + "", typ: ds[i].typ, loc: ds[i].loc, flat: ds[i].flat})
+    }
+    << out
+}
+
+fn gl_clone_ubo_block(b &JsGlUboBlock) JsGlUboBlock {
+    $ms := []JsGlUboMember{}
+    for j in 0:b.members.len {
+        ms.push(JsGlUboMember{name: b.members[j].name + "", typ: b.members[j].typ, byte_off: b.members[j].byte_off})
+    }
+    << JsGlUboBlock{name: b.name + "", inst_name: b.inst_name + "", members: ms, byte_size: b.byte_size}
+}
+
+fn gl_clone_ubo_blocks(bs &[]JsGlUboBlock) []JsGlUboBlock {
+    $out := []JsGlUboBlock{}
+    for i in 0:bs.len {
+        out.push(gl_clone_ubo_block(&bs[i]))
+    }
+    << out
+}
+
+fn gl_clone_ints(xs &[]int) []int {
+    $out := []int{}
+    out.reserve(xs.len)
+    for i in 0:xs.len { out.push(xs[i]) }
+    << out
+}
+
+fn gl_clone_shader(s &JsGlShader) JsGlShader {
+    $exprs := []JsGlExpr{}
+    for i in 0:s.exprs.len {
+        $args := []int{}
+        for j in 0:s.exprs[i].args.len { args.push(s.exprs[i].args[j]) }
+        exprs.push(JsGlExpr{
+            kind: s.exprs[i].kind, op: s.exprs[i].op + "", num: s.exprs[i].num,
+            a: s.exprs[i].a, b: s.exprs[i].b, c: s.exprs[i].c, args: args,
+            op_id: s.exprs[i].op_id, fn_idx: s.exprs[i].fn_idx,
+            swz_len: s.exprs[i].swz_len, swz_mask: s.exprs[i].swz_mask,
+            var_slot: s.exprs[i].var_slot
+        })
+    }
+    $stmts := []JsGlStmt{}
+    for i in 0:s.stmts.len {
+        $kids := []int{}
+        for j in 0:s.stmts[i].kids.len { kids.push(s.stmts[i].kids[j]) }
+        stmts.push(JsGlStmt{
+            kind: s.stmts[i].kind, name: s.stmts[i].name + "", typ: s.stmts[i].typ,
+            e: s.stmts[i].e, s1: s.stmts[i].s1, s2: s.stmts[i].s2, s3: s.stmts[i].s3,
+            kids: kids, var_slot: s.stmts[i].var_slot
+        })
+    }
+    $funcs := []JsGlFn{}
+    for i in 0:s.funcs.len {
+        $pn := []string{}
+        for j in 0:s.funcs[i].param_names.len { pn.push(s.funcs[i].param_names[j] + "") }
+        $pt := []int{}
+        for j in 0:s.funcs[i].param_types.len { pt.push(s.funcs[i].param_types[j]) }
+        funcs.push(JsGlFn{
+            name: s.funcs[i].name + "", ret_typ: s.funcs[i].ret_typ,
+            param_names: pn, param_types: pt, body_sid: s.funcs[i].body_sid,
+            num_locals: s.funcs[i].num_locals
+        })
+    }
+    $cs := []JsGlConstDecl{}
+    for i in 0:s.consts.len {
+        cs.push(JsGlConstDecl{name: s.consts[i].name + "", typ: s.consts[i].typ, expr_id: s.consts[i].expr_id})
+    }
+    << JsGlShader{
+        kind: s.kind, src: s.src + "", compiled: s.compiled, log: s.log + "", version: s.version,
+        attrs: gl_clone_decls(&s.attrs), uniforms: gl_clone_decls(&s.uniforms),
+        varyings: gl_clone_decls(&s.varyings), frag_outs: gl_clone_decls(&s.frag_outs),
+        ubo_blocks: gl_clone_ubo_blocks(&s.ubo_blocks), consts: cs,
+        exprs: exprs, stmts: stmts, funcs: funcs, main_idx: s.main_idx,
+        has_discard: s.has_discard, writes_frag_depth: s.writes_frag_depth,
+        num_globals: s.num_globals,
+        attr_slots: gl_clone_ints(&s.attr_slots),
+        varying_slots: gl_clone_ints(&s.varying_slots),
+        frag_out_slots: gl_clone_ints(&s.frag_out_slots),
+        uni_slots: gl_clone_ints(&s.uni_slots),
+        const_slots: gl_clone_ints(&s.const_slots)
+    }
+}
+
+fn gl_clone_prog(p &JsGlProgram) JsGlProgram {
+    $an := []string{}
+    for i in 0:p.attr_names.len { an.push(p.attr_names[i] + "") }
+    $al := []int{}
+    for i in 0:p.attr_locs.len { al.push(p.attr_locs[i]) }
+    $ban := []string{}
+    for i in 0:p.bound_attr_names.len { ban.push(p.bound_attr_names[i] + "") }
+    $bal := []int{}
+    for i in 0:p.bound_attr_locs.len { bal.push(p.bound_attr_locs[i]) }
+    $un := []string{}
+    for i in 0:p.uni_names.len { un.push(p.uni_names[i] + "") }
+    $uv := []JsGlVal{}
+    for i in 0:p.uni_vals.len { uv.push(glv_clone(&p.uni_vals[i])) }
+    $ubn := []string{}
+    for i in 0:p.ubo_names.len { ubn.push(p.ubo_names[i] + "") }
+    $ubb := []int{}
+    for i in 0:p.ubo_bindings.len { ubb.push(p.ubo_bindings[i]) }
+    << JsGlProgram{
+        vs_id: p.vs_id, fs_id: p.fs_id, linked: p.linked, log: p.log + "",
+        attr_names: an, attr_locs: al, bound_attr_names: ban, bound_attr_locs: bal,
+        uni_names: un, uni_vals: uv,
+        ubo_names: ubn, ubo_bindings: ubb, ubo_blocks: gl_clone_ubo_blocks(&p.ubo_blocks)
+    }
+}
+
+fn glv_float(x f64) JsGlVal {
+    << JsGlVal{kind: GLT_FLOAT, x: x, y: 0.0, z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_int(x i64) JsGlVal {
+    << JsGlVal{kind: GLT_INT, x: f64(x), y: 0.0, z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_uint(x i64) JsGlVal {
+    << JsGlVal{kind: GLT_UINT, x: f64(x), y: 0.0, z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_bool(b bool) JsGlVal {
+    << JsGlVal{kind: GLT_BOOL, x: gl_sel_f64(b, 1.0, 0.0), y: 0.0, z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_vec2(x f64, y f64) JsGlVal {
+    << JsGlVal{kind: GLT_VEC2, x: x, y: y, z: 0.0, w: 1.0, m: []f64{}}
+}
+
+fn glv_vec3(x f64, y f64, z f64) JsGlVal {
+    << JsGlVal{kind: GLT_VEC3, x: x, y: y, z: z, w: 1.0, m: []f64{}}
+}
+
+fn glv_vec4(x f64, y f64, z f64, w f64) JsGlVal {
+    << JsGlVal{kind: GLT_VEC4, x: x, y: y, z: z, w: w, m: []f64{}}
+}
+
+fn glv_ivec2(x i64, y i64) JsGlVal {
+    << JsGlVal{kind: GLT_IVEC2, x: f64(x), y: f64(y), z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_ivec3(x i64, y i64, z i64) JsGlVal {
+    << JsGlVal{kind: GLT_IVEC3, x: f64(x), y: f64(y), z: f64(z), w: 0.0, m: []f64{}}
+}
+
+fn glv_ivec4(x i64, y i64, z i64, w i64) JsGlVal {
+    << JsGlVal{kind: GLT_IVEC4, x: f64(x), y: f64(y), z: f64(z), w: f64(w), m: []f64{}}
+}
+
+fn glv_uvec2(x i64, y i64) JsGlVal {
+    << JsGlVal{kind: GLT_UVEC2, x: f64(x), y: f64(y), z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_uvec3(x i64, y i64, z i64) JsGlVal {
+    << JsGlVal{kind: GLT_UVEC3, x: f64(x), y: f64(y), z: f64(z), w: 0.0, m: []f64{}}
+}
+
+fn glv_uvec4(x i64, y i64, z i64, w i64) JsGlVal {
+    << JsGlVal{kind: GLT_UVEC4, x: f64(x), y: f64(y), z: f64(z), w: f64(w), m: []f64{}}
+}
+
+fn glv_bvec2(a bool, b bool) JsGlVal {
+    << JsGlVal{kind: GLT_BVEC2, x: gl_sel_f64(a, 1.0, 0.0), y: gl_sel_f64(b, 1.0, 0.0), z: 0.0, w: 0.0, m: []f64{}}
+}
+
+fn glv_bvec3(a bool, b bool, c bool) JsGlVal {
+    << JsGlVal{kind: GLT_BVEC3, x: gl_sel_f64(a, 1.0, 0.0), y: gl_sel_f64(b, 1.0, 0.0), z: gl_sel_f64(c, 1.0, 0.0), w: 0.0, m: []f64{}}
+}
+
+fn glv_bvec4(a bool, b bool, c bool, d bool) JsGlVal {
+    << JsGlVal{kind: GLT_BVEC4, x: gl_sel_f64(a, 1.0, 0.0), y: gl_sel_f64(b, 1.0, 0.0), z: gl_sel_f64(c, 1.0, 0.0), w: gl_sel_f64(d, 1.0, 0.0), m: []f64{}}
+}
+
+fn glv_clone(v &JsGlVal) JsGlVal {
+    if v.m.len == 0 {
+        << JsGlVal{kind: v.kind, x: v.x, y: v.y, z: v.z, w: v.w, m: []f64{}}
+    }
+    $mc := []f64{}
+    mc.reserve(v.m.len)
+    for i in 0:v.m.len { mc.push(v.m[i]) }
+    << JsGlVal{kind: v.kind, x: v.x, y: v.y, z: v.z, w: v.w, m: mc}
+}
+
+fn glv_is_sampler_kind(k int) bool {
+    << k == GLT_SAMPLER2D || k == GLT_SAMPLER3D || k == GLT_SAMPLER2DARRAY || k == GLT_ISAMPLER2D || k == GLT_USAMPLER2D
+}
+
+fn glv_is_int_kind(k int) bool {
+    << k == GLT_INT || k == GLT_UINT || k == GLT_IVEC2 || k == GLT_IVEC3 || k == GLT_IVEC4 ||
+       k == GLT_UVEC2 || k == GLT_UVEC3 || k == GLT_UVEC4
+}
+
+fn glv_is_uint_kind(k int) bool {
+    << k == GLT_UINT || k == GLT_UVEC2 || k == GLT_UVEC3 || k == GLT_UVEC4
+}
+
+fn glv_is_bool_kind(k int) bool {
+    << k == GLT_BOOL || k == GLT_BVEC2 || k == GLT_BVEC3 || k == GLT_BVEC4
+}
+
+fn glv_elem_kind(k int) int {
+    if k == GLT_INT || k == GLT_IVEC2 || k == GLT_IVEC3 || k == GLT_IVEC4 { << GLT_INT }
+    if k == GLT_UINT || k == GLT_UVEC2 || k == GLT_UVEC3 || k == GLT_UVEC4 { << GLT_UINT }
+    if k == GLT_BOOL || k == GLT_BVEC2 || k == GLT_BVEC3 || k == GLT_BVEC4 { << GLT_BOOL }
+    << GLT_FLOAT
+}
+
+fn glv_default_for(typ int) JsGlVal {
+    if typ == GLT_INT || glv_is_sampler_kind(typ) {
+        << JsGlVal{kind: typ, x: 0.0, y: 0.0, z: 0.0, w: 0.0, m: []f64{}}
+    }
+    if typ == GLT_UINT { << glv_uint(0) }
+    if typ == GLT_BOOL { << glv_bool(false) }
+    if typ == GLT_VEC2 { << glv_vec2(0.0, 0.0) }
+    if typ == GLT_VEC3 { << glv_vec3(0.0, 0.0, 0.0) }
+    if typ == GLT_VEC4 { << glv_vec4(0.0, 0.0, 0.0, 0.0) }
+    if typ == GLT_IVEC2 { << glv_ivec2(0, 0) }
+    if typ == GLT_IVEC3 { << glv_ivec3(0, 0, 0) }
+    if typ == GLT_IVEC4 { << glv_ivec4(0, 0, 0, 0) }
+    if typ == GLT_UVEC2 { << glv_uvec2(0, 0) }
+    if typ == GLT_UVEC3 { << glv_uvec3(0, 0, 0) }
+    if typ == GLT_UVEC4 { << glv_uvec4(0, 0, 0, 0) }
+    if typ == GLT_BVEC2 { << glv_bvec2(false, false) }
+    if typ == GLT_BVEC3 { << glv_bvec3(false, false, false) }
+    if typ == GLT_BVEC4 { << glv_bvec4(false, false, false, false) }
+    if typ == GLT_MAT3 { << JsGlVal{kind: GLT_MAT3, x: 0.0, y: 0.0, z: 0.0, w: 0.0, m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]} }
+    if typ == GLT_MAT4 { << JsGlVal{kind: GLT_MAT4, x: 0.0, y: 0.0, z: 0.0, w: 0.0, m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]} }
+    if typ == GLT_MAT2 { << JsGlVal{kind: GLT_MAT2, x: 0.0, y: 0.0, z: 0.0, w: 0.0, m: [1.0, 0.0, 0.0, 1.0]} }
+    << glv_float(0.0)
+}
+
+fn glv_vec_len(kind int) int {
+    if kind == GLT_VEC2 || kind == GLT_IVEC2 || kind == GLT_UVEC2 || kind == GLT_BVEC2 { << 2 }
+    if kind == GLT_VEC3 || kind == GLT_IVEC3 || kind == GLT_UVEC3 || kind == GLT_BVEC3 { << 3 }
+    if kind == GLT_VEC4 || kind == GLT_IVEC4 || kind == GLT_UVEC4 || kind == GLT_BVEC4 { << 4 }
+    << 1
+}
+
+fn glv_vec_kind_for(elem_k int, ln int) int {
+    if ln <= 1 { << elem_k }
+    if elem_k == GLT_INT {
+        if ln == 2 { << GLT_IVEC2 }
+        if ln == 3 { << GLT_IVEC3 }
+        << GLT_IVEC4
+    }
+    if elem_k == GLT_UINT {
+        if ln == 2 { << GLT_UVEC2 }
+        if ln == 3 { << GLT_UVEC3 }
+        << GLT_UVEC4
+    }
+    if elem_k == GLT_BOOL {
+        if ln == 2 { << GLT_BVEC2 }
+        if ln == 3 { << GLT_BVEC3 }
+        << GLT_BVEC4
+    }
+    if ln == 2 { << GLT_VEC2 }
+    if ln == 3 { << GLT_VEC3 }
+    << GLT_VEC4
+}
+
+fn glv_comp_at(v &JsGlVal, idx int) f64 {
+    if idx == 0 { << v.x }
+    if idx == 1 { << v.y }
+    if idx == 2 { << v.z }
+    << v.w
+}
+
+fn glv_set_comp(v $&JsGlVal, idx int, x f64) {
+    if idx == 0 { v.x = x }
+    else if idx == 1 { v.y = x }
+    else if idx == 2 { v.z = x }
+    else { v.w = x }
+}
+
+fn glv_coerce(v &JsGlVal, typ int) JsGlVal {
+    if v.kind == typ { << glv_clone(v) }
+    $out := glv_default_for(typ)
+    if v.m.len > 0 && out.m.len > 0 {
+        for i in 0:hcore.aq_min_i(v.m.len, out.m.len) { out.m[i] = v.m[i] }
+        << out
+    }
+    ln_src := glv_vec_len(v.kind)
+    ln_dst := glv_vec_len(typ)
+    is_int := glv_is_int_kind(typ)
+    is_uint := glv_is_uint_kind(typ)
+    is_bool := glv_is_bool_kind(typ)
+    for i in 0:ln_dst {
+        $c := 0.0
+        if i < ln_src { c = glv_comp_at(v, i) }
+        else if i == 3 && !is_int && !is_bool { c = 1.0 }
+        if is_uint {
+            c = f64(glv_to_u32(c))
+        } else if is_int {
+            c = f64(i64(c))
+        } else if is_bool {
+            c = gl_sel_f64(c != 0.0, 1.0, 0.0)
+        }
+        glv_set_comp($&out, i, c)
+    }
+    << out
+}
+
+fn glv_type_from_str(s &string) int {
+    if *s == "void" { << GLT_VOID }
+    if *s == "float" { << GLT_FLOAT }
+    if *s == "int" { << GLT_INT }
+    if *s == "uint" { << GLT_UINT }
+    if *s == "bool" { << GLT_BOOL }
+    if *s == "vec2" { << GLT_VEC2 }
+    if *s == "vec3" { << GLT_VEC3 }
+    if *s == "vec4" { << GLT_VEC4 }
+    if *s == "ivec2" { << GLT_IVEC2 }
+    if *s == "ivec3" { << GLT_IVEC3 }
+    if *s == "ivec4" { << GLT_IVEC4 }
+    if *s == "uvec2" { << GLT_UVEC2 }
+    if *s == "uvec3" { << GLT_UVEC3 }
+    if *s == "uvec4" { << GLT_UVEC4 }
+    if *s == "bvec2" { << GLT_BVEC2 }
+    if *s == "bvec3" { << GLT_BVEC3 }
+    if *s == "bvec4" { << GLT_BVEC4 }
+    if *s == "mat2" { << GLT_MAT2 }
+    if *s == "mat3" { << GLT_MAT3 }
+    if *s == "mat4" { << GLT_MAT4 }
+    if *s == "sampler2D" { << GLT_SAMPLER2D }
+    if *s == "sampler3D" { << GLT_SAMPLER3D }
+    if *s == "sampler2DArray" { << GLT_SAMPLER2DARRAY }
+    if *s == "isampler2D" { << GLT_ISAMPLER2D }
+    if *s == "usampler2D" { << GLT_USAMPLER2D }
+    << -1
+}

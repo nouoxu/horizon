@@ -1,0 +1,1675 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+
+// === Rasterizer & Target Buffer Helpers ===
+
+fn gl_ensure_depth_buf(ctx $&JsWebGlCtx, w int, h int) {
+    if ctx.depth_w == w && ctx.depth_h == h && ctx.depth_buf.len == w * h { << }
+    ctx.depth_w = w
+    ctx.depth_h = h
+    ctx.depth_buf = []f32{}
+    ctx.depth_buf.resize_zero(w * h)
+    for i in 0:(w * h) { ctx.depth_buf[i] = f32(ctx.clear_depth) }
+}
+
+fn gl_target_dims(vm &JsVm, ctx &JsWebGlCtx, out_w $&int, out_h $&int) {
+    if ctx.bound_fbo >= 0 && ctx.bound_fbo < ctx.fbos.len {
+        *out_w = ctx.fbos[ctx.bound_fbo].w
+        *out_h = ctx.fbos[ctx.bound_fbo].h
+        <<
+    }
+    if ctx.cid >= 0 && ctx.cid < vm.canvases.len {
+        *out_w = vm.canvases[ctx.cid].w
+        *out_h = vm.canvases[ctx.cid].h
+        <<
+    }
+    *out_w = 300
+    *out_h = 150
+}
+
+fn gl_in_scissor(ctx &JsWebGlCtx, gx int, gy int) bool {
+    if !ctx.scissor_test { << true }
+    << gx >= ctx.sc_x && gx < ctx.sc_x + ctx.sc_w && gy >= ctx.sc_y && gy < ctx.sc_y + ctx.sc_h
+}
+
+fn gl_read_pixel_rgba(vm &JsVm, ctx_id int, gx int, gy int, tw int, th int) u32 {
+    if gx < 0 || gy < 0 || gx >= tw || gy >= th { << u32(0) }
+    ctx := &vm.webgl_ctxs[ctx_id]
+    rf := hcore.aq_sel_i(ctx.version >= 2, ctx.bound_read_fbo, ctx.bound_fbo)
+    if rf >= 0 && rf < ctx.fbos.len {
+        att := gl2_fbo_read_att_idx(&ctx.fbos[rf])
+        if att >= 0 { << gl2_read_fbo_att_pixel(vm, ctx_id, rf, att, gx, gy) }
+        << u32(0)
+    }
+    if ctx.cid >= 0 && ctx.cid < vm.canvases.len {
+        cy := th - 1 - gy
+        idx := cy * tw + gx
+        if idx >= 0 && idx < vm.canvases[ctx.cid].pixels.len {
+            << vm.canvases[ctx.cid].pixels[idx]
+        }
+    }
+    << u32(0)
+}
+
+fn gl_read_draw_pixel_rgba(vm &JsVm, ctx_id int, att int, gx int, gy int, tw int, th int) u32 {
+    if gx < 0 || gy < 0 || gx >= tw || gy >= th { << u32(0) }
+    ctx := &vm.webgl_ctxs[ctx_id]
+    if ctx.bound_fbo >= 0 && ctx.bound_fbo < ctx.fbos.len {
+        << gl2_read_fbo_att_pixel(vm, ctx_id, ctx.bound_fbo, att, gx, gy)
+    }
+    if ctx.cid >= 0 && ctx.cid < vm.canvases.len {
+        cy := th - 1 - gy
+        idx := cy * tw + gx
+        if idx >= 0 && idx < vm.canvases[ctx.cid].pixels.len {
+            << vm.canvases[ctx.cid].pixels[idx]
+        }
+    }
+    << u32(0)
+}
+
+fn gl_write_pixel_rgba(vm $&JsVm, ctx_id int, gx int, gy int, tw int, th int, r_in int, g_in int, b_in int, a_in int) {
+    if gx < 0 || gy < 0 || gx >= tw || gy >= th { << }
+    mr := vm.webgl_ctxs[ctx_id].mask_r
+    mg := vm.webgl_ctxs[ctx_id].mask_g
+    mb := vm.webgl_ctxs[ctx_id].mask_b
+    ma := vm.webgl_ctxs[ctx_id].mask_a
+    $r := hcore.aq_clamp_i(r_in, 0, 255)
+    $g := hcore.aq_clamp_i(g_in, 0, 255)
+    $b := hcore.aq_clamp_i(b_in, 0, 255)
+    $a := hcore.aq_clamp_i(a_in, 0, 255)
+    if !mr || !mg || !mb || !ma {
+        cur := gl_read_draw_pixel_rgba(vm, ctx_id, 0, gx, gy, tw, th)
+        if !mr { r = int((cur >> u32(16)) & u32(255)) }
+        if !mg { g = int((cur >> u32(8)) & u32(255)) }
+        if !mb { b = int(cur & u32(255)) }
+        if !ma { a = int((cur >> u32(24)) & u32(255)) }
+    }
+    bf := vm.webgl_ctxs[ctx_id].bound_fbo
+    if bf >= 0 && bf < vm.webgl_ctxs[ctx_id].fbos.len {
+        gl2_write_fbo_att_pixel(vm, ctx_id, bf, 0, gx, gy, r, g, b, a)
+        <<
+    }
+    cid := vm.webgl_ctxs[ctx_id].cid
+    if cid >= 0 && cid < vm.canvases.len {
+        cy := th - 1 - gy
+        idx := cy * tw + gx
+        if idx >= 0 && idx < vm.canvases[cid].pixels.len {
+            vm.canvases[cid].pixels[idx] = (u32(a) << u32(24)) | (u32(r) << u32(16)) | (u32(g) << u32(8)) | u32(b)
+            vm.canvases[cid].dirty = true
+        }
+    }
+}
+
+fn gl_depth_pass(func int, z f64, buf_z f64) bool {
+    if func == 519 { << true }      // ALWAYS
+    if func == 512 { << false }     // NEVER
+    if func == 513 { << z < buf_z } // LESS
+    if func == 514 { << z == buf_z }// EQUAL
+    if func == 515 { << z <= buf_z }// LEQUAL
+    if func == 516 { << z > buf_z } // GREATER
+    if func == 517 { << z != buf_z }// NOTEQUAL
+    if func == 518 { << z >= buf_z }// GEQUAL
+    << z < buf_z
+}
+
+fn gl_blend_factor_v(factor int, sr f64, sg f64, sb f64, sa f64, dr f64, dg f64, db f64, da f64, cr f64, cg f64, cb f64, ca f64) JsGlVal {
+    if factor == 0 { << glv_vec4(0.0, 0.0, 0.0, 0.0) }              // ZERO
+    if factor == 1 { << glv_vec4(1.0, 1.0, 1.0, 1.0) }              // ONE
+    if factor == 768 { << glv_vec4(sr, sg, sb, sa) }                // SRC_COLOR
+    if factor == 769 { << glv_vec4(1.0 - sr, 1.0 - sg, 1.0 - sb, 1.0 - sa) }
+    if factor == 770 { << glv_vec4(sa, sa, sa, sa) }                // SRC_ALPHA
+    if factor == 771 { << glv_vec4(1.0 - sa, 1.0 - sa, 1.0 - sa, 1.0 - sa) } // ONE_MINUS_SRC_ALPHA
+    if factor == 772 { << glv_vec4(da, da, da, da) }                // DST_ALPHA
+    if factor == 773 { << glv_vec4(1.0 - da, 1.0 - da, 1.0 - da, 1.0 - da) }
+    if factor == 774 { << glv_vec4(dr, dg, db, da) }                // DST_COLOR
+    if factor == 775 { << glv_vec4(1.0 - dr, 1.0 - dg, 1.0 - db, 1.0 - da) }
+    if factor == 32769 { << glv_vec4(cr, cg, cb, ca) }              // CONSTANT_COLOR
+    if factor == 32770 { << glv_vec4(1.0 - cr, 1.0 - cg, 1.0 - cb, 1.0 - ca) }
+    if factor == 32771 { << glv_vec4(ca, ca, ca, ca) }              // CONSTANT_ALPHA
+    if factor == 32772 { << glv_vec4(1.0 - ca, 1.0 - ca, 1.0 - ca, 1.0 - ca) }
+    << glv_vec4(1.0, 1.0, 1.0, 1.0)
+}
+
+fn gl_blend_eq(eq int, a f64, b f64) f64 {
+    if eq == 32775 { << gl_min_f64(a, b) } // MIN
+    if eq == 32776 { << gl_max_f64(a, b) } // MAX
+    if eq == 32778 { << a - b }            // FUNC_SUBTRACT
+    if eq == 32779 { << b - a }            // FUNC_REVERSE_SUBTRACT
+    << a + b                               // FUNC_ADD
+}
+
+fn gl_fetch_attr(ctx &JsWebGlCtx, loc int, v_idx int, inst_id int, target_typ int) JsGlVal {
+    if loc < 0 || loc >= ctx.attrs.len { << glv_default_for(target_typ) }
+    st := &ctx.attrs[loc]
+    if !st.enabled || st.buf_id < 0 || st.buf_id >= ctx.bufs.len {
+        raw_c := glv_vec4(st.c0, st.c1, st.c2, st.c3)
+        << glv_coerce(&raw_c, target_typ)
+    }
+    $eff_idx := v_idx
+    if st.divisor > 0 { eff_idx = inst_id / st.divisor }
+    buf_idx := st.buf_id
+    buf := &ctx.bufs[buf_idx].data
+    $comp_bytes := 4
+    if st.typ == 5120 || st.typ == 5121 { comp_bytes = 1 }
+    else if st.typ == 5122 || st.typ == 5123 || st.typ == 5131 { comp_bytes = 2 }
+    $stride := st.stride
+    if stride <= 0 { stride = st.size * comp_bytes }
+    base := st.offset + eff_idx * stride
+    $cs := [0.0, 0.0, 0.0, 1.0]
+    if glv_is_int_kind(target_typ) { cs[3] = 0.0 }
+    for k in 0:hcore.aq_clamp_i(st.size, 1, 4) {
+        boff := base + k * comp_bytes
+        if boff + comp_bytes <= buf.len {
+            if st.typ == 5126 {
+                cs[k] = js_buf_read_val(buf, TA_F32, boff, true).n
+            } else if st.typ == 5131 {
+                hb := int(js_buf_read_val(buf, TA_U16, boff, true).n)
+                cs[k] = gl2_f16_to_f64(hb)
+            } else if st.typ == 5124 {
+                cs[k] = js_buf_read_val(buf, TA_I32, boff, true).n
+            } else if st.typ == 5125 {
+                cs[k] = js_buf_read_val(buf, TA_U32, boff, true).n
+            } else if st.typ == 5121 {
+                bv := js_buf_read_val(buf, TA_U8, boff, true).n
+                cs[k] = gl_sel_f64(st.norm && !st.is_int, bv / 255.0, bv)
+            } else if st.typ == 5120 {
+                bv := js_buf_read_val(buf, TA_I8, boff, true).n
+                cs[k] = gl_sel_f64(st.norm && !st.is_int, bv / 127.0, bv)
+            } else if st.typ == 5123 {
+                bv := js_buf_read_val(buf, TA_U16, boff, true).n
+                cs[k] = gl_sel_f64(st.norm && !st.is_int, bv / 65535.0, bv)
+            } else if st.typ == 5122 {
+                bv := js_buf_read_val(buf, TA_I16, boff, true).n
+                cs[k] = gl_sel_f64(st.norm && !st.is_int, bv / 32767.0, bv)
+            }
+        }
+    }
+    $raw_v := glv_vec4(cs[0], cs[1], cs[2], cs[3])
+    if st.size == 1 { raw_v = glv_float(cs[0]) }
+    else if st.size == 2 { raw_v = glv_vec2(cs[0], cs[1]) }
+    else if st.size == 3 { raw_v = glv_vec3(cs[0], cs[1], cs[2]) }
+    << glv_coerce(&raw_v, target_typ)
+}
+
+struct GlVertOut {
+    pub clip JsGlVal
+    pub sx f64
+    pub sy f64
+    pub sz f64
+    pub inv_w f64
+    pub varyings []JsGlVal
+}
+
+fn gl_clone_glvals(src &[]JsGlVal) []JsGlVal {
+    $out := []JsGlVal{}
+    out.reserve(src.len)
+    for i in 0:src.len { out.push(glv_clone(&src[i])) }
+    << out
+}
+
+fn gl_depth_pass_at(ctx &JsWebGlCtx, gx int, gy int, fz f64) bool {
+    if !ctx.depth_test { << true }
+    if ctx.bound_fbo >= 0 && ctx.bound_fbo < ctx.fbos.len {
+        bf_i := ctx.bound_fbo
+        fw := ctx.fbos[bf_i].w
+        if gx >= 0 && gy >= 0 && gx < fw && gy < ctx.fbos[bf_i].h {
+            didx := gy * fw + gx
+            if didx < ctx.fbos[bf_i].depth_buf.len {
+                << gl_depth_pass(ctx.depth_func, fz, f64(ctx.fbos[bf_i].depth_buf[didx]))
+            }
+        }
+        << true
+    }
+    if gx >= 0 && gy >= 0 && gx < ctx.depth_w && gy < ctx.depth_h {
+        didx := gy * ctx.depth_w + gx
+        if didx < ctx.depth_buf.len {
+            << gl_depth_pass(ctx.depth_func, fz, f64(ctx.depth_buf[didx]))
+        }
+    }
+    << true
+}
+
+fn gl_commit_fragment_env(vm $&JsVm, ctx_id int, fs &JsGlShader, fenv &GlExecEnv, tw int, th int, gx int, gy int, fz f64) {
+    eff_z := gl_sel_f64(fenv.has_frag_depth, fenv.frag_depth, fz)
+    if vm.webgl_ctxs[ctx_id].active_query_id >= 0 {
+        vm.webgl_ctxs[ctx_id].samples_passed += 1
+    }
+    d_test := vm.webgl_ctxs[ctx_id].depth_test
+    d_mask := vm.webgl_ctxs[ctx_id].depth_mask
+    d_bfbo := vm.webgl_ctxs[ctx_id].bound_fbo
+    d_w := vm.webgl_ctxs[ctx_id].depth_w
+    d_h := vm.webgl_ctxs[ctx_id].depth_h
+    if d_test && d_mask {
+        if d_bfbo >= 0 && d_bfbo < vm.webgl_ctxs[ctx_id].fbos.len {
+            w := vm.webgl_ctxs[ctx_id].fbos[d_bfbo].w
+            if gx >= 0 && gy >= 0 && gx < w && gy < vm.webgl_ctxs[ctx_id].fbos[d_bfbo].h {
+                didx := gy * w + gx
+                if didx < vm.webgl_ctxs[ctx_id].fbos[d_bfbo].depth_buf.len {
+                    vm.webgl_ctxs[ctx_id].fbos[d_bfbo].depth_buf[didx] = f32(eff_z)
+                }
+            }
+        } else if gx >= 0 && gy >= 0 && gx < d_w && gy < d_h {
+            didx := gy * d_w + gx
+            if didx < vm.webgl_ctxs[ctx_id].depth_buf.len {
+                vm.webgl_ctxs[ctx_id].depth_buf[didx] = f32(eff_z)
+            }
+        }
+    }
+    do_blend := vm.webgl_ctxs[ctx_id].blend
+    bs_rgb := vm.webgl_ctxs[ctx_id].blend_srgb
+    bd_rgb := vm.webgl_ctxs[ctx_id].blend_drgb
+    bs_a := vm.webgl_ctxs[ctx_id].blend_sa
+    bd_a := vm.webgl_ctxs[ctx_id].blend_da
+    beq_rgb := vm.webgl_ctxs[ctx_id].blend_eq_rgb
+    beq_a := vm.webgl_ctxs[ctx_id].blend_eq_a
+    b_cr := vm.webgl_ctxs[ctx_id].blend_cr
+    b_cg := vm.webgl_ctxs[ctx_id].blend_cg
+    b_cb := vm.webgl_ctxs[ctx_id].blend_cb
+    b_ca := vm.webgl_ctxs[ctx_id].blend_ca
+
+    if fs.version >= 300 && fs.frag_outs.len > 0 {
+        for oi in 0:fs.frag_outs.len {
+            out_loc := hcore.aq_sel_i(fs.frag_outs[oi].loc >= 0, fs.frag_outs[oi].loc, oi)
+            oslot := hcore.aq_sel_i(oi < fs.frag_out_slots.len, fs.frag_out_slots[oi], -1)
+            fc := gle_get_slot(fenv, oslot, &fs.frag_outs[oi].name)
+            $sr := gl_clamp_f64(fc.x, 0.0, 1.0)
+            $sg := gl_clamp_f64(fc.y, 0.0, 1.0)
+            $sb := gl_clamp_f64(fc.z, 0.0, 1.0)
+            $sa := gl_clamp_f64(fc.w, 0.0, 1.0)
+            if d_bfbo >= 0 && d_bfbo < vm.webgl_ctxs[ctx_id].fbos.len {
+                $dbuf_enum := 0
+                if out_loc >= 0 && out_loc < vm.webgl_ctxs[ctx_id].fbos[d_bfbo].draw_bufs.len {
+                    dbuf_enum = vm.webgl_ctxs[ctx_id].fbos[d_bfbo].draw_bufs[out_loc]
+                } else if out_loc == 0 {
+                    dbuf_enum = 36064
+                }
+                if dbuf_enum >= 36064 && dbuf_enum < 36072 {
+                    att := dbuf_enum - 36064
+                    if do_blend {
+                        cur := gl_read_draw_pixel_rgba(vm, ctx_id, att, gx, gy, tw, th)
+                        dr := f64(int((cur >> u32(16)) & u32(255))) / 255.0
+                        dg := f64(int((cur >> u32(8)) & u32(255))) / 255.0
+                        db := f64(int(cur & u32(255))) / 255.0
+                        da := f64(int((cur >> u32(24)) & u32(255))) / 255.0
+                        sf_rgb := gl_blend_factor_v(bs_rgb, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                        df_rgb := gl_blend_factor_v(bd_rgb, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                        sf_a := gl_blend_factor_v(bs_a, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                        df_a := gl_blend_factor_v(bd_a, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                        sr = gl_clamp_f64(gl_blend_eq(beq_rgb, sr * sf_rgb.x, dr * df_rgb.x), 0.0, 1.0)
+                        sg = gl_clamp_f64(gl_blend_eq(beq_rgb, sg * sf_rgb.y, dg * df_rgb.y), 0.0, 1.0)
+                        sb = gl_clamp_f64(gl_blend_eq(beq_rgb, sb * sf_rgb.z, db * df_rgb.z), 0.0, 1.0)
+                        sa = gl_clamp_f64(gl_blend_eq(beq_a, sa * sf_a.w, da * df_a.w), 0.0, 1.0)
+                    }
+                    gl2_write_fbo_att_masked(vm, ctx_id, d_bfbo, att, gx, gy,
+                        int(math.round(sr * 255.0)), int(math.round(sg * 255.0)),
+                        int(math.round(sb * 255.0)), int(math.round(sa * 255.0)))
+                }
+            } else if out_loc == 0 {
+                if do_blend {
+                    cur := gl_read_draw_pixel_rgba(vm, ctx_id, 0, gx, gy, tw, th)
+                    dr := f64(int((cur >> u32(16)) & u32(255))) / 255.0
+                    dg := f64(int((cur >> u32(8)) & u32(255))) / 255.0
+                    db := f64(int(cur & u32(255))) / 255.0
+                    da := f64(int((cur >> u32(24)) & u32(255))) / 255.0
+                    sf_rgb := gl_blend_factor_v(bs_rgb, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                    df_rgb := gl_blend_factor_v(bd_rgb, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                    sf_a := gl_blend_factor_v(bs_a, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                    df_a := gl_blend_factor_v(bd_a, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+                    sr = gl_clamp_f64(gl_blend_eq(beq_rgb, sr * sf_rgb.x, dr * df_rgb.x), 0.0, 1.0)
+                    sg = gl_clamp_f64(gl_blend_eq(beq_rgb, sg * sf_rgb.y, dg * df_rgb.y), 0.0, 1.0)
+                    sb = gl_clamp_f64(gl_blend_eq(beq_rgb, sb * sf_rgb.z, db * df_rgb.z), 0.0, 1.0)
+                    sa = gl_clamp_f64(gl_blend_eq(beq_a, sa * sf_a.w, da * df_a.w), 0.0, 1.0)
+                }
+                gl_write_pixel_rgba(vm, ctx_id, gx, gy, tw, th,
+                    int(math.round(sr * 255.0)), int(math.round(sg * 255.0)),
+                    int(math.round(sb * 255.0)), int(math.round(sa * 255.0)))
+            }
+        }
+        <<
+    }
+    fc := gle_get_slot(fenv, 0, &"gl_FragColor")
+    $sr := gl_clamp_f64(fc.x, 0.0, 1.0)
+    $sg := gl_clamp_f64(fc.y, 0.0, 1.0)
+    $sb := gl_clamp_f64(fc.z, 0.0, 1.0)
+    $sa := gl_clamp_f64(fc.w, 0.0, 1.0)
+    if do_blend {
+        cur := gl_read_draw_pixel_rgba(vm, ctx_id, 0, gx, gy, tw, th)
+        dr := f64(int((cur >> u32(16)) & u32(255))) / 255.0
+        dg := f64(int((cur >> u32(8)) & u32(255))) / 255.0
+        db := f64(int(cur & u32(255))) / 255.0
+        da := f64(int((cur >> u32(24)) & u32(255))) / 255.0
+        sf_rgb := gl_blend_factor_v(bs_rgb, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+        df_rgb := gl_blend_factor_v(bd_rgb, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+        sf_a := gl_blend_factor_v(bs_a, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+        df_a := gl_blend_factor_v(bd_a, sr, sg, sb, sa, dr, dg, db, da, b_cr, b_cg, b_cb, b_ca)
+        sr = gl_clamp_f64(gl_blend_eq(beq_rgb, sr * sf_rgb.x, dr * df_rgb.x), 0.0, 1.0)
+        sg = gl_clamp_f64(gl_blend_eq(beq_rgb, sg * sf_rgb.y, dg * df_rgb.y), 0.0, 1.0)
+        sb = gl_clamp_f64(gl_blend_eq(beq_rgb, sb * sf_rgb.z, db * df_rgb.z), 0.0, 1.0)
+        sa = gl_clamp_f64(gl_blend_eq(beq_a, sa * sf_a.w, da * df_a.w), 0.0, 1.0)
+    }
+    gl_write_pixel_rgba(vm, ctx_id, gx, gy, tw, th,
+        int(math.round(sr * 255.0)), int(math.round(sg * 255.0)),
+        int(math.round(sb * 255.0)), int(math.round(sa * 255.0)))
+}
+
+fn gl_run_vs(ctx &JsWebGlCtx, prog &JsGlProgram, vs &JsGlShader, v_idx int, inst_id int,
+             venv $&GlExecEnv, init_globals &[]JsGlVal) GlVertOut {
+    main_locs := hcore.aq_sel_i(vs.main_idx >= 0 && vs.main_idx < vs.funcs.len, vs.funcs[vs.main_idx].num_locals, 0)
+    for gi in 0:init_globals.len {
+        if gi < venv.globals.len {
+            venv.globals[gi] = glv_clone(&init_globals[gi])
+        }
+    }
+    if venv.names.len > 0 {
+        venv.names = []string{}
+        venv.vals = []JsGlVal{}
+    }
+    venv.bp = 0
+    venv.cur_fn_locals = main_locs
+    venv.discarded = false
+    venv.returned = false
+    venv.break_hit = false
+    venv.cont_hit = false
+    venv.front_facing = true
+    venv.has_frag_depth = false
+    venv.frag_depth = 0.0
+    if venv.globals.len >= 4 {
+        venv.globals[0] = glv_vec4(0.0, 0.0, 0.0, 1.0)
+        venv.globals[1] = glv_float(1.0)
+        venv.globals[2] = glv_int(i64(v_idx))
+        venv.globals[3] = glv_int(i64(inst_id))
+    }
+    for ai in 0:prog.attr_names.len {
+        aname := &prog.attr_names[ai]
+        loc := prog.attr_locs[ai]
+        $atyp := GLT_VEC4
+        $aslot := -1
+        for sai in 0:vs.attrs.len {
+            if vs.attrs[sai].name == *aname {
+                atyp = vs.attrs[sai].typ
+                if sai < vs.attr_slots.len { aslot = vs.attr_slots[sai] }
+                <-
+            }
+        }
+        gle_set_slot(venv, aslot, aname, gl_fetch_attr(ctx, loc, v_idx, inst_id, atyp))
+    }
+    for vi in 0:vs.varyings.len {
+        vsl := hcore.aq_sel_i(vi < vs.varying_slots.len, vs.varying_slots[vi], -1)
+        gle_set_slot(venv, vsl, &vs.varyings[vi].name, glv_default_for(vs.varyings[vi].typ))
+    }
+    if vs.main_idx >= 0 && vs.main_idx < vs.funcs.len {
+        gl_exec_stmt(ctx, vs, venv, vs.funcs[vs.main_idx].body_sid, 0)
+    }
+    clip := gle_get_slot(venv, 0, &"gl_Position")
+    $inv_w := 1.0
+    if clip.w != 0.0 { inv_w = 1.0 / clip.w }
+    ndc_x := clip.x * inv_w
+    ndc_y := clip.y * inv_w
+    ndc_z := clip.z * inv_w
+    sx := f64(ctx.vp_x) + (ndc_x * 0.5 + 0.5) * f64(ctx.vp_w)
+    sy := f64(ctx.vp_y) + (ndc_y * 0.5 + 0.5) * f64(ctx.vp_h)
+    sz := ndc_z * 0.5 + 0.5
+    $vouts := []JsGlVal{}
+    vouts.reserve(vs.varyings.len)
+    for vi in 0:vs.varyings.len {
+        vsl := hcore.aq_sel_i(vi < vs.varying_slots.len, vs.varying_slots[vi], -1)
+        vouts.push(gle_get_slot(venv, vsl, &vs.varyings[vi].name))
+    }
+    << GlVertOut{clip: clip, sx: sx, sy: sy, sz: sz, inv_w: inv_w, varyings: vouts}
+}
+
+fn gl_emit_fragment(vm $&JsVm, ctx_id int, prog &JsGlProgram, fs &JsGlShader, tw int, th int,
+                    gx int, gy int, fz f64, inv_w f64, is_front bool,
+                    var_vals &[]JsGlVal, vs_var_names &[]string, vs_to_fs_slot &[]int,
+                    ro_names &[]string, ro_vals &[]JsGlVal, fs_init_globals &[]JsGlVal) {
+    _ := prog
+    ctx := &vm.webgl_ctxs[ctx_id]
+    if !gl_in_scissor(ctx, gx, gy) { << }
+    if !gl_depth_pass_at(ctx, gx, gy, fz) { << }
+    main_locs := hcore.aq_sel_i(fs.main_idx >= 0 && fs.main_idx < fs.funcs.len, fs.funcs[fs.main_idx].num_locals, 0)
+    $loc_buf := []JsGlVal{}
+    loc_cap := hcore.aq_max_i(16, main_locs + 16)
+    loc_buf.reserve(loc_cap)
+    for _ in 0:loc_cap { loc_buf.push(glv_float(0.0)) }
+    $fenv := GlExecEnv{
+        names: []string{}, vals: []JsGlVal{},
+        ro_names: ro_names, ro_vals: ro_vals,
+        globals: gl_clone_glvals(fs_init_globals), locals: loc_buf, bp: 0, cur_fn_locals: main_locs,
+        discarded: false, returned: false, break_hit: false, cont_hit: false,
+        front_facing: is_front, has_frag_depth: false, frag_depth: fz,
+        ret_val: glv_float(0.0), frag_coord: glv_vec4(f64(gx) + 0.5, f64(gy) + 0.5, fz, inv_w)
+    }
+    if fenv.globals.len >= 1 {
+        fenv.globals[0] = glv_vec4(0.0, 0.0, 0.0, 1.0)
+    }
+    for vi in 0:vs_var_names.len {
+        fsl := hcore.aq_sel_i(vi < vs_to_fs_slot.len, vs_to_fs_slot[vi], -1)
+        if fsl >= 0 {
+            gle_set_slot($&fenv, fsl, &vs_var_names[vi], glv_clone(&var_vals[vi]))
+        }
+    }
+    for oi in 0:fs.frag_outs.len {
+        osl := hcore.aq_sel_i(oi < fs.frag_out_slots.len, fs.frag_out_slots[oi], -1)
+        gle_set_slot($&fenv, osl, &fs.frag_outs[oi].name, glv_default_for(fs.frag_outs[oi].typ))
+    }
+    if fs.main_idx >= 0 && fs.main_idx < fs.funcs.len {
+        gl_exec_stmt(ctx, fs, $&fenv, fs.funcs[fs.main_idx].body_sid, 0)
+    }
+    if fenv.discarded { << }
+    gl_commit_fragment_env(vm, ctx_id, fs, &fenv, tw, th, gx, gy, fz)
+}
+
+fn gl_edge(ax f64, ay f64, bx f64, by f64, cx f64, cy f64) f64 {
+    << (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
+}
+
+fn gl_raster_triangle(vm $&JsVm, ctx_id int, prog &JsGlProgram, vs &JsGlShader, fs &JsGlShader,
+                      v0 &GlVertOut, v1 &GlVertOut, v2 &GlVertOut, tw int, th int,
+                      vflats &[]bool, vs_to_fs_slot &[]int,
+                      fenv $&GlExecEnv, fs_init_globals &[]JsGlVal) {
+    _ := prog
+    if v0.sz < 0.0 && v1.sz < 0.0 && v2.sz < 0.0 { << }
+    if v0.sz > 1.0 && v1.sz > 1.0 && v2.sz > 1.0 { << }
+    area := gl_edge(v0.sx, v0.sy, v1.sx, v1.sy, v2.sx, v2.sy)
+    if math.abs(area) < 1e-6 { << }
+    is_ccw := area < 0.0
+    $is_front := is_ccw
+    if vm.webgl_ctxs[ctx_id].front_face == 2304 { is_front = !is_ccw }
+    if vm.webgl_ctxs[ctx_id].cull_face {
+        cm := vm.webgl_ctxs[ctx_id].cull_mode
+        if cm == 1028 && is_front { << }
+        if cm == 1029 && !is_front { << }
+        if cm == 1032 { << }
+    }
+
+    $min_x := hcore.aq_clamp_i(int(math.floor(gl_min_f64(v0.sx, gl_min_f64(v1.sx, v2.sx)))), 0, tw - 1)
+    $max_x := hcore.aq_clamp_i(int(math.ceil(gl_max_f64(v0.sx, gl_max_f64(v1.sx, v2.sx)))), 0, tw - 1)
+    $min_y := hcore.aq_clamp_i(int(math.floor(gl_min_f64(v0.sy, gl_min_f64(v1.sy, v2.sy)))), 0, th - 1)
+    $max_y := hcore.aq_clamp_i(int(math.ceil(gl_max_f64(v0.sy, gl_max_f64(v1.sy, v2.sy)))), 0, th - 1)
+    if vm.webgl_ctxs[ctx_id].scissor_test {
+        sx0 := vm.webgl_ctxs[ctx_id].sc_x
+        sy0 := vm.webgl_ctxs[ctx_id].sc_y
+        sx1 := sx0 + vm.webgl_ctxs[ctx_id].sc_w - 1
+        sy1 := sy0 + vm.webgl_ctxs[ctx_id].sc_h - 1
+        if min_x < sx0 { min_x = sx0 }
+        if max_x > sx1 { max_x = sx1 }
+        if min_y < sy0 { min_y = sy0 }
+        if max_y > sy1 { max_y = sy1 }
+    }
+    if min_x > max_x || min_y > max_y { << }
+
+    main_locs := hcore.aq_sel_i(fs.main_idx >= 0 && fs.main_idx < fs.funcs.len, fs.funcs[fs.main_idx].num_locals, 0)
+    for gi in 0:fs_init_globals.len {
+        if gi < fenv.globals.len {
+            fenv.globals[gi] = glv_clone(&fs_init_globals[gi])
+        }
+    }
+    fenv.front_facing = is_front
+    fenv.bp = 0
+    fenv.cur_fn_locals = main_locs
+    has_main := fs.main_idx >= 0 && fs.main_idx < fs.funcs.len
+    main_bsid := hcore.aq_sel_i(has_main, fs.funcs[fs.main_idx].body_sid, -1)
+    nv := vs.varyings.len
+
+    inv_area := 1.0 / area
+    dw0_dx := (v2.sy - v1.sy) * inv_area
+    dw1_dx := (v0.sy - v2.sy) * inv_area
+    dw2_dx := (v1.sy - v0.sy) * inv_area
+    px0 := f64(min_x) + 0.5
+    v0_iw := v0.inv_w
+    v1_iw := v1.inv_w
+    v2_iw := v2.inv_w
+    do_depth := vm.webgl_ctxs[ctx_id].depth_test
+    $gy := min_y
+    while gy <= max_y {
+        py := f64(gy) + 0.5
+        $w0 := gl_edge(v1.sx, v1.sy, v2.sx, v2.sy, px0, py) * inv_area
+        $w1 := gl_edge(v2.sx, v2.sy, v0.sx, v0.sy, px0, py) * inv_area
+        $w2 := gl_edge(v0.sx, v0.sy, v1.sx, v1.sy, px0, py) * inv_area
+        $gx := min_x
+        while gx <= max_x {
+            if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
+                fz := w0 * v0.sz + w1 * v1.sz + w2 * v2.sz
+                $pass := true
+                if do_depth {
+                    pass = gl_depth_pass_at(&vm.webgl_ctxs[ctx_id], gx, gy, fz)
+                }
+                if pass {
+                    iw := w0 * v0_iw + w1 * v1_iw + w2 * v2_iw
+                    $corr_w := 1.0
+                    if math.abs(iw) > 1e-12 { corr_w = 1.0 / iw }
+                    if fenv.globals.len >= 1 {
+                        fenv.globals[0] = glv_vec4(0.0, 0.0, 0.0, 1.0)
+                    }
+                    if fenv.names.len > 0 {
+                        fenv.names = []string{}
+                        fenv.vals = []JsGlVal{}
+                    }
+                    for vi in 0:nv {
+                        fsl := vs_to_fs_slot[vi]
+                        if fsl < 0 || fsl >= fenv.globals.len { -> }
+                        if vflats[vi] {
+                            fenv.globals[fsl] = glv_clone(&v2.varyings[vi])
+                        } else {
+                            a := &v0.varyings[vi]
+                            b := &v1.varyings[vi]
+                            c := &v2.varyings[vi]
+                            k := a.kind
+                            if k == GLT_VEC3 {
+                                fenv.globals[fsl] = glv_vec3(
+                                    (w0 * a.x * v0_iw + w1 * b.x * v1_iw + w2 * c.x * v2_iw) * corr_w,
+                                    (w0 * a.y * v0_iw + w1 * b.y * v1_iw + w2 * c.y * v2_iw) * corr_w,
+                                    (w0 * a.z * v0_iw + w1 * b.z * v1_iw + w2 * c.z * v2_iw) * corr_w
+                                )
+                            } else if k == GLT_VEC4 {
+                                fenv.globals[fsl] = glv_vec4(
+                                    (w0 * a.x * v0_iw + w1 * b.x * v1_iw + w2 * c.x * v2_iw) * corr_w,
+                                    (w0 * a.y * v0_iw + w1 * b.y * v1_iw + w2 * c.y * v2_iw) * corr_w,
+                                    (w0 * a.z * v0_iw + w1 * b.z * v1_iw + w2 * c.z * v2_iw) * corr_w,
+                                    (w0 * a.w * v0_iw + w1 * b.w * v1_iw + w2 * c.w * v2_iw) * corr_w
+                                )
+                            } else if k == GLT_VEC2 {
+                                fenv.globals[fsl] = glv_vec2(
+                                    (w0 * a.x * v0_iw + w1 * b.x * v1_iw + w2 * c.x * v2_iw) * corr_w,
+                                    (w0 * a.y * v0_iw + w1 * b.y * v1_iw + w2 * c.y * v2_iw) * corr_w
+                                )
+                            } else if k == GLT_FLOAT {
+                                fenv.globals[fsl] = glv_float((w0 * a.x * v0_iw + w1 * b.x * v1_iw + w2 * c.x * v2_iw) * corr_w)
+                            } else {
+                                $iv := glv_default_for(k)
+                                ln := glv_vec_len(k)
+                                for ci in 0:ln {
+                                    val := (w0 * glv_comp_at(a, ci) * v0_iw +
+                                            w1 * glv_comp_at(b, ci) * v1_iw +
+                                            w2 * glv_comp_at(c, ci) * v2_iw) * corr_w
+                                    glv_set_comp($&iv, ci, val)
+                                }
+                                fenv.globals[fsl] = iv
+                            }
+                        }
+                    }
+                    for oi in 0:fs.frag_out_slots.len {
+                        osl := fs.frag_out_slots[oi]
+                        if osl >= 0 && osl < fenv.globals.len {
+                            fenv.globals[osl] = glv_default_for(fs.frag_outs[oi].typ)
+                        }
+                    }
+                    fenv.discarded = false
+                    fenv.returned = false
+                    fenv.break_hit = false
+                    fenv.cont_hit = false
+                    fenv.has_frag_depth = false
+                    fenv.frag_depth = fz
+                    fenv.front_facing = is_front
+                    fenv.bp = 0
+                    fenv.cur_fn_locals = main_locs
+                    fenv.frag_coord.x = f64(gx) + 0.5
+                    fenv.frag_coord.y = py
+                    fenv.frag_coord.z = fz
+                    fenv.frag_coord.w = iw
+                    if has_main {
+                        gl_exec_stmt(&vm.webgl_ctxs[ctx_id], fs, fenv, main_bsid, 0)
+                    }
+                    if !fenv.discarded {
+                        gl_commit_fragment_env(vm, ctx_id, fs, fenv, tw, th, gx, gy, fz)
+                    }
+                }
+            }
+            w0 += dw0_dx
+            w1 += dw1_dx
+            w2 += dw2_dx
+            gx += 1
+        }
+        gy += 1
+    }
+}
+
+fn gl_raster_line(vm $&JsVm, ctx_id int, prog &JsGlProgram, vs &JsGlShader, fs &JsGlShader,
+                 v0 &GlVertOut, v1 &GlVertOut, tw int, th int,
+                 vs_to_fs_slot &[]int,
+                 fs_ro_names &[]string, fs_ro_vals &[]JsGlVal, fs_init_globals &[]JsGlVal) {
+    dx := v1.sx - v0.sx
+    dy := v1.sy - v0.sy
+    steps := hcore.aq_max_i(1, int(math.ceil(gl_max_f64(math.abs(dx), math.abs(dy)))))
+    $vnames := []string{}
+    for vi in 0:vs.varyings.len { vnames.push(vs.varyings[vi].name + "") }
+    for s in 0:(steps + 1) {
+        t := f64(s) / f64(steps)
+        gx := int(math.floor(v0.sx + dx * t))
+        gy := int(math.floor(v0.sy + dy * t))
+        fz := v0.sz * (1.0 - t) + v1.sz * t
+        iw := v0.inv_w * (1.0 - t) + v1.inv_w * t
+        $ivars := []JsGlVal{}
+        for vi in 0:vnames.len {
+            a := &v0.varyings[vi]
+            b := &v1.varyings[vi]
+            $iv := glv_default_for(a.kind)
+            for ci in 0:glv_vec_len(a.kind) {
+                glv_set_comp($&iv, ci, glv_comp_at(a, ci) * (1.0 - t) + glv_comp_at(b, ci) * t)
+            }
+            ivars.push(iv)
+        }
+        gl_emit_fragment(vm, ctx_id, prog, fs, tw, th, gx, gy, fz, iw, true, &ivars, &vnames, vs_to_fs_slot, fs_ro_names, fs_ro_vals, fs_init_globals)
+    }
+}
+
+struct GlFastTex2d {
+    pub active bool
+    pub unit int
+    pub tex_id int
+    pub uv_vi int
+    pub tint_r f64
+    pub tint_g f64
+    pub tint_b f64
+    pub tint_a f64
+    pub is_unit_tint bool
+}
+
+fn gl_build_ro_slots(sh &JsGlShader) []bool {
+    $ro := []bool{}
+    if sh.num_globals > 0 {
+        ro.resize_zero(sh.num_globals)
+    }
+    for i in 0:sh.uni_slots.len {
+        sl := sh.uni_slots[i]
+        if sl >= 0 && sl < ro.len { ro[sl] = true }
+    }
+    for i in 0:sh.const_slots.len {
+        sl := sh.const_slots[i]
+        if sl >= 0 && sl < ro.len { ro[sl] = true }
+    }
+    << ro
+}
+
+fn gl_is_ubo_name(nm &string, ubo_names &[]string) bool {
+    for i in 0:ubo_names.len {
+        if ubo_names[i] == *nm { << true }
+    }
+    << false
+}
+
+fn gl_expr_is_draw_const(sh &JsGlShader, eid int, is_ro_slot &[]bool, ubo_names &[]string, depth int) bool {
+    if eid < 0 || eid >= sh.exprs.len || depth > 32 { << false }
+    nd := &sh.exprs[eid]
+    k := nd.kind
+    if k == GLE_NUM || k == GLE_BOOL { << true }
+    if k == GLE_VAR {
+        sl := nd.var_slot
+        if sl >= 0 && sl < is_ro_slot.len { << is_ro_slot[sl] }
+        if sl < 0 && sl != -2 && sl != -3 && sl != -4 && nd.op.len > 0 {
+            << gl_is_ubo_name(&nd.op, ubo_names)
+        }
+        << false
+    }
+    if k == GLE_UNARY {
+        if nd.op == "++" || nd.op == "--" || nd.op == "post++" || nd.op == "post--" { << false }
+        << gl_expr_is_draw_const(sh, nd.a, is_ro_slot, ubo_names, depth + 1)
+    }
+    if k == GLE_BIN {
+        if !gl_expr_is_draw_const(sh, nd.a, is_ro_slot, ubo_names, depth + 1) { << false }
+        << gl_expr_is_draw_const(sh, nd.b, is_ro_slot, ubo_names, depth + 1)
+    }
+    if k == GLE_TERN {
+        if !gl_expr_is_draw_const(sh, nd.a, is_ro_slot, ubo_names, depth + 1) { << false }
+        if !gl_expr_is_draw_const(sh, nd.b, is_ro_slot, ubo_names, depth + 1) { << false }
+        << gl_expr_is_draw_const(sh, nd.c, is_ro_slot, ubo_names, depth + 1)
+    }
+    if k == GLE_FIELD {
+        << gl_expr_is_draw_const(sh, nd.a, is_ro_slot, ubo_names, depth + 1)
+    }
+    if k == GLE_INDEX {
+        if !gl_expr_is_draw_const(sh, nd.a, is_ro_slot, ubo_names, depth + 1) { << false }
+        << gl_expr_is_draw_const(sh, nd.b, is_ro_slot, ubo_names, depth + 1)
+    }
+    if k == GLE_CALL {
+        if nd.fn_idx >= 0 { << false }
+        if nd.op_id < GLBI_FLOAT || nd.op_id > GLBI_LOG { << false }
+        for ai in 0:nd.args.len {
+            if !gl_expr_is_draw_const(sh, nd.args[ai], is_ro_slot, ubo_names, depth + 1) { << false }
+        }
+        << true
+    }
+    << false
+}
+
+fn gl_expr_has_side_effects(sh &JsGlShader, eid int, depth int) bool {
+    if eid < 0 || eid >= sh.exprs.len || depth > 32 { << false }
+    k := sh.exprs[eid].kind
+    if k == GLE_ASSIGN { << true }
+    if k == GLE_UNARY {
+        op := &sh.exprs[eid].op
+        if *op == "++" || *op == "--" || *op == "post++" || *op == "post--" { << true }
+        << gl_expr_has_side_effects(sh, sh.exprs[eid].a, depth + 1)
+    }
+    if k == GLE_CALL && sh.exprs[eid].fn_idx >= 0 { << true }
+    ea := sh.exprs[eid].a
+    eb := sh.exprs[eid].b
+    ec := sh.exprs[eid].c
+    if ea >= 0 && gl_expr_has_side_effects(sh, ea, depth + 1) { << true }
+    if eb >= 0 && gl_expr_has_side_effects(sh, eb, depth + 1) { << true }
+    if ec >= 0 && gl_expr_has_side_effects(sh, ec, depth + 1) { << true }
+    if k == GLE_CALL {
+        for ai in 0:sh.exprs[eid].args.len {
+            if gl_expr_has_side_effects(sh, sh.exprs[eid].args[ai], depth + 1) { << true }
+        }
+    }
+    << false
+}
+
+fn gl_copy_expr_node(sh $&JsGlShader, dst int, src int) {
+    if dst < 0 || dst >= sh.exprs.len || src < 0 || src >= sh.exprs.len || dst == src { << }
+    $ca := []int{}
+    for ai in 0:sh.exprs[src].args.len { ca.push(sh.exprs[src].args[ai]) }
+    sh.exprs[dst] = JsGlExpr{
+        kind: sh.exprs[src].kind,
+        op: sh.exprs[src].op + "",
+        num: sh.exprs[src].num,
+        a: sh.exprs[src].a,
+        b: sh.exprs[src].b,
+        c: sh.exprs[src].c,
+        args: ca,
+        op_id: sh.exprs[src].op_id,
+        fn_idx: sh.exprs[src].fn_idx,
+        swz_len: sh.exprs[src].swz_len,
+        swz_mask: sh.exprs[src].swz_mask,
+        var_slot: sh.exprs[src].var_slot
+    }
+}
+
+fn gl_fold_draw_const_exprs(ctx &JsWebGlCtx, sh $&JsGlShader, cenv $&GlExecEnv, is_ro_slot &[]bool, ubo_names &[]string) {
+    for pass in 0:2 {
+        _ := pass
+        $changed := false
+        n := sh.exprs.len
+        for eid in 0:n {
+            k := sh.exprs[eid].kind
+            if k == GLE_BIN {
+                oid := sh.exprs[eid].op_id
+                is_and := oid == GLOP_AND || (oid == GLOP_NONE && sh.exprs[eid].op == "&&")
+                is_or := oid == GLOP_OR || (oid == GLOP_NONE && sh.exprs[eid].op == "||")
+                if is_and || is_or {
+                    ea := sh.exprs[eid].a
+                    eb := sh.exprs[eid].b
+                    if gl_expr_is_draw_const(sh, ea, is_ro_slot, ubo_names, 0) {
+                        av := gl_eval_expr(ctx, sh, cenv, ea, 0)
+                        if is_and {
+                            if av.x == 0.0 {
+                                sh.exprs[eid] = JsGlExpr{kind: GLE_BOOL, op: "false", num: 0.0, a: -1, b: -1, c: -1, args: []int{}, op_id: 0, fn_idx: -1, swz_len: 0, swz_mask: 0, var_slot: -1}
+                            } else {
+                                gl_copy_expr_node(sh, eid, eb)
+                            }
+                            changed = true
+                        } else {
+                            if av.x != 0.0 {
+                                sh.exprs[eid] = JsGlExpr{kind: GLE_BOOL, op: "true", num: 1.0, a: -1, b: -1, c: -1, args: []int{}, op_id: 0, fn_idx: -1, swz_len: 0, swz_mask: 0, var_slot: -1}
+                            } else {
+                                gl_copy_expr_node(sh, eid, eb)
+                            }
+                            changed = true
+                        }
+                    } else if gl_expr_is_draw_const(sh, eb, is_ro_slot, ubo_names, 0) && !gl_expr_has_side_effects(sh, ea, 0) {
+                        bv := gl_eval_expr(ctx, sh, cenv, eb, 0)
+                        if is_and && bv.x == 0.0 {
+                            sh.exprs[eid] = JsGlExpr{kind: GLE_BOOL, op: "false", num: 0.0, a: -1, b: -1, c: -1, args: []int{}, op_id: 0, fn_idx: -1, swz_len: 0, swz_mask: 0, var_slot: -1}
+                            changed = true
+                        } else if is_or && bv.x != 0.0 {
+                            sh.exprs[eid] = JsGlExpr{kind: GLE_BOOL, op: "true", num: 1.0, a: -1, b: -1, c: -1, args: []int{}, op_id: 0, fn_idx: -1, swz_len: 0, swz_mask: 0, var_slot: -1}
+                            changed = true
+                        }
+                    }
+                }
+            } else if k == GLE_TERN {
+                ea := sh.exprs[eid].a
+                if gl_expr_is_draw_const(sh, ea, is_ro_slot, ubo_names, 0) {
+                    av := gl_eval_expr(ctx, sh, cenv, ea, 0)
+                    pick := hcore.aq_sel_i(av.x != 0.0, sh.exprs[eid].b, sh.exprs[eid].c)
+                    gl_copy_expr_node(sh, eid, pick)
+                    changed = true
+                }
+            }
+        }
+        if !changed { <- }
+    }
+}
+
+fn gl_copy_stmt_node(sh $&JsGlShader, dst int, src int) {
+    if dst < 0 || dst >= sh.stmts.len || src < 0 || src >= sh.stmts.len || dst == src { << }
+    $ck := []int{}
+    for ki in 0:sh.stmts[src].kids.len { ck.push(sh.stmts[src].kids[ki]) }
+    sh.stmts[dst] = JsGlStmt{
+        kind: sh.stmts[src].kind,
+        name: sh.stmts[src].name + "",
+        typ: sh.stmts[src].typ,
+        e: sh.stmts[src].e,
+        s1: sh.stmts[src].s1,
+        s2: sh.stmts[src].s2,
+        s3: sh.stmts[src].s3,
+        kids: ck,
+        var_slot: sh.stmts[src].var_slot
+    }
+}
+
+fn gl_prune_stmt_rec(ctx &JsWebGlCtx, sh $&JsGlShader, cenv $&GlExecEnv, sid int, is_ro_slot &[]bool, ubo_names &[]string, depth int) {
+    if sid < 0 || sid >= sh.stmts.len || depth > 48 { << }
+    k := sh.stmts[sid].kind
+    if k == GLS_IF {
+        ce := sh.stmts[sid].e
+        s1 := sh.stmts[sid].s1
+        s2 := sh.stmts[sid].s2
+        if gl_expr_is_draw_const(sh, ce, is_ro_slot, ubo_names, 0) {
+            cv := gl_eval_expr(ctx, sh, cenv, ce, 0)
+            pick := hcore.aq_sel_i(cv.x != 0.0, s1, s2)
+            if pick >= 0 && pick < sh.stmts.len {
+                gl_prune_stmt_rec(ctx, sh, cenv, pick, is_ro_slot, ubo_names, depth + 1)
+                gl_copy_stmt_node(sh, sid, pick)
+            } else {
+                sh.stmts[sid] = JsGlStmt{kind: GLS_BLOCK, name: "", typ: 0, e: -1, s1: -1, s2: -1, s3: -1, kids: []int{}, var_slot: -1}
+            }
+            <<
+        }
+        if s1 >= 0 { gl_prune_stmt_rec(ctx, sh, cenv, s1, is_ro_slot, ubo_names, depth + 1) }
+        if s2 >= 0 { gl_prune_stmt_rec(ctx, sh, cenv, s2, is_ro_slot, ubo_names, depth + 1) }
+        <<
+    }
+    if k == GLS_BLOCK {
+        $new_kids := []int{}
+        orig_len := sh.stmts[sid].kids.len
+        for ki in 0:orig_len {
+            kid := sh.stmts[sid].kids[ki]
+            if kid < 0 || kid >= sh.stmts.len { -> }
+            gl_prune_stmt_rec(ctx, sh, cenv, kid, is_ro_slot, ubo_names, depth + 1)
+            if sh.stmts[kid].kind == GLS_BLOCK && sh.stmts[kid].kids.len == 0 {
+                ->
+            }
+            new_kids.push(kid)
+        }
+        sh.stmts[sid].kids = new_kids
+        <<
+    }
+    if k == GLS_WHILE {
+        s1 := sh.stmts[sid].s1
+        if s1 >= 0 { gl_prune_stmt_rec(ctx, sh, cenv, s1, is_ro_slot, ubo_names, depth + 1) }
+        <<
+    }
+    if k == GLS_FOR {
+        s1 := sh.stmts[sid].s1
+        s3 := sh.stmts[sid].s3
+        if s1 >= 0 { gl_prune_stmt_rec(ctx, sh, cenv, s1, is_ro_slot, ubo_names, depth + 1) }
+        if s3 >= 0 { gl_prune_stmt_rec(ctx, sh, cenv, s3, is_ro_slot, ubo_names, depth + 1) }
+        <<
+    }
+}
+
+fn gl_count_local_reads_expr(sh &JsGlShader, eid int, reads $&[]int, is_lhs_assign bool, depth int) {
+    if eid < 0 || eid >= sh.exprs.len || depth > 48 { << }
+    k := sh.exprs[eid].kind
+    if k == GLE_VAR {
+        if !is_lhs_assign {
+            sl := sh.exprs[eid].var_slot
+            if sl >= 10000 {
+                li := sl - 10000
+                if li >= 0 && li < reads.len { reads[li] += 1 }
+            }
+        }
+        <<
+    }
+    if k == GLE_ASSIGN {
+        ea := sh.exprs[eid].a
+        eb := sh.exprs[eid].b
+        pure_eq := sh.exprs[eid].op == "="
+        gl_count_local_reads_expr(sh, ea, reads, pure_eq, depth + 1)
+        gl_count_local_reads_expr(sh, eb, reads, false, depth + 1)
+        <<
+    }
+    ea := sh.exprs[eid].a
+    eb := sh.exprs[eid].b
+    ec := sh.exprs[eid].c
+    if ea >= 0 { gl_count_local_reads_expr(sh, ea, reads, false, depth + 1) }
+    if eb >= 0 { gl_count_local_reads_expr(sh, eb, reads, false, depth + 1) }
+    if ec >= 0 { gl_count_local_reads_expr(sh, ec, reads, false, depth + 1) }
+    if k == GLE_CALL {
+        for ai in 0:sh.exprs[eid].args.len {
+            gl_count_local_reads_expr(sh, sh.exprs[eid].args[ai], reads, false, depth + 1)
+        }
+    }
+}
+
+fn gl_count_local_reads_stmt(sh &JsGlShader, sid int, reads $&[]int, depth int) {
+    if sid < 0 || sid >= sh.stmts.len || depth > 48 { << }
+    k := sh.stmts[sid].kind
+    if k == GLS_BLOCK {
+        for ki in 0:sh.stmts[sid].kids.len {
+            gl_count_local_reads_stmt(sh, sh.stmts[sid].kids[ki], reads, depth + 1)
+        }
+        <<
+    }
+    if k == GLS_DECL || k == GLS_EXPR || k == GLS_RETURN {
+        if sh.stmts[sid].e >= 0 { gl_count_local_reads_expr(sh, sh.stmts[sid].e, reads, false, depth + 1) }
+        <<
+    }
+    if k == GLS_IF {
+        if sh.stmts[sid].e >= 0 { gl_count_local_reads_expr(sh, sh.stmts[sid].e, reads, false, depth + 1) }
+        if sh.stmts[sid].s1 >= 0 { gl_count_local_reads_stmt(sh, sh.stmts[sid].s1, reads, depth + 1) }
+        if sh.stmts[sid].s2 >= 0 { gl_count_local_reads_stmt(sh, sh.stmts[sid].s2, reads, depth + 1) }
+        <<
+    }
+    if k == GLS_WHILE {
+        if sh.stmts[sid].e >= 0 { gl_count_local_reads_expr(sh, sh.stmts[sid].e, reads, false, depth + 1) }
+        if sh.stmts[sid].s1 >= 0 { gl_count_local_reads_stmt(sh, sh.stmts[sid].s1, reads, depth + 1) }
+        <<
+    }
+    if k == GLS_FOR {
+        if sh.stmts[sid].s1 >= 0 { gl_count_local_reads_stmt(sh, sh.stmts[sid].s1, reads, depth + 1) }
+        if sh.stmts[sid].e >= 0 { gl_count_local_reads_expr(sh, sh.stmts[sid].e, reads, false, depth + 1) }
+        if sh.stmts[sid].s3 >= 0 { gl_count_local_reads_stmt(sh, sh.stmts[sid].s3, reads, depth + 1) }
+        if sh.stmts[sid].s2 >= 0 { gl_count_local_reads_expr(sh, sh.stmts[sid].s2, reads, false, depth + 1) }
+        <<
+    }
+}
+
+fn gl_specialize_fs_for_draw(ctx &JsWebGlCtx, sh $&JsGlShader, cenv $&GlExecEnv, is_ro_slot &[]bool, ubo_names &[]string) {
+    if sh.main_idx < 0 || sh.main_idx >= sh.funcs.len { << }
+    gl_fold_draw_const_exprs(ctx, sh, cenv, is_ro_slot, ubo_names)
+    bsid := sh.funcs[sh.main_idx].body_sid
+    gl_prune_stmt_rec(ctx, sh, cenv, bsid, is_ro_slot, ubo_names, 0)
+    if sh.funcs.len == 1 && bsid >= 0 && bsid < sh.stmts.len && sh.stmts[bsid].kind == GLS_BLOCK {
+        nloc := sh.funcs[sh.main_idx].num_locals
+        if nloc > 0 && nloc <= 512 {
+            for _ in 0:2 {
+                $reads := []int{}
+                reads.resize_zero(nloc)
+                gl_count_local_reads_stmt(sh, bsid, $&reads, 0)
+                $new_kids := []int{}
+                $dropped := false
+                for ki in 0:sh.stmts[bsid].kids.len {
+                    kid := sh.stmts[bsid].kids[ki]
+                    if kid >= 0 && kid < sh.stmts.len && sh.stmts[kid].kind == GLS_DECL {
+                        sl := sh.stmts[kid].var_slot
+                        if sl >= 10000 {
+                            li := sl - 10000
+                            if li >= 0 && li < reads.len && reads[li] == 0 && !gl_expr_has_side_effects(sh, sh.stmts[kid].e, 0) {
+                                dropped = true
+                                ->
+                            }
+                        }
+                    }
+                    new_kids.push(kid)
+                }
+                if !dropped { <- }
+                sh.stmts[bsid].kids = new_kids
+            }
+        }
+    }
+}
+
+fn gl_find_vec2_varying_idx(vs &JsGlShader, fs_slot int, vflats &[]bool, vs_to_fs_slot &[]int) int {
+    if fs_slot < 0 { << -1 }
+    for vi in 0:vs_to_fs_slot.len {
+        if vs_to_fs_slot[vi] == fs_slot && vi < vs.varyings.len && vs.varyings[vi].typ == GLT_VEC2 && !vflats[vi] {
+            << vi
+        }
+    }
+    << -1
+}
+
+fn gl_match_tex2d_call(ctx &JsWebGlCtx, sh &JsGlShader, vs &JsGlShader, cenv $&GlExecEnv,
+                       eid int, is_ro_slot &[]bool, ubo_names &[]string,
+                       vflats &[]bool, vs_to_fs_slot &[]int,
+                       out_unit $&int, out_tid $&int, out_uv_vi $&int) bool {
+    if eid < 0 || eid >= sh.exprs.len { << false }
+    k := sh.exprs[eid].kind
+    if k != GLE_CALL || sh.exprs[eid].fn_idx >= 0 || sh.exprs[eid].args.len != 2 { << false }
+    oid := sh.exprs[eid].op_id
+    op := &sh.exprs[eid].op
+    if oid != GLBI_TEXTURE2D && oid != GLBI_TEXTURE && *op != "texture2D" && *op != "texture" { << false }
+    s_eid := sh.exprs[eid].args[0]
+    uv_eid := sh.exprs[eid].args[1]
+    if uv_eid < 0 || uv_eid >= sh.exprs.len || sh.exprs[uv_eid].kind != GLE_VAR { << false }
+    uv_vi := gl_find_vec2_varying_idx(vs, sh.exprs[uv_eid].var_slot, vflats, vs_to_fs_slot)
+    if uv_vi < 0 { << false }
+    if !gl_expr_is_draw_const(sh, s_eid, is_ro_slot, ubo_names, 0) { << false }
+    sv := gl_eval_expr(ctx, sh, cenv, s_eid, 0)
+    unit := hcore.aq_clamp_i(int(sv.x), 0, 15)
+    tid := gl2_tex_slot_for_sampler(ctx, GLT_SAMPLER2D, unit)
+    if tid < 0 || tid >= ctx.texs.len { << false }
+    t := &ctx.texs[tid]
+    if t.w <= 0 || t.h <= 0 || t.f32_data.len > 0 || t.rgba.len < t.w * t.h * 4 { << false }
+    *out_unit = unit
+    *out_tid = tid
+    *out_uv_vi = uv_vi
+    << true
+}
+
+fn gl_try_detect_fast_tex2d(vm &JsVm, ctx_id int, vs &JsGlShader, fs &JsGlShader,
+                            cenv $&GlExecEnv, is_ro_slot &[]bool, ubo_names &[]string,
+                            vflats &[]bool, vs_to_fs_slot &[]int) GlFastTex2d {
+    none_ft := GlFastTex2d{active: false, unit: 0, tex_id: -1, uv_vi: -1, tint_r: 1.0, tint_g: 1.0, tint_b: 1.0, tint_a: 1.0, is_unit_tint: true}
+    if fs.has_discard || fs.writes_frag_depth || fs.main_idx < 0 || fs.main_idx >= fs.funcs.len { << none_ft }
+    ctx := &vm.webgl_ctxs[ctx_id]
+    if ctx.active_query_id >= 0 || ctx.bound_fbo >= 0 { << none_ft }
+    if ctx.cid < 0 || ctx.cid >= vm.canvases.len { << none_ft }
+    if !ctx.mask_r || !ctx.mask_g || !ctx.mask_b || !ctx.mask_a { << none_ft }
+    if ctx.blend {
+        if ctx.blend_eq_rgb != 32774 || ctx.blend_eq_a != 32774 { << none_ft }
+        if ctx.blend_srgb != 770 || ctx.blend_drgb != 771 { << none_ft }
+        if (ctx.blend_sa != 1 && ctx.blend_sa != 770) || ctx.blend_da != 771 { << none_ft }
+    }
+    $out_slot := 0
+    if fs.version >= 300 {
+        if fs.frag_outs.len != 1 || fs.frag_out_slots.len < 1 { << none_ft }
+        out_loc := hcore.aq_sel_i(fs.frag_outs[0].loc >= 0, fs.frag_outs[0].loc, 0)
+        if out_loc != 0 { << none_ft }
+        out_slot = fs.frag_out_slots[0]
+    }
+    bsid := fs.funcs[fs.main_idx].body_sid
+    if bsid < 0 || bsid >= fs.stmts.len || fs.stmts[bsid].kind != GLS_BLOCK { << none_ft }
+    n_k := fs.stmts[bsid].kids.len
+    if n_k != 1 && n_k != 2 { << none_ft }
+
+    $tmp_slot := -1
+    $unit := 0
+    $tid := -1
+    $uv_vi := -1
+    $assign_eid := -1
+    if n_k == 2 {
+        s0 := fs.stmts[bsid].kids[0]
+        s1 := fs.stmts[bsid].kids[1]
+        if s0 < 0 || s0 >= fs.stmts.len || s1 < 0 || s1 >= fs.stmts.len { << none_ft }
+        if fs.stmts[s0].kind != GLS_DECL || fs.stmts[s0].typ != GLT_VEC4 || fs.stmts[s0].var_slot < 10000 { << none_ft }
+        if !gl_match_tex2d_call(ctx, fs, vs, cenv, fs.stmts[s0].e, is_ro_slot, ubo_names, vflats, vs_to_fs_slot, $&unit, $&tid, $&uv_vi) { << none_ft }
+        if fs.stmts[s1].kind != GLS_EXPR { << none_ft }
+        tmp_slot = fs.stmts[s0].var_slot
+        assign_eid = fs.stmts[s1].e
+    } else {
+        s0 := fs.stmts[bsid].kids[0]
+        if s0 < 0 || s0 >= fs.stmts.len || fs.stmts[s0].kind != GLS_EXPR { << none_ft }
+        assign_eid = fs.stmts[s0].e
+    }
+    if assign_eid < 0 || assign_eid >= fs.exprs.len { << none_ft }
+    if fs.exprs[assign_eid].kind != GLE_ASSIGN || fs.exprs[assign_eid].op != "=" { << none_ft }
+    lhs := fs.exprs[assign_eid].a
+    rhs := fs.exprs[assign_eid].b
+    if lhs < 0 || lhs >= fs.exprs.len || fs.exprs[lhs].kind != GLE_VAR || fs.exprs[lhs].var_slot != out_slot { << none_ft }
+    if rhs < 0 || rhs >= fs.exprs.len { << none_ft }
+
+    $tr := 1.0
+    $tg := 1.0
+    $tb := 1.0
+    $ta := 1.0
+    if tmp_slot >= 0 {
+        if fs.exprs[rhs].kind == GLE_VAR && fs.exprs[rhs].var_slot == tmp_slot {
+            // out = tmp
+        } else if fs.exprs[rhs].kind == GLE_BIN && (fs.exprs[rhs].op_id == GLOP_MUL || fs.exprs[rhs].op == "*") {
+            ma := fs.exprs[rhs].a
+            mb := fs.exprs[rhs].b
+            $c_eid := -1
+            if ma >= 0 && ma < fs.exprs.len && fs.exprs[ma].kind == GLE_VAR && fs.exprs[ma].var_slot == tmp_slot && gl_expr_is_draw_const(fs, mb, is_ro_slot, ubo_names, 0) {
+                c_eid = mb
+            } else if mb >= 0 && mb < fs.exprs.len && fs.exprs[mb].kind == GLE_VAR && fs.exprs[mb].var_slot == tmp_slot && gl_expr_is_draw_const(fs, ma, is_ro_slot, ubo_names, 0) {
+                c_eid = ma
+            } else {
+                << none_ft
+            }
+            cv := gl_eval_expr(ctx, fs, cenv, c_eid, 0)
+            if glv_vec_len(cv.kind) == 1 {
+                tr = cv.x
+                tg = cv.x
+                tb = cv.x
+                ta = cv.x
+            } else if cv.kind == GLT_VEC4 {
+                tr = cv.x
+                tg = cv.y
+                tb = cv.z
+                ta = cv.w
+            } else {
+                << none_ft
+            }
+        } else {
+            << none_ft
+        }
+    } else {
+        if gl_match_tex2d_call(ctx, fs, vs, cenv, rhs, is_ro_slot, ubo_names, vflats, vs_to_fs_slot, $&unit, $&tid, $&uv_vi) {
+            // out = texture2D(u_tex, v_uv)
+        } else if fs.exprs[rhs].kind == GLE_BIN && (fs.exprs[rhs].op_id == GLOP_MUL || fs.exprs[rhs].op == "*") {
+            ma := fs.exprs[rhs].a
+            mb := fs.exprs[rhs].b
+            $c_eid := -1
+            if gl_match_tex2d_call(ctx, fs, vs, cenv, ma, is_ro_slot, ubo_names, vflats, vs_to_fs_slot, $&unit, $&tid, $&uv_vi) && gl_expr_is_draw_const(fs, mb, is_ro_slot, ubo_names, 0) {
+                c_eid = mb
+            } else if gl_match_tex2d_call(ctx, fs, vs, cenv, mb, is_ro_slot, ubo_names, vflats, vs_to_fs_slot, $&unit, $&tid, $&uv_vi) && gl_expr_is_draw_const(fs, ma, is_ro_slot, ubo_names, 0) {
+                c_eid = ma
+            } else {
+                << none_ft
+            }
+            cv := gl_eval_expr(ctx, fs, cenv, c_eid, 0)
+            if glv_vec_len(cv.kind) == 1 {
+                tr = cv.x
+                tg = cv.x
+                tb = cv.x
+                ta = cv.x
+            } else if cv.kind == GLT_VEC4 {
+                tr = cv.x
+                tg = cv.y
+                tb = cv.z
+                ta = cv.w
+            } else {
+                << none_ft
+            }
+        } else {
+            << none_ft
+        }
+    }
+    is_unit := math.abs(tr - 1.0) < 1e-6 && math.abs(tg - 1.0) < 1e-6 && math.abs(tb - 1.0) < 1e-6 && math.abs(ta - 1.0) < 1e-6
+    << GlFastTex2d{active: true, unit: unit, tex_id: tid, uv_vi: uv_vi, tint_r: tr, tint_g: tg, tint_b: tb, tint_a: ta, is_unit_tint: is_unit}
+}
+
+fn gl_raster_triangle_fast_tex2d(vm $&JsVm, ctx_id int, ft &GlFastTex2d,
+                                 v0 &GlVertOut, v1 &GlVertOut, v2 &GlVertOut, tw int, th int) {
+    if v0.sz < 0.0 && v1.sz < 0.0 && v2.sz < 0.0 { << }
+    if v0.sz > 1.0 && v1.sz > 1.0 && v2.sz > 1.0 { << }
+    area := gl_edge(v0.sx, v0.sy, v1.sx, v1.sy, v2.sx, v2.sy)
+    if math.abs(area) < 1e-6 { << }
+    is_ccw := area < 0.0
+    $is_front := is_ccw
+    if vm.webgl_ctxs[ctx_id].front_face == 2304 { is_front = !is_ccw }
+    if vm.webgl_ctxs[ctx_id].cull_face {
+        cm := vm.webgl_ctxs[ctx_id].cull_mode
+        if cm == 1028 && is_front { << }
+        if cm == 1029 && !is_front { << }
+        if cm == 1032 { << }
+    }
+    $min_x := hcore.aq_clamp_i(int(math.floor(gl_min_f64(v0.sx, gl_min_f64(v1.sx, v2.sx)))), 0, tw - 1)
+    $max_x := hcore.aq_clamp_i(int(math.ceil(gl_max_f64(v0.sx, gl_max_f64(v1.sx, v2.sx)))), 0, tw - 1)
+    $min_y := hcore.aq_clamp_i(int(math.floor(gl_min_f64(v0.sy, gl_min_f64(v1.sy, v2.sy)))), 0, th - 1)
+    $max_y := hcore.aq_clamp_i(int(math.ceil(gl_max_f64(v0.sy, gl_max_f64(v1.sy, v2.sy)))), 0, th - 1)
+    if vm.webgl_ctxs[ctx_id].scissor_test {
+        sx0 := vm.webgl_ctxs[ctx_id].sc_x
+        sy0 := vm.webgl_ctxs[ctx_id].sc_y
+        sx1 := sx0 + vm.webgl_ctxs[ctx_id].sc_w - 1
+        sy1 := sy0 + vm.webgl_ctxs[ctx_id].sc_h - 1
+        if min_x < sx0 { min_x = sx0 }
+        if max_x > sx1 { max_x = sx1 }
+        if min_y < sy0 { min_y = sy0 }
+        if max_y > sy1 { max_y = sy1 }
+    }
+    if min_x > max_x || min_y > max_y { << }
+
+    cid := vm.webgl_ctxs[ctx_id].cid
+    tid := ft.tex_id
+    tex_w := vm.webgl_ctxs[ctx_id].texs[tid].w
+    tex_h := vm.webgl_ctxs[ctx_id].texs[tid].h
+    $mag := vm.webgl_ctxs[ctx_id].texs[tid].mag_filter
+    $ws := vm.webgl_ctxs[ctx_id].texs[tid].wrap_s
+    $wt := vm.webgl_ctxs[ctx_id].texs[tid].wrap_t
+    if ft.unit >= 0 && ft.unit < vm.webgl_ctxs[ctx_id].sampler_units.len {
+        sid := vm.webgl_ctxs[ctx_id].sampler_units[ft.unit]
+        if sid >= 0 && sid < vm.webgl_ctxs[ctx_id].samplers.len {
+            mag = vm.webgl_ctxs[ctx_id].samplers[sid].mag_filter
+            ws = vm.webgl_ctxs[ctx_id].samplers[sid].wrap_s
+            wt = vm.webgl_ctxs[ctx_id].samplers[sid].wrap_t
+        }
+    }
+    do_depth := vm.webgl_ctxs[ctx_id].depth_test
+    do_dmask := vm.webgl_ctxs[ctx_id].depth_mask
+    d_func := vm.webgl_ctxs[ctx_id].depth_func
+    do_blend := vm.webgl_ctxs[ctx_id].blend
+    sa_is_one := vm.webgl_ctxs[ctx_id].blend_sa == 1
+    is_nearest := mag == 9728
+
+    uv_vi := ft.uv_vi
+    u0 := v0.varyings[uv_vi].x
+    vv0 := v0.varyings[uv_vi].y
+    u1 := v1.varyings[uv_vi].x
+    vv1 := v1.varyings[uv_vi].y
+    u2 := v2.varyings[uv_vi].x
+    vv2 := v2.varyings[uv_vi].y
+    v0_iw := v0.inv_w
+    v1_iw := v1.inv_w
+    v2_iw := v2.inv_w
+    is_affine := math.abs(v0_iw - 1.0) < 1e-6 && math.abs(v1_iw - 1.0) < 1e-6 && math.abs(v2_iw - 1.0) < 1e-6
+
+    inv_area := 1.0 / area
+    dw0_dx := (v2.sy - v1.sy) * inv_area
+    dw1_dx := (v0.sy - v2.sy) * inv_area
+    dw2_dx := (v1.sy - v0.sy) * inv_area
+    px0 := f64(min_x) + 0.5
+    $wrote_any := false
+    rgba := &vm.webgl_ctxs[ctx_id].texs[tid].rgba
+    pix := $&vm.canvases[cid].pixels
+    max_tx := tex_w - 1
+    max_ty := tex_h - 1
+
+    if is_affine && !do_depth && ws == 33071 && wt == 33071 && ft.is_unit_tint {
+        du_dx := dw0_dx * u0 + dw1_dx * u1 + dw2_dx * u2
+        dv_dx := dw0_dx * vv0 + dw1_dx * vv1 + dw2_dx * vv2
+        tw_f := f64(tex_w)
+        th_f := f64(tex_h)
+        du_fp := int(du_dx * tw_f * 65536.0)
+        dv_fp := int(dv_dx * th_f * 65536.0)
+        $gy := min_y
+        while gy <= max_y {
+            py := f64(gy) + 0.5
+            $w0 := gl_edge(v1.sx, v1.sy, v2.sx, v2.sy, px0, py) * inv_area
+            $w1 := gl_edge(v2.sx, v2.sy, v0.sx, v0.sy, px0, py) * inv_area
+            $w2 := gl_edge(v0.sx, v0.sy, v1.sx, v1.sy, px0, py) * inv_area
+            $u_fp := int((w0 * u0 + w1 * u1 + w2 * u2) * tw_f * 65536.0)
+            $v_fp := int((w0 * vv0 + w1 * vv1 + w2 * vv2) * th_f * 65536.0)
+            row_off := (th - 1 - gy) * tw
+            $gx := min_x
+            while gx <= max_x {
+                if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
+                    $sr := 0
+                    $sg := 0
+                    $sb := 0
+                    $sa := 255
+                    if is_nearest {
+                        $tx := u_fp >> 16
+                        $ty := v_fp >> 16
+                        if tx < 0 { tx = 0 } else if tx > max_tx { tx = max_tx }
+                        if ty < 0 { ty = 0 } else if ty > max_ty { ty = max_ty }
+                        toff := (ty * tex_w + tx) << 2
+                        sr = int(rgba[toff] & 255)
+                        sg = int(rgba[toff + 1] & 255)
+                        sb = int(rgba[toff + 2] & 255)
+                        sa = int(rgba[toff + 3] & 255)
+                    } else {
+                        fx_fp := u_fp - 32768
+                        fy_fp := v_fp - 32768
+                        $x0 := fx_fp >> 16
+                        $y0 := fy_fp >> 16
+                        fx := (fx_fp & 65535) >> 8
+                        fy := (fy_fp & 65535) >> 8
+                        $x1 := x0 + 1
+                        $y1 := y0 + 1
+                        if x0 < 0 { x0 = 0 } else if x0 > max_tx { x0 = max_tx }
+                        if x1 < 0 { x1 = 0 } else if x1 > max_tx { x1 = max_tx }
+                        if y0 < 0 { y0 = 0 } else if y0 > max_ty { y0 = max_ty }
+                        if y1 < 0 { y1 = 0 } else if y1 > max_ty { y1 = max_ty }
+                        ifx := 256 - fx
+                        ify := 256 - fy
+                        r0_off := (y0 * tex_w) << 2
+                        r1_off := (y1 * tex_w) << 2
+                        o00 := r0_off + (x0 << 2)
+                        o10 := r0_off + (x1 << 2)
+                        o01 := r1_off + (x0 << 2)
+                        o11 := r1_off + (x1 << 2)
+                        w00 := ifx * ify
+                        w10 := fx * ify
+                        w01 := ifx * fy
+                        w11 := fx * fy
+                        sr = (int(rgba[o00] & 255) * w00 + int(rgba[o10] & 255) * w10 + int(rgba[o01] & 255) * w01 + int(rgba[o11] & 255) * w11 + 32768) >> 16
+                        sg = (int(rgba[o00 + 1] & 255) * w00 + int(rgba[o10 + 1] & 255) * w10 + int(rgba[o01 + 1] & 255) * w01 + int(rgba[o11 + 1] & 255) * w11 + 32768) >> 16
+                        sb = (int(rgba[o00 + 2] & 255) * w00 + int(rgba[o10 + 2] & 255) * w10 + int(rgba[o01 + 2] & 255) * w01 + int(rgba[o11 + 2] & 255) * w11 + 32768) >> 16
+                        sa = (int(rgba[o00 + 3] & 255) * w00 + int(rgba[o10 + 3] & 255) * w10 + int(rgba[o01 + 3] & 255) * w01 + int(rgba[o11 + 3] & 255) * w11 + 32768) >> 16
+                    }
+                    pidx := row_off + gx
+                    if !do_blend || sa == 255 {
+                        pix[pidx] = (u32(sa) << u32(24)) | (u32(sr) << u32(16)) | (u32(sg) << u32(8)) | u32(sb)
+                        wrote_any = true
+                    } else if sa > 0 {
+                        cur := pix[pidx]
+                        dr := int((cur >> u32(16)) & u32(255))
+                        dg := int((cur >> u32(8)) & u32(255))
+                        db := int(cur & u32(255))
+                        da := int((cur >> u32(24)) & u32(255))
+                        inv_a := 255 - sa
+                        orr := (sr * sa + dr * inv_a + 127) / 255
+                        ogg := (sg * sa + dg * inv_a + 127) / 255
+                        obb := (sb * sa + db * inv_a + 127) / 255
+                        $oa := (sa * sa + da * inv_a + 127) / 255
+                        if sa_is_one {
+                            oa = sa + (da * inv_a + 127) / 255
+                            if oa > 255 { oa = 255 }
+                        }
+                        pix[pidx] = (u32(oa) << u32(24)) | (u32(orr) << u32(16)) | (u32(ogg) << u32(8)) | u32(obb)
+                        wrote_any = true
+                    }
+                }
+                w0 += dw0_dx
+                w1 += dw1_dx
+                w2 += dw2_dx
+                u_fp += du_fp
+                v_fp += dv_fp
+                gx += 1
+            }
+            gy += 1
+        }
+        if wrote_any { vm.canvases[cid].dirty = true }
+        <<
+    }
+
+    $gy := min_y
+    while gy <= max_y {
+        py := f64(gy) + 0.5
+        $w0 := gl_edge(v1.sx, v1.sy, v2.sx, v2.sy, px0, py) * inv_area
+        $w1 := gl_edge(v2.sx, v2.sy, v0.sx, v0.sy, px0, py) * inv_area
+        $w2 := gl_edge(v0.sx, v0.sy, v1.sx, v1.sy, px0, py) * inv_area
+        row_off := (th - 1 - gy) * tw
+        $gx := min_x
+        while gx <= max_x {
+            if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
+                fz := w0 * v0.sz + w1 * v1.sz + w2 * v2.sz
+                $pass := true
+                if do_depth && gx >= 0 && gy >= 0 && gx < vm.webgl_ctxs[ctx_id].depth_w && gy < vm.webgl_ctxs[ctx_id].depth_h {
+                    didx := gy * vm.webgl_ctxs[ctx_id].depth_w + gx
+                    if didx < vm.webgl_ctxs[ctx_id].depth_buf.len {
+                        pass = gl_depth_pass(d_func, fz, f64(vm.webgl_ctxs[ctx_id].depth_buf[didx]))
+                    }
+                }
+                if pass {
+                    iw := w0 * v0_iw + w1 * v1_iw + w2 * v2_iw
+                    $corr_w := 1.0
+                    if math.abs(iw) > 1e-12 { corr_w = 1.0 / iw }
+                    tu := (w0 * u0 * v0_iw + w1 * u1 * v1_iw + w2 * u2 * v2_iw) * corr_w
+                    tv := (w0 * vv0 * v0_iw + w1 * vv1 * v1_iw + w2 * vv2 * v2_iw) * corr_w
+                    tcol := gl2_sample_tex(&vm.webgl_ctxs[ctx_id], GLT_SAMPLER2D, ft.unit, &glv_vec2(tu, tv))
+                    sr := hcore.aq_clamp_i(int(math.round(gl_clamp_f64(tcol.x * ft.tint_r, 0.0, 1.0) * 255.0)), 0, 255)
+                    sg := hcore.aq_clamp_i(int(math.round(gl_clamp_f64(tcol.y * ft.tint_g, 0.0, 1.0) * 255.0)), 0, 255)
+                    sb := hcore.aq_clamp_i(int(math.round(gl_clamp_f64(tcol.z * ft.tint_b, 0.0, 1.0) * 255.0)), 0, 255)
+                    sa := hcore.aq_clamp_i(int(math.round(gl_clamp_f64(tcol.w * ft.tint_a, 0.0, 1.0) * 255.0)), 0, 255)
+                    if do_depth && do_dmask && gx >= 0 && gy >= 0 && gx < vm.webgl_ctxs[ctx_id].depth_w && gy < vm.webgl_ctxs[ctx_id].depth_h {
+                        didx := gy * vm.webgl_ctxs[ctx_id].depth_w + gx
+                        if didx < vm.webgl_ctxs[ctx_id].depth_buf.len {
+                            vm.webgl_ctxs[ctx_id].depth_buf[didx] = f32(fz)
+                        }
+                    }
+                    pidx := row_off + gx
+                    if !do_blend || sa == 255 {
+                        pix[pidx] = (u32(sa) << u32(24)) | (u32(sr) << u32(16)) | (u32(sg) << u32(8)) | u32(sb)
+                    } else if sa > 0 {
+                        cur := pix[pidx]
+                        dr := int((cur >> u32(16)) & u32(255))
+                        dg := int((cur >> u32(8)) & u32(255))
+                        db := int(cur & u32(255))
+                        da := int((cur >> u32(24)) & u32(255))
+                        inv_a := 255 - sa
+                        orr := (sr * sa + dr * inv_a + 127) / 255
+                        ogg := (sg * sa + dg * inv_a + 127) / 255
+                        obb := (sb * sa + db * inv_a + 127) / 255
+                        $oa := (sa * sa + da * inv_a + 127) / 255
+                        if sa_is_one {
+                            oa = sa + (da * inv_a + 127) / 255
+                            if oa > 255 { oa = 255 }
+                        }
+                        pix[pidx] = (u32(oa) << u32(24)) | (u32(orr) << u32(16)) | (u32(ogg) << u32(8)) | u32(obb)
+                    }
+                    wrote_any = true
+                }
+            }
+            w0 += dw0_dx
+            w1 += dw1_dx
+            w2 += dw2_dx
+            gx += 1
+        }
+        gy += 1
+    }
+    if wrote_any { vm.canvases[cid].dirty = true }
+}
+
+fn gl_draw_indices_instanced(vm $&JsVm, ctx_id int, mode int, indices &[]int, inst_cnt_in int) {
+    if ctx_id < 0 || ctx_id >= vm.webgl_ctxs.len { << }
+    inst_cnt := hcore.aq_max_i(0, inst_cnt_in)
+    if inst_cnt == 0 || indices.len == 0 { << }
+    ctx_pid := vm.webgl_ctxs[ctx_id].cur_prog
+    if ctx_pid < 0 || ctx_pid >= vm.webgl_ctxs[ctx_id].progs.len { << }
+    prog := gl_clone_prog(&vm.webgl_ctxs[ctx_id].progs[ctx_pid])
+    if !prog.linked || prog.vs_id < 0 || prog.fs_id < 0 { << }
+    vs_id := prog.vs_id
+    fs_id := prog.fs_id
+    vs := gl_clone_shader(&vm.webgl_ctxs[ctx_id].shaders[vs_id])
+    $fs := gl_clone_shader(&vm.webgl_ctxs[ctx_id].shaders[fs_id])
+    $tw := 300
+    $th := 150
+    gl_target_dims(vm, &vm.webgl_ctxs[ctx_id], $&tw, $&th)
+    if tw <= 0 || th <= 0 { << }
+    if vm.webgl_ctxs[ctx_id].depth_test {
+        if vm.webgl_ctxs[ctx_id].bound_fbo < 0 {
+            gl_ensure_depth_buf($&vm.webgl_ctxs[ctx_id], tw, th)
+        }
+    }
+    $ubo_names := []string{}
+    $ubo_vals := []JsGlVal{}
+    gl2_build_ubo_uniforms(&vm.webgl_ctxs[ctx_id], &prog, $&ubo_names, $&ubo_vals)
+
+    empty_rn := []string{}
+    empty_rv := []JsGlVal{}
+    $vs_init_globals := []JsGlVal{}
+    vs_init_globals.reserve(vs.num_globals)
+    for _ in 0:vs.num_globals { vs_init_globals.push(glv_float(0.0)) }
+    $vs_cenv := GlExecEnv{
+        names: []string{}, vals: []JsGlVal{},
+        ro_names: &empty_rn, ro_vals: &empty_rv,
+        globals: vs_init_globals, locals: []JsGlVal{}, bp: 0, cur_fn_locals: 0,
+        discarded: false, returned: false, break_hit: false, cont_hit: false,
+        front_facing: true, has_frag_depth: false, frag_depth: 0.0,
+        ret_val: glv_float(0.0), frag_coord: glv_vec4(0.0, 0.0, 0.0, 1.0)
+    }
+    for bi in 0:ubo_names.len {
+        gle_set($&vs_cenv, &ubo_names[bi], glv_clone(&ubo_vals[bi]))
+    }
+    for ui in 0:prog.uni_names.len {
+        un_p := &prog.uni_names[ui]
+        $in_vs := false
+        $uslot := -1
+        for svi in 0:vs.uniforms.len {
+            if vs.uniforms[svi].name == *un_p {
+                in_vs = true
+                if svi < vs.uni_slots.len { uslot = vs.uni_slots[svi] }
+                <-
+            }
+        }
+        if in_vs {
+            gle_set_slot($&vs_cenv, uslot, un_p, glv_clone(&prog.uni_vals[ui]))
+            gle_set($&vs_cenv, un_p, glv_clone(&prog.uni_vals[ui]))
+        }
+    }
+    for ci in 0:vs.consts.len {
+        cv := gl_eval_expr(&vm.webgl_ctxs[ctx_id], &vs, $&vs_cenv, vs.consts[ci].expr_id, 0)
+        csl := hcore.aq_sel_i(ci < vs.const_slots.len, vs.const_slots[ci], -1)
+        co := glv_coerce(&cv, vs.consts[ci].typ)
+        gle_set_slot($&vs_cenv, csl, &vs.consts[ci].name, glv_clone(&co))
+        gle_set($&vs_cenv, &vs.consts[ci].name, co)
+    }
+
+    $fs_init_globals := []JsGlVal{}
+    fs_init_globals.reserve(fs.num_globals)
+    for _ in 0:fs.num_globals { fs_init_globals.push(glv_float(0.0)) }
+    $fs_cenv := GlExecEnv{
+        names: []string{}, vals: []JsGlVal{},
+        ro_names: &empty_rn, ro_vals: &empty_rv,
+        globals: fs_init_globals, locals: []JsGlVal{}, bp: 0, cur_fn_locals: 0,
+        discarded: false, returned: false, break_hit: false, cont_hit: false,
+        front_facing: true, has_frag_depth: false, frag_depth: 0.0,
+        ret_val: glv_float(0.0), frag_coord: glv_vec4(0.0, 0.0, 0.0, 1.0)
+    }
+    for bi in 0:ubo_names.len {
+        gle_set($&fs_cenv, &ubo_names[bi], glv_clone(&ubo_vals[bi]))
+    }
+    for ui in 0:prog.uni_names.len {
+        un_p := &prog.uni_names[ui]
+        $in_fs := false
+        $uslot := -1
+        for sfi in 0:fs.uniforms.len {
+            if fs.uniforms[sfi].name == *un_p {
+                in_fs = true
+                if sfi < fs.uni_slots.len { uslot = fs.uni_slots[sfi] }
+                <-
+            }
+        }
+        if in_fs {
+            gle_set_slot($&fs_cenv, uslot, un_p, glv_clone(&prog.uni_vals[ui]))
+            gle_set($&fs_cenv, un_p, glv_clone(&prog.uni_vals[ui]))
+        }
+    }
+    for ci in 0:fs.consts.len {
+        cv := gl_eval_expr(&vm.webgl_ctxs[ctx_id], &fs, $&fs_cenv, fs.consts[ci].expr_id, 0)
+        csl := hcore.aq_sel_i(ci < fs.const_slots.len, fs.const_slots[ci], -1)
+        co := glv_coerce(&cv, fs.consts[ci].typ)
+        gle_set_slot($&fs_cenv, csl, &fs.consts[ci].name, glv_clone(&co))
+        gle_set($&fs_cenv, &fs.consts[ci].name, co)
+    }
+
+    $vflats := []bool{}
+    $vs_to_fs_slot := []int{}
+    for vi in 0:vs.varyings.len {
+        $is_fl := vs.varyings[vi].flat
+        $fsl := -1
+        for fvi in 0:fs.varyings.len {
+            if fs.varyings[fvi].name == vs.varyings[vi].name {
+                if fs.varyings[fvi].flat { is_fl = true }
+                if fvi < fs.varying_slots.len { fsl = fs.varying_slots[fvi] }
+                <-
+            }
+        }
+        vflats.push(is_fl)
+        vs_to_fs_slot.push(fsl)
+    }
+
+    fs_ro_slots := gl_build_ro_slots(&fs)
+    gl_specialize_fs_for_draw(&vm.webgl_ctxs[ctx_id], $&fs, $&fs_cenv, &fs_ro_slots, &ubo_names)
+    fast_tex := gl_try_detect_fast_tex2d(vm, ctx_id, &vs, &fs, $&fs_cenv, &fs_ro_slots, &ubo_names, &vflats, &vs_to_fs_slot)
+
+    $min_vi := indices[0]
+    $max_vi := indices[0]
+    for i in 1:indices.len {
+        vi := indices[i]
+        if vi < min_vi { min_vi = vi }
+        if vi > max_vi { max_vi = vi }
+    }
+    use_vcache := min_vi >= 0 && max_vi < 65536
+
+    vs_main_locs := hcore.aq_sel_i(vs.main_idx >= 0 && vs.main_idx < vs.funcs.len, vs.funcs[vs.main_idx].num_locals, 0)
+    $vs_loc_buf := []JsGlVal{}
+    vs_loc_cap := hcore.aq_max_i(32, vs_main_locs + 32)
+    vs_loc_buf.reserve(vs_loc_cap)
+    for _ in 0:vs_loc_cap { vs_loc_buf.push(glv_float(0.0)) }
+    $venv := GlExecEnv{
+        names: []string{}, vals: []JsGlVal{},
+        ro_names: &vs_cenv.names, ro_vals: &vs_cenv.vals,
+        globals: gl_clone_glvals(&vs_cenv.globals), locals: vs_loc_buf, bp: 0, cur_fn_locals: vs_main_locs,
+        discarded: false, returned: false, break_hit: false, cont_hit: false,
+        front_facing: true, has_frag_depth: false, frag_depth: 0.0,
+        ret_val: glv_float(0.0), frag_coord: glv_vec4(0.0, 0.0, 0.0, 1.0)
+    }
+
+    fs_main_locs := hcore.aq_sel_i(fs.main_idx >= 0 && fs.main_idx < fs.funcs.len, fs.funcs[fs.main_idx].num_locals, 0)
+    $fs_loc_buf := []JsGlVal{}
+    fs_loc_cap := hcore.aq_max_i(32, fs_main_locs + 32)
+    fs_loc_buf.reserve(fs_loc_cap)
+    for _ in 0:fs_loc_cap { fs_loc_buf.push(glv_float(0.0)) }
+    $fenv := GlExecEnv{
+        names: []string{}, vals: []JsGlVal{},
+        ro_names: &fs_cenv.names, ro_vals: &fs_cenv.vals,
+        globals: gl_clone_glvals(&fs_cenv.globals), locals: fs_loc_buf, bp: 0, cur_fn_locals: fs_main_locs,
+        discarded: false, returned: false, break_hit: false, cont_hit: false,
+        front_facing: true, has_frag_depth: false, frag_depth: 0.0,
+        ret_val: glv_float(0.0), frag_coord: glv_vec4(0.0, 0.0, 0.0, 1.0)
+    }
+
+    for inst_id in 0:inst_cnt {
+        $uniq_v := []GlVertOut{}
+        $idx_map := []int{}
+        idx_map.reserve(indices.len)
+        if use_vcache {
+            $v_slot := []int{}
+            v_slot.reserve(max_vi + 1)
+            for _ in 0:(max_vi + 1) { v_slot.push(-1) }
+            for i in 0:indices.len {
+                vi := indices[i]
+                $sl := v_slot[vi]
+                if sl < 0 {
+                    sl = uniq_v.len
+                    v_slot[vi] = sl
+                    uniq_v.push(gl_run_vs(&vm.webgl_ctxs[ctx_id], &prog, &vs, vi, inst_id, $&venv, &vs_cenv.globals))
+                }
+                idx_map.push(sl)
+            }
+        } else {
+            uniq_v.reserve(indices.len)
+            for i in 0:indices.len {
+                idx_map.push(i)
+                uniq_v.push(gl_run_vs(&vm.webgl_ctxs[ctx_id], &prog, &vs, indices[i], inst_id, $&venv, &vs_cenv.globals))
+            }
+        }
+        if mode == 4 {
+            $i := 0
+            while i + 2 < idx_map.len {
+                s0 := idx_map[i]
+                s1 := idx_map[i + 1]
+                s2 := idx_map[i + 2]
+                if fast_tex.active {
+                    gl_raster_triangle_fast_tex2d(vm, ctx_id, &fast_tex, &uniq_v[s0], &uniq_v[s1], &uniq_v[s2], tw, th)
+                } else {
+                    gl_raster_triangle(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s0], &uniq_v[s1], &uniq_v[s2], tw, th, &vflats, &vs_to_fs_slot, $&fenv, &fs_cenv.globals)
+                }
+                i += 3
+            }
+        } else if mode == 5 {
+            for i in 0:(idx_map.len - 2) {
+                s0 := idx_map[i]
+                s1 := idx_map[i + 1]
+                s2 := idx_map[i + 2]
+                if fast_tex.active {
+                    if (i & 1) == 0 {
+                        gl_raster_triangle_fast_tex2d(vm, ctx_id, &fast_tex, &uniq_v[s0], &uniq_v[s1], &uniq_v[s2], tw, th)
+                    } else {
+                        gl_raster_triangle_fast_tex2d(vm, ctx_id, &fast_tex, &uniq_v[s1], &uniq_v[s0], &uniq_v[s2], tw, th)
+                    }
+                } else if (i & 1) == 0 {
+                    gl_raster_triangle(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s0], &uniq_v[s1], &uniq_v[s2], tw, th, &vflats, &vs_to_fs_slot, $&fenv, &fs_cenv.globals)
+                } else {
+                    gl_raster_triangle(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s1], &uniq_v[s0], &uniq_v[s2], tw, th, &vflats, &vs_to_fs_slot, $&fenv, &fs_cenv.globals)
+                }
+            }
+        } else if mode == 6 && idx_map.len >= 3 {
+            s0 := idx_map[0]
+            for i in 1:(idx_map.len - 1) {
+                s1 := idx_map[i]
+                s2 := idx_map[i + 1]
+                if fast_tex.active {
+                    gl_raster_triangle_fast_tex2d(vm, ctx_id, &fast_tex, &uniq_v[s0], &uniq_v[s1], &uniq_v[s2], tw, th)
+                } else {
+                    gl_raster_triangle(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s0], &uniq_v[s1], &uniq_v[s2], tw, th, &vflats, &vs_to_fs_slot, $&fenv, &fs_cenv.globals)
+                }
+            }
+        } else if mode == 1 {
+            $i := 0
+            while i + 1 < idx_map.len {
+                s0 := idx_map[i]
+                s1 := idx_map[i + 1]
+                gl_raster_line(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s0], &uniq_v[s1], tw, th, &vs_to_fs_slot, &fs_cenv.names, &fs_cenv.vals, &fs_cenv.globals)
+                i += 2
+            }
+        } else if mode == 3 && idx_map.len >= 2 {
+            for i in 0:(idx_map.len - 1) {
+                s0 := idx_map[i]
+                s1 := idx_map[i + 1]
+                gl_raster_line(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s0], &uniq_v[s1], tw, th, &vs_to_fs_slot, &fs_cenv.names, &fs_cenv.vals, &fs_cenv.globals)
+            }
+        } else if mode == 2 && idx_map.len >= 2 {
+            for i in 0:(idx_map.len - 1) {
+                s0 := idx_map[i]
+                s1 := idx_map[i + 1]
+                gl_raster_line(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s0], &uniq_v[s1], tw, th, &vs_to_fs_slot, &fs_cenv.names, &fs_cenv.vals, &fs_cenv.globals)
+            }
+            s_last := idx_map[idx_map.len - 1]
+            s_first := idx_map[0]
+            gl_raster_line(vm, ctx_id, &prog, &vs, &fs, &uniq_v[s_last], &uniq_v[s_first], tw, th, &vs_to_fs_slot, &fs_cenv.names, &fs_cenv.vals, &fs_cenv.globals)
+        } else if mode == 0 {
+            $vnames := []string{}
+            for vi in 0:vs.varyings.len { vnames.push(vs.varyings[vi].name + "") }
+            for i in 0:idx_map.len {
+                s0 := idx_map[i]
+                gx := int(math.floor(uniq_v[s0].sx))
+                gy := int(math.floor(uniq_v[s0].sy))
+                gl_emit_fragment(vm, ctx_id, &prog, &fs, tw, th, gx, gy, uniq_v[s0].sz, uniq_v[s0].inv_w, true, &uniq_v[s0].varyings, &vnames, &vs_to_fs_slot, &fs_cenv.names, &fs_cenv.vals, &fs_cenv.globals)
+            }
+        }
+    }
+}
+
+fn gl_draw_indices(vm $&JsVm, ctx_id int, mode int, indices &[]int) {
+    gl_draw_indices_instanced(vm, ctx_id, mode, indices, 1)
+}

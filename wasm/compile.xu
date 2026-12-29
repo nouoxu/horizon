@@ -1,0 +1,1898 @@
+@"github.com/xulang-org/horizon/wasm"
+
+hcore #"github.com/xulang-org/horizon/core"
+#math
+
+fn wasm_val_to_bits(v &WasmVal) i64 {
+    if v.kind == WASM_T_F32 { << wasm_f32_to_bits(v.fv) }
+    if v.kind == WASM_T_F64 { << wasm_f64_to_bits(v.fv) }
+    if v.kind == WASM_T_I32 { << wasm_sext32(v.iv) }
+    << v.iv
+}
+
+fn wasm_sel_i64(c bool, a i64, b i64) i64 {
+    if c { << a }
+    << b
+}
+
+fn wasm_min_i64(a i64, b i64) i64 {
+    if a < b { << a }
+    << b
+}
+
+fn wasm_max_i64(a i64, b i64) i64 {
+    if a > b { << a }
+    << b
+}
+
+fn wasm_val_slots(vt int) int {
+    if vt == WASM_T_V128 { << 2 }
+    << 1
+}
+
+fn wasm_bits_to_val(kind int, b i64) WasmVal {
+    if kind == WASM_T_F32 { << WasmVal{kind: WASM_T_F32, iv: i64(0), fv: wasm_f32_from_bits(b), hi: i64(0)} }
+    if kind == WASM_T_F64 { << WasmVal{kind: WASM_T_F64, iv: i64(0), fv: wasm_f64_from_bits(b), hi: i64(0)} }
+    if kind == WASM_T_I32 { << WasmVal{kind: WASM_T_I32, iv: wasm_sext32(b), fv: 0.0, hi: i64(0)} }
+    if kind == WASM_T_FUNCREF || kind == WASM_T_EXTERNREF { << WasmVal{kind: kind, iv: b, fv: 0.0, hi: i64(0)} }
+    << WasmVal{kind: kind, iv: b, fv: 0.0, hi: i64(0)}
+}
+
+fn wasm_bits_to_val_pair(kind int, lo i64, hi i64) WasmVal {
+    if kind == WASM_T_V128 { << WasmVal{kind: WASM_T_V128, iv: lo, fv: 0.0, hi: hi} }
+    << wasm_bits_to_val(kind, lo)
+}
+
+pub fn wasm_func_type_idx(m &WasmModule, func_idx int) int {
+    if func_idx < m.num_imported_funcs {
+        if func_idx >= 0 && func_idx < m.import_type_idxs.len {
+            << m.import_type_idxs[func_idx]
+        }
+        << -1
+    }
+    di := func_idx - m.num_imported_funcs
+    if di >= 0 && di < m.func_types.len { << m.func_types[di] }
+    << -1
+}
+
+fn wasm_check_sig_match(m &WasmModule, want_tidx int, callee int) bool {
+    if want_tidx < 0 || want_tidx >= m.type_canon.len || callee < 0 || callee >= m.func_canon.len {
+        << false
+    }
+    << m.type_canon[want_tidx] == m.func_canon[callee]
+}
+
+fn wasm_ir_pure_stack_delta(ir &WasmIr, out_pop $&int, out_push $&int) bool {
+    op := int(ir.meta & u64(255))
+    if op == WOP_LOCAL_GET || op == WOP_GLOBAL_GET || op == WOP_CONST {
+        *out_pop = 0
+        *out_push = 1
+        << true
+    }
+    if op == WOP_I64_LOAD || op == WOP_I32_LOAD || op == WOP_I32_LOAD8_U || op == WOP_CONV32 || op == WOP_I32_EQZ || op == WOP_I64_EQZ {
+        *out_pop = 1
+        *out_push = 1
+        << true
+    }
+    if (op >= WOP_I32_ADD && op <= WOP_I32_SHR_U) || op == WOP_I32_CMP || op == WOP_I64_ADD || (op >= WOP_I64_SUB && op <= WOP_I64_SHR_U) || op == WOP_I64_CMP {
+        *out_pop = 2
+        *out_push = 1
+        << true
+    }
+    if op == WOP_SELECT {
+        *out_pop = 3
+        *out_push = 1
+        << true
+    }
+    << false
+}
+
+fn wasm_match_cp_qword(arr &[]WasmIr, is_tgt &[]bool, idx int, n int, req_non_tgt_first bool, out_dst $&int, out_src $&int, out_doff $&int, out_soff $&int) int {
+    $cur := idx
+    if cur >= n || (req_non_tgt_first && is_tgt[cur]) { << 0 }
+    if int(arr[cur].meta & u64(255)) != WOP_LOCAL_GET { << 0 }
+    dl := int(arr[cur].imm)
+    if dl < 0 || dl > 0x1FFFF { << 0 }
+    cur += 1
+    if cur < n && !is_tgt[cur] && int(arr[cur].meta & u64(255)) == WOP_CONV32 && ((arr[cur].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+        cur += 1
+    }
+    if cur >= n || is_tgt[cur] || int(arr[cur].meta & u64(255)) != WOP_LOCAL_GET { << 0 }
+    sl := int(arr[cur].imm)
+    if sl < 0 || sl > 0x1FFFF { << 0 }
+    cur += 1
+    if cur < n && !is_tgt[cur] && int(arr[cur].meta & u64(255)) == WOP_CONV32 && ((arr[cur].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+        cur += 1
+    }
+    if cur + 1 >= n || is_tgt[cur] || is_tgt[cur + 1] { << 0 }
+    if int(arr[cur].meta & u64(255)) != WOP_I64_LOAD || int(arr[cur + 1].meta & u64(255)) != WOP_I64_STORE { << 0 }
+    *out_dst = dl
+    *out_src = sl
+    *out_soff = int(arr[cur].imm)
+    *out_doff = int(arr[cur + 1].imm)
+    << (cur + 2) - idx
+}
+
+fn wasm_ir_zero_end(ir &[]WasmIr, np int, tot int) int {
+    $max_idx := np - 1
+    for k in 0:ir.len {
+        m := ir[k].meta
+        op := int(m & u64(255))
+        if op == WOP_LOCAL_GET || op == WOP_LOCAL_SET || op == WOP_LOCAL_TEE ||
+           op == WOP_LGET_I64_LOAD || op == WOP_LGET_I32_LOAD || op == WOP_LGET_ADD_C ||
+           op == WOP_CONST_LSET || op == WOP_SP_SUB || op == WOP_SP_ADD ||
+           op == WOP_LGET_CONST_I64_STORE || op == WOP_LGET_I64_LOAD_STORE ||
+           op == WOP_LGET_DEREF_LOAD || op == WOP_LGET_I64_LOAD2 || op == WOP_LGET_I64_STORE {
+            la := int((m >> u64(8)) & u64(0xFFFFFF)) >> 3
+            if la > max_idx { max_idx = la }
+        } else if op == WOP_LGET2 || op == WOP_LGET_I64_LOAD_LSET || op == WOP_LGET_LGET_I64_STORE || op == WOP_LOCAL_MOV {
+            la := int((m >> u64(8)) & u64(0xFFFFFF)) >> 3
+            lb := int(m >> u64(32)) >> 3
+            if la > max_idx { max_idx = la }
+            if lb > max_idx { max_idx = lb }
+        } else if op == WOP_COLD_SIMD {
+            sub := int((m >> u64(8)) & u64(0xFFFFFF))
+            if sub == WSIMD_V128_LOCAL_GET || sub == WSIMD_V128_LOCAL_SET || sub == WSIMD_V128_LOCAL_TEE {
+                la := int(ir[k].imm) + 1
+                if la > max_idx { max_idx = la }
+            }
+        } else if op == WOP_MEMCPY_Q || op == WOP_LGET_ADD_C_TEE {
+            la := int((m >> u64(8)) & u64(0xFFFFF)) >> 3
+            lb := int((m >> u64(28)) & u64(0xFFFFF)) >> 3
+            if la > max_idx { max_idx = la }
+            if lb > max_idx { max_idx = lb }
+        } else if op == WOP_JMP {
+            ext := int(m >> u64(32))
+            if ext != 0 {
+                lc := (ext - 1) >> 3
+                if lc > max_idx { max_idx = lc }
+            }
+        }
+    }
+    << hcore.aq_clamp_i(max_idx + 1, np, tot)
+}
+
+fn wasm_peephole_ir(
+    raw_src &[]WasmIr,
+    bt_ips $&[]int,
+    bt_drops &[]int,
+    g0_mut bool
+) []WasmIr {
+    n0 := raw_src.len
+    if n0 == 0 { << [wasm_mk_ir(WOP_RET, i64(0), 0, 0)] }
+
+    $is_tgt0 := []bool{}
+    is_tgt0.reserve(n0 + 1)
+    for _ in 0:(n0 + 1) { is_tgt0.push(false) }
+    $max_loc := -1
+    for i in 0:n0 {
+        op := int(raw_src[i].meta & u64(255))
+        if op == WOP_JMP || op == WOP_BR_COND {
+            t := int(raw_src[i].imm)
+            if t >= 0 && t <= n0 { is_tgt0[t] = true }
+        } else if op == WOP_BR_TABLE {
+            nt := int((raw_src[i].meta >> u64(32)) & u64(0xFFFFFFFF))
+            bt_base := int(raw_src[i].imm)
+            for k in 0:(nt + 1) {
+                bi := bt_base + k
+                if bi >= 0 && bi < bt_ips.len {
+                    t := bt_ips[bi]
+                    if t >= 0 && t <= n0 { is_tgt0[t] = true }
+                }
+            }
+        } else if op == WOP_LOCAL_GET || op == WOP_LOCAL_TEE {
+            lidx := int(raw_src[i].imm)
+            if lidx > max_loc && lidx <= 4096 { max_loc = lidx }
+        }
+    }
+
+    // Pass 1: Sound CFG state-machine devirtualization (br_table loop dispatchers)
+    $lreads := []int{}
+    if max_loc >= 0 {
+        lreads.reserve(max_loc + 1)
+        for _ in 0:(max_loc + 1) { lreads.push(0) }
+        for i in 0:n0 {
+            op := int(raw_src[i].meta & u64(255))
+            if op == WOP_LOCAL_GET || op == WOP_LOCAL_TEE {
+                lidx := int(raw_src[i].imm)
+                if lidx >= 0 && lidx < lreads.len { lreads[lidx] += 1 }
+            }
+        }
+    }
+
+    $sm_loop_ip := []int{}
+    $sm_st := []int{}
+    $sm_subc := []int{}
+    $sm_bt_base := []int{}
+    $sm_nt := []int{}
+    $sm_all_clean := []bool{}
+    for lip in 0:n0 {
+        if int(raw_src[lip].meta & u64(255)) != WOP_LOCAL_GET { -> }
+        st := int(raw_src[lip].imm)
+        if st < 0 || st >= lreads.len || lreads[st] != 1 { -> }
+        $subc := 0
+        $bt_i_op := -1
+        if lip + 3 < n0 && !is_tgt0[lip + 1] && !is_tgt0[lip + 2] && !is_tgt0[lip + 3] &&
+           int(raw_src[lip + 1].meta & u64(255)) == WOP_CONST &&
+           int(raw_src[lip + 2].meta & u64(255)) == WOP_I32_SUB &&
+           int(raw_src[lip + 3].meta & u64(255)) == WOP_BR_TABLE {
+            subc = int(i32(raw_src[lip + 1].imm))
+            bt_i_op = lip + 3
+        } else if lip + 1 < n0 && !is_tgt0[lip + 1] &&
+           int(raw_src[lip + 1].meta & u64(255)) == WOP_BR_TABLE {
+            subc = 0
+            bt_i_op = lip + 1
+        }
+        if bt_i_op >= 0 {
+            nt := int((raw_src[bt_i_op].meta >> u64(32)) & u64(0xFFFFFFFF))
+            bt_base := int(raw_src[bt_i_op].imm)
+            $all_clean := bt_base >= 0 && bt_base + nt < bt_ips.len && bt_base + nt < bt_drops.len
+            if all_clean {
+                for k in 0:(nt + 1) {
+                    bi := bt_base + k
+                    if bt_ips[bi] < 0 || bt_drops[bi] != 0 {
+                        all_clean = false
+                        <-
+                    }
+                }
+            }
+            sm_loop_ip.push(lip)
+            sm_st.push(st)
+            sm_subc.push(subc)
+            sm_bt_base.push(bt_base)
+            sm_nt.push(nt)
+            sm_all_clean.push(all_clean)
+        }
+    }
+
+    $comp := []WasmIr{}
+    if sm_loop_ip.len > 0 {
+        $work := []WasmIr{}
+        work.reserve(n0 + 1)
+        for i in 0:n0 { work.push(raw_src[i]) }
+        $i := 0
+        while i + 2 < n0 {
+            op0 := int(work[i].meta & u64(255))
+            if (op0 == WOP_CONST || op0 == WOP_SELECT) && !is_tgt0[i + 1] && !is_tgt0[i + 2] &&
+               int(work[i + 1].meta & u64(255)) == WOP_LOCAL_SET &&
+               int(work[i + 2].meta & u64(255)) == WOP_JMP &&
+               ((work[i + 2].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                set_st := int(work[i + 1].imm)
+                jmp_t := int(work[i + 2].imm)
+                $di := -1
+                for k in 0:sm_loop_ip.len {
+                    if sm_st[k] == set_st && sm_loop_ip[k] == jmp_t {
+                        di = k
+                        <-
+                    }
+                }
+                if di >= 0 {
+                    subc := sm_subc[di]
+                    bt_base := sm_bt_base[di]
+                    nt := sm_nt[di]
+                    if op0 == WOP_CONST {
+                        idx := int(i32(work[i].imm)) - subc
+                        pick := hcore.aq_sel_i(idx >= 0 && idx < nt, idx, nt)
+                        bi := bt_base + pick
+                        if bi >= 0 && bi < bt_ips.len && bi < bt_drops.len && bt_drops[bi] == 0 {
+                            tip := bt_ips[bi]
+                            work[i] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                            work[i + 1] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                            if tip < 0 {
+                                work[i + 2] = wasm_mk_ir(WOP_RET, i64(0), 0, 0)
+                            } else {
+                                work[i + 2] = wasm_mk_ir(WOP_JMP, i64(tip), 0, 0)
+                            }
+                            i += 3
+                            ->
+                        }
+                    } else {
+                        $cur_need := 1
+                        $p := -1
+                        $j := i - 1
+                        min_j := hcore.aq_max_i(2, i - 32)
+                        while j >= min_j {
+                            if is_tgt0[j + 1] { <- }
+                            $pops := 0
+                            $pushes := 0
+                            if !wasm_ir_pure_stack_delta(&work[j], $&pops, $&pushes) { <- }
+                            if cur_need < pushes { <- }
+                            cur_need = cur_need - pushes + pops
+                            if cur_need == 0 {
+                                p = j
+                                <-
+                            }
+                            j -= 1
+                        }
+                        $did_cond := false
+                        if p >= 2 && !is_tgt0[p] && !is_tgt0[p - 1] &&
+                           int(work[p - 1].meta & u64(255)) == WOP_CONST &&
+                           int(work[p - 2].meta & u64(255)) == WOP_CONST {
+                            kt := int(i32(work[p - 2].imm))
+                            kf := int(i32(work[p - 1].imm))
+                            it := kt - subc
+                            ifl := kf - subc
+                            pt := hcore.aq_sel_i(it >= 0 && it < nt, it, nt)
+                            pf := hcore.aq_sel_i(ifl >= 0 && ifl < nt, ifl, nt)
+                            bit := bt_base + pt
+                            bif := bt_base + pf
+                            if bit >= 0 && bit < bt_ips.len && bit < bt_drops.len &&
+                               bif >= 0 && bif < bt_ips.len && bif < bt_drops.len &&
+                               bt_drops[bit] == 0 && bt_drops[bif] == 0 {
+                                tip_t := bt_ips[bit]
+                                tip_f := bt_ips[bif]
+                                if tip_t >= 0 && tip_f >= 0 {
+                                    work[p - 2] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                                    work[p - 1] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                                    work[i + 1] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                                    work[i + 2] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                                    if tip_t == i + 3 {
+                                        work[i] = wasm_mk_ir(WOP_BR_COND, i64(tip_f), 0, 0)
+                                    } else if tip_f == i + 3 {
+                                        work[i] = wasm_mk_ir(WOP_BR_COND, i64(tip_t), 1 << 23, 0)
+                                    } else {
+                                        work[i] = wasm_mk_ir(WOP_BR_IF_ELSE, i64(tip_t), 0, tip_f)
+                                    }
+                                    did_cond = true
+                                }
+                            }
+                        }
+                        if !did_cond && sm_all_clean[di] && subc >= 0 && subc <= 0xFFFFFF {
+                            work[i] = wasm_mk_ir(WOP_SELECT_BT, i64(bt_base), subc, nt)
+                            work[i + 1] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                            work[i + 2] = wasm_mk_ir(WOP_DEAD_NOP, i64(0), 0, 0)
+                        }
+                        i += 3
+                        ->
+                    }
+                }
+            }
+            i += 1
+        }
+
+        $map1 := []int{}
+        map1.reserve(n0 + 1)
+        for _ in 0:(n0 + 1) { map1.push(0) }
+        comp.reserve(n0 + 1)
+        for k in 0:n0 {
+            map1[k] = comp.len
+            if int(work[k].meta & u64(255)) != WOP_DEAD_NOP {
+                comp.push(work[k])
+            }
+        }
+        map1[n0] = comp.len
+        for k in 0:comp.len {
+            op := int(comp[k].meta & u64(255))
+            if op == WOP_JMP || op == WOP_BR_COND {
+                t := int(comp[k].imm)
+                if t >= 0 && t <= n0 { comp[k].imm = i64(map1[t]) }
+            } else if op == WOP_BR_IF_ELSE {
+                tt := int(comp[k].imm)
+                tf := int(comp[k].meta >> u64(32))
+                if tt >= 0 && tt <= n0 { comp[k].imm = i64(map1[tt]) }
+                if tf >= 0 && tf <= n0 {
+                    comp[k].meta = (comp[k].meta & u64(0xFFFFFFFF)) | (u64(u32(map1[tf])) << u64(32))
+                }
+            }
+        }
+        for bi in 0:bt_ips.len {
+            t := bt_ips[bi]
+            if t >= 0 && t <= n0 { bt_ips[bi] = map1[t] }
+        }
+    }
+
+    src := hcore.aq_sel_i(comp.len > 0, comp.len, n0)
+    $src_arr := []WasmIr{}
+    $use_comp := comp.len > 0
+    if !use_comp {
+        src_arr.reserve(n0)
+        for i in 0:n0 { src_arr.push(raw_src[i]) }
+    } else {
+        unsafe { hcore.wasm_swap_desc((&src_arr) as *raw u64, (&comp) as *raw u64) }
+    }
+
+    n := src
+    $is_target := []bool{}
+    is_target.reserve(n + 1)
+    for _ in 0:(n + 1) { is_target.push(false) }
+    for i in 0:n {
+        op := int(src_arr[i].meta & u64(255))
+        if op == WOP_JMP || op == WOP_BR_COND {
+            t := int(src_arr[i].imm)
+            if t >= 0 && t <= n { is_target[t] = true }
+        } else if op == WOP_BR_IF_ELSE {
+            tt := int(src_arr[i].imm)
+            tf := int(src_arr[i].meta >> u64(32))
+            if tt >= 0 && tt <= n { is_target[tt] = true }
+            if tf >= 0 && tf <= n { is_target[tf] = true }
+        } else if op == WOP_BR_TABLE || op == WOP_SELECT_BT {
+            nt := int((src_arr[i].meta >> u64(32)) & u64(0xFFFFFFFF))
+            bt_base := int(src_arr[i].imm)
+            for k in 0:(nt + 1) {
+                bi := bt_base + k
+                if bi >= 0 && bi < bt_ips.len {
+                    t := bt_ips[bi]
+                    if t >= 0 && t <= n { is_target[t] = true }
+                }
+            }
+        }
+    }
+
+    $out := []WasmIr{}
+    out.reserve(n + 1)
+    $old_to_new := []int{}
+    old_to_new.reserve(n + 1)
+    for _ in 0:(n + 1) { old_to_new.push(0) }
+
+    $i := 0
+    while i < n {
+        old_to_new[i] = out.len
+        m0 := src_arr[i].meta
+        op0 := int(m0 & u64(255))
+
+        // Multi-qword unrolled memcpy fusion (k >= 2 consecutive qwords)
+        if op0 == WOP_LOCAL_GET {
+            $dst0 := 0
+            $src0 := 0
+            $doff0 := 0
+            $soff0 := 0
+            step0 := wasm_match_cp_qword(&src_arr, &is_target, i, n, false, $&dst0, $&src0, $&doff0, $&soff0)
+            if step0 > 0 && soff0 >= 0 && doff0 >= 0 {
+                $cur_mc := i + step0
+                $mc_cnt := 1
+                while mc_cnt < 65535 && cur_mc < n {
+                    $dstk := 0
+                    $srck := 0
+                    $doffk := 0
+                    $soffk := 0
+                    stepk := wasm_match_cp_qword(&src_arr, &is_target, cur_mc, n, true, $&dstk, $&srck, $&doffk, $&soffk)
+                    if stepk <= 0 || dstk != dst0 || srck != src0 || doffk != doff0 + mc_cnt * 8 || soffk != soff0 + mc_cnt * 8 {
+                        <-
+                    }
+                    mc_cnt += 1
+                    cur_mc += stepk
+                }
+                if mc_cnt >= 2 && i64(u32(soff0)) + i64(mc_cnt * 8) <= i64(0xFFFFFFFF) && i64(u32(doff0)) + i64(mc_cnt * 8) <= i64(0xFFFFFFFF) {
+                    out.push(WasmIr{
+                        meta: u64(WOP_MEMCPY_Q) | (u64(dst0 * 8) << u64(8)) | (u64(src0 * 8) << u64(28)) | (u64(mc_cnt) << u64(48)),
+                        imm: i64(u64(u32(soff0)) | (u64(u32(doff0)) << u64(32)))
+                    })
+                    i = cur_mc
+                    ->
+                }
+            }
+        }
+
+        // 5-op prologue stack-pointer adjust pattern
+        if g0_mut && op0 == WOP_GLOBAL_GET && src_arr[i].imm == i64(0) &&
+           i + 4 < n && !is_target[i + 1] && !is_target[i + 2] && !is_target[i + 3] && !is_target[i + 4] {
+            if int(src_arr[i + 1].meta & u64(255)) == WOP_CONST &&
+               int(src_arr[i + 2].meta & u64(255)) == WOP_I32_SUB &&
+               int(src_arr[i + 3].meta & u64(255)) == WOP_LOCAL_TEE &&
+               int(src_arr[i + 4].meta & u64(255)) == WOP_GLOBAL_SET &&
+               src_arr[i + 4].imm == i64(0) {
+                fp := int(src_arr[i + 3].imm)
+                if fp >= 0 && fp <= 0x1FFFFF {
+                    out.push(wasm_mk_ir(WOP_SP_SUB, wasm_sext32(src_arr[i + 1].imm), fp * 8, 0))
+                    i += 5
+                    ->
+                }
+            }
+        }
+
+        // LGET deref-load and load-twice patterns (lget;[conv32];i64.load;... -> single op)
+        if op0 == WOP_LOCAL_GET {
+            la_d := int(src_arr[i].imm)
+            if la_d >= 0 && la_d <= 0x1FFFFF {
+                $p_ld := i + 1
+                if p_ld < n && !is_target[p_ld] && int(src_arr[p_ld].meta & u64(255)) == WOP_CONV32 && ((src_arr[p_ld].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                    p_ld += 1
+                }
+                if p_ld < n && !is_target[p_ld] && int(src_arr[p_ld].meta & u64(255)) == WOP_I64_LOAD {
+                    off1 := int(src_arr[p_ld].imm)
+                    p_after1 := p_ld + 1
+                    $p_deref := p_after1
+                    if p_deref < n && !is_target[p_deref] && int(src_arr[p_deref].meta & u64(255)) == WOP_CONV32 && ((src_arr[p_deref].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                        p_deref += 1
+                    }
+                    if p_deref < n && !is_target[p_deref] && int(src_arr[p_deref].meta & u64(255)) == WOP_I64_LOAD {
+                        off2 := int(src_arr[p_deref].imm)
+                        out.push(WasmIr{
+                            meta: u64(WOP_LGET_DEREF_LOAD) | (u64(la_d * 8) << u64(8)) | (u64(u32(off1)) << u64(32)),
+                            imm: i64(u32(off2))
+                        })
+                        i = p_deref + 1
+                        ->
+                    }
+                    if p_after1 < n && !is_target[p_after1] && int(src_arr[p_after1].meta & u64(255)) == WOP_LOCAL_GET && int(src_arr[p_after1].imm) == la_d {
+                        $p_ld2 := p_after1 + 1
+                        if p_ld2 < n && !is_target[p_ld2] && int(src_arr[p_ld2].meta & u64(255)) == WOP_CONV32 && ((src_arr[p_ld2].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                            p_ld2 += 1
+                        }
+                        if p_ld2 < n && !is_target[p_ld2] && int(src_arr[p_ld2].meta & u64(255)) == WOP_I64_LOAD {
+                            off2 := int(src_arr[p_ld2].imm)
+                            out.push(WasmIr{
+                                meta: u64(WOP_LGET_I64_LOAD2) | (u64(la_d * 8) << u64(8)) | (u64(u32(off1)) << u64(32)),
+                                imm: i64(u32(off2))
+                            })
+                            i = p_ld2 + 1
+                            ->
+                        }
+                    }
+                }
+            }
+        }
+
+        // LGET_ADD_C_TEE (4-op or 5-op with zext): lget la; const c; add/sub; local.tee lb; [conv32(0)]
+        if op0 == WOP_LOCAL_GET && i + 3 < n && !is_target[i + 1] && !is_target[i + 2] && !is_target[i + 3] {
+            la_t := int(src_arr[i].imm)
+            op1_t := int(src_arr[i + 1].meta & u64(255))
+            op2_t := int(src_arr[i + 2].meta & u64(255))
+            op3_t := int(src_arr[i + 3].meta & u64(255))
+            if la_t >= 0 && la_t <= 0x1FFFF && op1_t == WOP_CONST &&
+               (op2_t == WOP_I32_ADD || op2_t == WOP_I32_SUB || op2_t == WOP_I64_ADD || op2_t == WOP_I64_SUB) &&
+               op3_t == WOP_LOCAL_TEE && ((src_arr[i + 3].meta >> u64(32)) == u64(0)) {
+                lb_t := int(src_arr[i + 3].imm)
+                if lb_t >= 0 && lb_t <= 0x1FFFF &&
+                   (op2_t != WOP_I64_SUB || src_arr[i + 1].imm != (i64(-9223372036854775807) - i64(1))) {
+                    $mode_t := 0
+                    $delta_t := src_arr[i + 1].imm
+                    $take_t := 4
+                    if op2_t == WOP_I32_ADD || op2_t == WOP_I32_SUB {
+                        if op2_t == WOP_I32_SUB {
+                            delta_t = wasm_sext32(i64(0) - delta_t)
+                        } else {
+                            delta_t = wasm_sext32(delta_t)
+                        }
+                        if i + 4 < n && !is_target[i + 4] && int(src_arr[i + 4].meta & u64(255)) == WOP_CONV32 && ((src_arr[i + 4].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                            mode_t = 1
+                            take_t = 5
+                        }
+                    } else {
+                        mode_t = 2
+                        if op2_t == WOP_I64_SUB { delta_t = i64(0) - delta_t }
+                    }
+                    out.push(WasmIr{
+                        meta: u64(WOP_LGET_ADD_C_TEE) | (u64(la_t * 8) << u64(8)) | (u64(lb_t * 8) << u64(28)) | (u64(mode_t) << u64(48)),
+                        imm: delta_t
+                    })
+                    i += take_t
+                    ->
+                }
+            }
+        }
+
+        // CONST-led multi-op patterns: CMP_C_BR2, CMP_C_JZ, ADD_LOAD
+        if op0 == WOP_CONST && i + 2 < n && !is_target[i + 1] && !is_target[i + 2] {
+            op1_c := int(src_arr[i + 1].meta & u64(255))
+            if op1_c == WOP_I64_CMP {
+                subc_c := int((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF))
+                $p2_c := i + 2
+                if int(src_arr[p2_c].meta & u64(255)) == WOP_CONV32 && ((src_arr[p2_c].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                    if p2_c + 1 < n && !is_target[p2_c + 1] {
+                        p2_c += 1
+                    }
+                }
+                bop_c := int(src_arr[p2_c].meta & u64(255))
+                if bop_c == WOP_BR_IF_ELSE && n * 16 <= 0xFFFFFF {
+                    tt_c := int(src_arr[p2_c].imm)
+                    tf_c := int(src_arr[p2_c].meta >> u64(32))
+                    out.push(WasmIr{
+                        meta: u64(WOP_I64_CMP_C_BR2) | (u64(subc_c) << u64(8)) | (u64(u32(tt_c) & u32(0xFFFFFF)) << u64(16)) | (u64(u32(tf_c) & u32(0xFFFFFF)) << u64(40)),
+                        imm: src_arr[i].imm
+                    })
+                    i = p2_c + 1
+                    ->
+                } else if bop_c == WOP_BR_COND && ((src_arr[p2_c].meta >> u64(8)) & u64(0x7FFFFF)) == u64(0) {
+                    is_jnz_c := int((src_arr[p2_c].meta >> u64(31)) & u64(1))
+                    out.push(WasmIr{
+                        meta: u64(WOP_I64_CMP_C_JZ) | (u64(subc_c) << u64(8)) | (u64(is_jnz_c) << u64(16)) | (u64(u32(int(src_arr[p2_c].imm))) << u64(32)),
+                        imm: src_arr[i].imm
+                    })
+                    i = p2_c + 1
+                    ->
+                }
+            } else if op1_c == WOP_I32_ADD || op1_c == WOP_I32_SUB || op1_c == WOP_I64_ADD || op1_c == WOP_I64_SUB {
+                $p2_al := i + 2
+                if int(src_arr[p2_al].meta & u64(255)) == WOP_CONV32 && ((src_arr[p2_al].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                    if p2_al + 1 < n && !is_target[p2_al + 1] {
+                        p2_al += 1
+                    }
+                }
+                if int(src_arr[p2_al].meta & u64(255)) == WOP_I64_LOAD {
+                    $add_v := src_arr[i].imm
+                    if op1_c == WOP_I32_SUB || op1_c == WOP_I64_SUB {
+                        add_v = i64(0) - i64(i32(add_v))
+                    }
+                    off_al := int(src_arr[p2_al].imm)
+                    out.push(WasmIr{
+                        meta: u64(WOP_I64_ADD_LOAD) | (u64(u32(off_al)) << u64(32)),
+                        imm: add_v
+                    })
+                    i = p2_al + 1
+                    ->
+                }
+            }
+        }
+
+        // 4-op patterns
+        if op0 == WOP_LOCAL_GET && i + 3 < n && !is_target[i + 1] && !is_target[i + 2] && !is_target[i + 3] {
+            op1 := int(src_arr[i + 1].meta & u64(255))
+            op2 := int(src_arr[i + 2].meta & u64(255))
+            op3 := int(src_arr[i + 3].meta & u64(255))
+            la := int(src_arr[i].imm)
+            if la >= 0 && la <= 0x1FFFFF {
+                if g0_mut && op1 == WOP_CONST && op2 == WOP_I32_ADD && op3 == WOP_GLOBAL_SET && src_arr[i + 3].imm == i64(0) {
+                    out.push(wasm_mk_ir(WOP_SP_ADD, wasm_sext32(src_arr[i + 1].imm), la * 8, 0))
+                    i += 4
+                    ->
+                }
+                if op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op2 == WOP_LOCAL_GET && op3 == WOP_I64_STORE {
+                    lb := int(src_arr[i + 2].imm)
+                    if lb >= 0 && lb <= 0x1FFFFFFF {
+                        out.push(wasm_mk_ir(WOP_LGET_LGET_I64_STORE, src_arr[i + 3].imm, la * 8, lb * 8))
+                        i += 4
+                        ->
+                    }
+                }
+                if op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op2 == WOP_CONST && op3 == WOP_I64_STORE {
+                    out.push(wasm_mk_ir(WOP_LGET_CONST_I64_STORE, src_arr[i + 2].imm, la * 8, int(src_arr[i + 3].imm)))
+                    i += 4
+                    ->
+                }
+                if op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op2 == WOP_I64_LOAD && op3 == WOP_LOCAL_SET {
+                    lb := int(src_arr[i + 3].imm)
+                    if lb >= 0 && lb <= 0x1FFFFFFF {
+                        out.push(wasm_mk_ir(WOP_LGET_I64_LOAD_LSET, src_arr[i + 2].imm, la * 8, lb * 8))
+                        i += 4
+                        ->
+                    }
+                }
+                if op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op2 == WOP_I64_LOAD && op3 == WOP_I64_STORE {
+                    out.push(wasm_mk_ir(WOP_LGET_I64_LOAD_STORE, src_arr[i + 3].imm, la * 8, int(src_arr[i + 2].imm)))
+                    i += 4
+                    ->
+                }
+                if op1 == WOP_CONST && (op2 == WOP_I32_ADD || op2 == WOP_I32_SUB) && op3 == WOP_CONV32 && ((src_arr[i + 3].meta >> u64(8)) & u64(0xFFFFFF)) == u64(1) {
+                    delta := hcore.aq_sel_i(op2 == WOP_I32_ADD, int(src_arr[i + 1].imm), 0 - int(src_arr[i + 1].imm))
+                    out.push(wasm_mk_ir(WOP_LGET_ADD_C, wasm_sext32(i64(delta)), la * 8, 1))
+                    i += 4
+                    ->
+                }
+                if op1 == WOP_CONST && (op2 == WOP_I32_ADD || op2 == WOP_I32_SUB) && op3 == WOP_LOCAL_SET && src_arr[i].imm == src_arr[i + 3].imm {
+                    delta := hcore.aq_sel_i(op2 == WOP_I32_ADD, int(src_arr[i + 1].imm), 0 - int(src_arr[i + 1].imm))
+                    out.push(wasm_mk_ir(WOP_LGET_ADD_C, wasm_sext32(i64(delta)), la * 8, 2))
+                    i += 4
+                    ->
+                }
+            }
+        }
+
+        // 3-op patterns
+        if i + 2 < n && !is_target[i + 1] && !is_target[i + 2] {
+            op1 := int(src_arr[i + 1].meta & u64(255))
+            op2 := int(src_arr[i + 2].meta & u64(255))
+            if op0 == WOP_LOCAL_GET {
+                la := int(src_arr[i].imm)
+                if la >= 0 && la <= 0x1FFFFF {
+                    if op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op2 == WOP_I64_LOAD {
+                        out.push(wasm_mk_ir(WOP_LGET_I64_LOAD, i64(0), la * 8, int(src_arr[i + 2].imm)))
+                        i += 3
+                        ->
+                    }
+                    if op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op2 == WOP_I32_LOAD {
+                        out.push(wasm_mk_ir(WOP_LGET_I32_LOAD, i64(0), la * 8, int(src_arr[i + 2].imm)))
+                        i += 3
+                        ->
+                    }
+                    if op1 == WOP_LOCAL_GET && op2 == WOP_I64_STORE {
+                        lb := int(src_arr[i + 1].imm)
+                        if lb >= 0 && lb <= 0x1FFFFFFF {
+                            out.push(wasm_mk_ir(WOP_LGET_LGET_I64_STORE, src_arr[i + 2].imm, la * 8, lb * 8))
+                            i += 3
+                            ->
+                        }
+                    }
+                    if op1 == WOP_I64_LOAD && op2 == WOP_LOCAL_SET {
+                        lb := int(src_arr[i + 2].imm)
+                        if lb >= 0 && lb <= 0x1FFFFFFF {
+                            out.push(wasm_mk_ir(WOP_LGET_I64_LOAD_LSET, src_arr[i + 1].imm, la * 8, lb * 8))
+                            i += 3
+                            ->
+                        }
+                    }
+                    if op1 == WOP_I64_LOAD && op2 == WOP_I64_STORE {
+                        out.push(wasm_mk_ir(WOP_LGET_I64_LOAD_STORE, src_arr[i + 2].imm, la * 8, int(src_arr[i + 1].imm)))
+                        i += 3
+                        ->
+                    }
+                    if op1 == WOP_CONST && op2 == WOP_I64_STORE {
+                        out.push(wasm_mk_ir(WOP_LGET_CONST_I64_STORE, src_arr[i + 1].imm, la * 8, int(src_arr[i + 2].imm)))
+                        i += 3
+                        ->
+                    }
+                    if op1 == WOP_CONST && (op2 == WOP_I32_ADD || op2 == WOP_I32_SUB) {
+                        delta := hcore.aq_sel_i(op2 == WOP_I32_ADD, int(src_arr[i + 1].imm), 0 - int(src_arr[i + 1].imm))
+                        out.push(wasm_mk_ir(WOP_LGET_ADD_C, wasm_sext32(i64(delta)), la * 8, 0))
+                        i += 3
+                        ->
+                    }
+                    if op1 == WOP_CONST && (op2 == WOP_I64_ADD || op2 == WOP_I64_SUB) {
+                        c1 := src_arr[i + 1].imm
+                        if op2 == WOP_I64_ADD || c1 != (i64(-9223372036854775807) - i64(1)) {
+                            $delta64 := c1
+                            if op2 == WOP_I64_SUB { delta64 = i64(0) - c1 }
+                            out.push(wasm_mk_ir(WOP_LGET_ADD_C, delta64, la * 8, 3))
+                            i += 3
+                            ->
+                        }
+                    }
+                }
+            } else if op0 == WOP_CONV32 && ((m0 >> u64(8)) & u64(0xFFFFFF)) == u64(0) && op1 == WOP_CONST && op2 == WOP_I64_STORE {
+                out.push(wasm_mk_ir(WOP_CONST_I64_STORE, src_arr[i + 1].imm, 0, int(src_arr[i + 2].imm)))
+                i += 3
+                ->
+            } else if op0 == WOP_I64_CMP && op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                subc := int((m0 >> u64(8)) & u64(0xFFFFFF))
+                if op2 == WOP_BR_IF_ELSE {
+                    out.push(wasm_mk_ir(WOP_I64_CMP_BR2, src_arr[i + 2].imm, subc, int(src_arr[i + 2].meta >> u64(32))))
+                    i += 3
+                    ->
+                } else if op2 == WOP_BR_COND && ((src_arr[i + 2].meta >> u64(8)) & u64(0x7FFFFF)) == u64(0) {
+                    is_jnz := int((src_arr[i + 2].meta >> u64(31)) & u64(1))
+                    out.push(wasm_mk_ir(WOP_I64_CMP_JZ, src_arr[i + 2].imm, subc, is_jnz))
+                    i += 3
+                    ->
+                }
+            }
+        }
+
+        // 2-op patterns
+        if i + 1 < n && !is_target[i + 1] {
+            op1 := int(src_arr[i + 1].meta & u64(255))
+            if op0 == WOP_LOCAL_GET {
+                la := int(src_arr[i].imm)
+                if la >= 0 && la <= 0x1FFFFF {
+                    if op1 == WOP_I64_LOAD {
+                        out.push(wasm_mk_ir(WOP_LGET_I64_LOAD, i64(0), la * 8, int(src_arr[i + 1].imm)))
+                        i += 2
+                        ->
+                    } else if op1 == WOP_I64_STORE {
+                        out.push(wasm_mk_ir(WOP_LGET_I64_STORE, i64(0), la * 8, int(src_arr[i + 1].imm)))
+                        i += 2
+                        ->
+                    } else if op1 == WOP_I32_LOAD {
+                        out.push(wasm_mk_ir(WOP_LGET_I32_LOAD, i64(0), la * 8, int(src_arr[i + 1].imm)))
+                        i += 2
+                        ->
+                    } else if op1 == WOP_LOCAL_SET {
+                        lb := int(src_arr[i + 1].imm)
+                        if lb >= 0 && lb <= 0x1FFFFFFF {
+                            out.push(wasm_mk_ir(WOP_LOCAL_MOV, i64(0), la * 8, lb * 8))
+                            i += 2
+                            ->
+                        }
+                    } else if op1 == WOP_LOCAL_GET {
+                        lb := int(src_arr[i + 1].imm)
+                        if lb >= 0 && lb <= 0x1FFFFFFF {
+                            out.push(wasm_mk_ir(WOP_LGET2, i64(0), la * 8, lb * 8))
+                            i += 2
+                            ->
+                        }
+                    }
+                }
+            } else if op0 == WOP_CONV32 && ((m0 >> u64(8)) & u64(0xFFFFFF)) == u64(0) && (op1 == WOP_I64_LOAD || op1 == WOP_I32_LOAD || op1 == WOP_I32_LOAD8_U || op1 == WOP_BR_IF_ELSE || op1 == WOP_BR_COND) {
+                out.push(src_arr[i + 1])
+                i += 2
+                ->
+            } else if op0 == WOP_CONST && op1 == WOP_I64_STORE {
+                out.push(wasm_mk_ir(WOP_CONST_I64_STORE, src_arr[i].imm, 0, int(src_arr[i + 1].imm)))
+                i += 2
+                ->
+            } else if op0 == WOP_CONST && op1 == WOP_LOCAL_SET {
+                la := int(src_arr[i + 1].imm)
+                if la >= 0 && la <= 0x1FFFFF {
+                    out.push(wasm_mk_ir(WOP_CONST_LSET, src_arr[i].imm, la * 8, 0))
+                    i += 2
+                    ->
+                }
+            } else if op0 == WOP_CONST && op1 == WOP_I64_ADD {
+                out.push(wasm_mk_ir(WOP_I64_ADD_C, src_arr[i].imm, 0, 0))
+                i += 2
+                ->
+            } else if op0 == WOP_CONST && op1 == WOP_I64_SUB && src_arr[i].imm != (i64(-9223372036854775807) - i64(1)) {
+                out.push(wasm_mk_ir(WOP_I64_ADD_C, i64(0) - src_arr[i].imm, 0, 0))
+                i += 2
+                ->
+            } else if op0 == WOP_CONST && op1 == WOP_I32_ADD {
+                out.push(wasm_mk_ir(WOP_I32_ADD_C, wasm_sext32(src_arr[i].imm), 0, 0))
+                i += 2
+                ->
+            } else if op0 == WOP_CONST && op1 == WOP_I32_SUB {
+                out.push(wasm_mk_ir(WOP_I32_ADD_C, wasm_sext32(i64(0) - src_arr[i].imm), 0, 0))
+                i += 2
+                ->
+            } else if op0 == WOP_CONST && op1 == WOP_I64_CMP {
+                subc := int((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF))
+                out.push(wasm_mk_ir(WOP_I64_CMP_C, src_arr[i].imm, subc, 0))
+                i += 2
+                ->
+            } else if op0 == WOP_LOCAL_TEE && (m0 >> u64(32)) == u64(0) && op1 == WOP_CONV32 && ((src_arr[i + 1].meta >> u64(8)) & u64(0xFFFFFF)) == u64(0) {
+                out.push(wasm_mk_ir(WOP_LOCAL_TEE, src_arr[i].imm, 0, 1))
+                i += 2
+                ->
+            } else if op0 == WOP_LOCAL_SET && op1 == WOP_JMP && (src_arr[i + 1].meta >> u64(32)) == u64(0) {
+                la := int(src_arr[i].imm)
+                if la >= 0 && la <= 0x1FFFFFFE {
+                    m1 := src_arr[i + 1].meta
+                    out.push(WasmIr{meta: (m1 & u64(0xFFFFFFFF)) | (u64(u32((la * 8) + 1)) << u64(32)), imm: src_arr[i + 1].imm})
+                    i += 2
+                    ->
+                }
+            } else if op0 == WOP_CALL && (m0 & u64(0x80000000)) != u64(0) && op1 == WOP_DROP {
+                out.push(wasm_mk_ir(WOP_CALL, src_arr[i].imm, int((m0 >> u64(8)) & u64(0x7FFFFF)), 1))
+                i += 2
+                ->
+            } else if op0 == WOP_I32_CMP && op1 == WOP_BR_COND && ((src_arr[i + 1].meta >> u64(8)) & u64(0x7FFFFF)) == u64(0) {
+                subc := int((m0 >> u64(8)) & u64(0xFFFFFF))
+                is_jnz := int((src_arr[i + 1].meta >> u64(31)) & u64(1))
+                out.push(wasm_mk_ir(WOP_I32_CMP_JZ, src_arr[i + 1].imm, subc, is_jnz))
+                i += 2
+                ->
+            } else if op0 == WOP_I64_CMP && op1 == WOP_BR_COND && ((src_arr[i + 1].meta >> u64(8)) & u64(0x7FFFFF)) == u64(0) {
+                subc := int((m0 >> u64(8)) & u64(0xFFFFFF))
+                is_jnz := int((src_arr[i + 1].meta >> u64(31)) & u64(1))
+                out.push(wasm_mk_ir(WOP_I64_CMP_JZ, src_arr[i + 1].imm, subc, is_jnz))
+                i += 2
+                ->
+            } else if op0 == WOP_I64_CMP && op1 == WOP_BR_IF_ELSE {
+                subc := int((m0 >> u64(8)) & u64(0xFFFFFF))
+                out.push(wasm_mk_ir(WOP_I64_CMP_BR2, src_arr[i + 1].imm, subc, int(src_arr[i + 1].meta >> u64(32))))
+                i += 2
+                ->
+            }
+        }
+
+        out.push(src_arr[i])
+        i += 1
+    }
+    old_to_new[n] = out.len
+    if out.len == 0 || int(out[out.len - 1].meta & u64(255)) != WOP_RET {
+        out.push(wasm_mk_ir(WOP_RET, i64(0), 0, 0))
+    }
+
+    for k in 0:out.len {
+        op := int(out[k].meta & u64(255))
+        if op == WOP_LOCAL_GET || op == WOP_LOCAL_SET || op == WOP_LOCAL_TEE {
+            lidx := int(out[k].imm)
+            off_bytes := hcore.aq_sel_i(lidx >= 0 && lidx <= 0x1FFFFF, lidx * 8, 0)
+            out[k].meta = (out[k].meta & ((u64(0xFFFFFFFF) << u64(32)) | u64(255))) | (u64(off_bytes) << u64(8))
+        } else if op == WOP_GLOBAL_GET || op == WOP_GLOBAL_SET {
+            gidx := int(out[k].imm)
+            off_bytes := hcore.aq_sel_i(gidx >= 0 && gidx <= 0x1FFFFF, gidx * 8, 0)
+            out[k].meta = u64(op) | (u64(off_bytes) << u64(8)) | (u64(u32(gidx)) << u64(32))
+        } else if op == WOP_I64_LOAD || op == WOP_I64_STORE || op == WOP_I32_LOAD || op == WOP_I32_LOAD8_U || op == WOP_I32_STORE || op == WOP_I32_STORE8 {
+            off_v := int(out[k].imm)
+            out[k].meta = u64(op) | (u64(u32(off_v)) << u64(32))
+        } else if op == WOP_CALL {
+            out[k].meta = out[k].meta & ((u64(0xFFFFFFFF) << u64(32)) | u64(0x7FFFFFFF))
+        } else if op == WOP_JMP || op == WOP_BR_COND || op == WOP_I32_CMP_JZ || op == WOP_I64_CMP_JZ {
+            t := int(out[k].imm)
+            if t >= 0 && t <= n {
+                out[k].imm = i64(old_to_new[t] * 16)
+            }
+        } else if op == WOP_BR_IF_ELSE || op == WOP_I64_CMP_BR2 {
+            tt := int(out[k].imm)
+            tf := int(out[k].meta >> u64(32))
+            if tt >= 0 && tt <= n {
+                out[k].imm = i64(old_to_new[tt] * 16)
+            }
+            if tf >= 0 && tf <= n {
+                out[k].meta = (out[k].meta & u64(0xFFFFFFFF)) | (u64(u32(old_to_new[tf] * 16)) << u64(32))
+            }
+        } else if op == WOP_I64_CMP_C_JZ {
+            t := int(out[k].meta >> u64(32))
+            if t >= 0 && t <= n {
+                out[k].meta = (out[k].meta & u64(0xFFFFFFFF)) | (u64(u32(old_to_new[t] * 16)) << u64(32))
+            }
+        } else if op == WOP_I64_CMP_C_BR2 {
+            tt := int((out[k].meta >> u64(16)) & u64(0xFFFFFF))
+            tf := int((out[k].meta >> u64(40)) & u64(0xFFFFFF))
+            subc := int((out[k].meta >> u64(8)) & u64(255))
+            nt_off := hcore.aq_sel_i(tt >= 0 && tt <= n, old_to_new[tt] * 16, tt)
+            nf_off := hcore.aq_sel_i(tf >= 0 && tf <= n, old_to_new[tf] * 16, tf)
+            out[k].meta = u64(op) | (u64(subc) << u64(8)) | (u64(u32(nt_off) & u32(0xFFFFFF)) << u64(16)) | (u64(u32(nf_off) & u32(0xFFFFFF)) << u64(40))
+        }
+    }
+    for bi in 0:bt_ips.len {
+        t := bt_ips[bi]
+        if t >= 0 && t <= n {
+            bt_ips[bi] = old_to_new[t] * 16
+        }
+    }
+    << out
+}
+
+fn wasm_tv_push(stk $&[]int, sp $&int, vt int) {
+    if *sp < stk.len { stk[*sp] = vt } else { stk.push(vt) }
+    *sp += 1
+}
+
+fn wasm_tv_pop(stk &[]int, sp $&int) int {
+    if *sp <= 0 { << WASM_T_I32 }
+    *sp -= 1
+    << stk[*sp]
+}
+
+fn wasm_compile_ir(m $&WasmModule, def_idx int) {
+    if !m.ok || def_idx < 0 || def_idx >= m.codes.len || m.codes[def_idx].ir_ready { << }
+    tidx := m.func_types[def_idx]
+    $ret_arity := 0
+    $fn_rts := []int{}
+    if tidx >= 0 && tidx < m.types.len {
+        for ri in 0:m.types[tidx].results.len {
+            rt := m.types[tidx].results[ri]
+            fn_rts.push(rt)
+            ret_arity += wasm_val_slots(rt)
+        }
+    }
+    $l_offs := []int{}
+    $l_types := []int{}
+    $ls_cur := 0
+    if tidx >= 0 && tidx < m.types.len {
+        for pi in 0:m.types[tidx].params.len {
+            pt := m.types[tidx].params[pi]
+            l_offs.push(ls_cur)
+            l_types.push(pt)
+            ls_cur += wasm_val_slots(pt)
+        }
+    }
+    for li in 0:m.codes[def_idx].local_types.len {
+        lt := m.codes[def_idx].local_types[li]
+        l_offs.push(ls_cur)
+        l_types.push(lt)
+        ls_cur += wasm_val_slots(lt)
+    }
+
+    code_start := m.codes[def_idx].code_start
+    end := m.codes[def_idx].code_end
+
+    $ir := []WasmIr{}
+    $bt_ips := []int{}
+    $bt_drops := []int{}
+    $bt_arities := []int{}
+    $cframes := []WasmCompFrame{}
+    cframes.push(WasmCompFrame{
+        op: 0, param_arity: 0, result_arity: ret_arity, entry_sp: 0,
+        outer_unreachable: false, ir_start: 0, jz_ir: -1, has_else: false,
+        ip_fixups: []int{}, bt_fixups: []int{}
+    })
+    $vf_vh := [0]
+    $vf_pts := [[]int{}]
+    $vf_rts := [fn_rts]
+    $cfsp := 1
+
+    $tv_stk := []int{}
+    $tv_sp := 0
+    $pc := code_start
+    $cur_sp := 0
+    $max_sp := 8
+    $cur_unreach := false
+    $ok := true
+
+    while pc < end {
+        op := wasm_u8(&m.raw, pc)
+        pc += 1
+        if op == 0x00 {
+            if !cur_unreach {
+                ir.push(wasm_mk_ir(WOP_COLD_FLOAT, i64(0), 0x00, 0))
+                cur_unreach = true
+            }
+        } else if op == 0x01 {
+            // nop omitted
+        } else if op == 0x02 || op == 0x03 || op == 0x04 {
+            $bt_p := 0
+            $bt_r := 0
+            $f_pts := []int{}
+            $f_rts := []int{}
+            if pc < end {
+                b0 := wasm_u8(&m.raw, pc)
+                if b0 == 0x40 {
+                    pc += 1
+                } else if wasm_validate_valtype(b0) {
+                    bt_r = wasm_val_slots(b0)
+                    f_rts.push(b0)
+                    pc += 1
+                } else {
+                    bt_idx := int(wasm_read_leb_i32(&m.raw, $&pc, end, $&ok))
+                    if bt_idx >= 0 && bt_idx < m.types.len {
+                        for pi in 0:m.types[bt_idx].params.len {
+                            pt := m.types[bt_idx].params[pi]
+                            f_pts.push(pt)
+                            bt_p += wasm_val_slots(pt)
+                        }
+                        for ri in 0:m.types[bt_idx].results.len {
+                            rt := m.types[bt_idx].results[ri]
+                            f_rts.push(rt)
+                            bt_r += wasm_val_slots(rt)
+                        }
+                    }
+                }
+            }
+            $jz_idx := -1
+            if op == 0x04 && !cur_unreach {
+                cur_sp -= 1
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                jz_idx = ir.len
+                ir.push(wasm_mk_ir(WOP_BR_COND, i64(-1), 0, 0))
+            }
+            $vh := tv_sp - f_pts.len
+            if cur_unreach || vh < 0 { vh = hcore.aq_max_i(0, tv_sp) }
+            if cur_unreach {
+                for pi in 0:f_pts.len { wasm_tv_push($&tv_stk, $&tv_sp, f_pts[pi]) }
+            }
+            if cfsp >= cframes.len {
+                cframes.push(WasmCompFrame{
+                    op: op, param_arity: bt_p, result_arity: bt_r,
+                    entry_sp: cur_sp - bt_p, outer_unreachable: cur_unreach,
+                    ir_start: ir.len, jz_ir: jz_idx, has_else: false,
+                    ip_fixups: []int{}, bt_fixups: []int{}
+                })
+                vf_vh.push(vh)
+                vf_pts.push([]int{})
+                vf_rts.push([]int{})
+            } else {
+                cframes[cfsp] = WasmCompFrame{
+                    op: op, param_arity: bt_p, result_arity: bt_r,
+                    entry_sp: cur_sp - bt_p, outer_unreachable: cur_unreach,
+                    ir_start: ir.len, jz_ir: jz_idx, has_else: false,
+                    ip_fixups: []int{}, bt_fixups: []int{}
+                }
+                vf_vh[cfsp] = vh
+            }
+            vf_pts[cfsp] = f_pts
+            vf_rts[cfsp] = f_rts
+            cfsp += 1
+        } else if op == 0x05 {
+            if cfsp > 1 {
+                cfi := cfsp - 1
+                cframes[cfi].has_else = true
+                if !cur_unreach {
+                    cframes[cfi].ip_fixups.push(ir.len)
+                    ir.push(wasm_mk_ir(WOP_JMP, i64(-1), 0, 0))
+                }
+                if cframes[cfi].jz_ir >= 0 {
+                    ir[cframes[cfi].jz_ir].imm = i64(ir.len)
+                }
+                cur_unreach = cframes[cfi].outer_unreachable
+                cur_sp = cframes[cfi].entry_sp + cframes[cfi].param_arity
+                tv_sp = vf_vh[cfi]
+                for pi in 0:vf_pts[cfi].len { wasm_tv_push($&tv_stk, $&tv_sp, vf_pts[cfi][pi]) }
+            }
+        } else if op == 0x0B {
+            if cfsp <= 1 {
+                if !cur_unreach {
+                    ir.push(wasm_mk_ir(WOP_RET, i64(0), 0, 0))
+                }
+                <-
+            }
+            cfi := cfsp - 1
+            end_ip := ir.len
+            for fi in 0:cframes[cfi].ip_fixups.len {
+                idx := cframes[cfi].ip_fixups[fi]
+                ir[idx].imm = i64(end_ip)
+            }
+            for bi in 0:cframes[cfi].bt_fixups.len {
+                bidx := cframes[cfi].bt_fixups[bi]
+                bt_ips[bidx] = end_ip
+            }
+            if cframes[cfi].op == 0x04 && !cframes[cfi].has_else && cframes[cfi].jz_ir >= 0 {
+                ir[cframes[cfi].jz_ir].imm = i64(end_ip)
+            }
+            cur_unreach = cframes[cfi].outer_unreachable
+            cur_sp = cframes[cfi].entry_sp + cframes[cfi].result_arity
+            if cur_sp > max_sp { max_sp = cur_sp }
+            tv_sp = vf_vh[cfi]
+            for ri in 0:vf_rts[cfi].len { wasm_tv_push($&tv_stk, $&tv_sp, vf_rts[cfi][ri]) }
+            cfsp -= 1
+        } else if op == 0x0C || op == 0x0D {
+            lbl := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                if op == 0x0D {
+                    cur_sp -= 1
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                }
+                if lbl >= cfsp - 1 {
+                    if op == 0x0C {
+                        ir.push(wasm_mk_ir(WOP_RET, i64(0), 0, 0))
+                        cur_unreach = true
+                    } else {
+                        ir.push(wasm_mk_ir(WOP_JNZ_RET, i64(0), 0, 0))
+                    }
+                } else {
+                    tfi := cfsp - 1 - lbl
+                    keep := hcore.aq_sel_i(cframes[tfi].op == 0x03, cframes[tfi].param_arity, cframes[tfi].result_arity)
+                    $drop := cur_sp - (cframes[tfi].entry_sp + keep)
+                    if drop < 0 { drop = 0 }
+                    if op == 0x0C {
+                        aux_v := (drop & 0xFFFF) | ((keep & 0xFF) << 16)
+                        if cframes[tfi].op == 0x03 {
+                            ir.push(wasm_mk_ir(WOP_JMP, i64(cframes[tfi].ir_start), aux_v, 0))
+                        } else {
+                            cframes[tfi].ip_fixups.push(ir.len)
+                            ir.push(wasm_mk_ir(WOP_JMP, i64(-1), aux_v, 0))
+                        }
+                        cur_unreach = true
+                    } else {
+                        aux_v := (1 << 23) | (drop & 0x7FFFFF)
+                        if cframes[tfi].op == 0x03 {
+                            ir.push(wasm_mk_ir(WOP_BR_COND, i64(cframes[tfi].ir_start), aux_v, keep))
+                        } else {
+                            cframes[tfi].ip_fixups.push(ir.len)
+                            ir.push(wasm_mk_ir(WOP_BR_COND, i64(-1), aux_v, keep))
+                        }
+                    }
+                }
+            }
+        } else if op == 0x0E {
+            nt := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            $lbls := []int{}
+            for ti in 0:(nt + 1) {
+                lbls.push(wasm_read_leb_u32(&m.raw, $&pc, end, $&ok))
+            }
+            if !cur_unreach {
+                cur_sp -= 1
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                bt_base := bt_ips.len
+                for ti in 0:lbls.len {
+                    lbl := lbls[ti]
+                    if lbl >= cfsp - 1 {
+                        bt_ips.push(-1)
+                        bt_drops.push(0)
+                        bt_arities.push(ret_arity)
+                    } else {
+                        tfi := cfsp - 1 - lbl
+                        keep := hcore.aq_sel_i(cframes[tfi].op == 0x03, cframes[tfi].param_arity, cframes[tfi].result_arity)
+                        $drop := cur_sp - (cframes[tfi].entry_sp + keep)
+                        if drop < 0 { drop = 0 }
+                        if cframes[tfi].op == 0x03 {
+                            bt_ips.push(cframes[tfi].ir_start)
+                        } else {
+                            cframes[tfi].bt_fixups.push(bt_ips.len)
+                            bt_ips.push(-1)
+                        }
+                        bt_drops.push(drop)
+                        bt_arities.push(keep)
+                    }
+                }
+                ir.push(wasm_mk_ir(WOP_BR_TABLE, i64(bt_base), 0, nt))
+                cur_unreach = true
+            }
+        } else if op == 0x0F {
+            if !cur_unreach {
+                ir.push(wasm_mk_ir(WOP_RET, i64(0), 0, 0))
+                cur_unreach = true
+            }
+        } else if op == 0x10 || op == 0x11 {
+            $callee_or_type := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            $tbl_idx := 0
+            if op == 0x11 {
+                tbl_idx = wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            }
+            if !cur_unreach {
+                $ctidx := callee_or_type
+                if op == 0x10 {
+                    ctidx = wasm_func_type_idx(m, callee_or_type)
+                } else {
+                    cur_sp -= 1
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                }
+                $np := 0
+                $nr := 0
+                if ctidx >= 0 && ctidx < m.types.len {
+                    for pi in 0:m.types[ctidx].params.len {
+                        np += wasm_val_slots(m.types[ctidx].params[pi])
+                        _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    }
+                    for ri in 0:m.types[ctidx].results.len {
+                        rt := m.types[ctidx].results[ri]
+                        nr += wasm_val_slots(rt)
+                        wasm_tv_push($&tv_stk, $&tv_sp, rt)
+                    }
+                }
+                cur_sp = cur_sp - np + nr
+                if cur_sp > max_sp { max_sp = cur_sp }
+                if op == 0x10 {
+                    call_aux := (np & 0x7FFFFF) | hcore.aq_sel_i(nr == 1, 0x800000, 0)
+                    ir.push(wasm_mk_ir(WOP_CALL, i64(callee_or_type), call_aux, 0))
+                } else {
+                    ir.push(wasm_mk_ir(WOP_CALL_IND, i64(callee_or_type), np, tbl_idx))
+                }
+            }
+        } else if op == 0x1A {
+            if !cur_unreach {
+                dt := wasm_tv_pop(&tv_stk, $&tv_sp)
+                if dt == WASM_T_V128 {
+                    cur_sp -= 2
+                    ir.push(wasm_mk_ir(WOP_DROP, i64(0), 0, 0))
+                    ir.push(wasm_mk_ir(WOP_DROP, i64(0), 0, 0))
+                } else {
+                    cur_sp -= 1
+                    ir.push(wasm_mk_ir(WOP_DROP, i64(0), 0, 0))
+                }
+            }
+        } else if op == 0x1B || op == 0x1C {
+            $sel_vt := WASM_T_UNKNOWN
+            if op == 0x1C {
+                cnt := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                for si in 0:cnt {
+                    if pc < end {
+                        sel_vt = wasm_u8(&m.raw, pc)
+                        pc += 1
+                    }
+                }
+            }
+            if !cur_unreach {
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                t1 := wasm_tv_pop(&tv_stk, $&tv_sp)
+                t2 := wasm_tv_pop(&tv_stk, $&tv_sp)
+                rt := hcore.aq_sel_i(sel_vt != WASM_T_UNKNOWN, sel_vt, hcore.aq_sel_i(t1 != WASM_T_UNKNOWN, t1, t2))
+                wasm_tv_push($&tv_stk, $&tv_sp, rt)
+                if rt == WASM_T_V128 {
+                    cur_sp -= 3
+                    ir.push(wasm_mk_ir(WOP_COLD_SIMD, i64(0), WSIMD_V128_SELECT, 0))
+                } else {
+                    cur_sp -= 2
+                    ir.push(wasm_mk_ir(WOP_SELECT, i64(0), 0, 0))
+                }
+            }
+        } else if op >= 0x20 && op <= 0x24 {
+            idx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                $vt := WASM_T_I32
+                $slot := idx
+                if op <= 0x22 {
+                    if idx >= 0 && idx < l_types.len {
+                        vt = l_types[idx]
+                        slot = l_offs[idx]
+                    }
+                } else if idx >= 0 && idx < m.globals.len {
+                    vt = m.globals[idx].val_type
+                    if idx < m.global_slot_offs.len { slot = m.global_slot_offs[idx] }
+                }
+                if vt == WASM_T_V128 {
+                    if op == 0x20 || op == 0x23 {
+                        cur_sp += 2
+                        if cur_sp > max_sp { max_sp = cur_sp }
+                        wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_V128)
+                    } else if op == 0x21 || op == 0x24 {
+                        cur_sp -= 2
+                        _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    }
+                    $sub := WSIMD_V128_LOCAL_GET
+                    if op == 0x21 { sub = WSIMD_V128_LOCAL_SET }
+                    else if op == 0x22 { sub = WSIMD_V128_LOCAL_TEE }
+                    else if op == 0x23 { sub = WSIMD_V128_GLOBAL_GET }
+                    else if op == 0x24 { sub = WSIMD_V128_GLOBAL_SET }
+                    ir.push(wasm_mk_ir(WOP_COLD_SIMD, i64(slot), sub, 0))
+                } else {
+                    if op == 0x20 || op == 0x23 {
+                        cur_sp += 1
+                        if cur_sp > max_sp { max_sp = cur_sp }
+                        wasm_tv_push($&tv_stk, $&tv_sp, vt)
+                    } else if op == 0x21 || op == 0x24 {
+                        cur_sp -= 1
+                        _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    }
+                    $wop := WOP_LOCAL_GET
+                    if op == 0x21 { wop = WOP_LOCAL_SET }
+                    else if op == 0x22 { wop = WOP_LOCAL_TEE }
+                    else if op == 0x23 { wop = WOP_GLOBAL_GET }
+                    else if op == 0x24 { wop = WOP_GLOBAL_SET }
+                    ir.push(wasm_mk_ir(wop, i64(slot), 0, 0))
+                }
+            }
+        } else if op == 0x25 || op == 0x26 {
+            tidx_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                $et := WASM_T_FUNCREF
+                if tidx_t >= 0 && tidx_t < m.tables.len { et = m.tables[tidx_t].elem_type }
+                if op == 0x25 {
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    wasm_tv_push($&tv_stk, $&tv_sp, et)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(tidx_t), WSUB_TBL_GET, 0))
+                } else {
+                    cur_sp -= 2
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(tidx_t), WSUB_TBL_SET, 0))
+                }
+            }
+        } else if op >= 0x28 && op <= 0x3E {
+            _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            off := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                if op >= 0x36 {
+                    cur_sp -= 2
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                } else {
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    $lt := WASM_T_I32
+                    if op == 0x29 || (op >= 0x30 && op <= 0x35) { lt = WASM_T_I64 }
+                    else if op == 0x2A { lt = WASM_T_F32 }
+                    else if op == 0x2B { lt = WASM_T_F64 }
+                    wasm_tv_push($&tv_stk, $&tv_sp, lt)
+                }
+                if op == 0x28 { ir.push(wasm_mk_ir(WOP_I32_LOAD, i64(off), 0, 0)) }
+                else if op == 0x29 { ir.push(wasm_mk_ir(WOP_I64_LOAD, i64(off), 0, 0)) }
+                else if op == 0x2D || op == 0x31 { ir.push(wasm_mk_ir(WOP_I32_LOAD8_U, i64(off), 0, 0)) }
+                else if op == 0x36 { ir.push(wasm_mk_ir(WOP_I32_STORE, i64(off), 0, 0)) }
+                else if op == 0x37 { ir.push(wasm_mk_ir(WOP_I64_STORE, i64(off), 0, 0)) }
+                else if op == 0x3A || op == 0x3C { ir.push(wasm_mk_ir(WOP_I32_STORE8, i64(off), 0, 0)) }
+                else { ir.push(wasm_mk_ir(WOP_COLD_MEM, i64(off), op, 0)) }
+            }
+        } else if op == 0x3F || op == 0x40 {
+            _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                if op == 0x3F {
+                    cur_sp += 1
+                    if cur_sp > max_sp { max_sp = cur_sp }
+                    wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_I32)
+                }
+                ir.push(wasm_mk_ir(WOP_COLD_MEM, i64(0), op, 0))
+            }
+        } else if op == 0x41 {
+            v := wasm_read_leb_i32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                cur_sp += 1
+                if cur_sp > max_sp { max_sp = cur_sp }
+                wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_I32)
+                ir.push(wasm_mk_ir(WOP_CONST, wasm_sext32(v), 0, 0))
+            }
+        } else if op == 0x42 {
+            v := wasm_read_leb_i64(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                cur_sp += 1
+                if cur_sp > max_sp { max_sp = cur_sp }
+                wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_I64)
+                ir.push(wasm_mk_ir(WOP_CONST, v, 0, 0))
+            }
+        } else if op == 0x43 {
+            v := wasm_u32_le(&m.raw, pc)
+            pc += 4
+            if !cur_unreach {
+                cur_sp += 1
+                if cur_sp > max_sp { max_sp = cur_sp }
+                wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_F32)
+                ir.push(wasm_mk_ir(WOP_CONST, v, 0, 0))
+            }
+        } else if op == 0x44 {
+            v := wasm_u64_le(&m.raw, pc)
+            pc += 8
+            if !cur_unreach {
+                cur_sp += 1
+                if cur_sp > max_sp { max_sp = cur_sp }
+                wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_F64)
+                ir.push(wasm_mk_ir(WOP_CONST, v, 0, 0))
+            }
+        } else if op == 0xD0 {
+            ht := wasm_u8(&m.raw, pc)
+            pc += 1
+            if !cur_unreach {
+                cur_sp += 1
+                if cur_sp > max_sp { max_sp = cur_sp }
+                wasm_tv_push($&tv_stk, $&tv_sp, ht)
+                ir.push(wasm_mk_ir(WOP_CONST, i64(0), 0, 0))
+            }
+        } else if op == 0xD1 {
+            if !cur_unreach {
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_I32)
+                ir.push(wasm_mk_ir(WOP_I64_EQZ, i64(0), 0, 0))
+            }
+        } else if op == 0xD2 {
+            fidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if !cur_unreach {
+                cur_sp += 1
+                if cur_sp > max_sp { max_sp = cur_sp }
+                wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_FUNCREF)
+                ir.push(wasm_mk_ir(WOP_CONST, i64(fidx + 1), 0, 0))
+            }
+        } else if op == 0xFC {
+            sub := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            if sub <= 7 {
+                if !cur_unreach {
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    wasm_tv_push($&tv_stk, $&tv_sp, hcore.aq_sel_i(sub <= 3, WASM_T_I32, WASM_T_I64))
+                    ir.push(wasm_mk_ir(WOP_COLD_FLOAT, i64(sub), WSUB_FC_TRUNC, 0))
+                }
+            } else if sub == 8 {
+                didx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 3
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_MEM, i64(didx), WSUB_MEM_INIT, 0))
+                }
+            } else if sub == 9 {
+                didx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    ir.push(wasm_mk_ir(WOP_COLD_MEM, i64(didx), WSUB_DATA_DROP, 0))
+                }
+            } else if sub == 10 {
+                _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 3
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_MEM, i64(0), WSUB_MEM_COPY, 0))
+                }
+            } else if sub == 11 {
+                _ := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 3
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_MEM, i64(0), WSUB_MEM_FILL, 0))
+                }
+            } else if sub == 12 {
+                eidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                tidx_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 3
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(eidx), WSUB_TBL_INIT, tidx_t))
+                }
+            } else if sub == 13 {
+                eidx := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(eidx), WSUB_ELEM_DROP, 0))
+                }
+            } else if sub == 14 {
+                dst_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                src_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 3
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(src_t), WSUB_TBL_COPY, dst_t))
+                }
+            } else if sub == 15 {
+                tidx_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 1
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_I32)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(tidx_t), WSUB_TBL_GROW, 0))
+                }
+            } else if sub == 16 {
+                tidx_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp += 1
+                    if cur_sp > max_sp { max_sp = cur_sp }
+                    wasm_tv_push($&tv_stk, $&tv_sp, WASM_T_I32)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(tidx_t), WSUB_TBL_SIZE, 0))
+                }
+            } else if sub == 17 {
+                tidx_t := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+                if !cur_unreach {
+                    cur_sp -= 3
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                    ir.push(wasm_mk_ir(WOP_COLD_REF_TBL, i64(tidx_t), WSUB_TBL_FILL, 0))
+                }
+            } else {
+                if !cur_unreach {
+                    ir.push(wasm_mk_ir(WOP_COLD_FLOAT, i64(sub), op, 0))
+                }
+            }
+        } else if op == 0xFD {
+            sub := wasm_read_leb_u32(&m.raw, $&pc, end, $&ok)
+            wasm_compile_simd_op(m, sub, $&pc, end, cur_unreach, $&cur_sp, $&max_sp, $&tv_stk, $&tv_sp, $&ir, $&ok)
+        } else if !cur_unreach {
+            is_bin := (op >= 0x46 && op <= 0x4F) || (op >= 0x51 && op <= 0x66) || (op >= 0x6A && op <= 0x78) || (op >= 0x7C && op <= 0x8A) || (op >= 0x92 && op <= 0x98) || (op >= 0xA0 && op <= 0xA6)
+            if is_bin {
+                cur_sp -= 1
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+            } else {
+                _ := wasm_tv_pop(&tv_stk, $&tv_sp)
+            }
+            $pt := WASM_T_I32
+            if op == 0x79 || op == 0x7A || op == 0x7B || (op >= 0x7C && op <= 0x8A) || (op >= 0xAC && op <= 0xB1) || op == 0xBD || (op >= 0xC2 && op <= 0xC4) {
+                pt = WASM_T_I64
+            } else if (op >= 0x8B && op <= 0x98) || (op >= 0xB2 && op <= 0xB6) || op == 0xBE {
+                pt = WASM_T_F32
+            } else if (op >= 0x99 && op <= 0xA6) || (op >= 0xB7 && op <= 0xBB) || op == 0xBF {
+                pt = WASM_T_F64
+            }
+            wasm_tv_push($&tv_stk, $&tv_sp, pt)
+            if op == 0x45 { ir.push(wasm_mk_ir(WOP_I32_EQZ, i64(0), 0, 0)) }
+            else if op >= 0x46 && op <= 0x4F { ir.push(wasm_mk_ir(WOP_I32_CMP, i64(0), op - 0x46, 0)) }
+            else if op == 0x50 { ir.push(wasm_mk_ir(WOP_I64_EQZ, i64(0), 0, 0)) }
+            else if op >= 0x51 && op <= 0x5A { ir.push(wasm_mk_ir(WOP_I64_CMP, i64(0), op - 0x51, 0)) }
+            else if op == 0x6A { ir.push(wasm_mk_ir(WOP_I32_ADD, i64(0), 0, 0)) }
+            else if op == 0x6B { ir.push(wasm_mk_ir(WOP_I32_SUB, i64(0), 0, 0)) }
+            else if op == 0x6C { ir.push(wasm_mk_ir(WOP_I32_MUL, i64(0), 0, 0)) }
+            else if op == 0x71 { ir.push(wasm_mk_ir(WOP_I32_AND, i64(0), 0, 0)) }
+            else if op == 0x72 { ir.push(wasm_mk_ir(WOP_I32_OR, i64(0), 0, 0)) }
+            else if op == 0x73 { ir.push(wasm_mk_ir(WOP_I32_XOR, i64(0), 0, 0)) }
+            else if op == 0x74 { ir.push(wasm_mk_ir(WOP_I32_SHL, i64(0), 0, 0)) }
+            else if op == 0x75 { ir.push(wasm_mk_ir(WOP_I32_SHR_S, i64(0), 0, 0)) }
+            else if op == 0x76 { ir.push(wasm_mk_ir(WOP_I32_SHR_U, i64(0), 0, 0)) }
+            else if op == 0x7C { ir.push(wasm_mk_ir(WOP_I64_ADD, i64(0), 0, 0)) }
+            else if op == 0x7D { ir.push(wasm_mk_ir(WOP_I64_SUB, i64(0), 0, 0)) }
+            else if op == 0x7E { ir.push(wasm_mk_ir(WOP_I64_MUL, i64(0), 0, 0)) }
+            else if op == 0x83 { ir.push(wasm_mk_ir(WOP_I64_AND, i64(0), 0, 0)) }
+            else if op == 0x84 { ir.push(wasm_mk_ir(WOP_I64_OR, i64(0), 0, 0)) }
+            else if op == 0x85 { ir.push(wasm_mk_ir(WOP_I64_XOR, i64(0), 0, 0)) }
+            else if op == 0x86 { ir.push(wasm_mk_ir(WOP_I64_SHL, i64(0), 0, 0)) }
+            else if op == 0x87 { ir.push(wasm_mk_ir(WOP_I64_SHR_S, i64(0), 0, 0)) }
+            else if op == 0x88 { ir.push(wasm_mk_ir(WOP_I64_SHR_U, i64(0), 0, 0)) }
+            else if op == 0xA7 { ir.push(wasm_mk_ir(WOP_CONV32, i64(0), 0, 0)) }
+            else if op == 0xAD { ir.push(wasm_mk_ir(WOP_CONV32, i64(0), 1, 0)) }
+            else if (op >= 0x5B && op <= 0x66) || (op >= 0x8B && op <= 0xC4) {
+                ir.push(wasm_mk_ir(WOP_COLD_FLOAT, i64(0), op, 0))
+            } else {
+                ir.push(wasm_mk_ir(WOP_COLD_ALU, i64(0), op, 0))
+            }
+        }
+    }
+
+    g0_mut := m.globals.len > 0 && m.globals[0].is_mut && m.globals[0].val_type == WASM_T_I32
+    opt_ir := wasm_peephole_ir(&ir, $&bt_ips, &bt_drops, g0_mut)
+    m.codes[def_idx].ir = opt_ir
+    m.codes[def_idx].bt_ips = bt_ips
+    m.codes[def_idx].bt_drops = bt_drops
+    m.codes[def_idx].bt_arities = bt_arities
+    m.codes[def_idx].max_sp = max_sp
+    m.codes[def_idx].ir_ready = true
+    tot := m.fn_total_locals[def_idx]
+    np := m.fn_np[def_idx]
+    nr := m.fn_nr[def_idx]
+    zend := wasm_ir_zero_end(&m.codes[def_idx].ir, np, tot)
+    base_fi := def_idx * 4
+    if base_fi + 3 < m.fast_fn.len {
+        $iru := u64(0)
+        $btu := u64(0)
+        unsafe {
+            iru = *(&m.codes[def_idx].ir as *raw u64)
+            btu = *(&m.codes[def_idx].bt_ips as *raw u64)
+        }
+        m.fast_fn[base_fi] = iru
+        m.fast_fn[base_fi + 1] = btu
+        m.fast_fn[base_fi + 2] = u64(np & 0x1FFFFF) | (u64(zend & 0x1FFFFF) << u64(21)) | (u64(tot & 0x1FFFFF) << u64(42))
+        m.fast_fn[base_fi + 3] = u64(tot + max_sp + 8) | (u64(nr) << u64(32))
+    }
+}
+
+fn wasm_ir_f_cmp(op int, ab i64, bb i64) i64 {
+    is64 := op >= 0x61
+    a := hcore.aq_sel_f(is64, wasm_f64_from_bits(ab), wasm_f32_from_bits(ab))
+    b := hcore.aq_sel_f(is64, wasm_f64_from_bits(bb), wasm_f32_from_bits(bb))
+    sub := hcore.aq_sel_i(is64, op - 0x61, op - 0x5B)
+    $r := false
+    if sub == 0 { r = a == b }
+    else if sub == 1 { r = a != b }
+    else if sub == 2 { r = a < b }
+    else if sub == 3 { r = a > b }
+    else if sub == 4 { r = a <= b }
+    else if sub == 5 { r = a >= b }
+    << i64(hcore.aq_sel_i(r, 1, 0))
+}
+
+fn wasm_ir_f_unop(op int, ab i64) i64 {
+    is64 := op >= 0x99
+    sub := hcore.aq_sel_i(is64, op - 0x99, op - 0x8B)
+    if sub == 0 {
+        if is64 { << ab & i64(0x7FFFFFFFFFFFFFFF) }
+        << ab & i64(0x7FFFFFFF)
+    }
+    if sub == 1 {
+        if is64 { << ab ^ (i64(-9223372036854775807) - i64(1)) }
+        << (ab ^ i64(0x80000000)) & i64(0xFFFFFFFF)
+    }
+    a := hcore.aq_sel_f(is64, wasm_f64_from_bits(ab), wasm_f32_from_bits(ab))
+    $r := a
+    if sub == 2 { r = math.ceil(a) }
+    else if sub == 3 { r = math.floor(a) }
+    else if sub == 4 {
+        if a >= 0.0 { r = math.floor(a) } else { r = math.ceil(a) }
+    } else if sub == 5 { r = wasm_nearest(a) }
+    else if sub == 6 {
+        if a < 0.0 || math.is_nan(a) { r = math.nan() }
+        else { r = math.sqrt(a) }
+    }
+    if is64 { << wasm_f64_to_bits(r) }
+    << wasm_f32_to_bits(wasm_f32_round(r))
+}
+
+fn wasm_ir_f_binop(op int, ab i64, bb i64) i64 {
+    is64 := op >= 0xA0
+    sub := hcore.aq_sel_i(is64, op - 0xA0, op - 0x92)
+    if sub == 6 {
+        if is64 {
+            sign := bb & (i64(-9223372036854775807) - i64(1))
+            << (ab & i64(0x7FFFFFFFFFFFFFFF)) | sign
+        }
+        sign32 := bb & i64(0x80000000)
+        << ((ab & i64(0x7FFFFFFF)) | sign32) & i64(0xFFFFFFFF)
+    }
+    a := hcore.aq_sel_f(is64, wasm_f64_from_bits(ab), wasm_f32_from_bits(ab))
+    b := hcore.aq_sel_f(is64, wasm_f64_from_bits(bb), wasm_f32_from_bits(bb))
+    $r := 0.0
+    if sub == 0 { r = a + b }
+    else if sub == 1 { r = a - b }
+    else if sub == 2 { r = a * b }
+    else if sub == 3 { r = a / b }
+    else if sub == 4 {
+        if math.is_nan(a) || math.is_nan(b) { r = math.nan() }
+        else if a == 0.0 && b == 0.0 {
+            if (math.float64_bits(a) < 0) || (math.float64_bits(b) < 0) { r = -0.0 }
+            else { r = 0.0 }
+        } else { r = math.min(a, b) }
+    } else if sub == 5 {
+        if math.is_nan(a) || math.is_nan(b) { r = math.nan() }
+        else if a == 0.0 && b == 0.0 {
+            if (math.float64_bits(a) >= 0) || (math.float64_bits(b) >= 0) { r = 0.0 }
+            else { r = -0.0 }
+        } else { r = math.max(a, b) }
+    }
+    if is64 { << wasm_f64_to_bits(r) }
+    << wasm_f32_to_bits(wasm_f32_round(r))
+}
+
+fn wasm_ir_conv(inst $&WasmInstance, op int, sub int, a_in i64) i64 {
+    if op == WSUB_FC_TRUNC {
+        a := hcore.aq_sel_f((sub & 2) != 0, wasm_f64_from_bits(a_in), wasm_f32_from_bits(a_in))
+        is64 := sub >= 4
+        is_u := (sub & 1) != 0
+        if math.is_nan(a) { << i64(0) }
+        $tr := a
+        if tr >= 0.0 { tr = math.floor(tr) } else { tr = math.ceil(tr) }
+        if !is64 {
+            if is_u {
+                if tr <= 0.0 { << i64(0) }
+                if tr >= 4294967295.0 { << wasm_sext32(i64(4294967295)) }
+                << wasm_sext32(i64(tr))
+            }
+            if tr <= -2147483648.0 { << i64(-2147483648) }
+            if tr >= 2147483647.0 { << i64(2147483647) }
+            << wasm_sext32(i64(tr))
+        }
+        min_i64 := i64(-9223372036854775807) - i64(1)
+        max_i64 := i64(9223372036854775807)
+        if is_u {
+            if tr <= 0.0 { << i64(0) }
+            if tr >= 18446744073709551616.0 { << i64(-1) }
+            if tr >= 9223372036854775808.0 { << i64(tr - 9223372036854775808.0) | min_i64 }
+            << i64(tr)
+        }
+        if tr <= -9223372036854775808.0 { << min_i64 }
+        if tr >= 9223372036854775808.0 { << max_i64 }
+        << i64(tr)
+    }
+    if op == 0xA7 { << wasm_sext32(a_in) }
+    if op >= 0xA8 && op <= 0xAB {
+        a := hcore.aq_sel_f(op >= 0xAA, wasm_f64_from_bits(a_in), wasm_f32_from_bits(a_in))
+        if math.is_nan(a) {
+            inst.err = "invalid conversion to integer"
+            inst.halted = true
+            << i64(0)
+        }
+        is_u := op == 0xA9 || op == 0xAB
+        $tr := a
+        if tr >= 0.0 { tr = math.floor(tr) } else { tr = math.ceil(tr) }
+        if is_u {
+            if tr < 0.0 || tr > 4294967295.0 {
+                inst.err = "integer overflow"
+                inst.halted = true
+                << i64(0)
+            }
+        } else {
+            if tr < -2147483648.0 || tr > 2147483647.0 {
+                inst.err = "integer overflow"
+                inst.halted = true
+                << i64(0)
+            }
+        }
+        << wasm_sext32(i64(tr))
+    }
+    if op == 0xAC { << wasm_sext32(a_in) }
+    if op == 0xAD { << wasm_u32(a_in) }
+    if op >= 0xAE && op <= 0xB1 {
+        a := hcore.aq_sel_f(op >= 0xB0, wasm_f64_from_bits(a_in), wasm_f32_from_bits(a_in))
+        if math.is_nan(a) {
+            inst.err = "invalid conversion to integer"
+            inst.halted = true
+            << i64(0)
+        }
+        is_u := op == 0xAF || op == 0xB1
+        $tr := a
+        if tr >= 0.0 { tr = math.floor(tr) } else { tr = math.ceil(tr) }
+        if is_u {
+            if tr < 0.0 || tr >= 18446744073709551616.0 {
+                inst.err = "integer overflow"
+                inst.halted = true
+                << i64(0)
+            }
+            if tr >= 9223372036854775808.0 {
+                << i64(tr - 9223372036854775808.0) | (i64(-9223372036854775807) - i64(1))
+            }
+            << i64(tr)
+        }
+        if tr < -9223372036854775808.0 || tr >= 9223372036854775808.0 {
+            inst.err = "integer overflow"
+            inst.halted = true
+            << i64(0)
+        }
+        << i64(tr)
+    }
+    if op == 0xB2 || op == 0xB7 {
+        a := wasm_sext32(a_in)
+        if op == 0xB2 { << wasm_f32_to_bits(wasm_f32_round(f64(a))) }
+        << wasm_f64_to_bits(f64(a))
+    }
+    if op == 0xB3 || op == 0xB8 {
+        a := wasm_u32(a_in)
+        if op == 0xB3 { << wasm_f32_to_bits(wasm_f32_round(f64(a))) }
+        << wasm_f64_to_bits(f64(a))
+    }
+    if op == 0xB4 || op == 0xB9 {
+        if op == 0xB4 { << wasm_f32_to_bits(wasm_f32_round(f64(a_in))) }
+        << wasm_f64_to_bits(f64(a_in))
+    }
+    if op == 0xB5 || op == 0xBA {
+        $fv := f64(a_in)
+        if a_in < 0 { fv += 18446744073709551616.0 }
+        if op == 0xB5 { << wasm_f32_to_bits(wasm_f32_round(fv)) }
+        << wasm_f64_to_bits(fv)
+    }
+    if op == 0xB6 { << wasm_f32_to_bits(wasm_f32_round(wasm_f64_from_bits(a_in))) }
+    if op == 0xBB { << wasm_f64_to_bits(wasm_f32_from_bits(a_in)) }
+    if op == 0xBC { << wasm_sext32(a_in) }
+    if op == 0xBE { << a_in & i64(0xFFFFFFFF) }
+    if op == 0xBD || op == 0xBF { << a_in }
+    if op == 0xC0 || op == 0xC2 {
+        $a := a_in & i64(255)
+        if a >= 128 { a -= 256 }
+        << a
+    }
+    if op == 0xC1 || op == 0xC3 {
+        $a := a_in & i64(65535)
+        if a >= 32768 { a -= 65536 }
+        << a
+    }
+    if op == 0xC4 { << wasm_sext32(a_in) }
+    << i64(0)
+}
+
+fn wasm_ir_bulk_mem(
+    m &WasmModule,
+    inst $&WasmInstance,
+    op int,
+    didx int,
+    n_in i64,
+    arg2 i64,
+    dst_in i64,
+    steps $&int,
+    lim_steps int
+) {
+    n_b := int(wasm_u32(n_in))
+    dst_p := int(wasm_u32(dst_in))
+    if op == WSUB_DATA_DROP {
+        if didx >= 0 && didx < inst.data_dropped.len { inst.data_dropped[didx] = true }
+        <<
+    }
+    if op == WSUB_MEM_INIT {
+        src_off := int(wasm_u32(arg2))
+        $seg_len := 0
+        if didx >= 0 && didx < m.datas.len {
+            if didx >= inst.data_dropped.len || !inst.data_dropped[didx] {
+                seg_len = m.datas[didx].data_len
+            }
+        }
+        if didx < 0 || didx >= m.datas.len || n_b < 0 || dst_p < 0 || dst_p + n_b > inst.mem.len || src_off < 0 || src_off + n_b > seg_len {
+            inst.err = "out of bounds memory access"
+            inst.halted = true
+            <<
+        }
+        *steps += n_b
+        if *steps > lim_steps {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            <<
+        }
+        ds_start := m.datas[didx].data_start + src_off
+        if n_b > 0 {
+            $ok_fast := false
+            unsafe {
+                m_ptr := *(&inst.mem as *raw u64)
+                r_ptr := *(&m.raw as *raw u64)
+                if m_ptr != u64(0) && r_ptr != u64(0) {
+                    wasm_fast_copy(usize(m_ptr) + usize(dst_p), usize(r_ptr) + usize(ds_start), n_b)
+                    ok_fast = true
+                }
+            }
+            if !ok_fast {
+                for bi in 0:n_b { inst.mem[dst_p + bi] = u8(wasm_u8(&m.raw, ds_start + bi)) }
+            }
+        }
+        <<
+    }
+    if op == WSUB_MEM_COPY {
+        src_p := int(wasm_u32(arg2))
+        if n_b < 0 || src_p < 0 || dst_p < 0 || src_p + n_b > inst.mem.len || dst_p + n_b > inst.mem.len {
+            inst.err = "out of bounds memory access"
+            inst.halted = true
+            <<
+        }
+        *steps += n_b
+        if *steps > lim_steps {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            <<
+        }
+        if n_b > 0 {
+            $ok_fast := false
+            unsafe {
+                m_ptr := *(&inst.mem as *raw u64)
+                if m_ptr != u64(0) {
+                    wasm_fast_copy(usize(m_ptr) + usize(dst_p), usize(m_ptr) + usize(src_p), n_b)
+                    ok_fast = true
+                }
+            }
+            if !ok_fast {
+                if dst_p <= src_p {
+                    for bi in 0:n_b { inst.mem[dst_p + bi] = inst.mem[src_p + bi] }
+                } else {
+                    $bi := n_b - 1
+                    while bi >= 0 {
+                        inst.mem[dst_p + bi] = inst.mem[src_p + bi]
+                        bi -= 1
+                    }
+                }
+            }
+        }
+        <<
+    }
+    if op == WSUB_MEM_FILL {
+        if n_b < 0 || dst_p < 0 || dst_p + n_b > inst.mem.len {
+            inst.err = "out of bounds memory access"
+            inst.halted = true
+            <<
+        }
+        *steps += n_b
+        if *steps > lim_steps {
+            inst.err = "step limit exceeded"
+            inst.halted = true
+            <<
+        }
+        vb := u8(arg2 & i64(255))
+        if n_b > 0 {
+            $ok_fast := false
+            unsafe {
+                m_ptr := *(&inst.mem as *raw u64)
+                if m_ptr != u64(0) {
+                    wasm_fast_fill(usize(m_ptr) + usize(dst_p), vb, n_b)
+                    ok_fast = true
+                }
+            }
+            if !ok_fast {
+                for bi in 0:n_b { inst.mem[dst_p + bi] = vb }
+            }
+        }
+    }
+}
+

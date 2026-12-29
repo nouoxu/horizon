@@ -1,0 +1,470 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#image
+#image/color
+#image/jpeg
+#strings
+
+// === 6. RTP Audio/Video Codecs & Packetizers ===
+
+fn rtc_build_rtp(pt int, marker bool, seq int, ts int, ssrc int, payload &string) string {
+    $out := ""
+    out.push_byte(0x80)
+    out.push_byte((pt & 127) | hcore.aq_sel_i(marker, 128, 0))
+    rtc_push_be16($&out, seq & 65535)
+    rtc_push_be32($&out, ts)
+    rtc_push_be32($&out, ssrc)
+    out.push_str(*payload)
+    << out
+}
+
+pub fn rtc_ulaw_encode_sample(s int) int {
+    $sign := 0
+    $v := s
+    if v < 0 { sign = 0x80
+        v = 0 - v }
+    if v > 32635 { v = 32635 }
+    v += 132
+    $exp := 7
+    $mask := 0x4000
+    while (v & mask) == 0 && exp > 0 {
+        exp -= 1
+        mask = mask >> 1
+    }
+    mant := (v >> (exp + 3)) & 15
+    << ((sign | (exp << 4) | mant) ^ 255) & 255
+}
+
+pub fn rtc_ulaw_decode_sample(u int) int {
+    v := (u ^ 255) & 255
+    sign := v & 0x80
+    exp := (v >> 4) & 7
+    mant := v & 15
+    $t := ((mant << 3) + 132) << exp
+    t -= 132
+    if sign != 0 { << 0 - t }
+    << t
+}
+
+pub fn rtc_pcm48k_to_pcmu_160(pcm48k &[]i16, off_samples int) string {
+    // 48kHz stereo -> 8kHz mono (step 6 stereo frames = 12 i16 per 8k sample)
+    $out := ""
+    for i in 0:160 {
+        idx := (off_samples + i * 6) * 2
+        $s := 0
+        if idx + 1 < pcm48k.len {
+            s = (int(pcm48k[idx]) + int(pcm48k[idx + 1])) / 2
+        }
+        out.push_byte(rtc_ulaw_encode_sample(s))
+    }
+    << out
+}
+
+pub fn rtc_pcmu_to_pcm48k(ulaw &string) []i16 {
+    $out := []i16{}
+    out.reserve(ulaw.len * 12)
+    for i in 0:ulaw.len {
+        s := rtc_ulaw_decode_sample((*ulaw)[i] & 255)
+        for rep in 0:6 {
+            _ := rep
+            out.push(i16(s))
+            out.push(i16(s))
+        }
+    }
+    << out
+}
+
+pub fn rtc_rtp_packetize_jpeg(jpeg_bytes &string, w int, h int, ssrc int, ts int, seq $&int) []string {
+    $pkts := []string{}
+    if jpeg_bytes.len == 0 { << pkts }
+    mtu := 1050
+    qw := hcore.aq_clamp_i(w / 8, 1, 255)
+    qh := hcore.aq_clamp_i(h / 8, 1, 255)
+    $off := 0
+    while off < jpeg_bytes.len {
+        $end := off + mtu
+        if end > jpeg_bytes.len { end = jpeg_bytes.len }
+        $jhdr := ""
+        jhdr.push_byte(0)
+        rtc_push_be24($&jhdr, off)
+        jhdr.push_byte(1)
+        jhdr.push_byte(65)
+        jhdr.push_byte(qw)
+        jhdr.push_byte(qh)
+        jhdr.push_str((*jpeg_bytes)[off:end])
+        marker := end >= jpeg_bytes.len
+        pkts.push(rtc_build_rtp(26, marker, *seq, ts, ssrc, &jhdr))
+        *seq = (*seq + 1) & 65535
+        off = end
+    }
+    << pkts
+}
+
+pub fn rtc_rtp_depacketize_vp8(payload &string, out_frame_frag $&string) bool {
+    if payload.len < 2 { << false }
+    b0 := (*payload)[0] & 255
+    $pos := 1
+    if (b0 & 0x80) != 0 {
+        if pos >= payload.len { << false }
+        ext := (*payload)[pos] & 255
+        pos += 1
+        if (ext & 0x80) != 0 {
+            if pos >= payload.len { << false }
+            if (((*payload)[pos] & 255) & 0x80) != 0 { pos += 2 } else { pos += 1 }
+        }
+        if (ext & 0x40) != 0 { pos += 1 }
+        if (ext & 0x20) != 0 || (ext & 0x10) != 0 { pos += 1 }
+    }
+    if pos > payload.len { << false }
+    *out_frame_frag = (*payload)[pos : payload.len]
+    << true
+}
+
+pub fn rtc_rtp_depacketize_h264(payload &string, out_annexb $&string) bool {
+    if payload.len < 1 { << false }
+    h0 := (*payload)[0] & 255
+    ntype := h0 & 31
+    if ntype >= 1 && ntype <= 23 {
+        $ab := ""
+        rtc_push_be32($&ab, 1)
+        ab.push_str(*payload)
+        *out_annexb = ab
+        << true
+    }
+    if ntype == 24 {
+        // STAP-A
+        $out := ""
+        $p := 1
+        while p + 2 <= payload.len {
+            nsz := rtc_be16(payload, p)
+            p += 2
+            if p + nsz > payload.len { <- }
+            rtc_push_be32($&out, 1)
+            out.push_str((*payload)[p : p + nsz])
+            p += nsz
+        }
+        olen := out.len
+        *out_annexb = out
+        << olen > 0
+    }
+    if ntype == 28 && payload.len >= 2 {
+        // FU-A
+        fu_h := (*payload)[1] & 255
+        is_start := (fu_h & 0x80) != 0
+        $out := ""
+        if is_start {
+            rec := (h0 & 0xE0) | (fu_h & 31)
+            rtc_push_be32($&out, 1)
+            out.push_byte(rec)
+        }
+        out.push_str((*payload)[2 : payload.len])
+        *out_annexb = out
+        << true
+    }
+    << false
+}
+
+fn rtc_rgba_u32_to_jpeg(pixels &[]u32, w int, h int) string {
+    if w <= 0 || h <= 0 || pixels.len < w * h { << "" }
+    $img := image.new_rgba(image.rect(0, 0, w, h))
+    for y in 0:h {
+        row := y * w
+        for x in 0:w {
+            c := pixels[row + x]
+            r := int((c >> u32(16)) & u32(255))
+            g := int((c >> u32(8)) & u32(255))
+            b := int(c & u32(255))
+            img.set_rgba(x, y, color.rgba8(r, g, b, 255))
+        }
+    }
+    << jpeg.encode_rgba_quality(&img, 70) >>> (err) {
+        _ := err
+        << ""
+    }
+}
+
+fn rtc_jpeg_to_rgba_u32(jpg &string, out_w $&int, out_h $&int) []u32 {
+    $out := []u32{}
+    if jpg.len < 4 { << out }
+    img := jpeg.decode(jpg) >>> (err) {
+        _ := err
+        << out
+    }
+    w := img.rect.max.x - img.rect.min.x
+    h := img.rect.max.y - img.rect.min.y
+    if w <= 0 || h <= 0 || img.pix.len < w * h * 4 { << out }
+    out.reserve(w * h)
+    for y in 0:h {
+        roff := y * img.stride
+        for x in 0:w {
+            p := roff + x * 4
+            r := u32(img.pix[p] & 255)
+            g := u32(img.pix[p + 1] & 255)
+            b := u32(img.pix[p + 2] & 255)
+            out.push(u32(0xFF000000) | (r << u32(16)) | (g << u32(8)) | b)
+        }
+    }
+    *out_w = w
+    *out_h = h
+    << out
+}
+
+fn rtc_synth_cam_frame(w int, h int, phase int) []u32 {
+    $pix := []u32{}
+    pix.reserve(w * h)
+    $bx_mod := hcore.aq_max_i(16, w - 32)
+    $by_mod := hcore.aq_max_i(16, h - 32)
+    $w_div := hcore.aq_max_i(1, w)
+    $h_div := hcore.aq_max_i(1, h)
+    if bx_mod <= 0 { bx_mod = 16 }
+    if by_mod <= 0 { by_mod = 16 }
+    if w_div <= 0 { w_div = 1 }
+    if h_div <= 0 { h_div = 1 }
+    bx := (phase * 7) % bx_mod
+    by := (phase * 5) % by_mod
+    for y in 0:h {
+        for x in 0:w {
+            $r := (x * 255) / w_div
+            $g := (y * 255) / h_div
+            $b := (phase * 9) & 255
+            if x >= bx && x < bx + 32 && y >= by && y < by + 32 {
+                r = 34
+                    g = 211
+                    b = 238
+            }
+            pix.push(u32(0xFF000000) | u32((r << 16) | (g << 8) | b))
+        }
+    }
+    << pix
+}
+
+fn rtc_build_rtcp_sr_rr(is_sr bool, ssrc int, pkts int, bytes int, peer_ssrc int, lost int, seq int) string {
+    $out := ""
+    out.push_byte(hcore.aq_sel_i(is_sr, 0x80, 0x81))
+    out.push_byte(hcore.aq_sel_i(is_sr, 200, 201))
+    rtc_push_be16($&out, hcore.aq_sel_i(is_sr, 6, 7))
+    rtc_push_be32($&out, ssrc)
+    if is_sr {
+        rtc_push_be32($&out, 0)
+        rtc_push_be32($&out, 0)
+        rtc_push_be32($&out, pkts * 3000)
+        rtc_push_be32($&out, pkts)
+        rtc_push_be32($&out, bytes)
+    } else {
+        rtc_push_be32($&out, peer_ssrc)
+        rtc_push_be32($&out, lost & 0xFFFFFF)
+        rtc_push_be32($&out, seq)
+        rtc_push_be32($&out, 0)
+        rtc_push_be32($&out, 0)
+        rtc_push_be32($&out, 0)
+    }
+    << out
+}
+
+pub fn rtc_sdp_generate(p &JsRtcPeer, sdp_type string) string {
+    $mids := ""
+    for i in 0:p.transceivers.len {
+        if !p.transceivers[i].stopped {
+            if mids.len > 0 { mids.push_str(" ") }
+            mids.push_str(p.transceivers[i].mid)
+        }
+    }
+    $app_mid := ""
+    if p.has_datachannel_m || p.channels.len > 0 {
+        app_mid = str(p.transceivers.len)
+        if mids.len > 0 { mids.push_str(" ") }
+        mids.push_str(app_mid)
+    }
+    setup_s := hcore.aq_sel_s(sdp_type == "offer", "actpass", hcore.aq_sel_s(p.local_setup.len > 0, p.local_setup, "active"))
+    $s := "v=0\r\no=- 4611731400430051336 2 IN IP4 " + p.local_ip + "\r\ns=-\r\nt=0 0\r\n"
+    if mids.len > 0 { s = s + "a=group:BUNDLE " + mids + "\r\n" }
+    s = s + "a=extmap-allow-mixed\r\na=msid-semantic: WMS\r\n"
+    for i in 0:p.transceivers.len {
+        tr := &p.transceivers[i]
+        if tr.stopped { -> }
+        if tr.kind == "audio" {
+            s = s + "m=audio 9 UDP/TLS/RTP/SAVPF 111 0 8\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\n"
+            s = s + "a=rtpmap:111 opus/48000/2\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\n"
+        } else {
+            s = s + "m=video 9 UDP/TLS/RTP/SAVPF 26 96 102\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\n"
+            s = s + "a=rtpmap:26 JPEG/90000\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:102 H264/90000\r\n"
+        }
+        s = s + "a=ice-ufrag:" + p.local_ufrag + "\r\na=ice-pwd:" + p.local_pwd + "\r\n"
+        s = s + "a=ice-options:trickle\r\na=fingerprint:sha-256 " + p.local_fp + "\r\n"
+        s = s + "a=setup:" + setup_s + "\r\na=mid:" + tr.mid + "\r\na=rtcp-mux\r\n"
+        $dir := tr.direction + ""
+        if sdp_type == "answer" && dir == "sendrecv" && tr.sender_track_id < 0 { dir = "recvonly" }
+        s = s + "a=" + dir + "\r\n"
+        if p.local_port > 0 {
+            c0 := rtc_format_candidate(&"1", 1, 2122260223, &p.local_ip, p.local_port, &"host", &"", 0, &p.local_ufrag)
+            s = s + "a=" + c0 + "\r\n"
+        }
+        if tr.local_ssrc != 0 {
+            s = s + "a=ssrc:" + str(tr.local_ssrc) + " cname:xu-rtc\r\n"
+            if tr.sender_track_id >= 0 {
+                s = s + "a=msid:stream" + str(hcore.aq_max_i(0, tr.sender_stream_id)) + " track" + str(tr.sender_track_id) + "\r\n"
+            }
+        }
+    }
+    if app_mid.len > 0 {
+        s = s + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n"
+        s = s + "a=ice-ufrag:" + p.local_ufrag + "\r\na=ice-pwd:" + p.local_pwd + "\r\n"
+        s = s + "a=ice-options:trickle\r\na=fingerprint:sha-256 " + p.local_fp + "\r\n"
+        s = s + "a=setup:" + setup_s + "\r\na=mid:" + app_mid + "\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n"
+        if p.local_port > 0 {
+            c0 := rtc_format_candidate(&"1", 1, 2122260223, &p.local_ip, p.local_port, &"host", &"", 0, &p.local_ufrag)
+            s = s + "a=" + c0 + "\r\n"
+        }
+    }
+    << s
+}
+
+fn rtc_cand_clone(c &RtcIceCandidate) RtcIceCandidate {
+    << RtcIceCandidate{
+        foundation: c.foundation + "", component: c.component, protocol: c.protocol + "",
+        priority: c.priority, ip: c.ip + "", port: c.port, typ: c.typ + "",
+        raddr: c.raddr + "", rport: c.rport, ufrag: c.ufrag + "", raw: c.raw + "",
+        verified: c.verified, nominated: c.nominated, checks_sent: c.checks_sent,
+        last_txid: c.last_txid + ""
+    }
+}
+
+pub fn rtc_sdp_parse(sdp &string) RtcSdp {
+    $out := RtcSdp{ice_ufrag: "", ice_pwd: "", fp: "", setup: "", medias: []RtcSdpMedia{}, candidates: []RtcIceCandidate{}}
+    $cur_m := -1
+    $pos := 0
+    while pos < sdp.len {
+        $nl := pos
+        while nl < sdp.len && ((*sdp)[nl] & 255) != 10 { nl += 1 }
+        $line := (*sdp)[pos:nl]
+        if line.len > 0 && (line[line.len - 1] & 255) == 13 { line = line[0 : line.len - 1] }
+        pos = nl + 1
+        if hcore.aq_starts_with(&line, "m=") {
+            rest := line[2 : line.len]
+            sp := hcore.br_index_of(&rest, " ", 0)
+            $kind := rest + ""
+            if sp > 0 { kind = rest[0:sp] }
+            next_mid := str(out.medias.len)
+            out.medias.push(RtcSdpMedia{kind: kind, mid: next_mid, direction: "sendrecv", ssrc: 0, msid_stream: "", msid_track: "", pts: []int{}, sctp_port: 5000})
+            cur_m = out.medias.len - 1
+        } else if hcore.aq_starts_with(&line, "a=ice-ufrag:") {
+            if out.ice_ufrag.len == 0 { out.ice_ufrag = strings.trim_space(&line[12 : line.len]) }
+        } else if hcore.aq_starts_with(&line, "a=ice-pwd:") {
+            if out.ice_pwd.len == 0 { out.ice_pwd = strings.trim_space(&line[10 : line.len]) }
+        } else if hcore.aq_starts_with(&line, "a=fingerprint:sha-256 ") {
+            if out.fp.len == 0 { out.fp = strings.to_upper(&strings.trim_space(&line[22 : line.len])) }
+        } else if hcore.aq_starts_with(&line, "a=setup:") {
+            st := strings.trim_space(&line[8 : line.len])
+            if out.setup.len == 0 { out.setup = st }
+        } else if hcore.aq_starts_with(&line, "a=candidate:") {
+            $cand := RtcIceCandidate{foundation: "", component: 1, protocol: "udp", priority: 0, ip: "", port: 0, typ: "host", raddr: "", rport: 0, ufrag: "", raw: "", verified: false, nominated: false, checks_sent: 0, last_txid: ""}
+            cand_ok := rtc_parse_candidate(&line, $&cand)
+            if cand_ok {
+                out.candidates.push(rtc_cand_clone(&cand))
+            }
+        } else if cur_m >= 0 && cur_m < out.medias.len {
+            if hcore.aq_starts_with(&line, "a=mid:") {
+                out.medias[cur_m].mid = strings.trim_space(&line[6 : line.len])
+            } else if line == "a=sendrecv" || line == "a=sendonly" || line == "a=recvonly" || line == "a=inactive" {
+                out.medias[cur_m].direction = line[2 : line.len]
+            } else if hcore.aq_starts_with(&line, "a=ssrc:") && out.medias[cur_m].ssrc == 0 {
+                sp := hcore.br_index_of(&line, " ", 7)
+                $ss := line[7 : line.len]
+                if sp > 7 { ss = line[7:sp] }
+                out.medias[cur_m].ssrc = hcore.aq_parse_int(&ss)
+            } else if hcore.aq_starts_with(&line, "a=sctp-port:") {
+                out.medias[cur_m].sctp_port = hcore.aq_parse_int(&line[12 : line.len])
+            } else if hcore.aq_starts_with(&line, "a=msid:") {
+                mv := strings.trim_space(&line[7 : line.len])
+                sp := hcore.br_index_of(&mv, " ", 0)
+                if sp > 0 {
+                    out.medias[cur_m].msid_stream = mv[0:sp]
+                    out.medias[cur_m].msid_track = mv[sp + 1 : mv.len]
+                }
+            }
+        }
+    }
+    << out
+}
+
+pub fn rtc_media_track_clone(t &JsMediaTrack) JsMediaTrack {
+    $pix := []u32{}
+    for i in 0:t.frame_pixels.len { pix.push(t.frame_pixels[i]) }
+    $pcm := []i16{}
+    for i in 0:t.pcm48k.len { pcm.push(t.pcm48k[i]) }
+    << JsMediaTrack{
+        id: t.id + "", kind: t.kind + "", label: t.label + "", enabled: t.enabled, muted: t.muted,
+        ready_state: t.ready_state + "", source_kind: t.source_kind, canvas_nid: t.canvas_nid,
+        width: t.width, height: t.height, fps: t.fps, phase: t.phase,
+        frame_pixels: pix, frame_w: t.frame_w, frame_h: t.frame_h, frame_seq: t.frame_seq,
+        pcm48k: pcm, js_oid: t.js_oid
+    }
+}
+
+pub fn rtc_media_stream_clone(s &JsMediaStream) JsMediaStream {
+    $tids := []int{}
+    for i in 0:s.track_ids.len { tids.push(s.track_ids[i]) }
+    << JsMediaStream{id: s.id + "", track_ids: tids, js_oid: s.js_oid}
+}
+
+pub fn rtc_peer_clone_disconnected(p &JsRtcPeer) JsRtcPeer {
+    << JsRtcPeer{
+        js_oid: p.js_oid, udp_fd: -1, local_ip: p.local_ip + "", local_port: 0, ice_servers: []string{},
+        signaling_state: "closed", ice_gathering_state: "complete",
+        ice_connection_state: "closed", connection_state: "closed",
+        local_desc_type: p.local_desc_type + "", local_desc_sdp: p.local_desc_sdp + "",
+        remote_desc_type: p.remote_desc_type + "", remote_desc_sdp: p.remote_desc_sdp + "",
+        local_ufrag: "", local_pwd: "", remote_ufrag: "", remote_pwd: "",
+        is_controlling: p.is_controlling, tie_breaker: p.tie_breaker,
+        local_priv: "", local_cert_der: "", local_fp: p.local_fp + "", remote_fp: p.remote_fp + "",
+        remote_setup: p.remote_setup + "", local_setup: p.local_setup + "",
+        host_cands_emitted: p.host_cands_emitted, srflx_queried: true, srflx_txid: "",
+        has_datachannel_m: p.has_datachannel_m, remote_cands: []RtcIceCandidate{},
+        selected_ip: "", selected_port: 0, ice_connected: false,
+        dtls: rtc_dtls_new(true, &"", &"", &"", &""),
+        sctp: rtc_sctp_new(), channels: []RtcDataChannelState{}, transceivers: []JsRtcTransceiver{},
+        srtp_tx: rtc_srtp_dir_empty(), srtp_rx: rtc_srtp_dir_empty(),
+        rx_jpeg_buf: "", rx_jpeg_ts: 0, rx_jpeg_has: false, rx_vp8_buf: "", rx_h264_buf: "",
+        media_accum_ms: 0, rtcp_accum_ms: 0,
+        pkts_sent: p.pkts_sent, bytes_sent: p.bytes_sent, pkts_recv: p.pkts_recv, bytes_recv: p.bytes_recv,
+        frames_enc: p.frames_enc, frames_dec: p.frames_dec,
+        stun_reqs_sent: p.stun_reqs_sent, stun_resps_recv: p.stun_resps_recv, rtt_ms: p.rtt_ms,
+        dtls_started: false, sctp_started: false, closed: true
+    }
+}
+
+pub fn rtc_peer_new(js_oid int, ice_urls []string) JsRtcPeer {
+    $lport := 0
+    fd := rtc_udp_open($&lport)
+    $priv := ""
+    $der := ""
+    $fp := ""
+    _ := rtc_gen_identity_cert($&priv, $&der, $&fp)
+    priv_c := priv + ""
+    der_c := der + ""
+    fp_c := fp + ""
+    lip := hcore.aq_sel_s(xu_target_os() == 6, "10.0.2.15", "127.0.0.1")
+    << JsRtcPeer{
+        js_oid: js_oid, udp_fd: fd, local_ip: lip, local_port: lport, ice_servers: ice_urls,
+        signaling_state: "stable", ice_gathering_state: "new",
+        ice_connection_state: "new", connection_state: "new",
+        local_desc_type: "", local_desc_sdp: "", remote_desc_type: "", remote_desc_sdp: "",
+        local_ufrag: rtc_rand_token(4), local_pwd: rtc_rand_token(24),
+        remote_ufrag: "", remote_pwd: "",
+        is_controlling: true, tie_breaker: u64(rtc_rand_u32() & 0x7FFFFFFF),
+        local_priv: priv, local_cert_der: der, local_fp: fp, remote_fp: "",
+        remote_setup: "", local_setup: "",
+        host_cands_emitted: false, srflx_queried: false, srflx_txid: "",
+        has_datachannel_m: false, remote_cands: []RtcIceCandidate{},
+        selected_ip: "", selected_port: 0, ice_connected: false,
+        dtls: rtc_dtls_new(true, &priv_c, &der_c, &fp_c, &""),
+        sctp: rtc_sctp_new(), channels: []RtcDataChannelState{}, transceivers: []JsRtcTransceiver{},
+        srtp_tx: rtc_srtp_dir_empty(), srtp_rx: rtc_srtp_dir_empty(),
+        rx_jpeg_buf: "", rx_jpeg_ts: 0, rx_jpeg_has: false, rx_vp8_buf: "", rx_h264_buf: "",
+        media_accum_ms: 0, rtcp_accum_ms: 0,
+        pkts_sent: 0, bytes_sent: 0, pkts_recv: 0, bytes_recv: 0,
+        frames_enc: 0, frames_dec: 0, stun_reqs_sent: 0, stun_resps_recv: 0, rtt_ms: 1,
+        dtls_started: false, sctp_started: false, closed: fd < 0
+    }
+}

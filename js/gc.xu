@@ -294,8 +294,12 @@ fn js_gc_mark_val(st $&JsGcState, vm &JsVm, v &JsVal) {
             js_gc_mark_proxy(st, v.aux)
         } else if hcore.aq_starts_with(&v.s, "ta.") && v.s != "ta.from" && v.s != "ta.of" {
             js_gc_mark_ta(st, vm, v.aux)
-        } else if v.aux >= 0 && js_gc_native_aux_is_obj(&v.s) {
-            js_gc_mark_obj(st, v.aux)
+        } else if v.aux >= 0 {
+            if v.id == JS_NAT_AUX_OBJ {
+                js_gc_mark_obj(st, v.aux)
+            } else if v.id != JS_NAT_AUX_NONE && js_gc_native_aux_is_obj(&v.s) {
+                js_gc_mark_obj(st, v.aux)
+            }
         }
     }
 }
@@ -964,7 +968,7 @@ pub fn js_gc_collect_with_root(vm $&JsVm, extra_root &JsVal) int {
             vm.objs[i] = JsObj{
                 proto: -1, keys: []string{}, vals: []JsVal{}, pflags: []int{}, ht: []int{},
                 has_accessors: false, seal_level: 0, cs_nid: -1, proxy_id: -1,
-                shape_id: -1, is_proto: false
+                shape_id: -1, is_proto: false, has_special_prop: false
             }
             vm.obj_free.push(i)
             reclaimed += 1

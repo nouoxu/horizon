@@ -10,6 +10,11 @@ pub const SW_HEIGHT = 800
 
 pub const SW_BYTES = 4096000
 
+pub const AQ_GLYPH_L1_SLOTS = 4096
+pub const AQ_GLYPH_L1_SLOT_BYTES = 80
+pub const AQ_TEXT_GAMMA_LUT_BYTES = 5120
+pub const AQ_FONT_CAL_BYTES = 32768
+
 pub struct SwRaster {
     pub width int
     pub height int
@@ -98,4 +103,43 @@ pub fn (r $&SwRaster) pixel_sample_hash() int {
         }
     }
     << acc
+}
+
+/// Convert packed 0xAARRGGBB pixels to straight RGBA8 bytes (0xAABBGGRR little-endian u32)
+/// with alpha forced opaque when `force_opaque` is true, or zero-alpha promoted to 255 otherwise.
+pub fn argb_to_rgba8_str_full(base *raw u32, total int, out $&string) {
+    if total <= 0 { << }
+    unsafe {
+        desc := out as *raw u64
+        dp_base := usize(*desc)
+        $sp_u := base as usize
+        $dp_u := dp_base
+        end_sp := sp_u + usize(total * 4)
+        while sp_u < end_sp {
+            px := *(sp_u as *raw u32)
+            *(dp_u as *raw u32) = u32(0xFF000000) | ((px & u32(0x00FF0000)) >> u32(16)) | (px & u32(0x0000FF00)) | ((px & u32(0x000000FF)) << u32(16))
+            sp_u += usize(4)
+            dp_u += usize(4)
+        }
+    }
+}
+
+pub fn argb_to_rgba8_u8_rect(base *raw u32, stride int, sx0 int, sy0 int, sx1 int, sy1 int, out $&[]u8) {
+    if sx1 <= sx0 || sy1 <= sy0 || stride <= 0 { << }
+    unsafe {
+        src_base := base as usize
+        for y in sy0:sy1 {
+            row_off := y * stride
+            for x in sx0:sx1 {
+                val := int(*((src_base + usize((row_off + x) * 4)) as *raw u32))
+                off := (row_off + x) * 4
+                out[off] = u8((val >> 16) & 255)
+                out[off + 1] = u8((val >> 8) & 255)
+                out[off + 2] = u8(val & 255)
+                $a := (val >> 24) & 255
+                if a == 0 { a = 255 }
+                out[off + 3] = u8(a)
+            }
+        }
+    }
 }

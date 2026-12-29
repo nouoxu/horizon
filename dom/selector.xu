@@ -1,0 +1,1424 @@
+@"github.com/xulang-org/horizon/dom"
+
+hcore #"github.com/xulang-org/horizon/core"
+#strings
+
+fn js_dom_elem_sib_pos(doc &JsDomDoc, nid int, out_total $&int) int {
+    *out_total = 0
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    sibs := &doc.nodes[pid].children
+    $pos := 0
+    $idx := 0
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            idx += 1
+            if cid == nid { pos = idx }
+        }
+    }
+    *out_total = idx
+    << pos
+}
+
+fn js_dom_is_first_elem_child(doc &JsDomDoc, nid int) bool {
+    if nid <= 0 || nid >= doc.nodes.len { << false }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << false }
+    sibs := &doc.nodes[pid].children
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            << cid == nid
+        }
+    }
+    << false
+}
+
+fn js_dom_is_last_elem_child(doc &JsDomDoc, nid int) bool {
+    if nid <= 0 || nid >= doc.nodes.len { << false }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << false }
+    sibs := &doc.nodes[pid].children
+    $si := sibs.len - 1
+    while si >= 0 {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            << cid == nid
+        }
+        si -= 1
+    }
+    << false
+}
+
+fn js_dom_is_only_elem_child(doc &JsDomDoc, nid int) bool {
+    if nid <= 0 || nid >= doc.nodes.len { << false }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << false }
+    sibs := &doc.nodes[pid].children
+    $seen_self := false
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            if cid == nid { seen_self = true }
+            else { << false }
+        }
+    }
+    << seen_self
+}
+
+fn js_dom_elem_sib_idx_only(doc &JsDomDoc, nid int) int {
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    sibs := &doc.nodes[pid].children
+    $idx := 0
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            idx += 1
+            if cid == nid { << idx }
+        }
+    }
+    << 0
+}
+
+fn js_dom_elem_sib_last_idx(doc &JsDomDoc, nid int) int {
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    sibs := &doc.nodes[pid].children
+    $idx := 0
+    $si := sibs.len - 1
+    while si >= 0 {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            idx += 1
+            if cid == nid { << idx }
+        }
+        si -= 1
+    }
+    << 0
+}
+
+fn js_dom_type_sib_pos(doc &JsDomDoc, nid int, out_total $&int) int {
+    *out_total = 0
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    my_tag := &doc.nodes[nid].tag
+    sibs := &doc.nodes[pid].children
+    $pos := 0
+    $idx := 0
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) && doc.nodes[cid].tag == *my_tag {
+            idx += 1
+            if cid == nid { pos = idx }
+        }
+    }
+    *out_total = idx
+    << pos
+}
+
+fn js_dom_is_first_type_child(doc &JsDomDoc, nid int) bool {
+    if nid <= 0 || nid >= doc.nodes.len { << false }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << false }
+    my_tag := &doc.nodes[nid].tag
+    sibs := &doc.nodes[pid].children
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) && doc.nodes[cid].tag == *my_tag {
+            << cid == nid
+        }
+    }
+    << false
+}
+
+fn js_dom_is_last_type_child(doc &JsDomDoc, nid int) bool {
+    if nid <= 0 || nid >= doc.nodes.len { << false }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << false }
+    my_tag := &doc.nodes[nid].tag
+    sibs := &doc.nodes[pid].children
+    $si := sibs.len - 1
+    while si >= 0 {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) && doc.nodes[cid].tag == *my_tag {
+            << cid == nid
+        }
+        si -= 1
+    }
+    << false
+}
+
+fn js_dom_is_only_type_child(doc &JsDomDoc, nid int) bool {
+    if nid <= 0 || nid >= doc.nodes.len { << false }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << false }
+    my_tag := &doc.nodes[nid].tag
+    sibs := &doc.nodes[pid].children
+    $seen_self := false
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) && doc.nodes[cid].tag == *my_tag {
+            if cid == nid { seen_self = true }
+            else { << false }
+        }
+    }
+    << seen_self
+}
+
+fn js_dom_type_sib_idx_only(doc &JsDomDoc, nid int) int {
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    my_tag := &doc.nodes[nid].tag
+    sibs := &doc.nodes[pid].children
+    $idx := 0
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) && doc.nodes[cid].tag == *my_tag {
+            idx += 1
+            if cid == nid { << idx }
+        }
+    }
+    << 0
+}
+
+fn js_dom_type_sib_last_idx(doc &JsDomDoc, nid int) int {
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    my_tag := &doc.nodes[nid].tag
+    sibs := &doc.nodes[pid].children
+    $idx := 0
+    $si := sibs.len - 1
+    while si >= 0 {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) && doc.nodes[cid].tag == *my_tag {
+            idx += 1
+            if cid == nid { << idx }
+        }
+        si -= 1
+    }
+    << 0
+}
+
+fn js_dom_nth_match(arg_raw &string, child_idx int) bool {
+    if child_idx <= 0 { << false }
+    $s := ""
+    for i in 0:arg_raw.len {
+        c := (*arg_raw)[i] & 255
+        if c != 32 && c != 9 {
+            if c >= 65 && c <= 90 { s.push_byte(c + 32) }
+            else { s.push_byte(c) }
+        }
+    }
+    if s.len == 0 { << false }
+    if s == "odd" { << (child_idx & 1) == 1 }
+    if s == "even" { << (child_idx & 1) == 0 }
+    npos := hcore.br_index_of(&s, "n", 0)
+    if npos < 0 {
+        nv := hcore.aq_parse_int(&s)
+        << nv > 0 && child_idx == nv
+    }
+    $a := 1
+    if npos > 0 {
+        ap := s[0:npos]
+        if ap == "+" { a = 1 }
+        else if ap == "-" { a = -1 }
+        else { a = hcore.aq_parse_int(&ap) }
+    }
+    $b := 0
+    if npos + 1 < s.len {
+        bp := s[npos + 1 : s.len]
+        b = hcore.aq_parse_int(&bp)
+    }
+    if a == 0 { << b > 0 && child_idx == b }
+    diff := child_idx - b
+    if a > 0 {
+        $d0 := a
+        if d0 > 0 { << diff >= 0 && (diff % d0) == 0 }
+        << false
+    }
+    d1 := 0 - a
+    if d1 > 0 { << diff <= 0 && ((0 - diff) % d1) == 0 }
+    << false
+}
+
+fn js_dom_split_commas_top(s &string) []string {
+    $out := []string{}
+    $start := 0
+    $pd := 0
+    $bd := 0
+    $qc := 0
+    $esc := false
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if esc {
+            esc = false
+            ->
+        }
+        if c == 92 {
+            esc = true
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 40 { pd += 1 }
+        else if c == 41 && pd > 0 { pd -= 1 }
+        else if c == 91 { bd += 1 }
+        else if c == 93 && bd > 0 { bd -= 1 }
+        else if c == 44 && pd == 0 && bd == 0 {
+            seg := (*s)[start:i]
+            out.push(strings.trim_space(&seg))
+            start = i + 1
+        }
+    }
+    tail := (*s)[start:s.len]
+    out.push(strings.trim_space(&tail))
+    << out
+}
+
+fn js_dom_prev_elem_sib(doc &JsDomDoc, nid int) int {
+    if nid <= 0 || nid >= doc.nodes.len { << -1 }
+    pid := doc.nodes[nid].parent
+    if pid < 0 || pid >= doc.nodes.len { << -1 }
+    sibs := &doc.nodes[pid].children
+    $prev := -1
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid == nid { << prev }
+        if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) {
+            prev = cid
+        }
+    }
+    << -1
+}
+
+fn js_dom_next_elem_sib(doc &JsDomDoc, nid int) int {
+    if nid <= 0 || nid >= doc.nodes.len { << -1 }
+    pid := doc.nodes[nid].parent
+    if pid < 0 || pid >= doc.nodes.len { << -1 }
+    sibs := &doc.nodes[pid].children
+    $seen := false
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if seen {
+            if cid >= 0 && cid < doc.nodes.len && js_dom_is_elem_node(&doc.nodes[cid]) { << cid }
+        } else if cid == nid {
+            seen = true
+        }
+    }
+    << -1
+}
+
+fn js_dom_has_top_comb(s &string) bool {
+    $in_b := 0
+    $in_p := 0
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 91 { in_b += 1 }
+        else if c == 93 && in_b > 0 { in_b -= 1 }
+        else if c == 40 { in_p += 1 }
+        else if c == 41 && in_p > 0 { in_p -= 1 }
+        else if in_b == 0 && in_p == 0 && (c == 32 || c == 9 || c == 62 || c == 43 || c == 126) {
+            << true
+        }
+    }
+    << false
+}
+
+fn js_dom_has_desc_rec(doc &JsDomDoc, root_id int, nid int, sel &string, depth_tree int, sel_depth int) bool {
+    if nid < 0 || nid >= doc.nodes.len || depth_tree > 48 { << false }
+    n := &doc.nodes[nid]
+    for i in 0:n.children.len {
+        cid := n.children[i]
+        if cid >= 0 && cid < doc.nodes.len && !doc.nodes[cid].is_text {
+            if js_dom_match_chain_ex(doc, root_id, cid, sel, sel_depth) { << true }
+            if js_dom_has_desc_rec(doc, root_id, cid, sel, depth_tree + 1, sel_depth) { << true }
+        }
+    }
+    << false
+}
+
+fn js_dom_match_has(doc &JsDomDoc, nid int, arg_raw &string, depth int) bool {
+    if depth > 6 || nid <= 0 || nid >= doc.nodes.len { << false }
+    alts := js_dom_split_commas_top(arg_raw)
+    n := &doc.nodes[nid]
+    for ai in 0:alts.len {
+        alt := strings.trim_space(&alts[ai])
+        if alt.len == 0 { -> }
+        c0 := alt[0] & 255
+        if c0 == 62 {
+            rest := strings.trim_space(&alt[1:alt.len])
+            if rest.len == 0 { -> }
+            if !js_dom_has_top_comb(&rest) {
+                for ci in 0:n.children.len {
+                    cid := n.children[ci]
+                    if cid >= 0 && cid < doc.nodes.len && !doc.nodes[cid].is_text {
+                        if js_dom_match_simple_ex(doc, cid, &rest, depth + 1) { << true }
+                    }
+                }
+            } else {
+                scoped := ":scope > " + rest
+                if js_dom_has_desc_rec(doc, nid, nid, &scoped, 0, depth + 1) { << true }
+            }
+        } else if c0 == 43 {
+            rest := strings.trim_space(&alt[1:alt.len])
+            ns := js_dom_next_elem_sib(doc, nid)
+            if ns >= 0 && rest.len > 0 {
+                if !js_dom_has_top_comb(&rest) {
+                    if js_dom_match_simple_ex(doc, ns, &rest, depth + 1) { << true }
+                } else {
+                    scoped := ":scope + " + rest
+                    $cur := ns
+                    for g in 0:128 {
+                        if cur < 0 { <- }
+                        if js_dom_match_chain_ex(doc, nid, cur, &scoped, depth + 1) { << true }
+                        if js_dom_has_desc_rec(doc, nid, cur, &scoped, 0, depth + 1) { << true }
+                        cur = js_dom_next_elem_sib(doc, cur)
+                    }
+                    sp_h := hcore.br_index_of(&rest, " ", 0)
+                    gt_h := hcore.br_index_of(&rest, ">", 0)
+                    $split_h := sp_h
+                    if gt_h >= 0 && (split_h < 0 || gt_h < split_h) { split_h = gt_h }
+                    if split_h > 0 {
+                        first_s := strings.trim_space(&rest[0:split_h])
+                        tail_s := strings.trim_space(&rest[split_h + 1 : rest.len])
+                        if first_s.len > 0 && tail_s.len > 0 && js_dom_match_simple_ex(doc, ns, &first_s, depth + 1) {
+                            if (rest[split_h] & 255) == 62 {
+                                for kci in 0:doc.nodes[ns].children.len {
+                                    kcid := doc.nodes[ns].children[kci]
+                                    if kcid >= 0 && kcid < doc.nodes.len && !doc.nodes[kcid].is_text {
+                                        if js_dom_match_chain_ex(doc, ns, kcid, &tail_s, depth + 1) { << true }
+                                    }
+                                }
+                            } else if js_dom_has_desc_rec(doc, ns, ns, &tail_s, 0, depth + 1) {
+                                << true
+                            }
+                        }
+                    }
+                }
+            }
+        } else if c0 == 126 {
+            rest := strings.trim_space(&alt[1:alt.len])
+            if rest.len == 0 { -> }
+            $cur := js_dom_next_elem_sib(doc, nid)
+            for g in 0:128 {
+                if cur < 0 { <- }
+                if !js_dom_has_top_comb(&rest) {
+                    if js_dom_match_simple_ex(doc, cur, &rest, depth + 1) { << true }
+                } else {
+                    scoped := ":scope ~ " + rest
+                    if js_dom_match_chain_ex(doc, nid, cur, &scoped, depth + 1) { << true }
+                    if js_dom_has_desc_rec(doc, nid, cur, &scoped, 0, depth + 1) { << true }
+                    sp_h := hcore.br_index_of(&rest, " ", 0)
+                    gt_h := hcore.br_index_of(&rest, ">", 0)
+                    $split_h := sp_h
+                    if gt_h >= 0 && (split_h < 0 || gt_h < split_h) { split_h = gt_h }
+                    if split_h > 0 {
+                        first_s := strings.trim_space(&rest[0:split_h])
+                        tail_s := strings.trim_space(&rest[split_h + 1 : rest.len])
+                        if first_s.len > 0 && tail_s.len > 0 && js_dom_match_simple_ex(doc, cur, &first_s, depth + 1) {
+                            if (rest[split_h] & 255) == 62 {
+                                for kci in 0:doc.nodes[cur].children.len {
+                                    kcid := doc.nodes[cur].children[kci]
+                                    if kcid >= 0 && kcid < doc.nodes.len && !doc.nodes[kcid].is_text {
+                                        if js_dom_match_chain_ex(doc, cur, kcid, &tail_s, depth + 1) { << true }
+                                    }
+                                }
+                            } else if js_dom_has_desc_rec(doc, cur, cur, &tail_s, 0, depth + 1) {
+                                << true
+                            }
+                        }
+                    }
+                }
+                cur = js_dom_next_elem_sib(doc, cur)
+            }
+        } else {
+            if js_dom_has_desc_rec(doc, nid, nid, &alt, 0, depth + 1) { << true }
+        }
+    }
+    << false
+}
+
+fn js_dom_match_lang(doc &JsDomDoc, nid int, want_raw &string) bool {
+    $w := strings.trim_space(want_raw)
+    if w.len >= 2 && (((w[0] & 255) == 34 && (w[w.len - 1] & 255) == 34) || ((w[0] & 255) == 39 && (w[w.len - 1] & 255) == 39)) {
+        w = strings.trim_space(&w[1 : w.len - 1])
+    }
+    wl := hcore.br_to_lower_ascii(&w)
+    if wl.len == 0 { << false }
+    $cur := nid
+    for g in 0:64 {
+        if cur <= 0 || cur >= doc.nodes.len { << false }
+        if js_dom_has_attr(doc, cur, "lang") {
+            gl := hcore.br_to_lower_ascii(&strings.trim_space(&js_dom_get_attr(doc, cur, "lang")))
+            if gl == wl || hcore.aq_starts_with(&gl, wl + "-") { << true }
+            << false
+        }
+        cur = doc.nodes[cur].parent
+    }
+    << false
+}
+
+fn js_dom_match_simple(doc &JsDomDoc, nid int, sel &string) bool {
+    << js_dom_match_simple_ex(doc, nid, sel, 0)
+}
+
+pub fn js_dom_unescape_ident(raw &string) string {
+    if hcore.br_index_of(raw, "\\", 0) < 0 { << *raw + "" }
+    $out := ""
+    $i := 0
+    n := raw.len
+    while i < n {
+        c := (*raw)[i] & 255
+        if c == 92 && i + 1 < n {
+            i += 1
+            $hcnt := 0
+            $cp := 0
+            while i < n && hcnt < 6 {
+                hc := (*raw)[i] & 255
+                $hv := -1
+                if hc >= 48 && hc <= 57 { hv = hc - 48 }
+                else if hc >= 97 && hc <= 102 { hv = hc - 87 }
+                else if hc >= 65 && hc <= 70 { hv = hc - 55 }
+                if hv < 0 { <- }
+                cp = cp * 16 + hv
+                hcnt += 1
+                i += 1
+            }
+            if hcnt > 0 {
+                if i < n && ((*raw)[i] & 255) == 32 { i += 1 }
+                if cp > 0 && cp < 0x80 {
+                    out.push_byte(cp)
+                } else if cp >= 0x80 && cp < 0x800 {
+                    out.push_byte(0xC0 | (cp >> 6))
+                    out.push_byte(0x80 | (cp & 0x3F))
+                } else if cp >= 0x800 && cp <= 0xFFFF {
+                    out.push_byte(0xE0 | (cp >> 12))
+                    out.push_byte(0x80 | ((cp >> 6) & 0x3F))
+                    out.push_byte(0x80 | (cp & 0x3F))
+                } else if cp > 0xFFFF && cp <= 0x10FFFF {
+                    out.push_byte(0xF0 | (cp >> 18))
+                    out.push_byte(0x80 | ((cp >> 12) & 0x3F))
+                    out.push_byte(0x80 | ((cp >> 6) & 0x3F))
+                    out.push_byte(0x80 | (cp & 0x3F))
+                }
+            } else {
+                out.push_byte((*raw)[i] & 255)
+                i += 1
+            }
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    << out
+}
+
+pub fn js_dom_find_attr_end(s &string, start int) int {
+    $qc := 0
+    $esc := false
+    $i := start
+    while i < s.len {
+        c := (*s)[i] & 255
+        if esc {
+            esc = false
+            i += 1
+            ->
+        }
+        if c == 92 {
+            esc = true
+            i += 1
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            i += 1
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 93 { << i }
+        i += 1
+    }
+    << -1
+}
+
+pub fn js_dom_split_nth_of(arg_raw &string, out_anb $&string, out_of_sel $&string) bool {
+    *out_anb = *arg_raw + ""
+    *out_of_sel = ""
+    $pd := 0
+    $bd := 0
+    $qc := 0
+    $i := 0
+    while i + 3 < arg_raw.len {
+        c := (*arg_raw)[i] & 255
+        if qc != 0 {
+            if c == qc { qc = 0 }
+        } else if c == 34 || c == 39 {
+            qc = c
+        } else if c == 40 {
+            pd += 1
+        } else if c == 41 && pd > 0 {
+            pd -= 1
+        } else if c == 91 {
+            bd += 1
+        } else if c == 93 && bd > 0 {
+            bd -= 1
+        } else if pd == 0 && bd == 0 && (c == 32 || c == 9) {
+            c1 := (*arg_raw)[i + 1] & 255
+            c2 := (*arg_raw)[i + 2] & 255
+            c3 := (*arg_raw)[i + 3] & 255
+            if (c1 == 111 || c1 == 79) && (c2 == 102 || c2 == 70) && (c3 == 32 || c3 == 9) {
+                *out_anb = strings.trim_space(&(*arg_raw)[0:i])
+                *out_of_sel = strings.trim_space(&(*arg_raw)[i + 4 : arg_raw.len])
+                << (*out_of_sel).len > 0
+            }
+        }
+        i += 1
+    }
+    << false
+}
+
+pub fn js_dom_is_fieldset_disabled(doc &JsDomDoc, nid int) bool {
+    $prev_c := nid
+    $cur := doc.nodes[nid].parent
+    for g in 0:512 {
+        if cur <= 0 || cur >= doc.nodes.len { << false }
+        cn := &doc.nodes[cur]
+        if cn.tag == "fieldset" && js_dom_has_attr(doc, cur, "disabled") {
+            // Controls inside the first <legend> child of a disabled <fieldset> remain enabled
+            $first_leg := -1
+            for ci in 0:cn.children.len {
+                cid := cn.children[ci]
+                if !doc.nodes[cid].is_text && doc.nodes[cid].tag == "legend" {
+                    first_leg = cid
+                    <-
+                }
+            }
+            if first_leg >= 0 && first_leg == prev_c { << false }
+            << true
+        }
+        prev_c = cur
+        cur = cn.parent
+    }
+    << false
+}
+
+fn js_dom_elem_sib_pos_of(doc &JsDomDoc, nid int, sel &string, out_total $&int) int {
+    *out_total = 0
+    if nid <= 0 || nid >= doc.nodes.len { << 0 }
+    pid := doc.nodes[nid].parent
+    if pid <= 0 || pid >= doc.nodes.len || !js_dom_is_elem_node(&doc.nodes[pid]) { << 0 }
+    $pos := 0
+    $tot := 0
+    sibs := &doc.nodes[pid].children
+    for si in 0:sibs.len {
+        cid := sibs[si]
+        if cid >= 0 && cid < doc.nodes.len && !doc.nodes[cid].is_text {
+            if js_dom_matches(doc, 0, cid, sel) {
+                tot += 1
+                if cid == nid { pos = tot }
+            }
+        }
+    }
+    *out_total = tot
+    << pos
+}
+
+fn js_dom_range_state(doc &JsDomDoc, nid int, out_has_bounds $&bool) int {
+    *out_has_bounds = false
+    if doc.nodes[nid].tag != "input" { << 0 }
+    tp := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+    if tp != "number" && tp != "range" { << 0 }
+    has_min := js_dom_has_attr(doc, nid, "min")
+    has_max := js_dom_has_attr(doc, nid, "max")
+    if !has_min && !has_max { << 0 }
+    *out_has_bounds = true
+    val := strings.trim_space(&js_dom_get_attr(doc, nid, "value"))
+    if val.len == 0 { << 0 }
+    vf := hcore.br_css_parse_f64(&val)
+    if has_min {
+        min_s := js_dom_get_attr(doc, nid, "min")
+        if vf < hcore.br_css_parse_f64(&min_s) { << -1 }
+    }
+    if has_max {
+        max_s := js_dom_get_attr(doc, nid, "max")
+        if vf > hcore.br_css_parse_f64(&max_s) { << 1 }
+    }
+    << 0
+}
+
+pub fn js_dom_is_editable(doc &JsDomDoc, nid int) bool {
+    $cur := nid
+    for _ in 0:64 {
+        if cur <= 0 || cur >= doc.nodes.len { << false }
+        if js_dom_has_attr(doc, cur, "contenteditable") {
+            ce := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, cur, "contenteditable"))
+            << ce != "false"
+        }
+        cur = doc.nodes[cur].parent
+    }
+    << false
+}
+
+fn js_dom_simple_valid(doc &JsDomDoc, nid int) bool {
+    tg := &doc.nodes[nid].tag
+    if *tg != "input" && *tg != "select" && *tg != "textarea" { << true }
+    if doc.nodes[nid].custom_validity.len > 0 { << false }
+    $val := js_dom_get_attr(doc, nid, "value")
+    if *tg == "textarea" && !js_dom_has_attr(doc, nid, "value") { val = js_dom_get_text(doc, nid) }
+    if js_dom_has_attr(doc, nid, "required") && strings.trim_space(&val).len == 0 { << false }
+    if *tg == "input" && val.len > 0 {
+        tp := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+        if tp == "email" && hcore.br_index_of(&val, "@", 1) < 1 { << false }
+        if tp == "url" && !hcore.aq_starts_with(&val, "http://") && !hcore.aq_starts_with(&val, "https://") { << false }
+        $hb := false
+        if js_dom_range_state(doc, nid, $&hb) != 0 { << false }
+    }
+    << true
+}
+
+fn js_dom_match_simple_ex(doc &JsDomDoc, nid int, sel &string, depth int) bool {
+    if depth > 6 || nid <= 0 || nid >= doc.nodes.len { << false }
+    n := &doc.nodes[nid]
+    if !js_dom_is_elem_node(n) { << false }
+    $start := 0
+    $end := sel.len
+    while start < end {
+        wc := (*sel)[start] & 255
+        if wc != 32 && wc != 9 && wc != 10 && wc != 13 { <- }
+        start += 1
+    }
+    while end > start {
+        wc := (*sel)[end - 1] & 255
+        if wc != 32 && wc != 9 && wc != 10 && wc != 13 { <- }
+        end -= 1
+    }
+    if end <= start { << false }
+    if end - start == 1 && ((*sel)[start] & 255) == 42 { << true }
+
+    $i := start
+    while i < end {
+        c := (*sel)[i] & 255
+        if c == 35 {
+            // #id
+            i += 1
+            p0 := i
+            $has_esc := false
+            while i < end {
+                ch := (*sel)[i] & 255
+                if ch == 92 && i + 1 < end {
+                    has_esc = true
+                    i += 2
+                    ->
+                }
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            if !has_esc {
+                $id_ok := false
+                for ai in 0:n.attr_keys.len {
+                    if n.attr_keys[ai] == "id" {
+                        id_ok = js_dom_eq_slice(&n.attr_vals[ai], sel, p0, i)
+                        <-
+                    }
+                }
+                if !id_ok { << false }
+            } else {
+                want_id := js_dom_unescape_ident(&(*sel)[p0:i])
+                if js_dom_get_attr(doc, nid, "id") != want_id { << false }
+            }
+        } else if c == 46 {
+            // .class
+            i += 1
+            p0 := i
+            $has_esc := false
+            while i < end {
+                ch := (*sel)[i] & 255
+                if ch == 92 && i + 1 < end {
+                    has_esc = true
+                    i += 2
+                    ->
+                }
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            if !has_esc {
+                $cls_ok := false
+                for ai in 0:n.attr_keys.len {
+                    if n.attr_keys[ai] == "class" {
+                        cls_ok = js_dom_str_has_token_slice(&n.attr_vals[ai], sel, p0, i)
+                        <-
+                    }
+                }
+                if !cls_ok { << false }
+            } else {
+                want_cls := js_dom_unescape_ident(&(*sel)[p0:i])
+                if !js_dom_class_contains(doc, nid, want_cls) { << false }
+            }
+        } else if c == 91 {
+            // [attr], [attr=v], [attr~=v], [attr|=v], [attr^=v], [attr$=v], [attr*=v] (+ optional i/s flag)
+            rb := js_dom_find_attr_end(sel, i + 1)
+            if rb < 0 || rb >= end { << false }
+            inner := (*sel)[i + 1 : rb]
+            eq := hcore.br_index_of(&inner, "=", 0)
+            if eq < 0 {
+                aname := strings.trim_space(&inner)
+                if !js_dom_has_attr(doc, nid, aname) { << false }
+            } else {
+                $op := "="
+                $ak_end := eq
+                if eq > 0 {
+                    pc := inner[eq - 1] & 255
+                    if pc == 42 {
+                        op = "*="
+                        ak_end = eq - 1
+                    } else if pc == 126 {
+                        op = "~="
+                        ak_end = eq - 1
+                    } else if pc == 124 {
+                        op = "|="
+                        ak_end = eq - 1
+                    } else if pc == 94 {
+                        op = "^="
+                        ak_end = eq - 1
+                    } else if pc == 36 {
+                        op = hcore.aq_ascii_char(36) + "="
+                        ak_end = eq - 1
+                    }
+                }
+                if ak_end <= 0 { << false }
+                ak_raw := inner[0:ak_end]
+                av_raw := inner[eq + 1 : inner.len]
+                ak := strings.trim_space(&ak_raw)
+                $av := strings.trim_space(&av_raw)
+                $ci_flag := false
+                if av.len >= 3 {
+                    last_c := av[av.len - 1] & 255
+                    prev_c := av[av.len - 2] & 255
+                    if (last_c == 105 || last_c == 73 || last_c == 115 || last_c == 83) && (prev_c == 32 || prev_c == 9 || prev_c == 34 || prev_c == 39) {
+                        if last_c == 105 || last_c == 73 { ci_flag = true }
+                        av = strings.trim_space(&av[0 : av.len - 1])
+                    }
+                }
+                $was_quoted := false
+                if av.len >= 2 && (((av[0] & 255) == 34 && (av[av.len - 1] & 255) == 34) || ((av[0] & 255) == 39 && (av[av.len - 1] & 255) == 39)) {
+                    av = av[1 : av.len - 1]
+                    was_quoted = true
+                }
+                if !was_quoted {
+                    if av.len == 0 { << false }
+                    for wi in 0:av.len {
+                        wc := av[wi] & 255
+                        if wc == 92 && wi + 1 < av.len { -> }
+                        if wi > 0 && (av[wi - 1] & 255) == 92 { -> }
+                        if wc == 32 || wc == 9 || wc == 10 || wc == 13 || wc == 34 || wc == 39 { << false }
+                    }
+                }
+                if !js_dom_has_attr(doc, nid, ak) { << false }
+                $got := js_dom_get_attr(doc, nid, ak)
+                $want := av + ""
+                if ci_flag {
+                    got = hcore.br_to_lower_ascii(&got)
+                    want = hcore.br_to_lower_ascii(&want)
+                }
+                if op == "=" {
+                    if got != want { << false }
+                } else if want.len == 0 {
+                    << false
+                } else if op == "*=" {
+                    if hcore.br_index_of(&got, want + "", 0) < 0 { << false }
+                } else if op == "^=" {
+                    if !hcore.aq_starts_with(&got, want + "") { << false }
+                } else if op == hcore.aq_ascii_char(36) + "=" {
+                    if !hcore.aq_ends_with(&got, want + "") { << false }
+                } else if op == "~=" {
+                    if ci_flag {
+                        if !hcore.br_cls_has_ref(&got, &want) { << false }
+                    } else {
+                        $tok_ok := false
+                        $wi := 0
+                        while wi < got.len {
+                            while wi < got.len && ((got[wi] & 255) == 32 || (got[wi] & 255) == 9 || (got[wi] & 255) == 10 || (got[wi] & 255) == 13 || (got[wi] & 255) == 12) { wi += 1 }
+                            ws0 := wi
+                            while wi < got.len {
+                                wc := got[wi] & 255
+                                if wc == 32 || wc == 9 || wc == 10 || wc == 13 || wc == 12 { <- }
+                                wi += 1
+                            }
+                            if wi - ws0 == want.len && got[ws0:wi] == want {
+                                tok_ok = true
+                                <-
+                            }
+                        }
+                        if !tok_ok { << false }
+                    }
+                } else if op == "|=" {
+                    if got != want && !hcore.aq_starts_with(&got, want + "-") { << false }
+                }
+            }
+            i = rb + 1
+        } else if c == 58 {
+            i += 1
+            p0 := i
+            $lp := -1
+            $rp := -1
+            while i < end {
+                ch := (*sel)[i] & 255
+                if ch == 40 {
+                    lp = i
+                    $pd := 1
+                    i += 1
+                    while i < end && pd > 0 {
+                        ch2 := (*sel)[i] & 255
+                        if ch2 == 40 { pd += 1 }
+                        else if ch2 == 41 { pd -= 1 }
+                        i += 1
+                    }
+                    if pd != 0 { << false }
+                    rp = i - 1
+                    <-
+                }
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            pname := hcore.br_to_lower_ascii(&(*sel)[p0 : hcore.aq_sel_i(lp > p0, lp, i)])
+            if pname == "not" && lp > p0 && rp > lp {
+                neg_s := (*sel)[lp + 1 : rp]
+                neg_alts := js_dom_split_commas_top(&neg_s)
+                for nalt in neg_alts {
+                    ns_t := strings.trim_space(&nalt)
+                    if ns_t.len > 0 && js_dom_match_chain_ex(doc, 0, nid, &ns_t, depth + 1) { << false }
+                }
+            } else if (pname == "is" || pname == "where") && lp > p0 && rp > lp {
+                inner_is := (*sel)[lp + 1 : rp]
+                alts := js_dom_split_commas_top(&inner_is)
+                $any_ok := false
+                for alt in alts {
+                    alt_t := strings.trim_space(&alt)
+                    if alt_t.len > 0 && js_dom_match_chain_ex(doc, 0, nid, &alt_t, depth + 1) {
+                        any_ok = true
+                        <-
+                    }
+                }
+                if !any_ok { << false }
+            } else if pname == "has" && lp > p0 && rp > lp {
+                has_arg := (*sel)[lp + 1 : rp]
+                if !js_dom_match_has(doc, nid, &has_arg, depth + 1) { << false }
+            } else if pname == "host" && lp > p0 && rp > lp {
+                if js_dom_get_shadow_root(doc, nid) < 0 { << false }
+                host_arg := (*sel)[lp + 1 : rp]
+                if !js_dom_match_simple_ex(doc, nid, &host_arg, depth + 1) { << false }
+            } else if pname == "lang" && lp > p0 && rp > lp {
+                lang_arg := (*sel)[lp + 1 : rp]
+                if !js_dom_match_lang(doc, nid, &lang_arg) { << false }
+            } else if pname == "link" || pname == "any-link" {
+                if (n.tag != "a" && n.tag != "area") || !js_dom_has_attr(doc, nid, "href") { << false }
+            } else if pname == "first-child" {
+                if !js_dom_is_first_elem_child(doc, nid) { << false }
+            } else if pname == "last-child" {
+                if !js_dom_is_last_elem_child(doc, nid) { << false }
+            } else if pname == "only-child" {
+                if !js_dom_is_only_elem_child(doc, nid) { << false }
+            } else if pname == "nth-child" && lp > p0 && rp > lp {
+                arg_n := (*sel)[lp + 1 : rp]
+                $anb := ""
+                $of_sel := ""
+                if js_dom_split_nth_of(&arg_n, $&anb, $&of_sel) {
+                    if !js_dom_matches(doc, 0, nid, &of_sel) { << false }
+                    $tot := 0
+                    pos := js_dom_elem_sib_pos_of(doc, nid, &of_sel, $&tot)
+                    if !js_dom_nth_match(&anb, pos) { << false }
+                } else {
+                    pos := js_dom_elem_sib_idx_only(doc, nid)
+                    if !js_dom_nth_match(&arg_n, pos) { << false }
+                }
+            } else if pname == "nth-last-child" && lp > p0 && rp > lp {
+                arg_n := (*sel)[lp + 1 : rp]
+                $anb := ""
+                $of_sel := ""
+                if js_dom_split_nth_of(&arg_n, $&anb, $&of_sel) {
+                    if !js_dom_matches(doc, 0, nid, &of_sel) { << false }
+                    $tot := 0
+                    pos := js_dom_elem_sib_pos_of(doc, nid, &of_sel, $&tot)
+                    if pos <= 0 || !js_dom_nth_match(&anb, tot - pos + 1) { << false }
+                } else {
+                    lpos := js_dom_elem_sib_last_idx(doc, nid)
+                    if lpos <= 0 || !js_dom_nth_match(&arg_n, lpos) { << false }
+                }
+            } else if pname == "first-of-type" {
+                if !js_dom_is_first_type_child(doc, nid) { << false }
+            } else if pname == "last-of-type" {
+                if !js_dom_is_last_type_child(doc, nid) { << false }
+            } else if pname == "only-of-type" {
+                if !js_dom_is_only_type_child(doc, nid) { << false }
+            } else if pname == "nth-of-type" && lp > p0 && rp > lp {
+                arg_n := (*sel)[lp + 1 : rp]
+                pos := js_dom_type_sib_idx_only(doc, nid)
+                if !js_dom_nth_match(&arg_n, pos) { << false }
+            } else if pname == "nth-last-of-type" && lp > p0 && rp > lp {
+                arg_n := (*sel)[lp + 1 : rp]
+                lpos := js_dom_type_sib_last_idx(doc, nid)
+                if lpos <= 0 || !js_dom_nth_match(&arg_n, lpos) { << false }
+            } else if pname == "empty" {
+                $has_cnt := false
+                for ci in 0:n.children.len {
+                    cid := n.children[ci]
+                    if cid >= 0 && cid < doc.nodes.len {
+                        if doc.nodes[cid].tag == "#comment" { -> }
+                        if !doc.nodes[cid].is_text || doc.nodes[cid].text.len > 0 {
+                            has_cnt = true
+                            <-
+                        }
+                    }
+                }
+                if has_cnt { << false }
+            } else if pname == "checked" {
+                $is_chk := false
+                if n.tag == "input" {
+                    it_l := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+                    if it_l == "checkbox" || it_l == "radio" {
+                        if n.checked_dirty { is_chk = n.checked_state }
+                        else { is_chk = js_dom_has_attr(doc, nid, "checked") }
+                    }
+                } else if n.tag == "option" {
+                    is_chk = js_dom_has_attr(doc, nid, "selected")
+                }
+                if !is_chk { << false }
+            } else if pname == "disabled" {
+                if !js_dom_has_attr(doc, nid, "disabled") && !js_dom_is_fieldset_disabled(doc, nid) { << false }
+            } else if pname == "enabled" {
+                if (n.tag != "button" && n.tag != "input" && n.tag != "select" && n.tag != "textarea" && n.tag != "option") ||
+                   js_dom_has_attr(doc, nid, "disabled") || js_dom_is_fieldset_disabled(doc, nid) {
+                    << false
+                }
+            } else if pname == "required" {
+                if !js_dom_has_attr(doc, nid, "required") { << false }
+            } else if pname == "optional" {
+                if (n.tag != "input" && n.tag != "select" && n.tag != "textarea") || js_dom_has_attr(doc, nid, "required") { << false }
+            } else if pname == "read-only" {
+                is_ce_ro := js_dom_is_editable(doc, nid)
+                is_rw_in := (n.tag == "input" || n.tag == "textarea") && !js_dom_has_attr(doc, nid, "readonly") && !js_dom_has_attr(doc, nid, "disabled")
+                if is_ce_ro || is_rw_in { << false }
+            } else if pname == "read-write" {
+                is_ce_rw := js_dom_is_editable(doc, nid)
+                is_rw_in := (n.tag == "input" || n.tag == "textarea") && !js_dom_has_attr(doc, nid, "readonly") && !js_dom_has_attr(doc, nid, "disabled")
+                if !(is_ce_rw || is_rw_in) { << false }
+            } else if pname == "in-range" {
+                $hb_ir := false
+                rs_ir := js_dom_range_state(doc, nid, $&hb_ir)
+                if !hb_ir || rs_ir != 0 { << false }
+            } else if pname == "out-of-range" {
+                $hb_or := false
+                rs_or := js_dom_range_state(doc, nid, $&hb_or)
+                if !hb_or || rs_or == 0 { << false }
+            } else if pname == "placeholder-shown" {
+                if (n.tag != "input" && n.tag != "textarea") || !js_dom_has_attr(doc, nid, "placeholder") { << false }
+                $pv := js_dom_get_attr(doc, nid, "value")
+                if n.tag == "textarea" && !js_dom_has_attr(doc, nid, "value") { pv = js_dom_get_text(doc, nid) }
+                if pv.len > 0 { << false }
+            } else if pname == "indeterminate" {
+                if !js_dom_has_attr(doc, nid, "indeterminate") { << false }
+            } else if pname == "valid" {
+                if !js_dom_simple_valid(doc, nid) { << false }
+            } else if pname == "invalid" {
+                if js_dom_simple_valid(doc, nid) { << false }
+            } else if pname == "target" {
+                if doc.url_hash.len == 0 || js_dom_get_attr(doc, nid, "id") != doc.url_hash { << false }
+            } else if pname == "root" {
+                rp_id := n.parent
+                if rp_id < 0 || rp_id >= doc.nodes.len || (rp_id != 0 && doc.nodes[rp_id].tag != "#document") { << false }
+            } else if pname == "scope" {
+                if nid <= 0 { << false }
+            } else if pname == "hover" {
+                if doc.hover_nid < 0 || !js_dom_is_self_or_ancestor(doc, nid, doc.hover_nid) { << false }
+            } else if pname == "active" {
+                if doc.active_nid < 0 || !js_dom_is_self_or_ancestor(doc, nid, doc.active_nid) { << false }
+            } else if pname == "focus" {
+                if doc.focus_nid < 0 || doc.focus_nid != nid { << false }
+            } else if pname == "focus-visible" {
+                if doc.focus_nid < 0 || doc.focus_nid != nid { << false }
+                if !doc.focus_visible && !js_dom_is_editable(doc, nid) {
+                    $is_txt_ctrl := n.tag == "textarea"
+                    if n.tag == "input" {
+                        it_fv := hcore.br_to_lower_ascii(&js_dom_get_attr(doc, nid, "type"))
+                        is_txt_ctrl = it_fv != "button" && it_fv != "submit" && it_fv != "reset" && it_fv != "checkbox" && it_fv != "radio" && it_fv != "range" && it_fv != "color" && it_fv != "file" && it_fv != "image" && it_fv != "hidden"
+                    }
+                    if !is_txt_ctrl { << false }
+                }
+            } else if pname == "focus-within" {
+                if doc.focus_nid < 0 || !js_dom_is_self_or_ancestor(doc, nid, doc.focus_nid) { << false }
+            } else if pname == "popover-open" {
+                if !js_dom_is_popover_open(doc, nid) { << false }
+            } else if pname == "modal" {
+                if !(n.tag == "dialog" && js_dom_has_attr(doc, nid, "open") && js_dom_has_attr(doc, nid, "__xjs_dialog_modal")) { << false }
+            } else if pname == "host" {
+                if js_dom_get_shadow_root(doc, nid) < 0 { << false }
+            } else if pname == "state" && lp > p0 && rp > lp {
+                st_arg := strings.trim_space(&(*sel)[lp + 1 : rp])
+                if !js_dom_has_custom_state(doc, nid, &st_arg) { << false }
+            } else if pname == "dir" && lp > p0 && rp > lp {
+                d_arg := hcore.br_to_lower_ascii(&strings.trim_space(&(*sel)[lp + 1 : rp]))
+                eff_d := js_dom_effective_dir(doc, nid)
+                if d_arg == "rtl" {
+                    if eff_d != 2 { << false }
+                } else if d_arg == "ltr" {
+                    if eff_d != 1 { << false }
+                } else {
+                    << false
+                }
+            } else {
+                << false
+            }
+        } else {
+            // tag name (including '*' prefix e.g. *.foo)
+            p0 := i
+            $has_esc := false
+            while i < end {
+                ch := (*sel)[i] & 255
+                if ch == 92 && i + 1 < end {
+                    has_esc = true
+                    i += 2
+                    ->
+                }
+                if ch == 46 || ch == 35 || ch == 91 || ch == 58 { <- }
+                i += 1
+            }
+            if !has_esc {
+                if !(i - p0 == 1 && ((*sel)[p0] & 255) == 42) {
+                    if !js_dom_eq_lower_slice(&n.tag, sel, p0, i) { << false }
+                }
+            } else {
+                t_raw := js_dom_unescape_ident(&(*sel)[p0:i])
+                if t_raw != "*" && hcore.br_to_lower_ascii(&t_raw) != n.tag { << false }
+            }
+        }
+    }
+    << true
+}
+
+fn js_dom_match_chain_rec(doc &JsDomDoc, root_id int, cur_id int, parts &[]string, combs &[]int, pi int, sel_depth int, rec_depth int) bool {
+    if pi < 0 { << true }
+    if rec_depth > 48 || cur_id <= 0 || cur_id >= doc.nodes.len { << false }
+    comb := combs[pi + 1]
+    part := &parts[pi]
+    if *part == ":scope" {
+        if comb == 1 {
+            if doc.nodes[cur_id].parent == root_id {
+                << js_dom_match_chain_rec(doc, root_id, root_id, parts, combs, pi - 1, sel_depth, rec_depth + 1)
+            }
+            << false
+        } else if comb == 2 {
+            if js_dom_prev_elem_sib(doc, cur_id) == root_id {
+                << js_dom_match_chain_rec(doc, root_id, root_id, parts, combs, pi - 1, sel_depth, rec_depth + 1)
+            }
+            << false
+        } else if comb == 3 {
+            $sib := js_dom_prev_elem_sib(doc, cur_id)
+            for g in 0:128 {
+                if sib < 0 { << false }
+                if sib == root_id {
+                    << js_dom_match_chain_rec(doc, root_id, root_id, parts, combs, pi - 1, sel_depth, rec_depth + 1)
+                }
+                sib = js_dom_prev_elem_sib(doc, sib)
+            }
+            << false
+        } else {
+            $p := doc.nodes[cur_id].parent
+            for g in 0:64 {
+                if p < 0 { << false }
+                if p == root_id {
+                    << js_dom_match_chain_rec(doc, root_id, root_id, parts, combs, pi - 1, sel_depth, rec_depth + 1)
+                }
+                p = doc.nodes[p].parent
+            }
+            << false
+        }
+    }
+    if comb == 1 {
+        p := doc.nodes[cur_id].parent
+        if p > 0 && p == root_id && doc.nodes[p].tag == "#shadow-root" && (*part == ":host" || hcore.aq_starts_with(part, ":host(")) {
+            hn := js_dom_get_shadow_host(doc, p)
+            if hn > 0 && pi == 0 && js_dom_match_simple_ex(doc, hn, part, sel_depth) { << true }
+            << false
+        }
+        if p <= 0 || !js_dom_match_simple_ex(doc, p, part, sel_depth) { << false }
+        << js_dom_match_chain_rec(doc, root_id, p, parts, combs, pi - 1, sel_depth, rec_depth + 1)
+    } else if comb == 2 {
+        sib := js_dom_prev_elem_sib(doc, cur_id)
+        if sib <= 0 || !js_dom_match_simple_ex(doc, sib, part, sel_depth) { << false }
+        << js_dom_match_chain_rec(doc, root_id, sib, parts, combs, pi - 1, sel_depth, rec_depth + 1)
+    } else if comb == 3 {
+        $sib := js_dom_prev_elem_sib(doc, cur_id)
+        for g in 0:128 {
+            if sib <= 0 { << false }
+            if js_dom_match_simple_ex(doc, sib, part, sel_depth) {
+                if js_dom_match_chain_rec(doc, root_id, sib, parts, combs, pi - 1, sel_depth, rec_depth + 1) {
+                    << true
+                }
+            }
+            sib = js_dom_prev_elem_sib(doc, sib)
+        }
+        << false
+    } else {
+        $p := doc.nodes[cur_id].parent
+        for g in 0:64 {
+            if p <= 0 { << false }
+            if p == root_id && doc.nodes[p].tag == "#shadow-root" && (*part == ":host" || hcore.aq_starts_with(part, ":host(")) {
+                hn := js_dom_get_shadow_host(doc, p)
+                if hn > 0 && pi == 0 && js_dom_match_simple_ex(doc, hn, part, sel_depth) { << true }
+                << false
+            }
+            if js_dom_match_simple_ex(doc, p, part, sel_depth) {
+                if js_dom_match_chain_rec(doc, root_id, p, parts, combs, pi - 1, sel_depth, rec_depth + 1) {
+                    << true
+                }
+            }
+            if p == root_id { << false }
+            p = doc.nodes[p].parent
+        }
+        << false
+    }
+}
+
+fn js_dom_match_chain_ex(doc &JsDomDoc, root_id int, nid int, chain &string, depth int) bool {
+    if depth > 6 { << false }
+    // Tokenize combinators: 0=' ', 1='>', 2='+', 3='~'
+    $parts := []string{}
+    $combs := []int{}
+    $i := 0
+    s := strings.trim_space(chain)
+    n := s.len
+    $cur := ""
+    $pending_comb := 0
+    $in_brack := 0
+    $in_paren := 0
+    $qc := 0
+    $esc := false
+    while i < n {
+        c := s[i] & 255
+        if esc {
+            esc = false
+            cur.push_byte(c)
+            i += 1
+            ->
+        }
+        if c == 92 {
+            esc = true
+            cur.push_byte(c)
+            i += 1
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            cur.push_byte(c)
+            i += 1
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 91 { in_brack += 1 }
+        else if c == 93 && in_brack > 0 { in_brack -= 1 }
+        else if c == 40 { in_paren += 1 }
+        else if c == 41 && in_paren > 0 { in_paren -= 1 }
+        if in_brack == 0 && in_paren == 0 && (c == 32 || c == 9 || c == 10 || c == 13 || c == 62 || c == 43 || c == 126) {
+            if cur.len > 0 {
+                parts.push(cur)
+                combs.push(pending_comb)
+                cur = ""
+                pending_comb = 0
+            }
+            if c == 62 { pending_comb = 1 }
+            else if c == 43 { pending_comb = 2 }
+            else if c == 126 { pending_comb = 3 }
+            i += 1
+            ->
+        }
+        cur.push_byte(c)
+        i += 1
+    }
+    if cur.len > 0 {
+        parts.push(cur)
+        combs.push(pending_comb)
+    }
+    if parts.len == 0 { << false }
+
+    last_i := parts.len - 1
+    if !js_dom_match_simple_ex(doc, nid, &parts[last_i], depth) { << false }
+    if last_i == 0 { << true }
+    << js_dom_match_chain_rec(doc, root_id, nid, &parts, &combs, last_i - 1, depth, 0)
+}
+
+fn js_dom_match_single_chain(doc &JsDomDoc, root_id int, nid int, chain &string) bool {
+    << js_dom_match_chain_ex(doc, root_id, nid, chain, 0)
+}
+
+pub fn js_dom_matches(doc &JsDomDoc, root_id int, nid int, selector &string) bool {
+    if hcore.br_index_of(selector, ",", 0) < 0 {
+        << js_dom_match_chain_ex(doc, root_id, nid, selector, 0)
+    }
+    // Split on top-level commas
+    $cur := ""
+    $in_b := 0
+    $in_p := 0
+    $qc := 0
+    $esc := false
+    for i in 0:selector.len {
+        c := (*selector)[i] & 255
+        if esc {
+            esc = false
+            cur.push_byte(c)
+            ->
+        }
+        if c == 92 {
+            esc = true
+            cur.push_byte(c)
+            ->
+        }
+        if qc != 0 {
+            if c == qc { qc = 0 }
+            cur.push_byte(c)
+            ->
+        }
+        if c == 34 || c == 39 { qc = c }
+        else if c == 91 { in_b += 1 }
+        else if c == 93 && in_b > 0 { in_b -= 1 }
+        else if c == 40 { in_p += 1 }
+        else if c == 41 && in_p > 0 { in_p -= 1 }
+        if c == 44 && in_b == 0 && in_p == 0 {
+            if js_dom_match_single_chain(doc, root_id, nid, &cur) { << true }
+            cur = ""
+        } else {
+            cur.push_byte(c)
+        }
+    }
+    if cur.len > 0 {
+        << js_dom_match_single_chain(doc, root_id, nid, &cur)
+    }
+    << false
+}
+
+fn js_dom_classify_fast_sel(sel &string, out_tok $&string) int {
+    // Returns: 1=#id, 2=.class, 3=tag, 0=general
+    s := strings.trim_space(sel)
+    if s.len == 0 { << 0 }
+    c0 := s[0] & 255
+    $start := 0
+    $mode := 3
+    if c0 == 35 {
+        mode = 1
+        start = 1
+    } else if c0 == 46 {
+        mode = 2
+        start = 1
+    }
+    if start >= s.len { << 0 }
+    for i in start:s.len {
+        c := s[i] & 255
+        is_ok := (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95
+        if !is_ok { << 0 }
+    }
+    if mode == 3 { *out_tok = hcore.br_to_lower_ascii(&s) }
+    else { *out_tok = s[start:s.len] }
+    << mode
+}
+
+fn js_dom_has_template_ancestor(doc &JsDomDoc, nid int) bool {
+    $cur := nid
+    for g in 0:512 {
+        if cur < 0 || cur >= doc.nodes.len { << false }
+        if doc.nodes[cur].tag == "#fragment" && doc.nodes[cur].template_owner >= 0 {
+            << true
+        }
+        p := doc.nodes[cur].parent
+        if p < 0 || p >= doc.nodes.len { << false }
+        if doc.nodes[p].tag == "template" { << true }
+        cur = p
+    }
+    << false
+}
+
+fn js_dom_query_rec_fast(doc &JsDomDoc, root_id int, nid int, sel &string, fmode int, ftok &string, out $&[]int, first_only bool, depth int) {
+    if nid < 0 || nid >= doc.nodes.len || depth > 512 { << }
+    if first_only && out.len > 0 { << }
+    n := &doc.nodes[nid]
+    for i in 0:n.children.len {
+        cid := n.children[i]
+        if !doc.nodes[cid].is_text {
+            $hit := false
+            if fmode == 2 {
+                cn := &doc.nodes[cid]
+                for ai in 0:cn.attr_keys.len {
+                    if cn.attr_keys[ai] == "class" {
+                        hit = js_dom_str_has_token(&cn.attr_vals[ai], ftok)
+                        <-
+                    }
+                }
+            } else if fmode == 3 {
+                hit = doc.nodes[cid].tag == *ftok
+            } else if fmode == 1 {
+                hit = js_dom_get_attr(doc, cid, "id") == *ftok
+            } else {
+                hit = js_dom_matches(doc, root_id, cid, sel)
+            }
+            if hit {
+                out.push(cid)
+                if first_only { << }
+            }
+            if doc.nodes[cid].tag != "template" {
+                js_dom_query_rec_fast(doc, root_id, cid, sel, fmode, ftok, out, first_only, depth + 1)
+                if first_only && out.len > 0 { << }
+            }
+        }
+    }
+}
+
+pub fn js_dom_query_all(doc &JsDomDoc, root_id int, sel &string) []int {
+    $out := []int{}
+    $ftok := ""
+    fmode := js_dom_classify_fast_sel(sel, $&ftok)
+    if fmode == 1 && root_id == 0 {
+        hit := js_dom_get_by_id(doc, &ftok)
+        if hit >= 0 { out.push(hit) }
+        << out
+    }
+    js_dom_query_rec_fast(doc, root_id, root_id, sel, fmode, &ftok, $&out, false, 0)
+    << out
+}
+
+pub fn js_dom_query_one(doc &JsDomDoc, root_id int, sel &string) int {
+    $ftok := ""
+    fmode := js_dom_classify_fast_sel(sel, $&ftok)
+    if fmode == 1 && root_id == 0 {
+        << js_dom_get_by_id(doc, &ftok)
+    }
+    $out := []int{}
+    js_dom_query_rec_fast(doc, root_id, root_id, sel, fmode, &ftok, $&out, true, 0)
+    if out.len > 0 { << out[0] }
+    << -1
+}
+
+pub fn js_dom_is_connected(doc &JsDomDoc, nid int) bool {
+    if nid == doc.doc_id { << true }
+    if nid < 0 || nid >= doc.nodes.len { << false }
+    $cur := nid
+    for g in 0:512 {
+        if cur < 0 || cur >= doc.nodes.len { << false }
+        if cur == doc.doc_id || doc.nodes[cur].tag == "#document" { << true }
+        if doc.nodes[cur].tag == "#shadow-root" {
+            cur = js_dom_get_shadow_host(doc, cur)
+        } else {
+            cur = doc.nodes[cur].parent
+        }
+    }
+    << false
+}
+

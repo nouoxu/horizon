@@ -1,0 +1,1703 @@
+@"github.com/xulang-org/horizon/style"
+
+hcore #"github.com/xulang-org/horizon/core"
+hgfx #"github.com/xulang-org/horizon/gfx"
+#math
+#strings
+
+fn br_lay_eval_rule_w(r &AqCssRule, avail_w int, rem_px f64, vw int, vh int) int {
+    if r.width_expr.len > 0 {
+        $ok := false
+        em_u := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+        mv := br_eval_math_size_px(&r.width_expr, avail_w, em_u, rem_px, vw, vh, $&ok)
+        if ok { << hcore.aq_max_i(0, mv) }
+    }
+    if r.width_pct != 0.0 {
+        << hcore.aq_max_i(0, int(f64(avail_w) * r.width_pct / 100.0 + 0.0001) + r.width_px)
+    }
+    << r.width_px
+}
+
+fn br_lay_eval_rule_max_w(r &AqCssRule, avail_w int, rem_px f64, vw int, vh int) int {
+    if r.max_w_expr.len > 0 {
+        $ok := false
+        em_u := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+        mv := br_eval_math_size_px(&r.max_w_expr, avail_w, em_u, rem_px, vw, vh, $&ok)
+        if ok { << hcore.aq_max_i(1, mv) }
+    }
+    if r.max_w_pct != 0.0 {
+        << hcore.aq_max_i(1, int(f64(avail_w) * r.max_w_pct / 100.0 + 0.0001) + r.max_w)
+    }
+    << r.max_w
+}
+
+fn br_lay_eval_rule_min_w(r &AqCssRule, avail_w int, rem_px f64, vw int, vh int) int {
+    if r.min_w_expr.len > 0 {
+        $ok := false
+        em_u := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+        mv := br_eval_math_size_px(&r.min_w_expr, avail_w, em_u, rem_px, vw, vh, $&ok)
+        if ok { << hcore.aq_max_i(0, mv) }
+    }
+    if r.min_w_pct != 0.0 {
+        << hcore.aq_max_i(0, int(f64(avail_w) * r.min_w_pct / 100.0 + 0.5) + r.min_w)
+    }
+    << r.min_w
+}
+
+fn br_lay_eval_rule_h(r &AqCssRule, cb_h int, rem_px f64, vw int, vh int) int {
+    if r.height_expr.len > 0 {
+        if cb_h <= 0 { << 0 }
+        $ok := false
+        em_u := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+        mv := br_eval_math_size_px(&r.height_expr, cb_h, em_u, rem_px, vw, vh, $&ok)
+        if ok { << hcore.aq_max_i(1, mv) }
+    }
+    if r.height_pct != 0.0 {
+        if cb_h <= 0 { << 0 }
+        << hcore.aq_max_i(1, int(f64(cb_h) * r.height_pct / 100.0 + 0.5) + r.height_px)
+    }
+    << r.height_px
+}
+
+fn br_lay_eval_rule_min_h(r &AqCssRule, cb_h int, rem_px f64, vw int, vh int) int {
+    if r.min_h_expr.len > 0 {
+        if cb_h <= 0 { << 0 }
+        $ok := false
+        em_u := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+        mv := br_eval_math_size_px(&r.min_h_expr, cb_h, em_u, rem_px, vw, vh, $&ok)
+        if ok { << hcore.aq_max_i(0, mv) }
+    }
+    if r.min_h_pct != 0.0 {
+        if cb_h <= 0 { << 0 }
+        << hcore.aq_max_i(0, int(f64(cb_h) * r.min_h_pct / 100.0 + 0.5) + r.min_h)
+    }
+    << r.min_h
+}
+
+fn br_lay_eval_rule_max_h(r &AqCssRule, cb_h int, rem_px f64, vw int, vh int) int {
+    if r.max_h_expr.len > 0 {
+        if cb_h <= 0 { << 0 }
+        $ok := false
+        em_u := hcore.aq_sel_f(r.font_sz > 0.0, r.font_sz, 16.0)
+        mv := br_eval_math_size_px(&r.max_h_expr, cb_h, em_u, rem_px, vw, vh, $&ok)
+        if ok { << hcore.aq_max_i(1, mv) }
+    }
+    if r.max_h_pct != 0.0 {
+        if cb_h <= 0 { << 0 }
+        << hcore.aq_max_i(1, int(f64(cb_h) * r.max_h_pct / 100.0 + 0.5) + r.max_h)
+    }
+    << r.max_h
+}
+
+fn br_lay_effective_max_w_ex(r &AqCssRule, has_border_box bool, avail_w int, rem_px f64, vw int, vh int) int {
+    if !r.has_max_w && r.max_w <= 0 && r.max_w_pct <= 0.0 && r.max_w_expr.len == 0 { << 0 }
+    if r.has_max_w && r.max_w == 0 && r.max_w_pct <= 0.0 && r.max_w_expr.len == 0 { << 0 }
+    h_pad := r.pad_l + r.pad_r + br_lay_effective_bw_l(r) + br_lay_effective_bw_r(r)
+    $mw := br_lay_eval_rule_max_w(r, avail_w, rem_px, vw, vh)
+    if mw > 0 && !has_border_box { mw += h_pad }
+    << mw
+}
+
+fn br_lay_resolve_target_w_ex(r &AqCssRule, has_border_box bool, avail_w int, forced_w int, rem_px f64, vw int, vh int) int {
+    if forced_w >= 0 { << forced_w }
+    h_pad := r.pad_l + r.pad_r + br_lay_effective_bw_l(r) + br_lay_effective_bw_r(r)
+    $w := -1
+    if r.has_width {
+        w = br_lay_eval_rule_w(r, avail_w, rem_px, vw, vh)
+        if !has_border_box { w += h_pad }
+    }
+    eff_mw := br_lay_effective_max_w_ex(r, has_border_box, avail_w, rem_px, vw, vh)
+    if eff_mw > 0 {
+        if w < 0 || w > eff_mw {
+            w = hcore.aq_min_i(eff_mw, avail_w)
+        }
+    }
+    raw_mn := br_lay_eval_rule_min_w(r, avail_w, rem_px, vw, vh)
+    if raw_mn > 0 {
+        mn := hcore.aq_sel_i(has_border_box, raw_mn, raw_mn + h_pad)
+        if w >= 0 && w < mn { w = mn }
+    }
+    if w < 0 {
+        << hcore.aq_max_i(0, avail_w - r.margin_l - r.margin_r)
+    }
+    << hcore.aq_clamp_i(w, 0, hcore.aq_max_i(w, avail_w))
+}
+
+fn br_lay_flex_col_distribute(ctx $&BrLayCtx, bid int, target_h int) {
+    r := &ctx.boxes[bid].rule
+    v_ins := br_lay_effective_bw_t(r) + r.pad_t + r.pad_b + br_lay_effective_bw_b(r)
+    ih := target_h - v_ins
+    if ih <= 0 { << }
+    kids := br_lay_copy_ints(&ctx.boxes[bid].children)
+    rgap := hcore.aq_sel_i(r.row_gap > 0, r.row_gap, r.gap)
+    is_rev := r.flex_dir == 4
+    $just := r.justify
+    if is_rev {
+        if just == 0 { just = 3 }
+        else if just == 3 { just = 0 }
+    }
+    $fkids := []int{}
+    $used_h := 0
+    $sum_grow := 0.0
+    $sum_shrink_w := 0.0
+    $auto_cnt := 0
+    $placed := 0
+    for ci in 0:kids.len {
+        kidx := hcore.aq_sel_i(is_rev, kids.len - 1 - ci, ci)
+        cid := kids[kidx]
+        if ctx.boxes[cid].out_of_flow { -> }
+        fkids.push(cid)
+        cr := &ctx.boxes[cid].rule
+        if placed > 0 { used_h += rgap }
+        used_h += cr.margin_top + ctx.boxes[cid].h + cr.margin_bottom
+        sum_grow += cr.flex_grow
+        eff_sh := br_sel_f(cr.flex_shrink < 0.0, 1.0, cr.flex_shrink)
+        sum_shrink_w += eff_sh * f64(hcore.aq_max_i(1, ctx.boxes[cid].h))
+        if cr.margin_t_auto { auto_cnt += 1 }
+        if cr.margin_b_auto { auto_cnt += 1 }
+        placed += 1
+    }
+    if fkids.len == 0 { << }
+    slack := ih - used_h
+    if slack < 0 {
+        $use_ov_shrink := false
+        $shrink_sum := sum_shrink_w
+        if shrink_sum <= 0.0 {
+            for fi in 0:fkids.len {
+                if ctx.boxes[fkids[fi]].rule.overflow_hidden { shrink_sum += 1.0 }
+            }
+            use_ov_shrink = true
+        }
+        if shrink_sum <= 0.0 { << }
+        $acc_dy := 0
+        $rem_need := -slack
+        $rem_w := shrink_sum
+        for fi in 0:fkids.len {
+            cid := fkids[fi]
+            if acc_dy != 0 { br_lay_shift_box_rec(ctx, cid, 0, acc_dy, 0) }
+            cr_b := &ctx.boxes[cid].rule
+            eff_sh := br_sel_f(cr_b.flex_shrink < 0.0, 1.0, cr_b.flex_shrink)
+            cur_h := ctx.boxes[cid].h
+            wt := hcore.aq_sel_i(use_ov_shrink, hcore.aq_sel_i(cr_b.overflow_hidden, 1, 0), 1)
+            fw := br_sel_f(use_ov_shrink, f64(wt), eff_sh * f64(hcore.aq_max_i(1, cur_h)))
+            if fw > 0.0 && rem_w > 0.0 && rem_need > 0 {
+                sub_h := int(f64(rem_need) * fw / rem_w + 0.5)
+                rem_w -= fw
+                cur_x := ctx.boxes[cid].x
+                cur_y := ctx.boxes[cid].y
+                cur_w := ctx.boxes[cid].w
+                $min_ch := hcore.aq_min_i(cur_h, hcore.aq_max_i(32, cr_b.min_h))
+                if cr_b.has_min_h {
+                    eval_mnh := br_lay_eval_rule_min_h(cr_b, ih, ctx.rem_px, ctx.vw, ctx.vh)
+                    min_ch = hcore.aq_min_i(cur_h, hcore.aq_max_i(0, eval_mnh))
+                } else if cr_b.overflow_hidden {
+                    min_ch = 0
+                }
+                new_h := hcore.aq_max_i(min_ch, cur_h - sub_h)
+                if new_h < cur_h {
+                    _ := br_lay_box(ctx, cid, cur_x, cur_y, cur_w, cur_w, new_h)
+                    used_sub := cur_h - ctx.boxes[cid].h
+                    rem_need -= used_sub
+                    acc_dy -= used_sub
+                }
+            }
+        }
+        <<
+    }
+    if slack == 0 { << }
+    if sum_grow > 0.0 {
+        $acc_dy := 0
+        $rem_slack := slack
+        $rem_grow := sum_grow
+        for fi in 0:fkids.len {
+            cid := fkids[fi]
+            if acc_dy != 0 { br_lay_shift_box_rec(ctx, cid, 0, acc_dy, 0) }
+            fg := ctx.boxes[cid].rule.flex_grow
+            if fg > 0.0 && rem_grow > 0.0001 {
+                $add_h := int(f64(rem_slack) * fg / rem_grow + 0.5)
+                if add_h > rem_slack { add_h = rem_slack }
+                rem_slack -= add_h
+                rem_grow -= fg
+                if add_h > 0 {
+                    cur_x := ctx.boxes[cid].x
+                    cur_y := ctx.boxes[cid].y
+                    cur_w := ctx.boxes[cid].w
+                    cur_h := ctx.boxes[cid].h
+                    _ := br_lay_box(ctx, cid, cur_x, cur_y, cur_w, cur_w, cur_h + add_h)
+                    acc_dy += ctx.boxes[cid].h - cur_h
+                }
+            }
+        }
+    } else if auto_cnt > 0 {
+        unit := slack / auto_cnt
+        $acc_dy := 0
+        for fi in 0:fkids.len {
+            cid := fkids[fi]
+            mta := ctx.boxes[cid].rule.margin_t_auto
+            mba := ctx.boxes[cid].rule.margin_b_auto
+            if mta { acc_dy += unit }
+            if acc_dy != 0 { br_lay_shift_box_rec(ctx, cid, 0, acc_dy, 0) }
+            if mba { acc_dy += unit }
+        }
+    } else if just == 1 {
+        dy := slack / 2
+        if dy != 0 {
+            for fi in 0:fkids.len { br_lay_shift_box_rec(ctx, fkids[fi], 0, dy, 0) }
+        }
+    } else if just == 3 {
+        for fi in 0:fkids.len { br_lay_shift_box_rec(ctx, fkids[fi], 0, slack, 0) }
+    } else if just == 2 && fkids.len > 1 {
+        denom := hcore.aq_max_i(1, fkids.len - 1)
+        if denom > 0 {
+            step := slack / denom
+            for fi in 1:fkids.len {
+                dy := fi * step
+                if dy != 0 { br_lay_shift_box_rec(ctx, fkids[fi], 0, dy, 0) }
+            }
+        }
+    } else if just == 4 && fkids.len > 0 {
+        unit_sa := slack / fkids.len
+        for fi in 0:fkids.len {
+            dy := unit_sa / 2 + fi * unit_sa
+            if dy != 0 { br_lay_shift_box_rec(ctx, fkids[fi], 0, dy, 0) }
+        }
+    } else if just == 5 && fkids.len > 0 {
+        $se_d := fkids.len + 1
+        if se_d <= 0 { se_d = 1 }
+        unit_se := slack / se_d
+        for fi in 0:fkids.len {
+            dy := (fi + 1) * unit_se
+            if dy != 0 { br_lay_shift_box_rec(ctx, fkids[fi], 0, dy, 0) }
+        }
+    }
+}
+
+fn br_lay_measure_min_content_rec(ctx $&BrLayCtx, bid int, depth int) int {
+    if bid < 0 || bid >= ctx.boxes.len || depth > 6 { << 0 }
+    if ctx.boxes[bid].has_meas_min_w { << ctx.boxes[bid].meas_min_w }
+    r_has_min_w := ctx.boxes[bid].rule.has_min_w
+    r_min_w := ctx.boxes[bid].rule.min_w
+    r_ovf_hidden := ctx.boxes[bid].rule.overflow_hidden
+    r_nowrap := ctx.boxes[bid].rule.nowrap
+    if r_has_min_w {
+        mw := hcore.aq_max_i(0, r_min_w)
+        ctx.boxes[bid].meas_min_w = mw
+        ctx.boxes[bid].has_meas_min_w = true
+        << mw
+    }
+    if r_ovf_hidden {
+        ctx.boxes[bid].meas_min_w = 16
+        ctx.boxes[bid].has_meas_min_w = true
+        << 16
+    }
+    if r_nowrap {
+        mw := br_lay_measure_max_content(ctx, bid)
+        ctx.boxes[bid].meas_min_w = mw
+        ctx.boxes[bid].has_meas_min_w = true
+        << mw
+    }
+    r := br_clone_rule(&ctx.boxes[bid].rule)
+    h_pad := r.pad_l + r.pad_r + br_lay_effective_bw_l(&r) + br_lay_effective_bw_r(&r)
+    bkind := ctx.boxes[bid].kind
+    if bkind == BR_BOX_TEXT {
+        txt := br_lay_apply_text_transform(&ctx.boxes[bid].text, r.text_transform)
+        b_fsz := ctx.boxes[bid].font_sz
+        b_bold := ctx.boxes[bid].bold
+        b_mono := ctx.boxes[bid].is_mono
+        $best := 0
+        $w0 := 0
+        $i := 0
+        while i <= txt.len {
+            at_end := i == txt.len
+            $is_sp := false
+            if !at_end {
+                ch := txt[i] & 255
+                is_sp = ch == 32 || ch == 9 || ch == 10 || ch == 13
+            }
+            if at_end || is_sp {
+                if i > w0 {
+                    seg := txt[w0:i]
+                    sw := int(math.ceil(br_lay_text_width(&seg, b_fsz, b_bold, b_mono, r.letter_sp))) + 2
+                    if sw > best { best = sw }
+                }
+                w0 = i + 1
+            }
+            i += 1
+        }
+        res_t := best + h_pad
+        ctx.boxes[bid].meas_min_w = res_t
+        ctx.boxes[bid].has_meas_min_w = true
+        << res_t
+    }
+    if bkind == BR_BOX_REPLACED {
+        res_r := hcore.aq_min_i(ctx.boxes[bid].nat_w + h_pad, 48)
+        ctx.boxes[bid].meas_min_w = res_r
+        ctx.boxes[bid].has_meas_min_w = true
+        << res_r
+    }
+    kids_n := ctx.boxes[bid].children.len
+    $kids := []int{}
+    kids.reserve(kids_n)
+    for kci in 0:kids_n { kids.push(ctx.boxes[bid].children[kci]) }
+    if bkind == BR_BOX_FLEX || bkind == BR_BOX_INLINE_FLEX {
+        if r.flex_dir != 2 && r.flex_dir != 4 {
+            $sum := 0
+            $cnt := 0
+                cgap := hcore.aq_sel_i(r.col_gap > 0, r.col_gap, r.gap)
+            for ci in 0:kids.len {
+                cid := kids[ci]
+                if ctx.boxes[cid].out_of_flow { -> }
+                ml_r := ctx.boxes[cid].rule.margin_l + ctx.boxes[cid].rule.margin_r
+                cw := br_lay_measure_min_content_rec(ctx, cid, depth + 1) + ml_r
+                if cnt > 0 { sum += cgap }
+                sum += cw
+                cnt += 1
+            }
+            mw := br_lay_measure_max_content(ctx, bid)
+            res_f := hcore.aq_min_i(mw, sum + h_pad)
+            ctx.boxes[bid].meas_min_w = res_f
+            ctx.boxes[bid].has_meas_min_w = true
+            << res_f
+        }
+    }
+    $best_c := 0
+    for ci in 0:kids.len {
+        cid := kids[ci]
+        if ctx.boxes[cid].out_of_flow { -> }
+        ml_r := ctx.boxes[cid].rule.margin_l + ctx.boxes[cid].rule.margin_r
+        cw := br_lay_measure_min_content_rec(ctx, cid, depth + 1) + ml_r
+        if cw > best_c { best_c = cw }
+    }
+    res_b := best_c + h_pad
+    ctx.boxes[bid].meas_min_w = res_b
+    ctx.boxes[bid].has_meas_min_w = true
+    << res_b
+}
+
+fn br_lay_measure_min_content(ctx $&BrLayCtx, bid int) int {
+    << br_lay_measure_min_content_rec(ctx, bid, 0)
+}
+
+fn br_lay_flex(ctx $&BrLayCtx, bid int, ix int, iy int, iw int, forced_w int, inner_def_h int) int {
+    r := br_clone_rule(&ctx.boxes[bid].rule)
+    raw_kids := br_lay_copy_ints(&ctx.boxes[bid].children)
+    $kids := []int{}
+    $has_order := false
+    for ci in 0:raw_kids.len {
+        cid := raw_kids[ci]
+        if ctx.boxes[cid].out_of_flow { -> }
+        kids.push(cid)
+        if ctx.boxes[cid].rule.has_flex_order && ctx.boxes[cid].rule.flex_order != 0 {
+            has_order = true
+        }
+    }
+    if has_order && kids.len > 1 {
+        // Stable insertion sort ascending by CSS order
+        for i in 1:kids.len {
+            key_id := kids[i]
+            key_ord := ctx.boxes[key_id].rule.flex_order
+            $j := i - 1
+            while j >= 0 && ctx.boxes[kids[j]].rule.flex_order > key_ord {
+                kids[j + 1] = kids[j]
+                j -= 1
+            }
+            kids[j + 1] = key_id
+        }
+    }
+    rgap := hcore.aq_sel_i(r.row_gap > 0, r.row_gap, r.gap)
+    cgap := hcore.aq_sel_i(r.col_gap > 0, r.col_gap, r.gap)
+    is_col := r.flex_dir == 2 || r.flex_dir == 4
+    $is_rev := r.flex_dir == 3 || r.flex_dir == 4
+    if !is_col && r.dir_mode == 2 { is_rev = !is_rev }
+    align_it := r.align_items
+    $just := r.justify
+    if is_rev && !is_col {
+        if just == 0 { just = 3 }
+        else if just == 3 { just = 0 }
+    }
+
+    if is_col {
+        $cy := iy
+        $placed := 0
+        for ci in 0:kids.len {
+            kidx := hcore.aq_sel_i(is_rev, kids.len - 1 - ci, ci)
+            cid := kids[kidx]
+            cr := br_clone_rule(&ctx.boxes[cid].rule)
+            if placed > 0 { cy += rgap }
+            cy += cr.margin_top
+            $cw := -1
+            eff_align := hcore.aq_sel_i(cr.align_self != 0, cr.align_self, align_it)
+            eff_mw_fc := br_lay_eval_rule_max_w(&cr, iw, ctx.rem_px, ctx.vw, ctx.vh)
+            if cr.has_width {
+                $raw_w := br_lay_eval_rule_w(&cr, iw, ctx.rem_px, ctx.vw, ctx.vh)
+                if !ctx.boxes[cid].has_border_box {
+                    raw_w += cr.pad_l + cr.pad_r + br_lay_effective_bw_l(&cr) + br_lay_effective_bw_r(&cr)
+                }
+                if eff_mw_fc > 0 && raw_w > eff_mw_fc { raw_w = eff_mw_fc }
+                cw = hcore.aq_min_i(iw, hcore.aq_max_i(0, raw_w))
+            } else if eff_align == 1 || eff_align == 2 || eff_align == 3 {
+                // Intrinsic fit unless explicitly constrained
+                $mw := br_lay_measure_max_content(ctx, cid)
+                if eff_mw_fc > 0 && mw > eff_mw_fc { mw = eff_mw_fc }
+                cw = hcore.aq_min_i(iw - cr.margin_l - cr.margin_r, mw)
+            } else {
+                $avail_cw := iw - cr.margin_l - cr.margin_r
+                if eff_mw_fc > 0 && avail_cw > eff_mw_fc { avail_cw = eff_mw_fc }
+                cw = avail_cw
+            }
+            $cx := ix + cr.margin_l
+            if cr.margin_l_auto && cr.margin_r_auto {
+                cx = ix + hcore.aq_max_i(0, (iw - cw) / 2)
+            } else if cr.margin_l_auto {
+                cx = ix + hcore.aq_max_i(0, iw - cw - cr.margin_r)
+            } else if !cr.margin_r_auto {
+                if eff_align == 1 { cx = ix + hcore.aq_max_i(0, (iw - cw) / 2) }
+                else if eff_align == 3 { cx = ix + hcore.aq_max_i(0, iw - cw - cr.margin_r) }
+            }
+            $forced_ch := -1
+            if cr.has_flex_basis {
+                $fb_h := hcore.aq_sel_i(cr.flex_basis_pct > 0.0, br_lay_pct_px(hcore.aq_max_i(0, inner_def_h), cr.flex_basis_pct) + cr.flex_basis_px, cr.flex_basis_px)
+                if fb_h > 0 && !ctx.boxes[cid].has_border_box {
+                    fb_h += cr.pad_t + cr.pad_b + br_lay_effective_bw_t(&cr) + br_lay_effective_bw_b(&cr)
+                }
+                if fb_h >= 0 { forced_ch = fb_h }
+            }
+            bot_y := br_lay_box(ctx, cid, cx, cy, cw, cw, forced_ch)
+            cy = bot_y + cr.margin_bottom
+            placed += 1
+        }
+        if inner_def_h > 0 {
+            v_ins_c := br_lay_effective_bw_t(&r) + r.pad_t + r.pad_b + br_lay_effective_bw_b(&r)
+            br_lay_flex_col_distribute(ctx, bid, inner_def_h + v_ins_c)
+        } else if r.has_max_h && r.max_h > 0 {
+            v_ins_c := br_lay_effective_bw_t(&r) + r.pad_t + r.pad_b + br_lay_effective_bw_b(&r)
+            if (cy - iy) + v_ins_c > r.max_h {
+                br_lay_flex_col_distribute(ctx, bid, r.max_h)
+            }
+        }
+        << cy
+    }
+
+    // Flex Row (supports wrap, order, flex-basis, flex-grow, margin-auto, justify-content, cross-axis align-items)
+    $flow_kids := []int{}
+    $kid_nat_w := []int{}
+    for ci in 0:kids.len {
+        cid := kids[ci]
+        flow_kids.push(cid)
+        cr := br_clone_rule(&ctx.boxes[cid].rule)
+        $nw := 0
+        if cr.has_flex_basis {
+            nw = hcore.aq_sel_i(cr.flex_basis_pct > 0.0, br_lay_pct_px(iw, cr.flex_basis_pct) + cr.flex_basis_px, cr.flex_basis_px)
+            if nw > 0 && !ctx.boxes[cid].has_border_box {
+                nw += cr.pad_l + cr.pad_r + br_lay_effective_bw_l(&cr) + br_lay_effective_bw_r(&cr)
+            }
+        } else if cr.has_width {
+            nw = br_lay_eval_rule_w(&cr, iw, ctx.rem_px, ctx.vw, ctx.vh)
+            if !ctx.boxes[cid].has_border_box {
+                nw += cr.pad_l + cr.pad_r + br_lay_effective_bw_l(&cr) + br_lay_effective_bw_r(&cr)
+            }
+        } else {
+            nw = br_lay_measure_max_content(ctx, cid)
+        }
+        eff_mw_fr := br_lay_eval_rule_max_w(&cr, iw, ctx.rem_px, ctx.vw, ctx.vh)
+        eff_mnw_fr := br_lay_eval_rule_min_w(&cr, iw, ctx.rem_px, ctx.vw, ctx.vh)
+        if eff_mw_fr > 0 && nw > eff_mw_fr { nw = eff_mw_fr }
+        if eff_mnw_fr > 0 && nw < eff_mnw_fr { nw = eff_mnw_fr }
+        kid_nat_w.push(hcore.aq_min_i(iw, hcore.aq_max_i(0, nw)))
+    }
+    if flow_kids.len == 0 { << iy }
+    if is_rev && flow_kids.len > 1 {
+        $rev_fk := []int{}
+        $rev_nw := []int{}
+        $rk := flow_kids.len - 1
+        while rk >= 0 {
+            rev_fk.push(flow_kids[rk])
+            rev_nw.push(kid_nat_w[rk])
+            rk -= 1
+        }
+        flow_kids = rev_fk
+        kid_nat_w = rev_nw
+    }
+
+    // Partition into flex lines (single line unless flex_wrap)
+    $lines_s := []int{}
+    $lines_e := []int{}
+    $ls := 0
+    $acc_w := 0
+    for i in 0:flow_kids.len {
+        cid := flow_kids[i]
+        tot_i := kid_nat_w[i] + ctx.boxes[cid].rule.margin_l + ctx.boxes[cid].rule.margin_r
+        if r.flex_wrap && i > ls && acc_w + cgap + tot_i > iw {
+            lines_s.push(ls)
+            lines_e.push(i)
+            ls = i
+            acc_w = tot_i
+        } else {
+            if i > ls { acc_w += cgap }
+            acc_w += tot_i
+        }
+    }
+    lines_s.push(ls)
+    lines_e.push(flow_kids.len)
+
+    $cy := iy
+    for li in 0:lines_s.len {
+        if li > 0 { cy += rgap }
+        s := lines_s[li]
+        e := lines_e[li]
+        cnt := e - s
+        $sum_used := hcore.aq_max_i(0, cnt - 1) * cgap
+        $sum_grow := 0.0
+        $auto_cnt := 0
+        for i in s:e {
+            cid := flow_kids[i]
+            cr := &ctx.boxes[cid].rule
+            sum_used += kid_nat_w[i] + cr.margin_l + cr.margin_r
+            sum_grow += cr.flex_grow
+            if cr.margin_l_auto { auto_cnt += 1 }
+            if cr.margin_r_auto { auto_cnt += 1 }
+        }
+        $slack := iw - sum_used
+        // Shrink overflowing flex items weighted by (flex_shrink * base_w) with freeze loop
+        $widths := []int{}
+        widths.reserve(cnt)
+        for _ in 0:cnt { widths.push(0) }
+        $wi := cnt - 1
+        while wi >= 0 {
+            widths[wi] = kid_nat_w[s + wi]
+            wi -= 1
+        }
+        if slack < 0 && sum_used > 0 {
+            $min_ws := []int{}
+            min_ws.reserve(cnt)
+            for idx in 0:cnt {
+                cid := flow_kids[s + idx]
+                mc_w := br_lay_measure_min_content(ctx, cid)
+                $flr := hcore.aq_min_i(widths[idx], mc_w)
+                cr_m := &ctx.boxes[cid].rule
+                if cr_m.has_min_w {
+                    ev_mw := br_lay_eval_rule_min_w(cr_m, iw, ctx.rem_px, ctx.vw, ctx.vh)
+                    flr = hcore.aq_min_i(widths[idx], hcore.aq_max_i(0, ev_mw))
+                } else if forced_w > 0 && cr_m.has_width && cr_m.width_px >= 36 && cr_m.pad_l == 0 && cr_m.pad_r == 0 && ctx.boxes[cid].children.len <= 1 {
+                    flr = hcore.aq_min_i(widths[idx], 28)
+                } else {
+                    flr = hcore.aq_min_i(widths[idx], hcore.aq_max_i(16, flr))
+                }
+                min_ws.push(flr)
+            }
+            $rem_over := -slack
+            for _ in 0:4 {
+                if rem_over <= 0 { <- }
+                $sum_sh_w := 0.0
+                for idx in 0:cnt {
+                    cid := flow_kids[s + idx]
+                    eff_sh := br_sel_f(ctx.boxes[cid].rule.flex_shrink < 0.0, 1.0, ctx.boxes[cid].rule.flex_shrink)
+                    if eff_sh > 0.0 && widths[idx] > min_ws[idx] {
+                        sum_sh_w += eff_sh * f64(hcore.aq_max_i(1, widths[idx]))
+                    }
+                }
+                if sum_sh_w <= 0.0 { <- }
+                $absorbed := 0
+                for idx in 0:cnt {
+                    cid := flow_kids[s + idx]
+                    avail_sh := widths[idx] - min_ws[idx]
+                    eff_sh := br_sel_f(ctx.boxes[cid].rule.flex_shrink < 0.0, 1.0, ctx.boxes[cid].rule.flex_shrink)
+                    if eff_sh > 0.0 && avail_sh > 0 {
+                        w_f := eff_sh * f64(hcore.aq_max_i(1, widths[idx]))
+                        $sh := int(f64(rem_over) * w_f / sum_sh_w + 0.5)
+                        if sh > avail_sh { sh = avail_sh }
+                        if sh == 0 && rem_over > absorbed && avail_sh > 0 { sh = 1 }
+                        widths[idx] -= sh
+                        absorbed += sh
+                    }
+                }
+                if absorbed <= 0 { <- }
+                rem_over -= absorbed
+            }
+            if !r.flex_wrap && rem_over > 0 {
+                $comp_flrs := []int{}
+                comp_flrs.reserve(cnt)
+                for idx in 0:cnt {
+                    cid := flow_kids[s + idx]
+                    cr_c := &ctx.boxes[cid].rule
+                    ck_c := ctx.boxes[cid].kind
+                    eff_sh_c := br_sel_f(cr_c.flex_shrink < 0.0, 1.0, cr_c.flex_shrink)
+                    $cflr := widths[idx]
+                    if eff_sh_c > 0.0 && !cr_c.has_min_w {
+                        if ck_c == BR_BOX_FLEX || ck_c == BR_BOX_INLINE_FLEX {
+                            cflr = hcore.aq_max_i(16, (widths[idx] * 76) / 100)
+                        } else if cr_c.nowrap && (cr_c.pad_l + cr_c.pad_r) >= 8 {
+                            save_p := (cr_c.pad_l + cr_c.pad_r) - 6
+                            cflr = hcore.aq_max_i(16, widths[idx] - save_p)
+                        }
+                    }
+                    comp_flrs.push(cflr)
+                }
+                for _ in 0:3 {
+                    if rem_over <= 0 { <- }
+                    $sum_cw_sh := 0.0
+                    for idx in 0:cnt {
+                        cid := flow_kids[s + idx]
+                        eff_sh_c := br_sel_f(ctx.boxes[cid].rule.flex_shrink < 0.0, 1.0, ctx.boxes[cid].rule.flex_shrink)
+                        if eff_sh_c > 0.0 && widths[idx] > comp_flrs[idx] {
+                            sum_cw_sh += eff_sh_c * f64(hcore.aq_max_i(1, widths[idx]))
+                        }
+                    }
+                    if sum_cw_sh <= 0.0 { <- }
+                    $abs2 := 0
+                    for idx in 0:cnt {
+                        cid := flow_kids[s + idx]
+                        avail2 := widths[idx] - comp_flrs[idx]
+                        eff_sh_c := br_sel_f(ctx.boxes[cid].rule.flex_shrink < 0.0, 1.0, ctx.boxes[cid].rule.flex_shrink)
+                        if eff_sh_c > 0.0 && avail2 > 0 {
+                            wf2 := eff_sh_c * f64(hcore.aq_max_i(1, widths[idx]))
+                            $sh2 := int(f64(rem_over) * wf2 / sum_cw_sh + 0.5)
+                            if sh2 > avail2 { sh2 = avail2 }
+                            if sh2 == 0 && rem_over > abs2 { sh2 = 1 }
+                            widths[idx] -= sh2
+                            abs2 += sh2
+                        }
+                    }
+                    if abs2 <= 0 { <- }
+                    rem_over -= abs2
+                }
+                if rem_over > 0 && rem_over <= hcore.aq_max_i(48, iw / 2) {
+                    $g_flrs := []int{}
+                    g_flrs.reserve(cnt)
+                    for idx in 0:cnt {
+                        cid := flow_kids[s + idx]
+                        cr_g := &ctx.boxes[cid].rule
+                        ck_g := ctx.boxes[cid].kind
+                        $gflr := widths[idx]
+                        if !cr_g.has_width && !cr_g.has_min_w && (ck_g == BR_BOX_FLEX || ck_g == BR_BOX_INLINE_FLEX) {
+                            gflr = hcore.aq_max_i(24, (widths[idx] * 76) / 100)
+                        }
+                        g_flrs.push(gflr)
+                    }
+                    $sum_gf := 0
+                    for idx in 0:cnt {
+                        if widths[idx] > g_flrs[idx] { sum_gf += widths[idx] - g_flrs[idx] }
+                    }
+                    if sum_gf > 0 {
+                        $abs3 := 0
+                        for idx in 0:cnt {
+                            av3 := widths[idx] - g_flrs[idx]
+                            if av3 > 0 {
+                                $sh3 := (rem_over * av3 + sum_gf / 2) / sum_gf
+                                if sh3 > av3 { sh3 = av3 }
+                                if sh3 == 0 && rem_over > abs3 { sh3 = 1 }
+                                widths[idx] -= sh3
+                                abs3 += sh3
+                            }
+                        }
+                        rem_over -= abs3
+                    }
+                }
+            }
+            slack = 0
+        } else if slack > 0 && sum_grow > 0.0 {
+            $max_ws := []int{}
+            max_ws.reserve(cnt)
+            for idx in 0:cnt {
+                cid := flow_kids[s + idx]
+                max_ws.push(br_lay_eval_rule_max_w(&ctx.boxes[cid].rule, iw, ctx.rem_px, ctx.vw, ctx.vh))
+            }
+            $rem_slack := slack
+            for _ in 0:4 {
+                if rem_slack <= 0 { <- }
+                $act_grow := 0.0
+                for idx in 0:cnt {
+                    cid := flow_kids[s + idx]
+                    fg := ctx.boxes[cid].rule.flex_grow
+                    mx := max_ws[idx]
+                    if fg > 0.0 && (mx <= 0 || widths[idx] < mx) {
+                        act_grow += fg
+                    }
+                }
+                if act_grow <= 0.0001 { <- }
+                $used_s := 0
+                $fg_left := act_grow
+                for idx in 0:cnt {
+                    cid := flow_kids[s + idx]
+                    fg := ctx.boxes[cid].rule.flex_grow
+                    mx := max_ws[idx]
+                    if fg > 0.0 && (mx <= 0 || widths[idx] < mx) {
+                        $add_w := int(f64(rem_slack - used_s) * fg / fg_left + 0.5)
+                        if mx > 0 && widths[idx] + add_w > mx {
+                            add_w = mx - widths[idx]
+                        }
+                        if add_w < 0 { add_w = 0 }
+                        widths[idx] += add_w
+                        used_s += add_w
+                        fg_left -= fg
+                    }
+                }
+                if used_s <= 0 { <- }
+                rem_slack -= used_s
+            }
+            slack = rem_slack
+        }
+
+        // Compute horizontal offsets via auto-margins or justify-content
+        $auto_unit := 0
+        if slack > 0 && auto_cnt > 0 {
+            auto_unit = slack / auto_cnt
+        }
+        $lead_x := 0
+        $between_gap := cgap
+        if slack > 0 && auto_cnt == 0 {
+            denom_g := cnt - 1
+            if just == 1 { lead_x = slack / 2 }
+            else if just == 3 { lead_x = slack }
+            else if just == 2 && denom_g > 0 { between_gap = cgap + slack / denom_g }
+            else if just == 4 && cnt > 0 {
+                unit_sa := slack / cnt
+                lead_x = unit_sa / 2
+                between_gap = cgap + unit_sa
+            } else if just == 5 && cnt > 0 {
+                $se_d := cnt + 1
+                if se_d <= 0 { se_d = 1 }
+                unit_se := slack / se_d
+                lead_x = unit_se
+                between_gap = cgap + unit_se
+            }
+        }
+
+        // Lay out all items on this flex line to obtain heights
+        $cx := ix + lead_x
+        $max_line_h := 0
+        $item_x := []int{}
+        $item_h := []int{}
+        for idx in 0:cnt {
+            cid := flow_kids[s + idx]
+            cr := br_clone_rule(&ctx.boxes[cid].rule)
+            if idx > 0 { cx += between_gap }
+            cx += cr.margin_l
+            if cr.margin_l_auto { cx += auto_unit }
+            item_x.push(cx)
+            cw := widths[idx]
+            orig_pl := ctx.boxes[cid].rule.pad_l
+            orig_pr := ctx.boxes[cid].rule.pad_r
+            orig_gap := ctx.boxes[cid].rule.gap
+            orig_cgap := ctx.boxes[cid].rule.col_gap
+            if !r.flex_wrap && cw < kid_nat_w[s + idx] {
+                $def_w := kid_nat_w[s + idx] - cw
+                max_pl_cut := hcore.aq_max_i(0, orig_pl - 3)
+                max_pr_cut := hcore.aq_max_i(0, orig_pr - 3)
+                tot_p_cut := max_pl_cut + max_pr_cut
+                if tot_p_cut > 0 && def_w > 0 {
+                    use_p := hcore.aq_min_i(def_w, tot_p_cut)
+                    cut_l := (use_p * max_pl_cut + tot_p_cut / 2) / tot_p_cut
+                    cut_r := hcore.aq_min_i(max_pr_cut, use_p - cut_l)
+                    ctx.boxes[cid].rule.pad_l = orig_pl - cut_l
+                    ctx.boxes[cid].rule.pad_r = orig_pr - cut_r
+                    def_w -= (cut_l + cut_r)
+                }
+                if def_w > 0 {
+                    eff_cg := hcore.aq_sel_i(orig_cgap > 0, orig_cgap, orig_gap)
+                    if eff_cg > 2 {
+                        g_cut := hcore.aq_min_i(def_w, eff_cg - 2)
+                        if orig_cgap > 0 { ctx.boxes[cid].rule.col_gap = orig_cgap - g_cut }
+                        if orig_gap > 0 { ctx.boxes[cid].rule.gap = orig_gap - g_cut }
+                    }
+                }
+            }
+            bot_y := br_lay_box(ctx, cid, cx, cy + cr.margin_top, cw, cw, -1)
+            ctx.boxes[cid].rule.pad_l = orig_pl
+            ctx.boxes[cid].rule.pad_r = orig_pr
+            ctx.boxes[cid].rule.gap = orig_gap
+            ctx.boxes[cid].rule.col_gap = orig_cgap
+            tot_ih := (bot_y - cy) + cr.margin_bottom
+            item_h.push(bot_y - (cy + cr.margin_top))
+            if tot_ih > max_line_h { max_line_h = tot_ih }
+            cx += cw + cr.margin_r
+            if cr.margin_r_auto { cx += auto_unit }
+        }
+
+        // Cross-axis alignment (align-items / align-self)
+        if lines_s.len == 1 && inner_def_h > max_line_h {
+            max_line_h = inner_def_h
+        }
+        for idx in 0:cnt {
+            cid := flow_kids[s + idx]
+            c_self := ctx.boxes[cid].rule.align_self
+            c_mt := ctx.boxes[cid].rule.margin_top
+            c_mb := ctx.boxes[cid].rule.margin_bottom
+            c_has_h := ctx.boxes[cid].rule.has_height
+            c_pct_h := ctx.boxes[cid].rule.height_pct
+            ih := item_h[idx]
+            self_a := hcore.aq_sel_i(c_self != 0, c_self, align_it)
+            if self_a == 1 {
+                dy := (max_line_h - (ih + c_mt + c_mb)) / 2
+                if dy != 0 { br_lay_shift_box_rec(ctx, cid, 0, dy, 0) }
+            } else if self_a == 3 {
+                dy := max_line_h - (ih + c_mt + c_mb)
+                if dy != 0 { br_lay_shift_box_rec(ctx, cid, 0, dy, 0) }
+            } else if ((self_a == 0 || self_a == 4) && !c_has_h) || c_pct_h > 0.0 {
+                avail_ch := hcore.aq_max_i(0, max_line_h - c_mt - c_mb)
+                target_ch := hcore.aq_sel_i(c_pct_h > 0.0, int(f64(avail_ch) * c_pct_h / 100.0 + 0.5), avail_ch)
+                if ih < target_ch {
+                    ctx.boxes[cid].h = target_ch
+                    ck_s := ctx.boxes[cid].kind
+                    cd_s := ctx.boxes[cid].rule.flex_dir
+                    if (ck_s == BR_BOX_FLEX || ck_s == BR_BOX_INLINE_FLEX) && (cd_s == 2 || cd_s == 4) {
+                        br_lay_flex_col_distribute(ctx, cid, target_ch)
+                    } else if ck_s == BR_BOX_GRID || ck_s == BR_BOX_INLINE_GRID || c_pct_h > 0.0 {
+                        cur_cx := ctx.boxes[cid].x
+                        cur_cy := ctx.boxes[cid].y
+                        cur_cw := ctx.boxes[cid].w
+                        _ := br_lay_box(ctx, cid, cur_cx, cur_cy, cur_cw, cur_cw, target_ch)
+                    }
+                }
+            }
+        }
+        cy += max_line_h
+    }
+    _ := forced_w
+    << cy
+}
+
+fn br_lay_grid_area_span(areas &[]string, ncols int, area &string, out_start $&int, out_span $&int, out_full $&bool, out_rstart $&int, out_rspan $&int) bool {
+    if ncols <= 0 || area.len == 0 || areas.len < ncols { << false }
+    $cmin := ncols
+    $cmax := -1
+    $rmin := 999
+    $rmax := -1
+    nrows := areas.len / ncols
+    for ri in 0:nrows {
+        for ci in 0:ncols {
+            idx := ri * ncols + ci
+            if idx < areas.len && areas[idx] == *area {
+                if ci < cmin { cmin = ci }
+                if ci > cmax { cmax = ci }
+                if ri < rmin { rmin = ri }
+                if ri > rmax { rmax = ri }
+            }
+        }
+    }
+    if cmax < cmin || rmax < rmin { << false }
+    *out_start = cmin + 1
+    *out_span = cmax - cmin + 1
+    *out_full = cmin == 0 && cmax == ncols - 1
+    *out_rstart = rmin + 1
+    *out_rspan = rmax - rmin + 1
+    << true
+}
+
+fn br_lay_grid_find_line(names &[]string, idxs &[]int, target &string, prefer_suffix &string) int {
+    if target.len == 0 { << 0 }
+    if prefer_suffix.len > 0 {
+        pref := *target + *prefer_suffix
+        for i in 0:names.len {
+            if names[i] == pref { << idxs[i] }
+        }
+    }
+    for i in 0:names.len {
+        if names[i] == *target { << idxs[i] }
+    }
+    << 0
+}
+
+fn br_lay_grid(ctx $&BrLayCtx, bid int, ix int, iy int, iw int, inner_def_h int) int {
+    r := br_clone_rule(&ctx.boxes[bid].rule)
+    kids := br_lay_copy_ints(&ctx.boxes[bid].children)
+    is_subgrid_c := r.grid_subgrid_cols && ctx.boxes[bid].subgrid_col_w.len > 0
+    is_subgrid_r := r.grid_subgrid_rows && ctx.boxes[bid].subgrid_row_h.len > 0
+    $rgap := hcore.aq_sel_i(r.row_gap > 0, r.row_gap, r.gap)
+    $cgap := hcore.aq_sel_i(r.col_gap > 0, r.col_gap, r.gap)
+    if is_subgrid_c && r.col_gap == 0 && r.gap == 0 {
+        cgap = ctx.boxes[bid].subgrid_cgap
+    }
+    if is_subgrid_r && r.row_gap == 0 && r.gap == 0 {
+        rgap = ctx.boxes[bid].subgrid_rgap
+    }
+
+    $flow_kids := []int{}
+    for ci in 0:kids.len {
+        cid := kids[ci]
+        if !ctx.boxes[cid].out_of_flow { flow_kids.push(cid) }
+    }
+    if flow_kids.len == 0 { << iy }
+
+    // Resolve number of columns & track definitions
+    $ncols := r.grid_cols
+    $flow_rows := 1
+    if r.grid_auto_flow_col && r.grid_row_kinds.len > 0 {
+        flow_rows = hcore.aq_clamp_i(r.grid_row_kinds.len, 1, 24)
+    }
+    if is_subgrid_c {
+        ncols = ctx.boxes[bid].subgrid_col_w.len
+    } else if ncols < 0 {
+        min_col := -ncols
+        denom := hcore.aq_max_i(24, min_col + cgap)
+        if denom > 0 {
+            ncols = hcore.aq_clamp_i((iw + cgap) / denom, 1, 24)
+        } else {
+            ncols = 1
+        }
+        if r.grid_auto_fit && flow_kids.len > 0 && flow_kids.len < ncols {
+            ncols = flow_kids.len
+        }
+    } else if ncols <= 0 {
+        if r.grid_area_cols > 0 {
+            ncols = r.grid_area_cols
+        } else if r.grid_auto_flow_col {
+            $fc_cnt := 0
+            for ci in 0:ctx.boxes[bid].children.len {
+                cb_id := ctx.boxes[bid].children[ci]
+                cr_p := ctx.boxes[cb_id].rule.pos_kind
+                if cr_p != 2 && cr_p != 3 { fc_cnt += 1 }
+            }
+            fr := flow_rows
+            if r.grid_row_kinds.len > 0 && fr > 0 {
+                ncols = hcore.aq_clamp_i((fc_cnt + fr - 1) / fr, 1, 24)
+            } else {
+                ncols = hcore.aq_max_i(1, fc_cnt)
+            }
+        } else {
+            ncols = 1
+        }
+    }
+    ncols = hcore.aq_clamp_i(ncols, 1, 24)
+
+    $tk := []int{}
+    $tv := []int{}
+    $toff := []int{}
+    $tmin := []int{}
+    if is_subgrid_c {
+        for ci in 0:ncols {
+            tk.push(1)
+            tv.push(ctx.boxes[bid].subgrid_col_w[ci])
+            toff.push(0)
+            tmin.push(0)
+        }
+    } else if r.grid_track_kinds.len == ncols {
+        for ci in 0:ncols {
+            tk.push(r.grid_track_kinds[ci])
+            tv.push(r.grid_track_vals[ci])
+            $ov := 0
+            if ci < r.grid_track_offs.len { ov = r.grid_track_offs[ci] }
+            toff.push(ov)
+            $mv := 0
+            if ci < r.grid_track_mins.len { mv = r.grid_track_mins[ci] }
+            tmin.push(mv)
+        }
+    } else {
+        for ci in 0:ncols {
+            tk.push(0)
+            $w10 := 10
+            if ci < r.grid_weights.len { w10 = r.grid_weights[ci] }
+            tv.push(w10 * 10)
+            toff.push(0)
+            tmin.push(0)
+        }
+    }
+
+    // 2D Grid placement pass (supports explicit grid-row + grid-column + negative lines + column flow)
+    nf := flow_kids.len
+    $item_c := []int{}
+    $item_r := []int{}
+    $item_csp := []int{}
+    $item_rsp := []int{}
+    $item_cstart := []int{}
+    $item_rstart := []int{}
+    $base_rows := hcore.aq_max_i(1, r.grid_row_kinds.len)
+    if is_subgrid_r && ctx.boxes[bid].subgrid_row_h.len > base_rows {
+        base_rows = ctx.boxes[bid].subgrid_row_h.len
+    }
+    for fi in 0:nf {
+        cid := flow_kids[fi]
+        $cr := br_clone_rule(&ctx.boxes[cid].rule)
+        if r.grid_area_cols > 0 && cr.grid_area.len > 0 {
+            $as0 := 0
+            $asp := 1
+            $afl := false
+            $ar0 := 0
+            $arsp := 1
+            if br_lay_grid_area_span(&r.grid_areas, hcore.aq_min_i(ncols, r.grid_area_cols), &cr.grid_area, $&as0, $&asp, $&afl, $&ar0, $&arsp) {
+                cr.grid_col_start = as0
+                cr.grid_span = asp
+                cr.grid_col_full = afl
+                cr.grid_row_start = ar0
+                cr.grid_row_span = arsp
+            }
+        }
+        if r.grid_col_line_names.len > 0 && (cr.grid_col_start_name.len > 0 || cr.grid_col_end_name.len > 0) {
+            $s_line := cr.grid_col_start
+            if cr.grid_col_start_name.len > 0 {
+                sl_found := br_lay_grid_find_line(&r.grid_col_line_names, &r.grid_col_line_idxs, &cr.grid_col_start_name, &"-start")
+                if sl_found > 0 { s_line = sl_found }
+            }
+            $e_line := 0
+            if cr.grid_col_end_name == "-1" {
+                e_line = ncols + 1
+            } else if cr.grid_col_end_name.len > 0 {
+                if cr.grid_col_end_name == cr.grid_col_start_name {
+                    el_found := br_lay_grid_find_line(&r.grid_col_line_names, &r.grid_col_line_idxs, &cr.grid_col_end_name, &"-end")
+                    if el_found > 0 { e_line = el_found }
+                } else {
+                    el_exact := br_lay_grid_find_line(&r.grid_col_line_names, &r.grid_col_line_idxs, &cr.grid_col_end_name, &"")
+                    if el_exact > 0 {
+                        e_line = el_exact
+                    } else {
+                        el_suf := br_lay_grid_find_line(&r.grid_col_line_names, &r.grid_col_line_idxs, &cr.grid_col_end_name, &"-end")
+                        if el_suf > 0 { e_line = el_suf }
+                    }
+                }
+            }
+            if s_line >= 1 && s_line <= ncols {
+                cr.grid_col_start = s_line
+                if e_line > s_line {
+                    cr.grid_span = hcore.aq_clamp_i(e_line - s_line, 1, ncols - s_line + 1)
+                }
+            } else if e_line >= 2 && s_line <= 0 {
+                sp_tmp := hcore.aq_clamp_i(hcore.aq_sel_i(cr.grid_span > 0, cr.grid_span, 1), 1, ncols)
+                cr.grid_col_start = hcore.aq_clamp_i(e_line - sp_tmp, 1, ncols)
+            }
+        }
+        $cs := cr.grid_col_start
+        if cs < 0 { cs = hcore.aq_clamp_i(ncols + 1 + cs, 1, ncols) }
+        $ce := cr.grid_col_end
+        if ce < 0 { ce = hcore.aq_clamp_i(ncols + 1 + ce, 1, ncols + 1) }
+        $sp := hcore.aq_clamp_i(hcore.aq_sel_i(cr.grid_span > 0, cr.grid_span, 1), 1, ncols)
+        if cs > 0 && ce > cs {
+            sp = hcore.aq_clamp_i(ce - cs, 1, ncols - cs + 1)
+        } else if cs == 0 && ce >= 2 {
+            cs = hcore.aq_clamp_i(ce - sp, 1, ncols)
+        }
+        if cr.grid_col_full {
+            cs = 1
+            sp = ncols
+        }
+        $rs := cr.grid_row_start
+        if rs < 0 { rs = hcore.aq_clamp_i(base_rows + 1 + rs, 1, base_rows) }
+        $re := cr.grid_row_end
+        if re < 0 { re = hcore.aq_clamp_i(base_rows + 1 + re, 1, base_rows + 1) }
+        $rsp := hcore.aq_clamp_i(hcore.aq_sel_i(cr.grid_row_span > 0, cr.grid_row_span, 1), 1, 24)
+        if rs > 0 && re > rs {
+            rsp = hcore.aq_clamp_i(re - rs, 1, 24)
+        } else if rs == 0 && re >= 2 {
+            rs = hcore.aq_clamp_i(re - rsp, 1, 256)
+        }
+        item_c.push(0)
+        item_r.push(0)
+        item_csp.push(sp)
+        item_rsp.push(rsp)
+        item_cstart.push(cs)
+        item_rstart.push(rs)
+    }
+
+    max_grid_rows := 256
+    $occ := []bool{}
+    $occ_rows := 0
+    $num_rows := 1
+
+    // Helper pass 0: explicit grid-row items; pass 1: auto-row items
+    for pass in 0:2 {
+        $ar := 0
+        $ac := 0
+        for fi in 0:nf {
+            rstart := item_rstart[fi]
+            if (pass == 0 && rstart <= 0) || (pass == 1 && rstart > 0) { -> }
+            $sp := item_csp[fi]
+            rsp := item_rsp[fi]
+            cstart := item_cstart[fi]
+            $r0 := 0
+            $c0 := 0
+            if rstart > 0 {
+                r0 = hcore.aq_clamp_i(rstart - 1, 0, max_grid_rows - 1)
+                if cstart > 0 {
+                    c0 = hcore.aq_clamp_i(cstart - 1, 0, ncols - 1)
+                    sp = hcore.aq_clamp_i(sp, 1, ncols - c0)
+                } else {
+                    $found_c := 0
+                    while occ_rows < r0 + rsp {
+                        for _ in 0:ncols { occ.push(false) }
+                        occ_rows += 1
+                    }
+                    for cc in 0:(ncols - sp + 1) {
+                        $free_s := true
+                        for dr in 0:rsp {
+                            for dc in 0:sp {
+                                if occ[(r0 + dr) * ncols + (cc + dc)] {
+                                    free_s = false
+                                    <-
+                                }
+                            }
+                            if !free_s { <- }
+                        }
+                        if free_s {
+                            found_c = cc
+                            <-
+                        }
+                    }
+                    c0 = found_c
+                }
+            } else if cstart > 0 {
+                c0 = hcore.aq_clamp_i(cstart - 1, 0, ncols - 1)
+                sp = hcore.aq_clamp_i(sp, 1, ncols - c0)
+                $rr := hcore.aq_sel_i(ac > c0, ar + 1, ar)
+                while rr + rsp <= max_grid_rows {
+                    while occ_rows < rr + rsp {
+                        for _ in 0:ncols { occ.push(false) }
+                        occ_rows += 1
+                    }
+                    $free_s := true
+                    for dr in 0:rsp {
+                        for dc in 0:sp {
+                            if occ[(rr + dr) * ncols + (c0 + dc)] {
+                                free_s = false
+                                <-
+                            }
+                        }
+                        if !free_s { <- }
+                    }
+                    if free_s { <- }
+                    rr += 1
+                }
+                r0 = hcore.aq_min_i(rr, max_grid_rows - 1)
+                ar = r0
+                ac = c0 + sp
+                if ac >= ncols {
+                    ar += 1
+                    ac = 0
+                }
+            } else if r.grid_auto_flow_col {
+                $rr := ar
+                $cc := ac
+                if rr + rsp > flow_rows {
+                    cc += 1
+                    rr = 0
+                }
+                $placed_ok := false
+                while !placed_ok && cc + sp <= ncols {
+                    while occ_rows < flow_rows {
+                        for _ in 0:ncols { occ.push(false) }
+                        occ_rows += 1
+                    }
+                    while rr + rsp <= flow_rows {
+                        $free_s := true
+                        for dr in 0:rsp {
+                            for dc in 0:sp {
+                                if occ[(rr + dr) * ncols + (cc + dc)] {
+                                    free_s = false
+                                    <-
+                                }
+                            }
+                            if !free_s { <- }
+                        }
+                        if free_s {
+                            placed_ok = true
+                            <-
+                        }
+                        rr += 1
+                    }
+                    if !placed_ok {
+                        cc += 1
+                        rr = 0
+                    }
+                }
+                r0 = hcore.aq_clamp_i(rr, 0, hcore.aq_max_i(0, flow_rows - 1))
+                c0 = hcore.aq_clamp_i(cc, 0, ncols - 1)
+                sp = hcore.aq_clamp_i(sp, 1, ncols - c0)
+                ar = r0 + rsp
+                ac = c0
+                if ar >= flow_rows {
+                    ac += sp
+                    ar = 0
+                }
+            } else {
+                $rr := ar
+                $cc := ac
+                if cc + sp > ncols {
+                    rr += 1
+                    cc = 0
+                }
+                $placed_ok := false
+                while !placed_ok && rr + rsp <= max_grid_rows {
+                    while occ_rows < rr + rsp {
+                        for _ in 0:ncols { occ.push(false) }
+                        occ_rows += 1
+                    }
+                    while cc + sp <= ncols {
+                        $free_s := true
+                        for dr in 0:rsp {
+                            for dc in 0:sp {
+                                if occ[(rr + dr) * ncols + (cc + dc)] {
+                                    free_s = false
+                                    <-
+                                }
+                            }
+                            if !free_s { <- }
+                        }
+                        if free_s {
+                            placed_ok = true
+                            <-
+                        }
+                        cc += 1
+                    }
+                    if !placed_ok {
+                        rr += 1
+                        cc = 0
+                    }
+                }
+                r0 = hcore.aq_min_i(rr, max_grid_rows - 1)
+                c0 = hcore.aq_clamp_i(cc, 0, ncols - 1)
+                sp = hcore.aq_clamp_i(sp, 1, ncols - c0)
+                ar = r0
+                ac = c0 + sp
+                if ac >= ncols {
+                    ar += 1
+                    ac = 0
+                }
+            }
+            while occ_rows < r0 + rsp {
+                for _ in 0:ncols { occ.push(false) }
+                occ_rows += 1
+            }
+            for dr in 0:rsp {
+                for dc in 0:sp {
+                    idx_o := (r0 + dr) * ncols + (c0 + dc)
+                    if idx_o >= 0 && idx_o < occ.len { occ[idx_o] = true }
+                }
+            }
+            item_r[fi] = r0
+            item_c[fi] = c0
+            item_csp[fi] = sp
+            if r0 + rsp > num_rows { num_rows = r0 + rsp }
+        }
+    }
+
+    // Pre-pass: measure 'auto' column intrinsic widths from items landing in col c (span == 1 first, then single-auto spans)
+    $auto_w := []int{}
+    $auto_has := []bool{}
+    for ci in 0:ncols {
+        auto_w.push(0)
+        auto_has.push(false)
+    }
+    for fi in 0:nf {
+        cid := flow_kids[fi]
+        cc := item_c[fi]
+        if item_csp[fi] == 1 && cc >= 0 && cc < ncols && tk[cc] == 2 {
+            mw := br_lay_measure_max_content(ctx, cid) + ctx.boxes[cid].rule.margin_l + ctx.boxes[cid].rule.margin_r
+            auto_has[cc] = true
+            if mw > auto_w[cc] { auto_w[cc] = mw }
+        }
+    }
+    for fi in 0:nf {
+        cid := flow_kids[fi]
+        cc := item_c[fi]
+        sp := item_csp[fi]
+        if sp > 1 && cc >= 0 && cc + sp <= ncols {
+            $auto_cnt := 0
+            $only_auto_c := -1
+            $has_fr_in_span := false
+            $known_w := (sp - 1) * cgap
+            for dc in 0:sp {
+                k_c := cc + dc
+                if tk[k_c] == 2 {
+                    auto_cnt += 1
+                    only_auto_c = k_c
+                } else if tk[k_c] == 1 {
+                    known_w += hcore.aq_max_i(0, tv[k_c])
+                } else if tk[k_c] == 3 {
+                    known_w += hcore.aq_max_i(0, (iw * tv[k_c]) / 10000)
+                } else if tk[k_c] == 4 {
+                    known_w += hcore.aq_max_i(0, (iw * tv[k_c]) / 10000 + toff[k_c])
+                } else {
+                    has_fr_in_span = true
+                }
+            }
+            if auto_cnt == 1 && !has_fr_in_span && only_auto_c >= 0 {
+                mw := br_lay_measure_max_content(ctx, cid) + ctx.boxes[cid].rule.margin_l + ctx.boxes[cid].rule.margin_r
+                rem_mw := hcore.aq_max_i(0, mw - known_w)
+                auto_has[only_auto_c] = true
+                if rem_mw > auto_w[only_auto_c] { auto_w[only_auto_c] = rem_mw }
+            }
+        }
+    }
+
+    // Compute exact column pixel widths (fixed px / % / calc -> auto -> fr)
+    $col_w := []int{}
+    for ci in 0:ncols { col_w.push(0) }
+    $fixed_used := hcore.aq_max_i(0, ncols - 1) * cgap
+    $fr_sum := 0
+    for ci in 0:ncols {
+        if tk[ci] == 1 {
+            col_w[ci] = hcore.aq_max_i(0, tv[ci])
+            fixed_used += col_w[ci]
+        } else if tk[ci] == 3 {
+            col_w[ci] = hcore.aq_max_i(0, (iw * tv[ci]) / 10000)
+            fixed_used += col_w[ci]
+        } else if tk[ci] == 4 {
+            col_w[ci] = hcore.aq_max_i(0, (iw * tv[ci]) / 10000 + toff[ci])
+            fixed_used += col_w[ci]
+        } else if tk[ci] == 2 {
+            if auto_has[ci] {
+                col_w[ci] = hcore.aq_max_i(0, auto_w[ci])
+            } else {
+                col_w[ci] = 0
+            }
+            fixed_used += col_w[ci]
+        } else {
+            fr_sum += hcore.aq_max_i(1, tv[ci])
+        }
+    }
+    if fixed_used > iw {
+        $calc_sum := 0
+        for ci in 0:ncols {
+            if tk[ci] == 4 { calc_sum += col_w[ci] }
+        }
+        if calc_sum > 0 {
+            over := fixed_used - iw
+            shrink_c := hcore.aq_min_i(over, calc_sum)
+            for ci in 0:ncols {
+                if tk[ci] == 4 && col_w[ci] > 0 && calc_sum > 0 {
+                    dec := (col_w[ci] * shrink_c) / calc_sum
+                    col_w[ci] = hcore.aq_max_i(0, col_w[ci] - dec)
+                }
+            }
+            fixed_used -= shrink_c
+        }
+    }
+    if !is_subgrid_c && fixed_used > iw {
+        gap_tot := hcore.aq_max_i(0, ncols - 1) * cgap
+        $fix_sum := 0
+        for ci in 0:ncols {
+            if tk[ci] == 1 || tk[ci] == 2 { fix_sum += col_w[ci] }
+        }
+        other_used := fixed_used - gap_tot - fix_sum
+        avail_fix := hcore.aq_max_i(0, iw - gap_tot - other_used)
+        if fix_sum > avail_fix && fix_sum > 0 {
+            for ci in 0:ncols {
+                if tk[ci] == 1 || tk[ci] == 2 {
+                    col_w[ci] = hcore.aq_max_i(0, (col_w[ci] * avail_fix) / fix_sum)
+                }
+            }
+            fixed_used = gap_tot + other_used + avail_fix
+        }
+    }
+    rem_fr := hcore.aq_max_i(0, iw - fixed_used)
+    if fr_sum > 0 {
+        for ci in 0:ncols {
+            if tk[ci] == 0 {
+                col_w[ci] = hcore.aq_max_i(16, (rem_fr * hcore.aq_max_i(1, tv[ci])) / fr_sum)
+            }
+        }
+    }
+    for ci in 0:ncols {
+        if tmin[ci] > 0 && col_w[ci] < tmin[ci] {
+            col_w[ci] = tmin[ci]
+        }
+    }
+    $col_x := []int{}
+    $acc_x := ix
+    for ci in 0:ncols {
+        col_x.push(acc_x)
+        acc_x += col_w[ci] + cgap
+    }
+
+    // Lay out all items at their column x & measure heights per row
+    $item_hs := []int{}
+    $item_tot_hs := []int{}
+    $row_h := []int{}
+    for _ in 0:num_rows { row_h.push(0) }
+    for fi in 0:nf {
+        cid := flow_kids[fi]
+        cr := br_clone_rule(&ctx.boxes[cid].rule)
+        c0 := item_c[fi]
+        r0 := item_r[fi]
+        sp := item_csp[fi]
+        rsp := item_rsp[fi]
+        $span_w := (sp - 1) * cgap
+        for si in 0:sp {
+            if c0 + si < ncols { span_w += col_w[c0 + si] }
+        }
+        avail_iw := hcore.aq_max_i(16, span_w - cr.margin_l - cr.margin_r)
+        $item_x := col_x[c0] + cr.margin_l
+        $item_w := avail_iw
+        eff_js := hcore.aq_sel_i(cr.justify_self > 0, cr.justify_self, r.justify_items)
+        if eff_js == 1 || eff_js == 2 || eff_js == 3 {
+            if cr.has_width {
+                $ew := br_lay_eval_rule_w(&cr, avail_iw, ctx.rem_px, ctx.vw, ctx.vh)
+                if !ctx.boxes[cid].has_border_box {
+                    ew += cr.pad_l + cr.pad_r + br_lay_effective_bw_l(&cr) + br_lay_effective_bw_r(&cr)
+                }
+                item_w = hcore.aq_clamp_i(ew, 16, avail_iw)
+            } else {
+                mw := br_lay_measure_max_content(ctx, cid)
+                item_w = hcore.aq_min_i(avail_iw, hcore.aq_max_i(16, mw))
+            }
+            if eff_js == 1 { item_x += hcore.aq_max_i(0, (avail_iw - item_w) / 2) }
+            else if eff_js == 3 { item_x += hcore.aq_max_i(0, avail_iw - item_w) }
+        }
+        if cr.grid_subgrid_cols {
+            $sg_cols := []int{}
+            for si in 0:sp {
+                if c0 + si < ncols { sg_cols.push(col_w[c0 + si]) }
+            }
+            ctx.boxes[cid].subgrid_col_w = sg_cols
+            ctx.boxes[cid].subgrid_cgap = cgap
+        }
+        if cr.grid_subgrid_rows {
+            $sg_rows := []int{}
+            for dr in 0:rsp {
+                rr := r0 + dr
+                $rh_v := 0
+                if rr < row_h.len { rh_v = row_h[rr] }
+                if rr < r.grid_row_kinds.len {
+                    rk := r.grid_row_kinds[rr]
+                    rv := r.grid_row_vals[rr]
+                    if rk == 1 && rv > rh_v { rh_v = rv }
+                    else if rk == 3 && inner_def_h > 0 {
+                        ph_r := (inner_def_h * rv) / 10000
+                        if ph_r > rh_v { rh_v = ph_r }
+                    }
+                    if rr < r.grid_row_mins.len && r.grid_row_mins[rr] > rh_v {
+                        rh_v = r.grid_row_mins[rr]
+                    }
+                } else if r.grid_auto_rows_px > rh_v {
+                    rh_v = r.grid_auto_rows_px
+                }
+                if is_subgrid_r && rr < ctx.boxes[bid].subgrid_row_h.len && ctx.boxes[bid].subgrid_row_h[rr] > rh_v {
+                    rh_v = ctx.boxes[bid].subgrid_row_h[rr]
+                }
+                sg_rows.push(rh_v)
+            }
+            ctx.boxes[cid].subgrid_row_h = sg_rows
+            ctx.boxes[cid].subgrid_rgap = rgap
+        }
+        bot_y := br_lay_box(ctx, cid, item_x, iy + cr.margin_top, item_w, item_w, -1)
+        ih := ctx.boxes[cid].h
+        tot_h := (bot_y - iy) + cr.margin_bottom
+        item_hs.push(ih)
+        item_tot_hs.push(tot_h)
+        if rsp == 1 && tot_h > row_h[r0] { row_h[r0] = tot_h }
+    }
+    // Expand spanned rows if multi-row items exceed sum of single-row heights
+    for fi in 0:nf {
+        rsp := item_rsp[fi]
+        if rsp > 1 {
+            r0 := item_r[fi]
+            $cur_sh := (rsp - 1) * rgap
+            for dr in 0:rsp {
+                if r0 + dr < num_rows { cur_sh += row_h[r0 + dr] }
+            }
+            if item_tot_hs[fi] > cur_sh {
+                last_r := hcore.aq_min_i(num_rows - 1, r0 + rsp - 1)
+                row_h[last_r] += (item_tot_hs[fi] - cur_sh)
+            }
+        }
+    }
+    if num_rows == 1 && inner_def_h > row_h[0] { row_h[0] = inner_def_h }
+    $fr_row_sum := 0
+    $used_row_h := hcore.aq_max_i(0, num_rows - 1) * rgap
+    for rr in 0:num_rows {
+        if rr < r.grid_row_kinds.len {
+            rk := r.grid_row_kinds[rr]
+            rv := r.grid_row_vals[rr]
+            if rk == 1 && rv > row_h[rr] {
+                row_h[rr] = rv
+            } else if rk == 3 && inner_def_h > 0 {
+                ph_r := (inner_def_h * rv) / 10000
+                if ph_r > row_h[rr] { row_h[rr] = ph_r }
+            } else if rk == 0 {
+                fr_row_sum += hcore.aq_max_i(1, rv)
+            }
+            if rr < r.grid_row_mins.len && r.grid_row_mins[rr] > row_h[rr] {
+                row_h[rr] = r.grid_row_mins[rr]
+            }
+        } else if r.grid_auto_rows_px > 0 && r.grid_auto_rows_px > row_h[rr] {
+            row_h[rr] = r.grid_auto_rows_px
+        }
+        if is_subgrid_r && rr < ctx.boxes[bid].subgrid_row_h.len && ctx.boxes[bid].subgrid_row_h[rr] > row_h[rr] {
+            row_h[rr] = ctx.boxes[bid].subgrid_row_h[rr]
+        }
+        if rr >= r.grid_row_kinds.len || r.grid_row_kinds[rr] != 0 {
+            used_row_h += row_h[rr]
+        }
+    }
+    if fr_row_sum > 0 && inner_def_h > used_row_h {
+        rem_rh := inner_def_h - used_row_h
+        for rr in 0:num_rows {
+            if rr < r.grid_row_kinds.len && r.grid_row_kinds[rr] == 0 {
+                fh := (rem_rh * hcore.aq_max_i(1, r.grid_row_vals[rr])) / fr_row_sum
+                if fh > row_h[rr] { row_h[rr] = fh }
+            }
+        }
+    }
+
+    $row_y := []int{}
+    $y_acc := iy
+    for rr in 0:num_rows {
+        row_y.push(y_acc)
+        y_acc += row_h[rr]
+        if rr + 1 < num_rows { y_acc += rgap }
+    }
+
+    // Shift items to their final row_y + apply align-items / align-self
+    for fi in 0:nf {
+        cid := flow_kids[fi]
+        r0 := item_r[fi]
+        rsp := item_rsp[fi]
+        $rmax := 0
+        if rsp == 1 {
+            rmax = row_h[r0]
+        } else {
+            rmax = (rsp - 1) * rgap
+            for dr in 0:rsp {
+                if r0 + dr < num_rows { rmax += row_h[r0 + dr] }
+            }
+        }
+        ih := item_hs[fi]
+        $dy := row_y[r0] - iy
+        eff_as := hcore.aq_sel_i(ctx.boxes[cid].rule.align_self > 0, ctx.boxes[cid].rule.align_self, r.align_items)
+        c_pct_h := ctx.boxes[cid].rule.height_pct
+        is_auto_h := (!ctx.boxes[cid].rule.has_height || c_pct_h > 0.0) && ctx.boxes[cid].rule.aspect_num == 0
+        if eff_as == 1 {
+            dy += (rmax - ih) / 2
+        } else if eff_as == 2 {
+            // top/start: keep dy as row_y[r0] - iy
+        } else if eff_as == 3 {
+            dy += rmax - ih
+        } else if is_auto_h {
+            tgt_rh := hcore.aq_sel_i(c_pct_h > 0.0, int(f64(rmax) * c_pct_h / 100.0 + 0.5), rmax)
+            if ih < tgt_rh {
+                ctx.boxes[cid].h = tgt_rh
+                ck := ctx.boxes[cid].kind
+                cd := ctx.boxes[cid].rule.flex_dir
+                if (ck == BR_BOX_FLEX || ck == BR_BOX_INLINE_FLEX) && (cd == 2 || cd == 4) {
+                    br_lay_flex_col_distribute(ctx, cid, tgt_rh)
+                } else if ck == BR_BOX_GRID || ck == BR_BOX_INLINE_GRID || c_pct_h > 0.0 {
+                    cur_cx := ctx.boxes[cid].x
+                    cur_cy := ctx.boxes[cid].y
+                    cur_cw := ctx.boxes[cid].w
+                    _ := br_lay_box(ctx, cid, cur_cx, cur_cy, cur_cw, cur_cw, tgt_rh)
+                }
+            }
+        }
+        if dy != 0 {
+            br_lay_shift_box_rec(ctx, cid, 0, dy, 0)
+        }
+    }
+    << y_acc
+}
+
+fn br_is_cjk_close_punct(cp int) bool {
+    << cp == 0x3001 || cp == 0x3002 || cp == 0xFF0C || cp == 0xFF0E ||
+       cp == 0xFF1B || cp == 0xFF1A || cp == 0xFF01 || cp == 0xFF1F ||
+       cp == 0xFF09 || cp == 0x300B || cp == 0x300D || cp == 0x300F || cp == 0x3011
+}
+
+fn br_lay_split_cell_wrap_units(text &string, out_units $&[]string, out_gaps $&[]bool) {
+    n := text.len
+    $i := 0
+    $saw_sp := false
+    while i < n {
+        b := (*text)[i] & 255
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            saw_sp = true
+            i += 1
+            ->
+        }
+        if b >= 128 {
+            $step := 2
+            if (b & 240) == 224 { step = 3 }
+            else if (b & 248) == 240 { step = 4 }
+            cp := hgfx.aq_utf8_cp(text, i)
+            if cp >= 0x2E80 {
+                end_i := hcore.aq_min_i(n, i + step)
+                if br_is_cjk_close_punct(cp) && out_units.len > 0 {
+                    last_i := out_units.len - 1
+                    out_units[last_i] = out_units[last_i] + (*text)[i:end_i]
+                } else {
+                    out_units.push((*text)[i:end_i])
+                    out_gaps.push(saw_sp)
+                }
+                saw_sp = false
+                i = end_i
+                ->
+            }
+        }
+        t0 := i
+        while i < n {
+            c := (*text)[i] & 255
+            if c == 32 || c == 9 || c == 10 || c == 13 { <- }
+            if c >= 128 {
+                cp2 := hgfx.aq_utf8_cp(text, i)
+                if cp2 >= 0x2E80 { <- }
+                $st2 := 2
+                if (c & 240) == 224 { st2 = 3 }
+                else if (c & 248) == 240 { st2 = 4 }
+                i = hcore.aq_min_i(n, i + st2)
+            } else {
+                i += 1
+            }
+        }
+        if i > t0 {
+            out_units.push((*text)[t0:i])
+            out_gaps.push(saw_sp)
+            saw_sp = false
+        }
+    }
+}
+
+fn br_lay_wrap_cell_lines(text &string, max_w int, font_sz f64, bold bool, is_mono bool) []string {
+    $out := []string{}
+    t := strings.trim_space(text)
+    if t.len == 0 { << out }
+    mw := f64(hcore.aq_max_i(16, max_w))
+    if br_lay_text_width(&t, font_sz, bold, is_mono, 0) <= mw {
+        out.push(t)
+        << out
+    }
+    $toks := []string{}
+    $gaps := []bool{}
+    br_lay_split_cell_wrap_units(&t, $&toks, $&gaps)
+    $cur := ""
+    for ti in 0:toks.len {
+        tok := toks[ti]
+        $cand := tok + ""
+        if cur.len > 0 {
+            sep := hcore.aq_sel_s(gaps[ti], " ", "")
+            cand = cur + sep + tok
+        }
+        if br_lay_text_width(&cand, font_sz, bold, is_mono, 0) <= mw {
+            cur = cand
+        } else {
+            if cur.len > 0 {
+                out.push(cur)
+                cur = ""
+            }
+            if br_lay_text_width(&tok, font_sz, bold, is_mono, 0) <= mw {
+                cur = tok + ""
+            } else {
+                // Single token wider than max_w: hard-wrap at UTF-8 codepoint boundaries
+                $pos := 0
+                while pos < tok.len {
+                    $end := pos
+                    while end < tok.len {
+                        b := tok[end] & 255
+                        $step := 1
+                        if b >= 128 {
+                            if (b & 240) == 224 { step = 3 }
+                            else if (b & 248) == 240 { step = 4 }
+                            else { step = 2 }
+                        }
+                        nxt := hcore.aq_min_i(tok.len, end + step)
+                        slice := tok[pos:nxt]
+                        if end > pos && br_lay_text_width(&slice, font_sz, bold, is_mono, 0) > mw { <- }
+                        end = nxt
+                    }
+                    if end <= pos { end = hcore.aq_min_i(tok.len, pos + 1) }
+                    out.push(tok[pos:end])
+                    pos = end
+                }
+                cur = ""
+            }
+        }
+    }
+    if cur.len > 0 { out.push(cur) }
+    if out.len == 0 { out.push(t) }
+    << out
+}

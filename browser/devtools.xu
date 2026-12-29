@@ -1,0 +1,525 @@
+@"github.com/xulang-org/horizon/browser"
+
+hcore #"github.com/xulang-org/horizon/core"
+hi18n #"github.com/xulang-org/horizon/i18n"
+hplat #"github.com/xulang-org/horizon/platform"
+hdom #"github.com/xulang-org/horizon/dom"
+hnet #"github.com/xulang-org/horizon/net"
+hjs #"github.com/xulang-org/horizon/js"
+#strings
+#ui/font
+hgfx #"github.com/xulang-org/horizon/gfx"
+
+fn (d &AqDesktop) br_devtools_rect_ex(ox $&int, oy $&int, ow $&int, oh $&int) {
+    lay := d.br_chrome_layout()
+    dt_h := 194
+    *ox = lay.wx + 8
+    *ow = lay.ww - 16
+    *oy = lay.vp_bot - dt_h - 4
+    *oh = dt_h
+}
+
+fn br_devtools_max_scroll(d &AqDesktop) int {
+    if d.br.tabs.len == 0 { << 0 }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if d.br.devtools_tab == 1 {
+        $el_n := 0
+        for i in 1:d.br.tabs[ti].js_vm.dom.nodes.len {
+            dn := &d.br.tabs[ti].js_vm.dom.nodes[i]
+            if !dn.is_text && dn.tag.len > 0 { el_n += 1 }
+        }
+        << hcore.aq_max_i(0, el_n - 6)
+    }
+    if d.br.devtools_tab == 2 {
+        $ck_n := 0
+        if d.br.tabs[ti].is_private {
+            for i in 0:d.br.tabs[ti].private_cookies.len {
+                if d.br.tabs[ti].private_cookies[i].domain.len > 0 && d.br.tabs[ti].private_cookies[i].name.len > 0 { ck_n += 1 }
+            }
+        } else {
+            for i in 0:d.br.cookies.len {
+                if d.br.cookies[i].domain.len > 0 && d.br.cookies[i].name.len > 0 { ck_n += 1 }
+            }
+        }
+        ls_n := d.br.tabs[ti].js_vm.ls_keys.len
+        << hcore.aq_max_i(0, hcore.aq_max_i(ck_n, ls_n) - 6)
+    }
+    if d.br.devtools_tab == 3 {
+        << hcore.aq_max_i(0, d.br.net_log.len - 7)
+    }
+    << hcore.aq_max_i(0, d.br.tabs[ti].js_vm.console_logs.len - 6)
+}
+
+pub fn (d $&AqDesktop) br_devtools_scroll_to_nid(ti int, target_nid int) {
+    if ti < 0 || ti >= d.br.tabs.len || target_nid < 1 {
+        d.br.devtools_scroll = 0
+        <<
+    }
+    dom_n := d.br.tabs[ti].js_vm.dom.nodes.len
+    if target_nid >= dom_n {
+        d.br.devtools_scroll = 0
+        <<
+    }
+    $row := 0
+    for dni in 1:target_nid {
+        dn := &d.br.tabs[ti].js_vm.dom.nodes[dni]
+        if !dn.is_text && dn.tag.len > 0 { row += 1 }
+    }
+    d.br.devtools_scroll = hcore.aq_max_i(0, row - 2)
+}
+
+fn br_devtools_tab_complete(src &string) string {
+    if src.len == 0 { << "document." }
+    $start := src.len
+    while start > 0 {
+        c := (*src)[start - 1] & 255
+        is_id := (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 46
+        if !is_id { <- }
+        start -= 1
+    }
+    tok := (*src)[start : src.len]
+    if tok.len == 0 { << *src + "" }
+    cands := [
+        "document.", "document.title", "document.cookie", "document.body",
+        "document.getElementById(", "document.querySelector(", "document.querySelectorAll(",
+        "window.", "window.location",
+        "localStorage.", "localStorage.getItem(", "localStorage.setItem(", "localStorage.removeItem(", "localStorage.clear()",
+        "console.log(", "fetch(", "JSON.stringify(", "JSON.parse(", "XMLHttpRequest"
+    ]
+    for i in 0:cands.len {
+        cand := cands[i] + ""
+        if cand.len > tok.len && hcore.aq_starts_with(&cand, tok + "") {
+            << (*src)[0:start] + cand
+        }
+    }
+    << *src + ""
+}
+
+pub fn (d $&AqDesktop) browser_devtools_eval(code_raw string) {
+    code := strings.trim_space(&code_raw)
+    if code.len == 0 || d.br.tabs.len == 0 { << }
+    d.br.devtools_hist_idx = -1
+    if d.br.devtools_hist.len == 0 || d.br.devtools_hist[d.br.devtools_hist.len - 1] != code {
+        if d.br.devtools_hist.len >= 32 {
+            for hi in 0:(d.br.devtools_hist.len - 1) {
+                d.br.devtools_hist[hi] = d.br.devtools_hist[hi + 1] + ""
+            }
+            d.br.devtools_hist[d.br.devtools_hist.len - 1] = code + ""
+        } else {
+            d.br.devtools_hist.push(code + "")
+        }
+    }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    cur_u_tab := d.br.tabs[ti].url + ""
+    $p_cks := []string{}
+    $p_http_cks := []string{}
+    $p_nlogs := []hcore.AqNetLogEntry{}
+    if true {
+        br_ref := $&d.br
+        tab_ref := $&br_ref.tabs[ti]
+        tab_ref.js_vm.console_logs.push("> " + code)
+        tab_ref.js_vm.dom.dirty = false
+        tab_ref.js_vm.last_err = ""
+        tab_ref.js_vm.pending_cookies = []string{}
+        tab_ref.js_vm.pending_http_cookies = []string{}
+        tab_ref.js_vm.pending_net_logs = []hcore.AqNetLogEntry{}
+        tab_ref.js_vm.clip_text = d.ed_clip + ""
+        vm_eval := $&tab_ref.js_vm
+        res_v := hjs.js_eval_script(vm_eval, &code)
+        _ := hjs.js_drain_timers_budget(vm_eval, 16.0, 16)
+        res_s := hjs.js_to_str(vm_eval, &res_v)
+        if tab_ref.js_vm.last_err.len == 0 {
+            tab_ref.js_vm.console_logs.push("<= " + res_s)
+        }
+        for pci in 0:tab_ref.js_vm.pending_http_cookies.len {
+            p_http_cks.push(tab_ref.js_vm.pending_http_cookies[pci] + "")
+        }
+        tab_ref.js_vm.pending_http_cookies = []string{}
+        for pci in 0:tab_ref.js_vm.pending_cookies.len {
+            p_cks.push(tab_ref.js_vm.pending_cookies[pci] + "")
+        }
+        tab_ref.js_vm.pending_cookies = []string{}
+        for pni in 0:tab_ref.js_vm.pending_net_logs.len {
+            pe := &tab_ref.js_vm.pending_net_logs[pni]
+            p_nlogs.push(hcore.AqNetLogEntry{method: pe.method + "", url: pe.url + "", status: pe.status, remote_ip: pe.remote_ip + "", bytes: pe.bytes, hops: pe.hops, set_ck_cnt: pe.set_ck_cnt, has_auth: pe.has_auth, tls_verified: pe.tls_verified})
+        }
+        tab_ref.js_vm.pending_net_logs = []hcore.AqNetLogEntry{}
+        if tab_ref.js_vm.dom.dirty {
+            if tab_ref.dom_html.len > 0 {
+                tab_ref.dom_html = hdom.js_dom_serialize(&tab_ref.js_vm.dom)
+            }
+            tab_ref.layout_w = -1
+            tab_ref.layout_h = -1
+        }
+    }
+    if p_cks.len > 0 || p_http_cks.len > 0 {
+        $ck_tls := false
+        $ck_h := ""
+        $ck_port := 80
+        $ck_path := "/"
+        if !hcore.br_parse_net_url(&cur_u_tab, $&ck_tls, $&ck_h, $&ck_port, $&ck_path) {
+            ck_h = hcore.br_host_from_url(&cur_u_tab)
+        }
+        if ck_h.len > 0 {
+            if d.br.tabs[ti].is_private {
+                $cks_dt := hnet.br_clone_cookies(&d.br.tabs[ti].private_cookies)
+                for pci in 0:p_http_cks.len {
+                    hnet.br_cookie_store_header_tls($&cks_dt, &ck_h, &p_http_cks[pci], true, ck_tls)
+                }
+                for pci in 0:p_cks.len {
+                    hnet.br_cookie_store_header_tls($&cks_dt, &ck_h, &p_cks[pci], false, ck_tls)
+                }
+                d.br.tabs[ti].js_vm.doc_cookie = hnet.br_cookie_header_for_req(&cks_dt, &ck_h, &ck_path, ck_tls, true)
+                d.br.tabs[ti].js_vm.req_cookie_hdr = hnet.br_cookie_header_for_req(&cks_dt, &ck_h, &ck_path, ck_tls, false)
+                d.br.tabs[ti].private_cookies = cks_dt
+            } else {
+                $cks_dt := hnet.br_clone_cookies(&d.br.cookies)
+                for pci in 0:p_http_cks.len {
+                    hnet.br_cookie_store_header_tls($&cks_dt, &ck_h, &p_http_cks[pci], true, ck_tls)
+                }
+                for pci in 0:p_cks.len {
+                    hnet.br_cookie_store_header_tls($&cks_dt, &ck_h, &p_cks[pci], false, ck_tls)
+                }
+                d.br.tabs[ti].js_vm.doc_cookie = hnet.br_cookie_header_for_req(&cks_dt, &ck_h, &ck_path, ck_tls, true)
+                d.br.tabs[ti].js_vm.req_cookie_hdr = hnet.br_cookie_header_for_req(&cks_dt, &ck_h, &ck_path, ck_tls, false)
+                d.br.cookies = cks_dt
+            }
+        }
+    }
+    if p_nlogs.len > 0 && !d.br.tabs[ti].is_private {
+        $nlog_dt := hnet.br_clone_net_log(&d.br.net_log)
+        for pni in 0:p_nlogs.len {
+            pe := &p_nlogs[pni]
+            hnet.br_push_net_log($&nlog_dt, hcore.AqNetLogEntry{method: pe.method + "", url: pe.url + "", status: pe.status, remote_ip: pe.remote_ip + "", bytes: pe.bytes, hops: pe.hops, set_ck_cnt: pe.set_ck_cnt, has_auth: pe.has_auth, tls_verified: pe.tls_verified})
+        }
+        d.br.net_log = nlog_dt
+    }
+    d.br.devtools_tab = 0
+    d.br.devtools_scroll = 0
+    d.invalidate_win_content(5)
+}
+
+fn (d &AqDesktop) br_render_devtools_overlay(base *raw u32, mfstack &font.FontStack, matl $&font.GlyphAtlas, wx int, ww int, vp_top int, vp_bot int, vp_h int) {
+    if !d.br.devtools_open || d.br.devtools_tab != 1 || d.br.tabs.len == 0 || vp_h <= 20 { << }
+        vti_hl := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        insp_hl := d.br.devtools_inspect_nid
+        if insp_hl >= 0 && insp_hl < d.br.tabs[vti_hl].js_vm.dom.nodes.len {
+            $hx := 0
+            $hy := 0
+            $hw := 0
+            $hh := 0
+            if hjs.js_dom_rect_find(&d.br.tabs[vti_hl].js_vm, insp_hl, $&hx, $&hy, $&hw, $&hh) && hw > 0 && hh > 0 {
+                sx0 := wx + 8 + hx
+                sy0 := vp_top + hy - d.br.tabs[vti_hl].scroll_y
+                sx1 := sx0 + hw
+                sy1 := sy0 + hh
+                cx0 := hcore.aq_max_i(wx + 4, sx0)
+                cy0 := hcore.aq_max_i(vp_top, sy0)
+                cx1 := hcore.aq_min_i(wx + ww - 10, sx1)
+                cy1 := hcore.aq_min_i(vp_bot, sy1)
+                if cx1 > cx0 && cy1 > cy0 {
+                    hgfx.aq_fill_rrect(base, f64(cx0), f64(cy0), f64(cx1 - cx0), f64(cy1 - cy0), 2.0, 0x38BDF8, 44)
+                    hgfx.aq_stroke_rrect(base, f64(cx0), f64(cy0), f64(cx1 - cx0), f64(cy1 - cy0), 2.0, 1.5, 0x0284C7, 225)
+                    nd_hl := &d.br.tabs[vti_hl].js_vm.dom.nodes[insp_hl]
+                    id_hl := hdom.js_dom_get_attr(&d.br.tabs[vti_hl].js_vm.dom, insp_hl, "id")
+                    cls_hl := hdom.js_dom_get_attr(&d.br.tabs[vti_hl].js_vm.dom, insp_hl, "class")
+                    $badge_tag := "<" + nd_hl.tag
+                    if id_hl.len > 0 { badge_tag = badge_tag + "#" + id_hl }
+                    if cls_hl.len > 0 {
+                        sp_c := hcore.br_index_of(&cls_hl, " ", 0)
+                        first_c := hcore.aq_sel_s(sp_c > 0, cls_hl[0:sp_c], cls_hl + "")
+                        if first_c.len > 0 { badge_tag = badge_tag + "." + first_c }
+                    }
+                    badge_txt := badge_tag + "> " + str(hw) + "×" + str(hh)
+                    bw_pill := hcore.aq_clamp_i(int(hgfx.aq_text_width(mfstack, matl, 10.0, &badge_txt)) + 14, 64, 320)
+                    bx_pill := hcore.aq_clamp_i(cx0, wx + 6, hcore.aq_max_i(wx + 6, wx + ww - bw_pill - 12))
+                    by_pill := hcore.aq_sel_i(cy0 - 20 >= vp_top + 2, cy0 - 20, hcore.aq_min_i(vp_bot - 18, cy0 + 2))
+                    hgfx.aq_fill_rrect(base, f64(bx_pill), f64(by_pill), f64(bw_pill), 17.0, 4.0, 0x0F172A, 232)
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(bx_pill + 7), f64(by_pill + 2), 10.0, 0xE0F2FE, 255, false, &badge_txt, bx_pill + 4, by_pill, bx_pill + bw_pill - 4, by_pill + 17)
+                }
+            }
+        }
+}
+
+fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas, th &HorizonTheme, fg int, sub int, line_c int) {
+    if !d.br.devtools_open || d.br.tabs.len == 0 { << }
+        vti_dt := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        $dt_x := 0
+        $dt_y := 0
+        $dt_w := 0
+        $dt_h := 0
+        d.br_devtools_rect_ex($&dt_x, $&dt_y, $&dt_w, $&dt_h)
+        ui_draw_surface_card(base, dt_x, dt_y, dt_w, dt_h, 8.0, th.bg_surface, th.border_strong, th.popover_alpha, th.shadow_alpha)
+        hgfx.aq_fill_rrect(base, f64(dt_x + 1), f64(dt_y + 1), f64(dt_w - 2), 23.0, 7.0, th.bg_subtle, 250)
+        raw_loc_dt := hplat.locale_native_get()
+        loc_dt := hi18n.br_i18n_normalize_locale(&raw_loc_dt)
+        dom_n := d.br.tabs[vti_dt].js_vm.dom.nodes.len
+        sc_n := d.br.tabs[vti_dt].js_vm.scripts_ran
+        is_priv_dt := d.br.tabs[vti_dt].is_private
+        ck_n := hcore.aq_sel_i(is_priv_dt, hnet.br_active_cookie_count(&d.br.tabs[vti_dt].private_cookies), hnet.br_active_cookie_count(&d.br.cookies))
+        nl_n := d.br.net_log.len
+        dt_ttl := hi18n.br_i18n_tr(&loc_dt, "dt.title")
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 5), 11.0, fg, 255, true, &dt_ttl, dt_x + 8, dt_y, dt_x + 72, dt_y + 24)
+        t0_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.console")
+        t1_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.dom")
+        t2_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.storage")
+        t3_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.network")
+        t0_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t0_lbl) + 0.5)
+        t1_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t1_lbl) + 0.5)
+        t2_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t2_lbl) + 0.5)
+        t3_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t3_lbl) + 0.5)
+        if d.br.devtools_tab == 0 {
+            hgfx.aq_fill_rrect(base, f64(dt_x + 74), f64(dt_y + 3), 56.0, 18.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(dt_x + 74), f64(dt_y + 3), 56.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
+        }
+        if d.br.devtools_tab == 1 {
+            hgfx.aq_fill_rrect(base, f64(dt_x + 134), f64(dt_y + 3), 40.0, 18.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(dt_x + 134), f64(dt_y + 3), 40.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
+        }
+        if d.br.devtools_tab == 2 {
+            hgfx.aq_fill_rrect(base, f64(dt_x + 178), f64(dt_y + 3), 56.0, 18.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(dt_x + 178), f64(dt_y + 3), 56.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
+        }
+        if d.br.devtools_tab == 3 {
+            hgfx.aq_fill_rrect(base, f64(dt_x + 240), f64(dt_y + 3), 58.0, 18.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(dt_x + 240), f64(dt_y + 3), 58.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
+        }
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 74 + hcore.aq_max_i(2, (56 - t0_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 0, th.accent_brand, sub), 255, d.br.devtools_tab == 0, &t0_lbl, dt_x + 74, dt_y, dt_x + 130, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 134 + hcore.aq_max_i(2, (40 - t1_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 1, th.accent_brand, sub), 255, d.br.devtools_tab == 1, &t1_lbl, dt_x + 134, dt_y, dt_x + 174, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 178 + hcore.aq_max_i(2, (56 - t2_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 2, th.accent_brand, sub), 255, d.br.devtools_tab == 2, &t2_lbl, dt_x + 178, dt_y, dt_x + 234, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 240 + hcore.aq_max_i(2, (58 - t3_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 3, th.accent_brand, sub), 255, d.br.devtools_tab == 3, &t3_lbl, dt_x + 240, dt_y, dt_x + 298, dt_y + 24)
+        dt_stat := "DOM=" + str(dom_n) + " · JS=" + str(sc_n) + " · CK=" + str(ck_n) + " · Net=" + str(nl_n)
+        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 306), f64(dt_y + 5), 10.0, sub, 230, false, &dt_stat, dt_x + 304, dt_y, dt_x + dt_w - 126, dt_y + 24)
+        btn_net_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.full_log")
+        btn_clr_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.clear")
+        btn_x_lbl := hcore.br_encode_utf8(0xEA22)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + dt_w - 116), f64(dt_y + 5), 10.5, th.sem_info, 255, true, &btn_net_lbl, dt_x + dt_w - 122, dt_y, dt_x + dt_w - 78, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + dt_w - 70), f64(dt_y + 5), 10.5, th.sem_warn, 255, true, &btn_clr_lbl, dt_x + dt_w - 76, dt_y, dt_x + dt_w - 28, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + dt_w - 20), f64(dt_y + 5), 12.0, th.accent_brand, 255, false, &btn_x_lbl, dt_x + dt_w - 26, dt_y, dt_x + dt_w, dt_y + 24)
+        split_x := dt_x + (dt_w * 56) / 100
+        if d.br.devtools_tab != 3 {
+            hgfx.aq_fill_rrect(base, f64(split_x), f64(dt_y + 26), 1.0, f64(dt_h - 58), 0.0, line_c, 180)
+        }
+        if d.br.devtools_tab == 3 {
+            net_hdr := hi18n.br_i18n_tr(&loc_dt, "dt.network") + " (" + str(nl_n) + " · " + str(ck_n) + " CK · " + str(d.br.img_cache.len) + " cache)"
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &net_hdr, dt_x + 8, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
+            if nl_n == 0 {
+                empty_ni := hi18n.br_i18n_tr(&loc_dt, "dt.no_net")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dt_y + 48), 10.0, sub, 210, false, &empty_ni, dt_x + 8, dt_y + 44, dt_x + dt_w - 8, dt_y + dt_h - 32)
+            } else {
+                nl_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, nl_n - 6))
+                sel_ni := hcore.aq_sel_i(d.br.devtools_net_sel >= 0 && d.br.devtools_net_sel < nl_n, d.br.devtools_net_sel, nl_n - 1)
+                $ny_dt3 := dt_y + 46
+                $ni_dt3 := nl_n - 1 - nl_sc
+                $shown_nl3 := 0
+                while ni_dt3 >= 0 && shown_nl3 < 6 {
+                    ne3 := &d.br.net_log[ni_dt3]
+                    if ni_dt3 == sel_ni {
+                        hgfx.aq_fill_rrect(base, f64(dt_x + 6), f64(ny_dt3 - 1), f64(dt_w - 14), 16.0, 4.0, th.accent_brand, 36)
+                    }
+                    tls_s3 := hcore.aq_sel_s(ne3.tls_verified, "TLS ", "")
+                    nl_s3 := ne3.method + " " + str(ne3.status) + "  " + ne3.url + "  (" + str(ne3.bytes) + "B · hops=" + str(ne3.hops) + " · " + tls_s3 + ne3.remote_ip + ")"
+                    st_c3 := hcore.aq_sel_i(ne3.status >= 200 && ne3.status < 400, th.sem_ok, th.sem_danger)
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(ny_dt3), 10.0, st_c3, 240, ni_dt3 == sel_ni, &nl_s3, dt_x + 8, ny_dt3 - 2, dt_x + dt_w - 10, ny_dt3 + 16)
+                    ny_dt3 += 17
+                    ni_dt3 -= 1
+                    shown_nl3 += 1
+                }
+                det_y := dt_y + 149
+                hgfx.aq_fill_rrect(base, f64(dt_x + 8), f64(det_y - 2), f64(dt_w - 16), 1.0, 0.0, line_c, 180)
+                sel_e := &d.br.net_log[sel_ni]
+                det_s := "[#" + str(sel_ni) + "] " + sel_e.method + " " + str(sel_e.status) + " · " + str(sel_e.bytes) + " bytes · hops=" + str(sel_e.hops) + " · TLS=" + hcore.aq_sel_s(sel_e.tls_verified, "verified", "plain") + " · IP=" + sel_e.remote_ip + " · " + sel_e.url
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(det_y + 1), 10.0, fg, 240, false, &det_s, dt_x + 8, det_y, dt_x + dt_w - 10, det_y + 18)
+            }
+        } else if d.br.devtools_tab == 1 {
+            insp_nid := d.br.devtools_inspect_nid
+            has_insp := insp_nid >= 0 && insp_nid < dom_n
+            d_lbl := "DOM Tree Summary (" + str(dom_n) + " nodes)"
+            m_lbl := hcore.aq_sel_s(has_insp, "Inspected Element #" + str(insp_nid), "Document & Viewport")
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &d_lbl, dt_x + 8, dt_y + 26, split_x - 6, dt_y + 44)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(split_x + 8), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &m_lbl, split_x + 6, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
+            $dy_dt := dt_y + 46
+            $shown_d := 0
+            $seen_d := 0
+            sc_d := hcore.aq_max_i(0, d.br.devtools_scroll)
+            for dni in 1:dom_n {
+                if shown_d >= 6 { <- }
+                dn := &d.br.tabs[vti_dt].js_vm.dom.nodes[dni]
+                if !dn.is_text && dn.tag.len > 0 {
+                    if seen_d >= sc_d {
+                        dep := br_dom_node_depth(&d.br.tabs[vti_dt].js_vm.dom, dni)
+                        $indent := ""
+                        for _ in 0:dep { indent = indent + "  " }
+                        id_a := hdom.js_dom_get_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "id")
+                        cls_a := hdom.js_dom_get_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "class")
+                        is_hid := hdom.js_dom_has_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "hidden")
+                        $desc := indent + "#" + str(dni) + " <" + dn.tag
+                        if id_a.len > 0 { desc = desc + " id=\"" + id_a + "\"" }
+                        if cls_a.len > 0 { desc = desc + " class=\"" + cls_a + "\"" }
+                        desc = desc + "> (" + str(dn.children.len) + ")"
+                        if is_hid { desc = desc + " [hidden]" }
+                        is_hl_d := has_insp && dni == insp_nid
+                        if is_hl_d {
+                            hgfx.aq_fill_rrect(base, f64(dt_x + 6), f64(dy_dt - 1), f64(split_x - dt_x - 12), 16.0, 4.0, th.accent_brand, 38)
+                        }
+                        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dy_dt), 10.0, hcore.aq_sel_i(is_hl_d, th.accent_brand, fg), 240, is_hl_d, &desc, dt_x + 8, dy_dt - 2, split_x - 6, dy_dt + 16)
+                        dy_dt += 17
+                        shown_d += 1
+                    }
+                    seen_d += 1
+                }
+            }
+            if has_insp {
+                in_dom := &d.br.tabs[vti_dt].js_vm.dom
+                in_nd := &in_dom.nodes[insp_nid]
+                i_id := hdom.js_dom_get_attr(in_dom, insp_nid, "id")
+                i_cls := hdom.js_dom_get_attr(in_dom, insp_nid, "class")
+                i_href := hdom.js_dom_get_attr(in_dom, insp_nid, "href")
+                i_sty := hdom.js_dom_get_attr(in_dom, insp_nid, "style")
+                i_txt := strings.trim_space(&hdom.js_dom_get_text(in_dom, insp_nid))
+                $irx := 0
+                $iry := 0
+                $irw := 0
+                $irh := 0
+                has_rect := hjs.js_dom_rect_find(&d.br.tabs[vti_dt].js_vm, insp_nid, $&irx, $&iry, $&irw, $&irh)
+                in_hid := hdom.js_dom_has_attr(in_dom, insp_nid, "hidden")
+                r1 := "Tag: <" + in_nd.tag + "> (children=" + str(in_nd.children.len) + ", parent=#" + str(in_nd.parent) + ")" + hcore.aq_sel_s(in_hid, " [hidden]", "")
+                $r2 := "Attrs:"
+                if i_id.len > 0 { r2 = r2 + " id=\"" + i_id + "\"" }
+                if i_cls.len > 0 { r2 = r2 + " class=\"" + i_cls + "\"" }
+                if i_href.len > 0 { r2 = r2 + " href=\"" + i_href + "\"" }
+                if r2 == "Attrs:" { r2 = "Attrs: (none of id/class/href)" }
+                r3 := hcore.aq_sel_s(i_sty.len > 0, "Style: " + i_sty, "Style: (inherited / stylesheet)")
+                r4 := hcore.aq_sel_s(has_rect, "Box: x=" + str(irx) + " y=" + str(iry) + " w=" + str(irw) + " h=" + str(irh), "Box: not yet cached")
+                r5 := hcore.aq_sel_s(i_txt.len > 0, "Text: " + i_txt, "Text: (empty)")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, fg, 240, false, &r1, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + 62)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 63), 10.0, fg, 240, false, &r2, split_x + 6, dt_y + 61, dt_x + dt_w - 8, dt_y + 79)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 80), 10.0, th.sem_ok, 240, false, &r3, split_x + 6, dt_y + 78, dt_x + dt_w - 8, dt_y + 96)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 97), 10.0, sub, 240, false, &r4, split_x + 6, dt_y + 95, dt_x + dt_w - 8, dt_y + 113)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 114), 10.0, sub, 240, false, &r5, split_x + 6, dt_y + 112, dt_x + dt_w - 8, dt_y + 130)
+            } else {
+                m1 := "URL: " + d.br.tabs[vti_dt].url
+                m2 := "Title: " + d.br.tabs[vti_dt].title
+                m3 := "HTTP: " + str(d.br.tabs[vti_dt].status_code) + " · IP: " + d.br.tabs[vti_dt].remote_ip
+                m4 := "Layout: " + str(d.br.tabs[vti_dt].lines.len) + " lines · h=" + str(d.br.tabs[vti_dt].content_h) + "px"
+                m5 := "Zoom: " + str(d.br.zoom_pct) + "% · Theme: " + hcore.aq_sel_s(d.br.tabs[vti_dt].page_dark, "Dark", "Light")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, fg, 240, false, &m1, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + 62)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 63), 10.0, fg, 240, false, &m2, split_x + 6, dt_y + 61, dt_x + dt_w - 8, dt_y + 79)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 80), 10.0, th.sem_ok, 240, false, &m3, split_x + 6, dt_y + 78, dt_x + dt_w - 8, dt_y + 96)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 97), 10.0, sub, 240, false, &m4, split_x + 6, dt_y + 95, dt_x + dt_w - 8, dt_y + 113)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 114), 10.0, sub, 240, false, &m5, split_x + 6, dt_y + 112, dt_x + dt_w - 8, dt_y + 130)
+            }
+        } else if d.br.devtools_tab == 2 {
+            ck_lbl := "Session Cookies (" + str(ck_n) + ")"
+            ls_len_dt := d.br.tabs[vti_dt].js_vm.ls_keys.len
+            ls_lbl := "Origin localStorage (" + str(ls_len_dt) + ")"
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &ck_lbl, dt_x + 8, dt_y + 26, split_x - 6, dt_y + 44)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(split_x + 8), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &ls_lbl, split_x + 6, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
+            if ck_n == 0 {
+                empty_ck := hi18n.br_i18n_tr(&loc_dt, "dt.no_ck")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dt_y + 46), 10.0, sub, 210, false, &empty_ck, dt_x + 8, dt_y + 44, split_x - 6, dt_y + dt_h - 32)
+            } else {
+                $ky_dt := dt_y + 46
+                $shown_ck := 0
+                $seen_ck := 0
+                sc_st := hcore.aq_max_i(0, d.br.devtools_scroll)
+                cks_ref := hcore.aq_sel_i(is_priv_dt, 1, 0)
+                if cks_ref == 1 {
+                    for cki in 0:d.br.tabs[vti_dt].private_cookies.len {
+                        if shown_ck >= 6 { <- }
+                        c_it := &d.br.tabs[vti_dt].private_cookies[cki]
+                        if c_it.domain.len > 0 && c_it.name.len > 0 {
+                            if seen_ck >= sc_st {
+                                cs := c_it.domain + " · " + c_it.name + "=" + c_it.val
+                                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(ky_dt), 10.0, fg, 240, false, &cs, dt_x + 8, ky_dt - 2, split_x - 6, ky_dt + 16)
+                                ky_dt += 17
+                                shown_ck += 1
+                            }
+                            seen_ck += 1
+                        }
+                    }
+                } else {
+                    for cki in 0:d.br.cookies.len {
+                        if shown_ck >= 6 { <- }
+                        c_it := &d.br.cookies[cki]
+                        if c_it.domain.len > 0 && c_it.name.len > 0 {
+                            if seen_ck >= sc_st {
+                                cs := c_it.domain + " · " + c_it.name + "=" + c_it.val
+                                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(ky_dt), 10.0, fg, 240, false, &cs, dt_x + 8, ky_dt - 2, split_x - 6, ky_dt + 16)
+                                ky_dt += 17
+                                shown_ck += 1
+                            }
+                            seen_ck += 1
+                        }
+                    }
+                }
+            }
+            if ls_len_dt == 0 {
+                empty_ls := hi18n.br_i18n_tr(&loc_dt, "dt.no_ls")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, sub, 210, false, &empty_ls, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + dt_h - 32)
+            } else {
+                $ly_dt := dt_y + 46
+                ls_st := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, ls_len_dt - 6))
+                ls_end := hcore.aq_min_i(ls_len_dt, ls_st + 6)
+                for lsi in ls_st:ls_end {
+                    ls_s := d.br.tabs[vti_dt].js_vm.ls_keys[lsi] + " = " + d.br.tabs[vti_dt].js_vm.ls_vals[lsi]
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(ly_dt), 10.0, th.sem_ok, 240, false, &ls_s, split_x + 6, ly_dt - 2, dt_x + dt_w - 8, ly_dt + 16)
+                    ly_dt += 17
+                }
+            }
+        } else {
+            c_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.console") + " (console.log)"
+            n_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.network") + " (horizon://net)"
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &c_lbl, dt_x + 8, dt_y + 26, split_x - 6, dt_y + 44)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(split_x + 8), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &n_lbl, split_x + 6, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
+            cl_len := d.br.tabs[vti_dt].js_vm.console_logs.len
+            if cl_len == 0 && d.br.tabs[vti_dt].js_vm.last_err.len == 0 {
+                empty_cl := hi18n.br_i18n_tr(&loc_dt, "dt.no_console")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dt_y + 46), 10.0, sub, 210, false, &empty_cl, dt_x + 8, dt_y + 44, split_x - 6, dt_y + dt_h - 32)
+            } else {
+                c_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, cl_len - 6))
+                c_end := cl_len - c_sc
+                $c_start := hcore.aq_max_i(0, c_end - 6)
+                $cy_dt := dt_y + 46
+                for cli in c_start:c_end {
+                    cl_s := d.br.tabs[vti_dt].js_vm.console_logs[cli] + ""
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(cy_dt), 10.0, fg, 240, false, &cl_s, dt_x + 8, cy_dt - 2, split_x - 6, cy_dt + 16)
+                    cy_dt += 17
+                }
+                if d.br.tabs[vti_dt].js_vm.last_err.len > 0 && cy_dt < dt_y + dt_h - 32 {
+                    err_s := "ERR: " + d.br.tabs[vti_dt].js_vm.last_err
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(cy_dt), 10.0, th.sem_danger, 255, false, &err_s, dt_x + 8, cy_dt - 2, split_x - 6, cy_dt + 16)
+                }
+            }
+            if nl_n == 0 {
+                empty_nl := hi18n.br_i18n_tr(&loc_dt, "dt.no_net")
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, sub, 210, false, &empty_nl, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + dt_h - 32)
+            } else {
+                $ny_dt := dt_y + 46
+                $ni_dt := nl_n - 1
+                $shown_nl := 0
+                while ni_dt >= 0 && shown_nl < 6 {
+                    ne := &d.br.net_log[ni_dt]
+                    nl_s := ne.method + " " + str(ne.status) + " " + ne.url + " (" + str(ne.bytes) + "B)"
+                    st_c := hcore.aq_sel_i(ne.status >= 200 && ne.status < 400, th.sem_ok, th.sem_danger)
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(ny_dt), 10.0, st_c, 240, false, &nl_s, split_x + 6, ny_dt - 2, dt_x + dt_w - 8, ny_dt + 16)
+                    ny_dt += 17
+                    ni_dt -= 1
+                    shown_nl += 1
+                }
+            }
+        }
+        in_y := dt_y + dt_h - 26
+        hgfx.aq_fill_rrect(base, f64(dt_x + 6), f64(in_y), f64(dt_w - 12), 22.0, 5.0, th.bg_frame, 252)
+        hgfx.aq_stroke_rrect(base, f64(dt_x + 6), f64(in_y), f64(dt_w - 12), 22.0, 5.0, 1.0, hcore.aq_sel_i(d.br.devtools_focused, th.accent_brand, line_c), 230)
+        $in_disp := "> " + d.br.devtools_input
+        if !d.br.devtools_focused && d.br.devtools_input.len == 0 {
+            in_disp = hi18n.br_i18n_tr(&loc_dt, "dt.prompt")
+        }
+        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 12), f64(in_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_focused || d.br.devtools_input.len > 0, fg, sub), 255, false, &in_disp, dt_x + 10, in_y, dt_x + dt_w - 10, in_y + 22)
+        if d.br.devtools_focused {
+            dt_cw := int(hgfx.aq_text_width(mfstack, matl, 10.5, &in_disp) + 0.5)
+            dt_cx := hcore.aq_clamp_i(dt_x + 12 + dt_cw + 1, dt_x + 12, dt_x + dt_w - 12)
+            hgfx.aq_fill_rrect(base, f64(dt_cx), f64(in_y + 4), 1.6, 14.0, 0.5, th.accent_brand, 255)
+        }
+}

@@ -1,0 +1,507 @@
+@"github.com/xulang-org/horizon/js"
+
+hcore #"github.com/xulang-org/horizon/core"
+#crypto/ecdsa
+#crypto/hmac
+#crypto/rand
+#crypto/sha1
+#crypto/sha256
+#crypto/x509
+#encoding/hex
+#strings
+#time
+
+pub const RTC_SRTP_AES128_CM_HMAC_SHA1_80 = 0x0001
+
+pub const RTC_SRTP_AEAD_AES_128_GCM = 0x0007
+
+pub const RTC_DTLS_INIT = 0
+
+pub const RTC_DTLS_HELLO_SENT = 1
+
+pub const RTC_DTLS_HVR_SENT = 2
+
+pub const RTC_DTLS_SERVER_FLIGHT = 3
+
+pub const RTC_DTLS_CLIENT_FLIGHT = 4
+
+pub const RTC_DTLS_CONNECTED = 5
+
+pub const RTC_DTLS_FAILED = 6
+
+pub const RTC_DTLS_CLOSED = 7
+
+pub const RTC_SCTP_CLOSED = 0
+
+pub const RTC_SCTP_COOKIE_WAIT = 1
+
+pub const RTC_SCTP_COOKIE_ECHOED = 2
+
+pub const RTC_SCTP_ESTABLISHED = 3
+
+pub const RTC_PPID_DCEP = 50
+
+pub const RTC_PPID_STRING = 51
+
+pub const RTC_PPID_STRING_EMPTY = 52
+
+pub const RTC_PPID_BINARY = 53
+
+pub const RTC_PPID_BINARY_EMPTY = 54
+
+pub const RTC_TRK_SRC_REMOTE = 0
+
+pub const RTC_TRK_SRC_CAM = 1
+
+pub const RTC_TRK_SRC_MIC = 2
+
+pub const RTC_TRK_SRC_CANVAS = 3
+
+pub struct RtcStunMsg {
+    pub msg_type int
+    pub txid string
+    pub username string
+    pub has_xor_mapped bool
+    pub mapped_ip string
+    pub mapped_port int
+    pub priority int
+    pub use_candidate bool
+    pub has_ice_controlling bool
+    pub has_ice_controlled bool
+    pub has_mi bool
+    pub mi_off int
+    pub mi_val string
+    pub fp_ok bool
+}
+
+pub struct RtcIceCandidate {
+    pub foundation string
+    pub component int
+    pub protocol string
+    pub priority int
+    pub ip string
+    pub port int
+    pub typ string
+    pub raddr string
+    pub rport int
+    pub ufrag string
+    pub raw string
+    pub verified bool
+    pub nominated bool
+    pub checks_sent int
+    pub last_txid string
+}
+
+// === 3. DTLS 1.2 Handshake & Record Layer (RFC 6347 / 5288 / 5764 / 7627) ===
+
+pub struct RtcDtlsState {
+    pub is_client bool
+    pub state int
+    pub local_priv string
+    pub local_cert_der string
+    pub local_fp string
+    pub remote_fp_expected string
+    pub peer_cert_der string
+    pub peer_pub_key string
+    pub peer_cert_verified bool
+    pub client_random string
+    pub server_random string
+    pub cookie string
+    pub named_curve int
+    pub ecdhe_priv string
+    pub ecdhe_pub string
+    pub peer_ecdhe_pub string
+    pub use_ems bool
+    pub srtp_profile int
+    pub master_secret string
+    pub hs_transcript string
+    pub tx_msg_seq int
+    pub rx_expected_seq int
+    pub tx_epoch int
+    pub tx_seq_0 int
+    pub tx_seq_1 int
+    pub rx_epoch int
+    pub c_key string
+    pub s_key string
+    pub c_iv string
+    pub s_iv string
+    pub srtp_keys_ready bool
+    pub srtp_c_key string
+    pub srtp_s_key string
+    pub srtp_c_salt string
+    pub srtp_s_salt string
+    pub last_flight_pkts []string
+    pub retransmit_ms int
+    pub reasm_seq int
+    pub reasm_type int
+    pub reasm_len int
+    pub reasm_bytes []int
+    pub reasm_got int
+    pub peer_cert_seen bool
+    pub peer_kex_seen bool
+    pub peer_cv_seen bool
+    pub peer_ccs_seen bool
+    pub peer_kex_sig string
+    pub peer_cv_sig string
+    pub cv_transcript string
+}
+
+// === 4. SCTP-over-DTLS (RFC 4960) & DCEP (RFC 8832) ===
+
+pub struct RtcSctpState {
+    pub state int
+    pub local_port int
+    pub remote_port int
+    pub local_vtag int
+    pub remote_vtag int
+    pub tx_tsn int
+    pub peer_cum_tsn int
+    pub has_peer_tsn bool
+    pub ssn_sids []int
+    pub ssn_vals []int
+    pub reasm_active bool
+    pub reasm_sid int
+    pub reasm_ppid int
+    pub reasm_buf string
+}
+
+pub struct RtcDataChannelState {
+    pub js_oid int
+    pub sid int
+    pub label string
+    pub protocol string
+    pub ordered bool
+    pub max_retransmits int
+    pub max_packet_lifetime int
+    pub negotiated bool
+    pub ready_state string
+    pub binary_type string
+    pub buffered_amount int
+    pub buffered_low_thresh int
+    pub dcep_sent bool
+    pub remote_initiated bool
+}
+
+// === 5. SRTP / SRTCP (RFC 3711 / RFC 7714) ===
+
+pub struct RtcSrtpDir {
+    pub ready bool
+    pub profile int
+    pub enc_key string
+    pub auth_key string
+    pub salt string
+    pub rtcp_enc_key string
+    pub rtcp_auth_key string
+    pub rtcp_salt string
+    pub roc int
+    pub last_seq int
+    pub has_seq bool
+    pub srtcp_idx int
+    pub replay_mask u64
+    pub replay_top u64
+    pub replay_inited bool
+}
+
+// === 7. MediaStream, Track, Transceiver, SDP & RTCPeerConnection ===
+
+pub struct JsMediaTrack {
+    pub id string
+    pub kind string
+    pub label string
+    pub enabled bool
+    pub muted bool
+    pub ready_state string
+    pub source_kind int
+    pub canvas_nid int
+    pub width int
+    pub height int
+    pub fps int
+    pub phase int
+    pub frame_pixels []u32
+    pub frame_w int
+    pub frame_h int
+    pub frame_seq int
+    pub pcm48k []i16
+    pub js_oid int
+}
+
+pub struct JsMediaStream {
+    pub id string
+    pub track_ids []int
+    pub js_oid int
+}
+
+pub struct JsRtcTransceiver {
+    pub mid string
+    pub kind string
+    pub direction string
+    pub current_direction string
+    pub stopped bool
+    pub sender_track_id int
+    pub sender_stream_id int
+    pub receiver_track_id int
+    pub receiver_stream_id int
+    pub local_ssrc int
+    pub remote_ssrc int
+    pub payload_type int
+    pub tx_seq int
+    pub tx_ts int
+    pub js_oid int
+    pub sender_oid int
+    pub receiver_oid int
+}
+
+pub struct JsRtcPeer {
+    pub js_oid int
+    pub udp_fd int
+    pub local_ip string
+    pub local_port int
+    pub ice_servers []string
+    pub signaling_state string
+    pub ice_gathering_state string
+    pub ice_connection_state string
+    pub connection_state string
+    pub local_desc_type string
+    pub local_desc_sdp string
+    pub remote_desc_type string
+    pub remote_desc_sdp string
+    pub local_ufrag string
+    pub local_pwd string
+    pub remote_ufrag string
+    pub remote_pwd string
+    pub is_controlling bool
+    pub tie_breaker u64
+    pub local_priv string
+    pub local_cert_der string
+    pub local_fp string
+    pub remote_fp string
+    pub remote_setup string
+    pub local_setup string
+    pub host_cands_emitted bool
+    pub srflx_queried bool
+    pub srflx_txid string
+    pub has_datachannel_m bool
+    pub remote_cands []RtcIceCandidate
+    pub selected_ip string
+    pub selected_port int
+    pub ice_connected bool
+    pub dtls RtcDtlsState
+    pub sctp RtcSctpState
+    pub channels []RtcDataChannelState
+    pub transceivers []JsRtcTransceiver
+    pub srtp_tx RtcSrtpDir
+    pub srtp_rx RtcSrtpDir
+    pub rx_jpeg_buf string
+    pub rx_jpeg_ts int
+    pub rx_jpeg_has bool
+    pub rx_vp8_buf string
+    pub rx_h264_buf string
+    pub media_accum_ms int
+    pub rtcp_accum_ms int
+    pub pkts_sent int
+    pub bytes_sent int
+    pub pkts_recv int
+    pub bytes_recv int
+    pub frames_enc int
+    pub frames_dec int
+    pub stun_reqs_sent int
+    pub stun_resps_recv int
+    pub rtt_ms int
+    pub dtls_started bool
+    pub sctp_started bool
+    pub closed bool
+}
+
+pub struct RtcSdpMedia {
+    pub kind string
+    pub mid string
+    pub direction string
+    pub ssrc int
+    pub msid_stream string
+    pub msid_track string
+    pub pts []int
+    pub sctp_port int
+}
+
+pub struct RtcSdp {
+    pub ice_ufrag string
+    pub ice_pwd string
+    pub fp string
+    pub setup string
+    pub medias []RtcSdpMedia
+    pub candidates []RtcIceCandidate
+}
+
+// === 1. Binary & Crypto Utilities ===
+
+fn rtc_be16(s &string, off int) int {
+    if off < 0 || off + 2 > s.len { << 0 }
+    << ((((*s)[off] & 255) << 8) | ((*s)[off + 1] & 255))
+}
+
+fn rtc_be24(s &string, off int) int {
+    if off < 0 || off + 3 > s.len { << 0 }
+    << ((((*s)[off] & 255) << 16) | (((*s)[off + 1] & 255) << 8) | ((*s)[off + 2] & 255))
+}
+
+fn rtc_be32(s &string, off int) int {
+    if off < 0 || off + 4 > s.len { << 0 }
+    << ((((*s)[off] & 255) << 24) | (((*s)[off + 1] & 255) << 16) | (((*s)[off + 2] & 255) << 8) | ((*s)[off + 3] & 255))
+}
+
+fn rtc_be48(s &string, off int) int {
+    if off < 0 || off + 6 > s.len { << 0 }
+    $v := 0
+    for i in 0:6 { v = (v << 8) | ((*s)[off + i] & 255) }
+    << v
+}
+
+fn rtc_le32(s &string, off int) int {
+    if off < 0 || off + 4 > s.len { << 0 }
+    << (((*s)[off] & 255) | (((*s)[off + 1] & 255) << 8) | (((*s)[off + 2] & 255) << 16) | (((*s)[off + 3] & 255) << 24))
+}
+
+fn rtc_push_be16(out $&string, v int) {
+    out.push_byte((v >> 8) & 255)
+    out.push_byte(v & 255)
+}
+
+fn rtc_push_be24(out $&string, v int) {
+    out.push_byte((v >> 16) & 255)
+    out.push_byte((v >> 8) & 255)
+    out.push_byte(v & 255)
+}
+
+fn rtc_push_be32(out $&string, v int) {
+    out.push_byte((v >> 24) & 255)
+    out.push_byte((v >> 16) & 255)
+    out.push_byte((v >> 8) & 255)
+    out.push_byte(v & 255)
+}
+
+fn rtc_push_be48(out $&string, v int) {
+    out.push_byte((v >> 40) & 255)
+    out.push_byte((v >> 32) & 255)
+    out.push_byte((v >> 24) & 255)
+    out.push_byte((v >> 16) & 255)
+    out.push_byte((v >> 8) & 255)
+    out.push_byte(v & 255)
+}
+
+fn rtc_push_le32(out $&string, v int) {
+    out.push_byte(v & 255)
+    out.push_byte((v >> 8) & 255)
+    out.push_byte((v >> 16) & 255)
+    out.push_byte((v >> 24) & 255)
+}
+
+fn rtc_ct_eq(a &string, b &string) bool {
+    if a.len != b.len { << false }
+    $diff := 0
+    for i in 0:a.len { diff = diff | (((*a)[i] & 255) ^ ((*b)[i] & 255)) }
+    << diff == 0
+}
+
+fn rtc_rand_bytes(n int) string {
+    if n <= 0 { << "" }
+    << rand.read(n) >>> (err) {
+        _ := err
+        $out := ""
+        for i in 0:n { out.push_byte((i * 73 + 41) & 255) }
+        << out
+    }
+}
+
+fn rtc_rand_u32() int {
+    r := rtc_rand_bytes(4)
+    << rtc_be32(&r, 0)
+}
+
+fn rtc_rand_token(n int) string {
+    alpha := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    alen := alpha.len
+    r := rtc_rand_bytes(n)
+    $out := ""
+    if alen > 0 {
+        for i in 0:n {
+            idx := (r[i] & 255) % alen
+            out.push_byte(alpha[idx] & 255)
+        }
+    }
+    << out
+}
+
+fn rtc_hmac_sha1(key &string, data &string) string {
+    $k := key + ""
+    if k.len > 64 {
+        $d0 := sha1.new()
+        _ := d0.write(&k)
+        k = d0.sum_bytes()
+    }
+    while k.len < 64 { k.push_byte(0) }
+    $ipad := ""
+    $opad := ""
+    for i in 0:64 {
+        b := k[i] & 255
+        ipad.push_byte(b ^ 0x36)
+        opad.push_byte(b ^ 0x5C)
+    }
+    $di := sha1.new()
+    _ := di.write(&ipad)
+    _ := di.write(data)
+    ih := di.sum_bytes()
+    $do2 := sha1.new()
+    _ := do2.write(&opad)
+    _ := do2.write(&ih)
+    << do2.sum_bytes()
+}
+
+fn rtc_tls12_prf_sha256(secret &string, label &string, seed &string, out_len int) string {
+    $full_seed := label + ""
+    full_seed.push_str(*seed)
+    $out := ""
+    $a := hmac.sum256_bytes(secret, &full_seed)
+    while out.len < out_len {
+        $cat := a + ""
+        cat.push_str(full_seed)
+        blk := hmac.sum256_bytes(secret, &cat)
+        take := hcore.aq_min_i(blk.len, out_len - out.len)
+        out.push_str(blk[0:take])
+        a = hmac.sum256_bytes(secret, &a)
+    }
+    << out
+}
+
+fn rtc_sha256_fingerprint_str(der &string) string {
+    dig := sha256.sum256_bytes(*der + "")
+    hx := strings.to_upper(&hex.encode_to_string(dig))
+    $out := ""
+    $i := 0
+    while i + 1 < hx.len {
+        if i > 0 { out.push_byte(58) }
+        out.push_str(hx[i : i + 2])
+        i += 2
+    }
+    << out
+}
+
+pub fn rtc_gen_identity_cert(out_priv $&string, out_der $&string, out_fp $&string) bool {
+    priv := ecdsa.generate_key(ecdsa.P256) >>> (err) {
+        _ := err
+        << false
+    }
+    $now_s := int(time.now() / 1000000000)
+    if now_s < 1700000000 { now_s = 1765000000 }
+    $tmpl := x509.new_cert_template()
+    tmpl.subject.common_name = "WebRTC"
+    tmpl.not_before = time.unix(now_s - 3600, 0)
+    tmpl.not_after = time.unix(now_s + 2592000, 0)
+    der := x509.create_self_signed_ecdsa(&tmpl, &priv) >>> (err) {
+        _ := err
+        << false
+    }
+    *out_fp = rtc_sha256_fingerprint_str(&der)
+    *out_priv = priv
+    *out_der = der + ""
+    << true
+}

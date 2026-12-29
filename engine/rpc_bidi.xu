@@ -1,0 +1,173 @@
+@"github.com/xulang-org/horizon/engine"
+
+hcore #"github.com/xulang-org/horizon/core"
+hdom #"github.com/xulang-org/horizon/dom"
+hjs #"github.com/xulang-org/horizon/js"
+#encoding/json
+
+fn rpc_is_bidi_method(meth &string) bool {
+    << hcore.aq_starts_with(meth, "session.") ||
+       hcore.aq_starts_with(meth, "browsingContext.") ||
+       hcore.aq_starts_with(meth, "script.") ||
+       hcore.aq_starts_with(meth, "input.") ||
+       hcore.aq_starts_with(meth, "storage.")
+}
+
+
+fn rpc_bidi_ok(id_j string, result_json string) string {
+    << "{\"type\":\"success\",\"id\":" + id_j + ",\"result\":" + result_json + "}"
+}
+
+fn rpc_bidi_err(id_j string, err_code string, msg string) string {
+    << "{\"type\":\"error\",\"id\":" + id_j + ",\"error\":\"" + eng_json_escape(&err_code) + "\",\"message\":\"" + eng_json_escape(&msg) + "\"}"
+}
+
+
+fn rpc_bidi_val_json(wv $&WebView, expr &string) string {
+    rv := wv.eval_js_val(expr)
+    k := rv.kind
+    if k == hjs.JS_UNDEF { << "{\"type\":\"undefined\"}" }
+    if k == 1 { << "{\"type\":\"null\"}" }
+    if k == hjs.JS_BOOL {
+        bs := hcore.aq_sel_s(rv.b, "true", "false")
+        << "{\"type\":\"boolean\",\"value\":" + bs + "}"
+    }
+    if k == hjs.JS_NUM {
+        ns := hjs.js_to_str(&wv.js_vm, &rv)
+        if ns == "NaN" || ns == "Infinity" || ns == "-Infinity" {
+            << "{\"type\":\"number\",\"value\":\"" + ns + "\"}"
+        }
+        << "{\"type\":\"number\",\"value\":" + ns + "}"
+    }
+    if k == hjs.JS_STR {
+        << "{\"type\":\"string\",\"value\":\"" + eng_json_escape(&rv.s) + "\"}"
+    }
+    s := hjs.js_to_str(&wv.js_vm, &rv)
+    << "{\"type\":\"string\",\"value\":\"" + eng_json_escape(&s) + "\"}"
+}
+
+
+fn rpc_dispatch_bidi_page(
+    wv $&WebView,
+    fonts $&EngineFonts,
+    fonts_loaded $&bool,
+    doc &json.Doc,
+    id_j string,
+    meth string,
+    params int,
+    page_id int
+) string {
+    if meth == "session.status" {
+        << rpc_bidi_ok(id_j, "{\"ready\":true,\"message\":\"Horizon WebDriver BiDi ready\"}")
+    }
+    if meth == "session.new" {
+        << rpc_bidi_ok(id_j, "{\"sessionId\":\"bidi-session-1\",\"capabilities\":{\"browserName\":\"horizon\",\"browserVersion\":\"0.20.0\",\"platformName\":\"xu\",\"webSocketUrl\":false}}")
+    }
+    if meth == "browsingContext.navigate" {
+        u := rpc_get_str(doc, params, "url", "")
+        if u.len == 0 { << rpc_bidi_err(id_j, "invalid argument", "missing url") }
+        _ := wv.navigate(u + "")
+        wv.layout()
+        << rpc_bidi_ok(id_j, "{\"navigation\":\"nav-1\",\"url\":\"" + eng_json_escape(&wv.url) + "\"}")
+    }
+    if meth == "browsingContext.reload" {
+        _ := wv.reload()
+        wv.layout()
+        << rpc_bidi_ok(id_j, "{\"navigation\":\"nav-1\",\"url\":\"" + eng_json_escape(&wv.url) + "\"}")
+    }
+    if meth == "browsingContext.captureScreenshot" {
+        if !rpc_ensure_fonts(fonts, fonts_loaded) {
+            << rpc_bidi_err(id_j, "unable to capture screen", "font_load_error")
+        }
+        b64 := wv.screenshot_png_base64(&fonts.fstack, $&fonts.fatlas, &fonts.mfstack, $&fonts.matlas)
+        if b64.len == 0 { << rpc_bidi_err(id_j, "unable to capture screen", "screenshot_encode_error") }
+        << rpc_bidi_ok(id_j, "{\"data\":\"" + b64 + "\"}")
+    }
+    if meth == "browsingContext.locateNodes" {
+        loc := doc.get(params, "locator")
+        $sel := ""
+        if loc >= 0 && doc.is_dict(loc) {
+            sel = rpc_get_str(doc, loc, "value", "")
+        }
+        if sel.len == 0 { << rpc_bidi_err(id_j, "invalid selector", "missing locator.value") }
+        hits := hdom.js_dom_query_all(&wv.js_vm.dom, 0, &sel)
+        $arr := ""
+        for i in 0:hits.len {
+            nid := hits[i]
+            if i > 0 { arr.push_str(",") }
+            ln := wv.js_vm.dom.nodes[nid].tag + ""
+            arr = arr + "{\"type\":\"node\",\"sharedId\":\"node-" + str(nid) + "\",\"value\":{\"nodeType\":1,\"localName\":\"" + eng_json_escape(&ln) + "\"}}"
+        }
+        << rpc_bidi_ok(id_j, "{\"nodes\":[" + arr + "]}")
+    }
+    if meth == "script.evaluate" {
+        expr := rpc_get_str(doc, params, "expression", "")
+        robj := rpc_bidi_val_json(wv, &expr)
+        if wv.last_err.len > 0 {
+            << rpc_bidi_ok(id_j, "{\"type\":\"exception\",\"realm\":\"realm-" + str(page_id) + "\",\"exceptionDetails\":{\"columnNumber\":0,\"lineNumber\":0,\"text\":\"" + eng_json_escape(&wv.last_err) + "\"}}")
+        }
+        << rpc_bidi_ok(id_j, "{\"type\":\"result\",\"realm\":\"realm-" + str(page_id) + "\",\"result\":" + robj + "}")
+    }
+    if meth == "input.performActions" {
+        acts := doc.get(params, "actions")
+        if acts >= 0 && doc.is_list(acts) {
+            an := doc.count(acts)
+            for ai in 0:an {
+                src := doc.at(acts, ai)
+                if src < 0 || !doc.is_dict(src) { -> }
+                styp := rpc_get_str(doc, src, "type", "")
+                sub_a := doc.get(src, "actions")
+                if sub_a < 0 || !doc.is_list(sub_a) { -> }
+                $px := 0
+                $py := 0
+                sn := doc.count(sub_a)
+                for si in 0:sn {
+                    item := doc.at(sub_a, si)
+                    if item < 0 || !doc.is_dict(item) { -> }
+                    it := rpc_get_str(doc, item, "type", "")
+                    if styp == "key" && it == "keyDown" {
+                        kv := rpc_get_str(doc, item, "value", "")
+                        if kv.len > 0 { _ := wv.send_key(kv + "", 0) }
+                    } else if styp == "pointer" {
+                        if it == "pointerMove" {
+                            px = rpc_get_int(doc, item, "x", px)
+                            py = rpc_get_int(doc, item, "y", py)
+                        } else if it == "pointerDown" {
+                            _ := wv.click(px, py)
+                        }
+                    }
+                }
+            }
+            wv.layout()
+        }
+        << rpc_bidi_ok(id_j, "{}")
+    }
+    if meth == "storage.getCookies" {
+        << rpc_bidi_ok(id_j, "{\"cookies\":" + wv.cookies_json() + ",\"partitionKey\":{}}")
+    }
+    if meth == "storage.setCookie" {
+        ck := doc.get(params, "cookie")
+        if ck >= 0 && doc.is_dict(ck) {
+            nm := rpc_get_str(doc, ck, "name", "")
+            dom := rpc_get_str(doc, ck, "domain", "")
+            pth := rpc_get_str(doc, ck, "path", "/")
+            sec := rpc_get_bool(doc, ck, "secure", false)
+            ho := rpc_get_bool(doc, ck, "httpOnly", false)
+            $val := ""
+            vn := doc.get(ck, "value")
+            if vn >= 0 && doc.is_dict(vn) {
+                val = rpc_get_str(doc, vn, "value", "")
+            } else if vn >= 0 && doc.is_string(vn) {
+                val = rpc_get_str(doc, ck, "value", "")
+            }
+            wv.set_cookie(dom + "", pth + "", nm + "", val + "", sec, ho)
+        }
+        << rpc_bidi_ok(id_j, "{\"partitionKey\":{}}")
+    }
+    if meth == "storage.deleteCookies" {
+        wv.clear_cookies()
+        << rpc_bidi_ok(id_j, "{\"partitionKey\":{}}")
+    }
+    << rpc_bidi_err(id_j, "unknown command", "Unknown BiDi command: " + meth)
+}
+

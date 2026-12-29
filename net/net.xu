@@ -116,7 +116,7 @@ pub fn br_ua_string_for_preset(preset &string) string {
     if pl == "mobile" {
         << "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
     }
-    << "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 XUBrowser/2.0"
+    << "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Horizon/0.20"
 }
 
 pub fn br_ua_active_string() string {
@@ -152,6 +152,111 @@ pub fn br_search_url_for_engine(engine &string, query &string) string {
     << hss + "duckduckgo.com/html/?q=" + q
 }
 
+fn br_is_ascii_alnum(b int) bool {
+    << (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn br_looks_like_host_or_url(raw &string) bool {
+    if raw.len == 0 { << false }
+    for i in 0:raw.len {
+        b := (*raw)[i] & 255
+        if b <= 32 || b == 127 { << false }
+    }
+    $auth_end := raw.len
+    for i in 0:raw.len {
+        b := (*raw)[i] & 255
+        if b == 47 || b == 63 || b == 35 {
+            auth_end = i
+            <-
+        }
+    }
+    if auth_end == 0 { << false }
+    auth := (*raw)[0:auth_end]
+    if (auth[0] & 255) == 91 {
+        << hcore.br_index_of(&auth, "]", 1) > 1
+    }
+    $host := auth + ""
+    $has_port := false
+    colon := hcore.br_index_of(&auth, ":", 0)
+    if colon >= 0 {
+        if colon == 0 || colon + 1 >= auth.len { << false }
+        port_s := auth[colon + 1 : auth.len]
+        if port_s.len > 5 { << false }
+        $pval := 0
+        for pi in 0:port_s.len {
+            pb := port_s[pi] & 255
+            if pb < 48 || pb > 57 { << false }
+            pval = pval * 10 + (pb - 48)
+        }
+        if pval < 1 || pval > 65535 { << false }
+        host = auth[0:colon]
+        has_port = true
+    }
+    if host.len == 0 { << false }
+    if (host[0] & 255) == 46 || (host[host.len - 1] & 255) == 46 { << false }
+    $dot_cnt := 0
+    $last_dot := -1
+    $prev_dot := false
+    for hi in 0:host.len {
+        hb := host[hi] & 255
+        if hb == 46 {
+            if prev_dot { << false }
+            dot_cnt += 1
+            last_dot = hi
+            prev_dot = true
+        } else if br_is_ascii_alnum(hb) || hb == 45 {
+            prev_dot = false
+        } else {
+            << false
+        }
+    }
+    if dot_cnt == 0 {
+        << has_port
+    }
+    // Check IPv4 (4 numeric octets 0..255)
+    if dot_cnt == 3 {
+        $is_v4 := true
+        $seg_st := 0
+        $seg_i := 0
+        while seg_i < 4 {
+            $seg_en := host.len
+            if seg_i < 3 {
+                seg_en = hcore.br_index_of(&host, ".", seg_st)
+            }
+            if seg_en <= seg_st || seg_en - seg_st > 3 {
+                is_v4 = false
+                <-
+            }
+            $ov := 0
+            for oi in seg_st:seg_en {
+                ob := host[oi] & 255
+                if ob < 48 || ob > 57 {
+                    is_v4 = false
+                    <-
+                }
+                ov = ov * 10 + (ob - 48)
+            }
+            if !is_v4 || ov > 255 {
+                is_v4 = false
+                <-
+            }
+            seg_st = seg_en + 1
+            seg_i += 1
+        }
+        if is_v4 { << true }
+    }
+    // Require alphabetic TLD of length >= 2 (rejects v0.20.0, 1.5, .gitignore, e.g., foo.bar())
+    tld := host[last_dot + 1 : host.len]
+    if tld.len < 2 { << false }
+    for ti in 0:tld.len {
+        tb := tld[ti] & 255
+        if !((tb >= 65 && tb <= 90) || (tb >= 97 && tb <= 122)) {
+            << false
+        }
+    }
+    << true
+}
+
 pub fn br_normalize_input_url_ex(raw &string, def_engine &string) string {
     t := strings.trim_space(raw)
     if t.len == 0 { << "horizon://home" }
@@ -177,20 +282,33 @@ pub fn br_normalize_input_url_ex(raw &string, def_engine &string) string {
     }
     hs := hcore.br_http_scheme()
     hss := hcore.br_https_scheme()
-    if hcore.aq_starts_with(&t, "xuos://") {
+    if hcore.aq_starts_with(&tl, "xuos://") {
         << "horizon://" + t[7:t.len]
     }
-    if hcore.aq_starts_with(&t, hs + "") || hcore.aq_starts_with(&t, hss + "") || hcore.aq_starts_with(&t, "horizon://") || hcore.aq_starts_with(&t, "file://") || hcore.aq_starts_with(&tl, "app://") {
-        << t
+    if hcore.aq_starts_with(&tl, hs + "") {
+        << hs + t[hs.len : t.len]
+    }
+    if hcore.aq_starts_with(&tl, hss + "") {
+        << hss + t[hss.len : t.len]
+    }
+    if hcore.aq_starts_with(&tl, "horizon://") {
+        << "horizon://" + t[10:t.len]
+    }
+    if hcore.aq_starts_with(&tl, "file://") {
+        << "file://" + t[7:t.len]
+    }
+    if hcore.aq_starts_with(&tl, "app://") {
+        << "app://" + t[6:t.len]
     }
     if (t[0] & 255) == 47 {
         << "file://" + t
     }
-    if t == "home" || t == "portal" || t == "docs" || t == "wasm" || t == "js" || t == "html5test" || t == "webrtc" || t == "settings" || t == "history" || t == "downloads" || t == "bookmarks" || t == "net" || t == "extensions" {
-        << "horizon://" + t
+    if tl == "home" || tl == "portal" || tl == "docs" || tl == "wasm" || tl == "js" || tl == "html5test" || tl == "webrtc" || tl == "settings" || tl == "history" || tl == "downloads" || tl == "bookmarks" || tl == "net" || tl == "extensions" {
+        << "horizon://" + tl
     }
     if hcore.aq_starts_with(&tl, "10.") || hcore.aq_starts_with(&tl, "127.") || hcore.aq_starts_with(&tl, "192.168.") ||
        hcore.aq_starts_with(&tl, "localhost") || hcore.aq_starts_with(&tl, "gateway") ||
+       hcore.aq_starts_with(&tl, "[::1]") ||
        hcore.br_index_of(&tl, ":80", 0) > 0 || hcore.br_index_of(&tl, ":8080", 0) > 0 {
         << hs + t
     }
@@ -215,10 +333,13 @@ pub fn br_normalize_input_url_ex(raw &string, def_engine &string) string {
     if hcore.aq_starts_with(&tl, "@ddg ") && t.len > 5 {
         << br_search_url_for_engine(&"ddg", &t[5:t.len])
     }
-    if hcore.br_index_of(&t, " ", 0) >= 0 || hcore.br_index_of(&t, ".", 0) < 0 {
-        << br_search_url_for_engine(def_engine, &t)
+    if br_looks_like_host_or_url(&t) {
+        if hcore.br_index_of(&t, ".", 0) < 0 {
+            << hs + t
+        }
+        << hss + t
     }
-    << hss + t
+    << br_search_url_for_engine(def_engine, &t)
 }
 
 pub fn br_normalize_input_url(raw &string) string {
@@ -251,28 +372,7 @@ pub fn br_extract_url_basic_auth(url &string) string {
 }
 
 pub fn br_strip_url_userinfo(url &string) string {
-    hs := hcore.br_http_scheme()
-    hss := hcore.br_https_scheme()
-    $pref := ""
-    $rest := ""
-    if hcore.aq_starts_with(url, hss + "") {
-        pref = hss + ""
-        rest = (*url)[hss.len : url.len]
-    } else if hcore.aq_starts_with(url, hs + "") {
-        pref = hs + ""
-        rest = (*url)[hs.len : url.len]
-    } else {
-        << *url + ""
-    }
-    $auth_end := rest.len
-    sl := hcore.br_index_of(&rest, "/", 0)
-    qm := hcore.br_index_of(&rest, "?", 0)
-    if sl >= 0 && sl < auth_end { auth_end = sl }
-    if qm >= 0 && qm < auth_end { auth_end = qm }
-    auth := rest[0:auth_end]
-    at := hcore.aq_last_index_of_ch(&auth, 64)
-    if at < 0 { << *url + "" }
-    << pref + auth[at + 1 : auth.len] + rest[auth_end : rest.len]
+    << hcore.br_strip_url_userinfo(url)
 }
 
 pub fn br_http_chunked_end_pos(raw &string, body_off int) int {
@@ -2182,7 +2282,13 @@ fn br_tls_proxy_http_fetch(
         has_roots = roots.certs.len > 0
         cfg.root_cas = roots
     }
-    cfg.insecure_skip_verify = !has_roots
+    if has_roots {
+        cfg.insecure_skip_verify = false
+    } else if xu_target_os() == 6 && os.getenv("HORIZON_ALLOW_INSECURE_TLS") == "1" {
+        cfg.insecure_skip_verify = true
+    } else {
+        cfg.insecure_skip_verify = false
+    }
     cfg.set_next_protos(["http/1.1"])
     $tc := tls.client(nc, &cfg) >>> (err) {
         *out_err = "proxy_tls:" + err.msg()
@@ -2540,35 +2646,7 @@ fn br_tcp_request_with_pool_orig(
             *out_ip = proxy.host + ""
             if is_tls {
                 if proxy.scheme == "https" {
-                    $dc_hp := net.dial_timeout("tcp", proxy_target, 10 * time.second()) >>> (err) {
-                        _ := err
-                        *out_ip = "0.0.0.0"
-                        *out_err = "-4"
-                        << ""
-                    }
-                    $pcfg := tls.new_config(proxy.host + "")
-                    $phas_roots := false
-                    if has_pool {
-                        unsafe {
-                            p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
-                            pcfg.root_cas = br_ka_get_roots(p, $&phas_roots)
-                        }
-                    } else {
-                        pr0 := x509.system_cert_pool()
-                        phas_roots = pr0.certs.len > 0
-                        pcfg.root_cas = pr0
-                    }
-                    pcfg.insecure_skip_verify = !phas_roots
-                    pcfg.set_next_protos(["http/1.1"])
-                    $ptc := tls.client(dc_hp, &pcfg) >>> (err) {
-                        *out_err = "proxy_tls:" + err.msg()
-                        << ""
-                    }
-                    _ := br_proxy_connect_tunnel_tls($&ptc, &clean_host, port, &proxy, out_err)
-                    br_close_tls($&ptc)
-                    if (*out_err).len == 0 {
-                        *out_err = "https_proxy_tls_nest_unsupported"
-                    }
+                    *out_err = "https_proxy_tls_nest_unsupported"
                     << ""
                 }
                 $dc_p := net.dial_timeout("tcp", proxy_target, 10 * time.second()) >>> (err) {
@@ -3814,21 +3892,14 @@ fn br_wf_url_path_no_q(u &string) string {
     << (*u)[0:end]
 }
 
-fn br_hex_nibble(c int) int {
-    if c >= 48 && c <= 57 { << c - 48 }
-    if c >= 65 && c <= 70 { << c - 55 }
-    if c >= 97 && c <= 102 { << c - 87 }
-    << -1
-}
-
 fn br_pct_decode_ascii(payload &string) string {
     $out := ""
     $i := 0
     while i < payload.len {
         c := payload[i] & 255
         if c == 37 && i + 2 < payload.len {
-            h1 := br_hex_nibble(payload[i + 1] & 255)
-            h2 := br_hex_nibble(payload[i + 2] & 255)
+            h1 := hcore.br_hex_nibble(payload[i + 1] & 255)
+            h2 := hcore.br_hex_nibble(payload[i + 2] & 255)
             if h1 >= 0 && h2 >= 0 {
                 out.push_byte((h1 << 4) | h2)
                 i += 3
@@ -4279,44 +4350,4 @@ pub fn br_detect_page_dark(html &string, url &string, os_dark bool) bool {
         }
     }
     << false
-}
-
-fn br_parse_style_var_pct(sty &string, var_name string, def_v f64) f64 {
-    vn_len := var_name.len
-    idx := hcore.br_index_of_ci(sty, var_name, 0)
-    if idx < 0 { << def_v }
-    col := hcore.br_index_of(sty, ":", idx + vn_len)
-    if col < 0 { << def_v }
-    $end := hcore.br_index_of(sty, ";", col + 1)
-    if end < 0 { end = sty.len }
-    $sub := strings.trim_space(&(*sty)[col + 1 : end])
-    if hcore.aq_ends_with(&sub, "%") {
-        sub = sub[0 : sub.len - 1]
-    }
-    $val := 0.0
-    $i := 0
-    $any_d := false
-    while i < sub.len {
-        c := sub[i] & 255
-        if c >= 48 && c <= 57 {
-            val = val * 10.0 + f64(c - 48)
-            any_d = true
-            i += 1
-        } else { <- }
-    }
-    if i < sub.len && (sub[i] & 255) == 46 {
-        i += 1
-        $fr := 0.1
-        while i < sub.len {
-            c := sub[i] & 255
-            if c >= 48 && c <= 57 {
-                val += f64(c - 48) * fr
-                fr *= 0.1
-                any_d = true
-                i += 1
-            } else { <- }
-        }
-    }
-    if !any_d { << def_v }
-    << val
 }

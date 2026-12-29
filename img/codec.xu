@@ -1,0 +1,660 @@
+@"github.com/xulang-org/horizon/img"
+
+hcore #"github.com/xulang-org/horizon/core"
+#image
+#image/bmp
+#image/gif
+#image/jpeg
+#image/png
+#image/webp
+#math
+
+pub fn br_resample_rgba_buf(src &image.RGBA, target_w int, target_h int, out_w $&int, out_h $&int) []u32 {
+    sw := src.width()
+    sh := src.height()
+    if sw <= 0 || sh <= 0 {
+        *out_w = 0
+        *out_h = 0
+        << []u32{}
+    }
+    $dw := target_w
+    $dh := target_h
+    if dw <= 0 && dh <= 0 {
+        dw = sw
+        dh = sh
+    } else if dw > 0 && dh <= 0 {
+        dh = hcore.aq_max_i(1, (sh * dw + sw / 2) / sw)
+    } else if dh > 0 && dw <= 0 {
+        dw = hcore.aq_max_i(1, (sw * dh + sh / 2) / sh)
+    }
+    if dw > 960 {
+        dw_div := dw
+        if dw_div > 0 { dh = hcore.aq_max_i(1, (dh * 960 + dw_div / 2) / dw_div) }
+        dw = 960
+    }
+    if dh > 720 {
+        dh_div := dh
+        if dh_div > 0 { dw = hcore.aq_max_i(1, (dw * 720 + dh_div / 2) / dh_div) }
+        dh = 720
+    }
+    dw = br_img_clamp_i(dw, 1, 960)
+    dh = br_img_clamp_i(dh, 1, 720)
+    dw_nz := hcore.aq_max_i(1, dw)
+    dh_nz := hcore.aq_max_i(1, dh)
+    if dw_nz <= 0 { << []u32{} }
+    if dh_nz <= 0 { << []u32{} }
+    *out_w = dw
+    *out_h = dh
+
+    $out := []u32{}
+    out.resize_zero(dw * dh)
+    stride := src.stride
+    pix_len := src.pix.len
+    if stride < sw * 4 || pix_len < (sh - 1) * stride + sw * 4 {
+        for y in 0:dh {
+            sy := br_img_clamp_i((y * sh) / dh_nz, 0, sh - 1)
+            row_o := y * dw
+            for x in 0:dw {
+                sx := br_img_clamp_i((x * sw) / dw_nz, 0, sw - 1)
+                c := src.at_rgba(src.rect.min.x + sx, src.rect.min.y + sy)
+                out[row_o + x] = hcore.aq_pack_rgba(c.r & 255, c.g & 255, c.b & 255, c.a & 255)
+            }
+        }
+        << out
+    }
+
+    if dw == sw && dh == sh {
+        unsafe {
+            src_u := usize(*((&src.pix) as *raw u64))
+            dst_u := usize(*((&out) as *raw u64))
+            for y in 0:sh {
+                $sp := src_u + usize(y * stride * 8)
+                $dp := dst_u + usize(y * sw * 4)
+                $x := 0
+                while x + 4 <= sw {
+                    r0 := *(sp as *raw int) & 255
+                    g0 := *((sp + usize(8)) as *raw int) & 255
+                    b0 := *((sp + usize(16)) as *raw int) & 255
+                    a0 := *((sp + usize(24)) as *raw int) & 255
+                    r1 := *((sp + usize(32)) as *raw int) & 255
+                    g1 := *((sp + usize(40)) as *raw int) & 255
+                    b1 := *((sp + usize(48)) as *raw int) & 255
+                    a1 := *((sp + usize(56)) as *raw int) & 255
+                    r2 := *((sp + usize(64)) as *raw int) & 255
+                    g2 := *((sp + usize(72)) as *raw int) & 255
+                    b2 := *((sp + usize(80)) as *raw int) & 255
+                    a2 := *((sp + usize(88)) as *raw int) & 255
+                    r3 := *((sp + usize(96)) as *raw int) & 255
+                    g3 := *((sp + usize(104)) as *raw int) & 255
+                    b3 := *((sp + usize(112)) as *raw int) & 255
+                    a3 := *((sp + usize(120)) as *raw int) & 255
+                    *(dp as *raw u32) = (u32(a0) << u32(24)) | (u32(r0) << u32(16)) | (u32(g0) << u32(8)) | u32(b0)
+                    *((dp + usize(4)) as *raw u32) = (u32(a1) << u32(24)) | (u32(r1) << u32(16)) | (u32(g1) << u32(8)) | u32(b1)
+                    *((dp + usize(8)) as *raw u32) = (u32(a2) << u32(24)) | (u32(r2) << u32(16)) | (u32(g2) << u32(8)) | u32(b2)
+                    *((dp + usize(12)) as *raw u32) = (u32(a3) << u32(24)) | (u32(r3) << u32(16)) | (u32(g3) << u32(8)) | u32(b3)
+                    sp += usize(128)
+                    dp += usize(16)
+                    x += 4
+                }
+                while x < sw {
+                    r := *(sp as *raw int) & 255
+                    g := *((sp + usize(8)) as *raw int) & 255
+                    b := *((sp + usize(16)) as *raw int) & 255
+                    a := *((sp + usize(24)) as *raw int) & 255
+                    *(dp as *raw u32) = (u32(a) << u32(24)) | (u32(r) << u32(16)) | (u32(g) << u32(8)) | u32(b)
+                    sp += usize(32)
+                    dp += usize(4)
+                    x += 1
+                }
+            }
+        }
+        << out
+    }
+
+    // Fixed-point Q8 bilinear resampling with precomputed X byte offsets and raw-pointer packing
+    $x0_lut := []int{}
+    $x1_lut := []int{}
+    $tx_lut := []int{}
+    x0_lut.reserve(dw)
+    x1_lut.reserve(dw)
+    tx_lut.reserve(dw)
+    for dx in 0:dw {
+        $fx := ((dx * 2 + 1) * sw * 128) / dw_nz - 128
+        if fx < 0 { fx = 0 }
+        x0 := br_img_clamp_i(fx >> 8, 0, sw - 1)
+        x1 := br_img_clamp_i(x0 + 1, 0, sw - 1)
+        $tx := fx & 255
+        if x0 == x1 { tx = 0 }
+        x0_lut.push(x0 * 32)
+        x1_lut.push(x1 * 32)
+        tx_lut.push(tx)
+    }
+
+    unsafe {
+        src_u := usize(*((&src.pix) as *raw u64))
+        dst_u := usize(*((&out) as *raw u64))
+        x0_u := usize(*((&x0_lut) as *raw u64))
+        x1_u := usize(*((&x1_lut) as *raw u64))
+        tx_u := usize(*((&tx_lut) as *raw u64))
+        for dy in 0:dh {
+            $fy := ((dy * 2 + 1) * sh * 128) / dh_nz - 128
+            if fy < 0 { fy = 0 }
+            y0 := br_img_clamp_i(fy >> 8, 0, sh - 1)
+            y1 := br_img_clamp_i(y0 + 1, 0, sh - 1)
+            $ty := fy & 255
+            if y0 == y1 { ty = 0 }
+            ity := 256 - ty
+            r0_u := src_u + usize(y0 * stride * 8)
+            r1_u := src_u + usize(y1 * stride * 8)
+            $dp := dst_u + usize(dy * dw * 4)
+            $xp0 := x0_u
+            $xp1 := x1_u
+            $ptx := tx_u
+            for dx in 0:dw {
+                ox0 := *(xp0 as *raw int)
+                ox1 := *(xp1 as *raw int)
+                tx := *(ptx as *raw int)
+                itx := 256 - tx
+
+                p00 := r0_u + usize(ox0)
+                p10 := r0_u + usize(ox1)
+                p01 := r1_u + usize(ox0)
+                p11 := r1_u + usize(ox1)
+
+                a00 := *((p00 + usize(24)) as *raw int) & 255
+                a10 := *((p10 + usize(24)) as *raw int) & 255
+                a01 := *((p01 + usize(24)) as *raw int) & 255
+                a11 := *((p11 + usize(24)) as *raw int) & 255
+
+                w00 := itx * ity
+                w10 := tx * ity
+                w01 := itx * ty
+                w11 := tx * ty
+
+                if a00 == 255 && a10 == 255 && a01 == 255 && a11 == 255 {
+                    ir := ((*(p00 as *raw int) & 255) * w00 + (*(p10 as *raw int) & 255) * w10 + (*(p01 as *raw int) & 255) * w01 + (*(p11 as *raw int) & 255) * w11 + 32768) >> 16
+                    ig := ((*((p00 + usize(8)) as *raw int) & 255) * w00 + (*((p10 + usize(8)) as *raw int) & 255) * w10 + (*((p01 + usize(8)) as *raw int) & 255) * w01 + (*((p11 + usize(8)) as *raw int) & 255) * w11 + 32768) >> 16
+                    ib := ((*((p00 + usize(16)) as *raw int) & 255) * w00 + (*((p10 + usize(16)) as *raw int) & 255) * w10 + (*((p01 + usize(16)) as *raw int) & 255) * w01 + (*((p11 + usize(16)) as *raw int) & 255) * w11 + 32768) >> 16
+                    *(dp as *raw u32) = u32(0xFF000000) | u32(ir << 16) | u32(ig << 8) | u32(ib)
+                } else {
+                    asum := a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11
+                    ia := (asum + 32768) >> 16
+                    if ia <= 0 || asum <= 0 {
+                        *(dp as *raw u32) = u32(0)
+                    } else {
+                        $asum_d := asum
+                        if asum_d <= 0 { asum_d = 1 }
+                        aw00 := a00 * w00
+                        aw10 := a10 * w10
+                        aw01 := a01 * w01
+                        aw11 := a11 * w11
+                        ir := br_img_clamp_i(((*(p00 as *raw int) & 255) * aw00 + (*(p10 as *raw int) & 255) * aw10 + (*(p01 as *raw int) & 255) * aw01 + (*(p11 as *raw int) & 255) * aw11 + (asum_d >> 1)) / asum_d, 0, 255)
+                        ig := br_img_clamp_i(((*((p00 + usize(8)) as *raw int) & 255) * aw00 + (*((p10 + usize(8)) as *raw int) & 255) * aw10 + (*((p01 + usize(8)) as *raw int) & 255) * aw01 + (*((p11 + usize(8)) as *raw int) & 255) * aw11 + (asum_d >> 1)) / asum_d, 0, 255)
+                        ib := br_img_clamp_i(((*((p00 + usize(16)) as *raw int) & 255) * aw00 + (*((p10 + usize(16)) as *raw int) & 255) * aw10 + (*((p01 + usize(16)) as *raw int) & 255) * aw01 + (*((p11 + usize(16)) as *raw int) & 255) * aw11 + (asum_d >> 1)) / asum_d, 0, 255)
+                        *(dp as *raw u32) = (u32(br_img_clamp_i(ia, 0, 255)) << u32(24)) | u32(ir << 16) | u32(ig << 8) | u32(ib)
+                    }
+                }
+                xp0 += usize(8)
+                xp1 += usize(8)
+                ptx += usize(8)
+                dp += usize(4)
+            }
+        }
+    }
+    << out
+}
+
+pub fn br_img_cfg_safe(w int, h int) bool {
+    if xu_target_os() == 6 {
+        if w <= 0 || h <= 0 || w > 4096 || h > 4096 { << false }
+        << (i64(w) * i64(h)) <= i64(4194304)
+    }
+    if w <= 0 || h <= 0 || w > 16384 || h > 16384 { << false }
+    // Cap decoded RGBA raster budget to 16,777,216 pixels (64 MB) to prevent image decompression bombs.
+    << (i64(w) * i64(h)) <= i64(16777216)
+}
+
+fn br_le_u16(s &string, off int) int {
+    << ((*s)[off] & 255) | (((*s)[off + 1] & 255) << 8)
+}
+
+fn br_le_u32(s &string, off int) int {
+    << ((*s)[off] & 255) | (((*s)[off + 1] & 255) << 8) | (((*s)[off + 2] & 255) << 16) | (((*s)[off + 3] & 255) << 24)
+}
+
+fn br_le_i32(s &string, off int) int {
+    u := br_le_u32(s, off)
+    if (u & 0x80000000) != 0 {
+        << u - 4294967296
+    }
+    << u
+}
+
+fn br_is_ico(raw &string) bool {
+    if raw.len < 22 { << false }
+    res := br_le_u16(raw, 0)
+    kind := br_le_u16(raw, 2)
+    cnt := br_le_u16(raw, 4)
+    << res == 0 && (kind == 1 || kind == 2) && cnt >= 1 && cnt <= 64
+}
+
+fn br_ico_select_entry(raw &string, out_off $&int, out_sz $&int, out_w $&int, out_h $&int) bool {
+    if !br_is_ico(raw) { << false }
+    cnt := br_le_u16(raw, 4)
+    if 6 + cnt * 16 > raw.len { << false }
+    $best_score := -1
+    $best_off := 0
+    $best_sz := 0
+    $best_w := 0
+    $best_h := 0
+    for i in 0:cnt {
+        eoff := 6 + i * 16
+        $ew := (*raw)[eoff] & 255
+        $eh := (*raw)[eoff + 1] & 255
+        if ew == 0 { ew = 256 }
+        if eh == 0 { eh = 256 }
+        bpp := br_le_u16(raw, eoff + 6)
+        dsz := br_le_u32(raw, eoff + 8)
+        doff := br_le_u32(raw, eoff + 12)
+        if dsz > 0 && doff >= 6 + cnt * 16 && doff + dsz <= raw.len {
+            score := ew * eh * 64 + bpp
+            if score > best_score {
+                best_score = score
+                best_off = doff
+                best_sz = dsz
+                best_w = ew
+                best_h = eh
+            }
+        }
+    }
+    if best_score < 0 { << false }
+    *out_off = best_off
+    *out_sz = best_sz
+    *out_w = best_w
+    *out_h = best_h
+    << true
+}
+
+fn br_decode_ico(raw &string, target_w int, target_h int, out_w $&int, out_h $&int) []u32 {
+    $eoff := 0
+    $esz := 0
+    $ew := 0
+    $eh := 0
+    if !br_ico_select_entry(raw, $&eoff, $&esz, $&ew, $&eh) { << []u32{} }
+    sub := (*raw)[eoff : eoff + esz]
+    if sub.len >= 8 && (sub[0] & 255) == 0x89 && (sub[1] & 255) == 80 && (sub[2] & 255) == 78 && (sub[3] & 255) == 71 {
+        cfg := png.decode_config(&sub) >>> (err) {
+            _ := err
+            << []u32{}
+        }
+        if !br_img_cfg_safe(cfg.width, cfg.height) { << []u32{} }
+        rgba := png.decode(&sub) >>> (err) {
+            _ := err
+            << []u32{}
+        }
+        << br_resample_rgba_buf(&rgba, target_w, target_h, out_w, out_h)
+    }
+    if sub.len < 40 { << []u32{} }
+    hdr_sz := br_le_u32(&sub, 0)
+    if hdr_sz < 40 || hdr_sz > sub.len { << []u32{} }
+    bw := br_le_i32(&sub, 4)
+    bh_raw := br_le_i32(&sub, 8)
+    top_down := bh_raw < 0
+    bh_abs := hcore.aq_sel_i(bh_raw < 0, -bh_raw, bh_raw)
+    bh := bh_abs / 2
+    bpp := br_le_u16(&sub, 14)
+    comp := br_le_u32(&sub, 16)
+    clr_used := br_le_u32(&sub, 32)
+    if bw <= 0 || bw > 1024 || bh <= 0 || bh > 1024 || (comp != 0 && comp != 3) { << []u32{} }
+    if bpp != 32 && bpp != 24 && bpp != 8 && bpp != 4 && bpp != 1 { << []u32{} }
+
+    $pal_n := 0
+    if bpp <= 8 {
+        pal_n = clr_used
+        if pal_n <= 0 || pal_n > (1 << bpp) { pal_n = 1 << bpp }
+    }
+    pal_off := hdr_sz
+    xor_off := pal_off + pal_n * 4
+    if xor_off > sub.len { << []u32{} }
+    xor_stride := ((bw * bpp + 31) / 32) * 4
+    and_off := xor_off + xor_stride * bh
+    and_stride := ((bw + 31) / 32) * 4
+    has_and := and_off >= 0 && and_off + and_stride * bh <= sub.len
+    if xor_off + xor_stride * bh > sub.len { << []u32{} }
+
+    $raw_px := []u32{}
+    raw_px.reserve(bw * bh)
+    for _ in 0:(bw * bh) { raw_px.push(u32(0)) }
+
+    $all_zero_alpha := true
+    for y in 0:bh {
+        src_y := hcore.aq_sel_i(top_down, y, (bh - 1) - y)
+        row_p := xor_off + src_y * xor_stride
+        for x in 0:bw {
+            $r := 0
+            $g := 0
+            $b := 0
+            $a := 255
+            if bpp == 32 {
+                p := row_p + x * 4
+                b = sub[p] & 255
+                g = sub[p + 1] & 255
+                r = sub[p + 2] & 255
+                a = sub[p + 3] & 255
+                if a != 0 { all_zero_alpha = false }
+            } else if bpp == 24 {
+                p := row_p + x * 3
+                b = sub[p] & 255
+                g = sub[p + 1] & 255
+                r = sub[p + 2] & 255
+            } else {
+                $idx := 0
+                if bpp == 8 {
+                    idx = sub[row_p + x] & 255
+                } else if bpp == 4 {
+                    byte_v := sub[row_p + (x >> 1)] & 255
+                    idx = hcore.aq_sel_i((x & 1) == 0, (byte_v >> 4) & 15, byte_v & 15)
+                } else {
+                    byte_v := sub[row_p + (x >> 3)] & 255
+                    idx = (byte_v >> (7 - (x & 7))) & 1
+                }
+                if idx < pal_n && pal_off + idx * 4 + 3 < sub.len {
+                    cp := pal_off + idx * 4
+                    b = sub[cp] & 255
+                    g = sub[cp + 1] & 255
+                    r = sub[cp + 2] & 255
+                }
+            }
+            raw_px[y * bw + x] = hcore.aq_pack_rgba(r, g, b, a)
+        }
+    }
+    if (bpp < 32 || all_zero_alpha) && has_and {
+        for y in 0:bh {
+            src_y := hcore.aq_sel_i(top_down, y, (bh - 1) - y)
+            ap := and_off + src_y * and_stride
+            for x in 0:bw {
+                abit := ((sub[ap + (x >> 3)] & 255) >> (7 - (x & 7))) & 1
+                if abit != 0 {
+                    raw_px[y * bw + x] = raw_px[y * bw + x] & u32(0x00FFFFFF)
+                } else if bpp == 32 && all_zero_alpha {
+                    raw_px[y * bw + x] = raw_px[y * bw + x] | u32(0xFF000000)
+                }
+            }
+        }
+    }
+    // Simple box/nearest downscale into image.RGBA so br_resample_rgba_buf handles resampling uniformly
+    $rgba := image.new_rgba(image.rect(0, 0, bw, bh))
+    for i in 0:(bw * bh) {
+        c := raw_px[i]
+        rgba.pix[i * 4] = int((c >> u32(16)) & u32(255))
+        rgba.pix[i * 4 + 1] = int((c >> u32(8)) & u32(255))
+        rgba.pix[i * 4 + 2] = int(c & u32(255))
+        rgba.pix[i * 4 + 3] = int((c >> u32(24)) & u32(255))
+    }
+    << br_resample_rgba_buf(&rgba, target_w, target_h, out_w, out_h)
+}
+
+pub fn br_probe_raster_dims(raw &string, out_w $&int, out_h $&int) bool {
+    *out_w = 0
+    *out_h = 0
+    if raw.len < 10 { << false }
+    b0 := (*raw)[0] & 255
+    b1 := (*raw)[1] & 255
+    b2 := (*raw)[2] & 255
+    b3 := (*raw)[3] & 255
+    // PNG: 8-byte sig + IHDR width/height at offsets 16..23
+    if raw.len >= 24 && b0 == 0x89 && b1 == 80 && b2 == 78 && b3 == 71 &&
+       ((*raw)[12] & 255) == 73 && ((*raw)[13] & 255) == 72 && ((*raw)[14] & 255) == 68 && ((*raw)[15] & 255) == 82 {
+        pw := (((*raw)[16] & 255) << 24) | (((*raw)[17] & 255) << 16) | (((*raw)[18] & 255) << 8) | ((*raw)[19] & 255)
+        ph := (((*raw)[20] & 255) << 24) | (((*raw)[21] & 255) << 16) | (((*raw)[22] & 255) << 8) | ((*raw)[23] & 255)
+        if pw > 0 && pw <= 16384 && ph > 0 && ph <= 16384 {
+            *out_w = pw
+            *out_h = ph
+            << true
+        }
+        << false
+    }
+    // GIF87a / GIF89a
+    if raw.len >= 10 && b0 == 71 && b1 == 73 && b2 == 70 && b3 == 56 {
+        gw := ((*raw)[6] & 255) | (((*raw)[7] & 255) << 8)
+        gh := ((*raw)[8] & 255) | (((*raw)[9] & 255) << 8)
+        if gw > 0 && gw <= 16384 && gh > 0 && gh <= 16384 {
+            *out_w = gw
+            *out_h = gh
+            << true
+        }
+        << false
+    }
+    // BMP
+    if raw.len >= 26 && b0 == 66 && b1 == 77 {
+        $bw := ((*raw)[18] & 255) | (((*raw)[19] & 255) << 8) | (((*raw)[20] & 255) << 16) | (((*raw)[21] & 255) << 24)
+        $bh := ((*raw)[22] & 255) | (((*raw)[23] & 255) << 8) | (((*raw)[24] & 255) << 16) | (((*raw)[25] & 255) << 24)
+        if bh < 0 { bh = -bh }
+        if bw > 0 && bw <= 16384 && bh > 0 && bh <= 16384 {
+            *out_w = bw
+            *out_h = bh
+            << true
+        }
+        << false
+    }
+    // JPEG SOF0..SOF15 scan
+    if raw.len >= 4 && b0 == 0xFF && b1 == 0xD8 {
+        $pos := 2
+        for _ in 0:256 {
+            while pos < raw.len && ((*raw)[pos] & 255) != 0xFF { pos += 1 }
+            while pos < raw.len && ((*raw)[pos] & 255) == 0xFF { pos += 1 }
+            if pos >= raw.len { <- }
+            m := (*raw)[pos] & 255
+            pos += 1
+            if m == 0xD9 || m == 0xDA { <- }
+            if (m >= 0xD0 && m <= 0xD7) || m == 0x01 || m == 0x00 { -> }
+            if pos + 2 > raw.len { <- }
+            seg := (((*raw)[pos] & 255) << 8) | ((*raw)[pos + 1] & 255)
+            if seg < 2 || pos + seg > raw.len { <- }
+            is_sof := (m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) || (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF)
+            if is_sof && seg >= 7 && pos + 7 <= raw.len {
+                jh := (((*raw)[pos + 3] & 255) << 8) | ((*raw)[pos + 4] & 255)
+                jw := (((*raw)[pos + 5] & 255) << 8) | ((*raw)[pos + 6] & 255)
+                if jw > 0 && jw <= 16384 && jh > 0 && jh <= 16384 {
+                    *out_w = jw
+                    *out_h = jh
+                    << true
+                }
+                << false
+            }
+            pos += seg
+        }
+        << false
+    }
+    // WebP (RIFF....WEBP + VP8X/VP8 /VP8L)
+    if raw.len >= 30 && (*raw)[0:4] == "RIFF" && (*raw)[8:12] == "WEBP" {
+        cid := (*raw)[12:16]
+        $ww := 0
+        $wh := 0
+        if cid == "VP8X" {
+            ww = 1 + (((*raw)[24] & 255) | (((*raw)[25] & 255) << 8) | (((*raw)[26] & 255) << 16))
+            wh = 1 + (((*raw)[27] & 255) | (((*raw)[28] & 255) << 8) | (((*raw)[29] & 255) << 16))
+        } else if cid == "VP8 " && ((*raw)[23] & 255) == 0x9D && ((*raw)[24] & 255) == 0x01 && ((*raw)[25] & 255) == 0x2A {
+            ww = (((*raw)[26] & 255) | (((*raw)[27] & 255) << 8)) & 0x3FFF
+            wh = (((*raw)[28] & 255) | (((*raw)[29] & 255) << 8)) & 0x3FFF
+        } else if cid == "VP8L" && ((*raw)[20] & 255) == 0x2F {
+            bits := ((*raw)[21] & 255) | (((*raw)[22] & 255) << 8) | (((*raw)[23] & 255) << 16) | (((*raw)[24] & 255) << 24)
+            ww = (bits & 0x3FFF) + 1
+            wh = ((bits >> 14) & 0x3FFF) + 1
+        }
+        if ww > 0 && ww <= 16384 && wh > 0 && wh <= 16384 {
+            *out_w = ww
+            *out_h = wh
+            << true
+        }
+    }
+    // ICO / CUR
+    if br_is_ico(raw) {
+        $eoff := 0
+        $esz := 0
+        $ew := 0
+        $eh := 0
+        if br_ico_select_entry(raw, $&eoff, $&esz, $&ew, $&eh) {
+            *out_w = ew
+            *out_h = eh
+            << true
+        }
+    }
+    << false
+}
+
+pub fn br_decode_raster_scaled(raw &string, target_w int, target_h int, out_w $&int, out_h $&int) []u32 {
+    *out_w = 0
+    *out_h = 0
+    if raw.len < 8 { << []u32{} }
+    max_raw := hcore.aq_sel_i(xu_target_os() == 6, 2097152, 8388608)
+    if raw.len > max_raw { << []u32{} }
+    if br_is_ico(raw) {
+        << br_decode_ico(raw, target_w, target_h, out_w, out_h)
+    }
+    fmt := image.detect_format(raw)
+    if fmt == image.FORMAT_PNG {
+        cfg := png.decode_config(raw) >>> (err) { << []u32{} }
+        if !br_img_cfg_safe(cfg.width, cfg.height) { << []u32{} }
+        rgba := png.decode(raw) >>> (err) { << []u32{} }
+        << br_resample_rgba_buf(&rgba, target_w, target_h, out_w, out_h)
+    } else if fmt == image.FORMAT_JPEG {
+        cfg := jpeg.decode_config(raw) >>> (err) { << []u32{} }
+        if !br_img_cfg_safe(cfg.width, cfg.height) { << []u32{} }
+        rgba := jpeg.decode(raw) >>> (err) { << []u32{} }
+        << br_resample_rgba_buf(&rgba, target_w, target_h, out_w, out_h)
+    } else if fmt == image.FORMAT_GIF {
+        max_gif := hcore.aq_sel_i(xu_target_os() == 6, 1048576, 4194304)
+        if raw.len > max_gif { << []u32{} }
+        cfg := gif.decode_config(raw) >>> (err) { << []u32{} }
+        if !br_img_cfg_safe(cfg.width, cfg.height) { << []u32{} }
+        g := gif.decode(raw) >>> (err) { << []u32{} }
+        << br_resample_rgba_buf(&g.img, target_w, target_h, out_w, out_h)
+    } else if fmt == image.FORMAT_BMP {
+        cfg := bmp.decode_config(raw) >>> (err) { << []u32{} }
+        if !br_img_cfg_safe(cfg.width, cfg.height) { << []u32{} }
+        rgba := bmp.decode(raw) >>> (err) { << []u32{} }
+        << br_resample_rgba_buf(&rgba, target_w, target_h, out_w, out_h)
+    } else if fmt == image.FORMAT_WEBP {
+        $has_vp8l := false
+        $rgba := image.RGBA{pix: []int{}, stride: 0, rect: image.Rectangle{min: image.Point{x: 0, y: 0}, max: image.Point{x: 0, y: 0}}}
+        cfg := webp.decode_config(raw) >>> (err) {
+            _ := err
+            << []u32{}
+        }
+        if !br_img_cfg_safe(cfg.width, cfg.height) { << []u32{} }
+        rgba_l := webp.decode(raw) >>> (err) {
+            _ := err
+            rgba_v := br_decode_webp_lossy(raw)
+            if rgba_v.pix.len == 0 { << []u32{} }
+            << br_resample_rgba_buf(&rgba_v, target_w, target_h, out_w, out_h)
+        }
+        _ := has_vp8l
+        _ := rgba
+        << br_resample_rgba_buf(&rgba_l, target_w, target_h, out_w, out_h)
+    }
+    << []u32{}
+}
+
+pub fn br_decode_gif_anim(
+    raw &string,
+    target_w int,
+    target_h int,
+    out_w $&int,
+    out_h $&int,
+    out_pixels $&[]u32,
+    out_delays $&[]int,
+    out_nframes $&int,
+    out_loop $&int
+) bool {
+    *out_w = 0
+    *out_h = 0
+    *out_nframes = 0
+    *out_loop = 0
+    max_gif := hcore.aq_sel_i(xu_target_os() == 6, 1048576, 4194304)
+    if raw.len < 13 || raw.len > max_gif { << false }
+    sig := (*raw)[0:6]
+    if sig != "GIF87a" && sig != "GIF89a" { << false }
+    cfg := gif.decode_config(raw) >>> (err) {
+        _ := err
+        << false
+    }
+    if !br_img_cfg_safe(cfg.width, cfg.height) { << false }
+    anim := gif.decode_all(raw) >>> (err) {
+        _ := err
+        << false
+    }
+    if anim.frames.len <= 1 { << false }
+    max_frames := hcore.aq_sel_i(xu_target_os() == 6, 24, 64)
+    nf := hcore.aq_min_i(anim.frames.len, max_frames)
+    // Fit total animation pixel budget inside cache safely
+    budget_px := hcore.aq_sel_i(xu_target_os() == 6, 524288, 2097152)
+    $tw := target_w
+    $th := target_h
+    aw := hcore.aq_max_i(1, anim.width)
+    ah := hcore.aq_max_i(1, anim.height)
+    if aw <= 0 { << false }
+    if ah <= 0 { << false }
+    if tw > 0 && th <= 0 {
+        th = hcore.aq_max_i(1, (tw * anim.height) / aw)
+    } else if th > 0 && tw <= 0 {
+        tw = hcore.aq_max_i(1, (th * anim.width) / ah)
+    }
+    if tw <= 0 { tw = anim.width }
+    if th <= 0 { th = anim.height }
+    if tw * th * nf > budget_px && tw > 0 && th > 0 {
+        scale_f := math.sqrt(f64(budget_px) / f64(tw * th * nf))
+        tw = hcore.aq_max_i(16, int(f64(tw) * scale_f))
+        th = hcore.aq_max_i(16, int(f64(th) * scale_f))
+    }
+    $dw := 0
+    $dh := 0
+    $all_px := []u32{}
+    $delays := []int{}
+    delays.reserve(nf)
+    for fi in 0:nf {
+        $fw := 0
+        $fh := 0
+        fpx := br_resample_rgba_buf(&anim.frames[fi], tw, th, $&fw, $&fh)
+        if fi == 0 {
+            dw = fw
+            dh = fh
+            if dw <= 0 || dh <= 0 || fpx.len < dw * dh { << false }
+            all_px.reserve(dw * dh * nf)
+        }
+        if fpx.len < dw * dh { << false }
+        for pi in 0:(dw * dh) {
+            all_px.push(fpx[pi])
+        }
+        $dms := 100
+        if fi < anim.delays.len {
+            dms = anim.delays[fi] * 10
+            if dms < 20 { dms = 100 }
+        }
+        delays.push(dms)
+    }
+    *out_w = dw
+    *out_h = dh
+    *out_nframes = nf
+    *out_loop = anim.loop_count
+    for pi in 0:all_px.len { out_pixels.push(all_px[pi]) }
+    for di in 0:delays.len { out_delays.push(delays[di]) }
+    << true
+}
+
+pub fn br_tint_mask_rgba(pix $&[]u32, rgb int) {
+    rr := u32((rgb >> 16) & 0xFF)
+    gg := u32((rgb >> 8) & 0xFF)
+    bb := u32(rgb & 0xFF)
+    $i := 0
+    while i < pix.len {
+        a := pix[i] >> 24
+        if a == u32(0) {
+            pix[i] = u32(0)
+        } else {
+            pix[i] = (a << 24) | (rr << 16) | (gg << 8) | bb
+        }
+        i += 1
+    }
+}
+

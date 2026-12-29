@@ -310,39 +310,44 @@ pub fn host_gpu_present_rgba(p $&HostGpuPresenter, rgba &[]u8, pw int, ph int) b
         host_gpu_close(p)
         << false
     }
-    $ok := true
     _ := pass.pipeline(&p.pipes[0]) >>> (err) {
         _ := err
-        ok = false
+        _ := frame.close() >>> (e0) {
+            _ := e0
+            << false
+        }
+        host_gpu_close(p)
         << false
     }
-    if ok {
-        _ := pass.viewport(0, 0, frame.width(), frame.height()) >>> (err) {
-            _ := err
-            ok = false
+    _ := pass.viewport(0, 0, frame.width(), frame.height()) >>> (err) {
+        _ := err
+        _ := frame.close() >>> (e0) {
+            _ := e0
             << false
         }
+        host_gpu_close(p)
+        << false
     }
-    if ok {
-        _ := pass.sampler(gpu.FRAGMENT, 0, &p.texs[0], &p.smps[0]) >>> (err) {
-            _ := err
-            ok = false
+    _ := pass.sampler(gpu.FRAGMENT, 0, &p.texs[0], &p.smps[0]) >>> (err) {
+        _ := err
+        _ := frame.close() >>> (e0) {
+            _ := e0
             << false
         }
+        host_gpu_close(p)
+        << false
     }
-    if ok {
-        _ := pass.draw(3, 0, 1, 0) >>> (err) {
-            _ := err
-            ok = false
+    _ := pass.draw(3, 0, 1, 0) >>> (err) {
+        _ := err
+        _ := frame.close() >>> (e0) {
+            _ := e0
             << false
         }
+        host_gpu_close(p)
+        << false
     }
     _ := pass.end() >>> (err) {
         _ := err
-        ok = false
-        << false
-    }
-    if !ok {
         _ := frame.close() >>> (e0) {
             _ := e0
             << false

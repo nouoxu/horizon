@@ -706,36 +706,7 @@ pub fn br_swap_css_cache(a $&AqCssCache, b $&AqCssCache) {
     a.soft_truncated = b.soft_truncated
     b.soft_truncated = tst
 
-    t_di := a.dom.doc_id
-    a.dom.doc_id = b.dom.doc_id
-    b.dom.doc_id = t_di
-    t_hi := a.dom.html_id
-    a.dom.html_id = b.dom.html_id
-    b.dom.html_id = t_hi
-    t_hei := a.dom.head_id
-    a.dom.head_id = b.dom.head_id
-    b.dom.head_id = t_hei
-    t_bi := a.dom.body_id
-    a.dom.body_id = b.dom.body_id
-    b.dom.body_id = t_bi
-    t_drt := a.dom.dirty
-    a.dom.dirty = b.dom.dirty
-    b.dom.dirty = t_drt
-    t_vid := a.dom.vm_id
-    a.dom.vm_id = b.dom.vm_id
-    b.dom.vm_id = t_vid
-    t_hn := a.dom.hover_nid
-    a.dom.hover_nid = b.dom.hover_nid
-    b.dom.hover_nid = t_hn
-    t_an := a.dom.active_nid
-    a.dom.active_nid = b.dom.active_nid
-    b.dom.active_nid = t_an
-    t_fn := a.dom.focus_nid
-    a.dom.focus_nid = b.dom.focus_nid
-    b.dom.focus_nid = t_fn
-    t_fv := a.dom.focus_visible
-    a.dom.focus_visible = b.dom.focus_visible
-    b.dom.focus_visible = t_fv
+    hdom.js_dom_swap($&a.dom, $&b.dom)
 
     unsafe {
         hcore.wasm_swap_desc((&a.rules) as *raw u64, (&b.rules) as *raw u64)
@@ -751,8 +722,6 @@ pub fn br_swap_css_cache(a $&AqCssCache, b $&AqCssCache) {
         hcore.wasm_swap_desc((&a.ridx.active_rules) as *raw u64, (&b.ridx.active_rules) as *raw u64)
         hcore.wasm_swap_desc((&a.ridx.focus_rules) as *raw u64, (&b.ridx.focus_rules) as *raw u64)
         hcore.wasm_swap_desc((&a.ridx.post_dyn_rules) as *raw u64, (&b.ridx.post_dyn_rules) as *raw u64)
-        hcore.wasm_swap_desc((&a.dom.nodes) as *raw u64, (&b.dom.nodes) as *raw u64)
-        hcore.wasm_swap_desc((&a.dom.scripts) as *raw u64, (&b.dom.scripts) as *raw u64)
     }
 }
 
@@ -818,30 +787,6 @@ fn br_build_source_dom(html &string, viewport_w int, out_lines $&[]AqDomLine) in
     << y + 16
 }
 
-fn br_append_span_text(
-    cur_text $&string,
-    cur_spans $&[]AqDomColorSpan,
-    txt &string,
-    fg int,
-    has_fg bool,
-    bg int,
-    has_bg bool,
-    bold bool,
-    is_mono bool
-) {
-    if txt.len == 0 { << }
-    s0 := (*cur_text).len
-    *cur_text = *cur_text + *txt
-    s1 := (*cur_text).len
-    if has_fg || has_bg || bold || is_mono {
-        cur_spans.push(AqDomColorSpan{
-            x0: s0, x1: s1, fg: fg, has_fg: has_fg, bg: bg, has_bg: has_bg, bg_alpha: 255,
-            border: 0, has_border: false, pad_x: 0, radius: 0,
-            bold: bold, is_italic: false, is_mono: is_mono, text_deco: 0, font_sz: 0.0, font_fam: ""
-        })
-    }
-}
-
 pub fn br_clone_box(src &AqDomBox) AqDomBox {
     $spts := []int{}
     for i in 0:src.scroll_snap_points.len { spts.push(src.scroll_snap_points[i]) }
@@ -878,130 +823,4 @@ pub fn br_paint_key(paint_layer int, paint_sub int) int {
     pl := hcore.aq_clamp_i(paint_layer, -100000000, 100000000)
     ps := hcore.aq_clamp_i(paint_sub, 0, 1048575)
     << pl * 1048576 + ps
-}
-
-fn br_apply_rule_inherit(dst $&AqCssRule, parent &AqCssRule) {
-    if !dst.has_fg && parent.has_fg {
-        dst.fg = parent.fg
-        dst.has_fg = true
-    }
-    if !dst.has_align && parent.has_align {
-        dst.align = parent.align
-        dst.has_align = true
-    }
-    if !dst.has_italic && parent.is_italic {
-        dst.is_italic = true
-        dst.has_italic = true
-    }
-    if !dst.is_mono && parent.is_mono {
-        dst.is_mono = true
-    }
-    if dst.font_sz == 0.0 && parent.font_sz > 0.0 {
-        dst.font_sz = parent.font_sz
-    }
-    if !dst.has_dir && parent.has_dir {
-        dst.dir_mode = parent.dir_mode
-        dst.has_dir = true
-    }
-}
-
-fn br_scan_following_sibs(html &string, tag &string, after_open_pos int, self_close bool, out_rem_sibs $&int, out_rem_same $&int) {
-    *out_rem_sibs = 0
-    *out_rem_same = 0
-    lt_ch := hcore.aq_ascii_char(60)
-    $p := after_open_pos
-    limit := hcore.aq_min_i(html.len, after_open_pos + 6144)
-    $depth := hcore.aq_sel_i(self_close, 0, 1)
-    for guard in 0:256 {
-        if p >= limit { <- }
-        lt := hcore.br_index_of(html, lt_ch + "", p)
-        if lt < 0 || lt >= limit { <- }
-        if lt + 4 <= html.len && html[lt : lt + 4] == lt_ch + "!--" {
-            ce := hcore.br_index_of(html, "--" + hcore.aq_ascii_char(62), lt + 4)
-            if ce < 0 { <- }
-            p = ce + 3
-            ->
-        }
-        gt := hcore.br_find_tag_end(html, lt)
-        if gt < 0 { <- }
-        raw := html[lt + 1 : gt]
-        p = gt + 1
-        tt := strings.trim_space(&raw)
-        if tt.len == 0 || (tt[0] & 255) == 33 || (tt[0] & 255) == 63 { -> }
-        $is_cl := false
-        $tb := tt + ""
-        if (tt[0] & 255) == 47 {
-            is_cl = true
-            tb = strings.trim_space(&tt[1:tt.len])
-        }
-        $ne := 0
-        while ne < tb.len {
-            ch := tb[ne] & 255
-            if ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 47 { <- }
-            ne += 1
-        }
-        nm := hcore.br_to_lower_ascii(&tb[0:ne])
-        if nm.len == 0 { -> }
-        sc := hcore.br_is_void_tag(&nm) || hcore.aq_ends_with(&tt, "/")
-        if is_cl {
-            if depth <= 0 { <- }
-            depth -= 1
-        } else {
-            if depth == 0 {
-                *out_rem_sibs += 1
-                if nm == *tag { *out_rem_same += 1 }
-            }
-            if !sc { depth += 1 }
-        }
-    }
-}
-
-fn br_count_direct_block_children(html &string, after_open_pos int) int {
-    $cnt := 0
-    lt_ch := hcore.aq_ascii_char(60)
-    $p := after_open_pos
-    limit := hcore.aq_min_i(html.len, after_open_pos + 6144)
-    $depth := 0
-    for guard in 0:256 {
-        if p >= limit { <- }
-        lt := hcore.br_index_of(html, lt_ch + "", p)
-        if lt < 0 || lt >= limit { <- }
-        if lt + 4 <= html.len && html[lt : lt + 4] == lt_ch + "!--" {
-            ce := hcore.br_index_of(html, "--" + hcore.aq_ascii_char(62), lt + 4)
-            if ce < 0 { <- }
-            p = ce + 3
-            ->
-        }
-        gt := hcore.br_find_tag_end(html, lt)
-        if gt < 0 { <- }
-        raw := html[lt + 1 : gt]
-        p = gt + 1
-        tt := strings.trim_space(&raw)
-        if tt.len == 0 || (tt[0] & 255) == 33 || (tt[0] & 255) == 63 { -> }
-        $is_cl := false
-        $tb := tt + ""
-        if (tt[0] & 255) == 47 {
-            is_cl = true
-            tb = strings.trim_space(&tt[1:tt.len])
-        }
-        $ne := 0
-        while ne < tb.len {
-            ch := tb[ne] & 255
-            if ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 47 { <- }
-            ne += 1
-        }
-        nm := hcore.br_to_lower_ascii(&tb[0:ne])
-        if nm.len == 0 { -> }
-        sc := hcore.br_is_void_tag(&nm) || hcore.aq_ends_with(&tt, "/")
-        if is_cl {
-            if depth <= 0 { <- }
-            depth -= 1
-        } else {
-            if depth == 0 && (nm == "div" || nm == "article" || nm == "section" || nm == "li") {
-                cnt += 1
-            }
-            if !sc { depth += 1 }
-        }
-    }
-    << cnt
 }

@@ -77,13 +77,15 @@ pub fn horizon_surface_new(w int, h int, dpr int) HorizonSurfaceTexture {
     cw := hcore.aq_max_i(64, w)
     ch := hcore.aq_max_i(64, h)
     cdpr := hcore.aq_clamp_i(dpr, 1, 2)
-    raster := hplat.sw_raster_new(cw, ch)
+    pw := cw * cdpr
+    ph := ch * cdpr
+    raster := hplat.sw_raster_new(pw, ph)
     $bname := "cpu-rgba8"
     if raster.fb_va != u64(0) {
         bname = "zerocopy-fb"
     }
     $rgba := []u8{}
-    rgba.resize_zero(cw * ch * 4)
+    rgba.resize_zero(pw * ph * 4)
     $schemes := []string{}
     schemes.push("nexus://")
     << HorizonSurfaceTexture{
@@ -95,8 +97,8 @@ pub fn horizon_surface_new(w int, h int, dpr int) HorizonSurfaceTexture {
         rgba8: rgba,
         dirty_x0: 0,
         dirty_y0: 0,
-        dirty_x1: cw,
-        dirty_y1: ch,
+        dirty_x1: pw,
+        dirty_y1: ph,
         frame_gen: 0,
         custom_schemes: schemes,
         signals: []HorizonSignal{},
@@ -143,30 +145,35 @@ pub fn (s $&HorizonSurfaceTexture) resize(v $&WebView, w int, h int, dpr int) {
     ch := hcore.aq_max_i(64, h)
     cdpr := hcore.aq_clamp_i(dpr, 1, 2)
     if cw == s.width && ch == s.height && cdpr == s.dpr { << }
+    pw := cw * cdpr
+    ph := ch * cdpr
     s.width = cw
     s.height = ch
     s.dpr = cdpr
-    s.raster = hplat.sw_raster_new(cw, ch)
+    s.raster = hplat.sw_raster_new(pw, ph)
     if s.raster.fb_va != u64(0) {
         s.backend_name = "zerocopy-fb"
     } else {
         s.backend_name = "cpu-rgba8"
     }
     $rgba := []u8{}
-    rgba.resize_zero(cw * ch * 4)
+    rgba.resize_zero(pw * ph * 4)
     s.rgba8 = rgba
     s.dirty_x0 = 0
     s.dirty_y0 = 0
-    s.dirty_x1 = cw
-    s.dirty_y1 = ch
+    s.dirty_x1 = pw
+    s.dirty_y1 = ph
     v.resize(cw, ch, cdpr)
 }
 
 fn hz_sync_raster_to_rgba8(s $&HorizonSurfaceTexture) {
-    x0 := hcore.aq_clamp_i(s.raster.dirty_x0, 0, s.width)
-    y0 := hcore.aq_clamp_i(s.raster.dirty_y0, 0, s.height)
-    x1 := hcore.aq_clamp_i(s.raster.dirty_x1, 0, s.width)
-    y1 := hcore.aq_clamp_i(s.raster.dirty_y1, 0, s.height)
+    pw := s.width * s.dpr
+    ph := s.height * s.dpr
+    if pw <= 0 || ph <= 0 || s.rgba8.len < pw * ph * 4 { << }
+    x0 := hcore.aq_clamp_i(s.raster.dirty_x0, 0, pw)
+    y0 := hcore.aq_clamp_i(s.raster.dirty_y0, 0, ph)
+    x1 := hcore.aq_clamp_i(s.raster.dirty_x1, 0, pw)
+    y1 := hcore.aq_clamp_i(s.raster.dirty_y1, 0, ph)
     $sx0 := x0
     $sy0 := y0
     $sx1 := x1
@@ -174,27 +181,12 @@ fn hz_sync_raster_to_rgba8(s $&HorizonSurfaceTexture) {
     if sx1 <= sx0 || sy1 <= sy0 {
         sx0 = 0
         sy0 = 0
-        sx1 = s.width
-        sy1 = s.height
+        sx1 = pw
+        sy1 = ph
     }
     base := s.raster.pix_ptr()
-    stride := s.width
-    unsafe {
-        for y in sy0:sy1 {
-            row_off := y * stride
-            for x in sx0:sx1 {
-                p := *(((base as usize) + usize((row_off + x) * 4)) as *raw u32)
-                val := int(p)
-                off := (row_off + x) * 4
-                s.rgba8[off] = u8((val >> 16) & 255)
-                s.rgba8[off + 1] = u8((val >> 8) & 255)
-                s.rgba8[off + 2] = u8(val & 255)
-                $a := (val >> 24) & 255
-                if a == 0 { a = 255 }
-                s.rgba8[off + 3] = u8(a)
-            }
-        }
-    }
+    stride := pw
+    hplat.argb_to_rgba8_u8_rect(base, stride, sx0, sy0, sx1, sy1, $&s.rgba8)
     s.dirty_x0 = sx0
     s.dirty_y0 = sy0
     s.dirty_x1 = sx1
@@ -326,6 +318,20 @@ pub fn (v &WebView) ime_caret_rect() HorizonImeCaretRect {
 
 pub fn (s &HorizonSurfaceTexture) ime_caret_rect(v &WebView) HorizonImeCaretRect {
     << v.ime_caret_rect()
+}
+
+fn hz_collect_select_options(doc &hdom.JsDomDoc, parent_nid int, out $&[]int) {
+    if parent_nid < 0 || parent_nid >= doc.nodes.len { << }
+    for ci in 0:doc.nodes[parent_nid].children.len {
+        chid := doc.nodes[parent_nid].children[ci]
+        if chid < 0 || chid >= doc.nodes.len { -> }
+        ctag := hcore.br_to_lower_ascii(&doc.nodes[chid].tag)
+        if ctag == "option" {
+            out.push(chid)
+        } else if ctag == "optgroup" {
+            hz_collect_select_options(doc, chid, out)
+        }
+    }
 }
 
 fn hz_open_select_dialog(s $&HorizonSurfaceTexture, v &WebView, sel_nid int) {
@@ -538,22 +544,21 @@ pub fn (s $&HorizonSurfaceTexture) resolve_dialog(v $&WebView, accepted bool, va
         $cur := 0
         $chosen_val := ""
         $found := false
-        for ci in 0:v.js_vm.dom.nodes[nid].children.len {
-            chid := v.js_vm.dom.nodes[nid].children[ci]
-            if chid < 0 || chid >= v.js_vm.dom.nodes.len { -> }
-            if hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[chid].tag) == "option" {
-                if cur == selected_index {
-                    hdom.js_dom_set_attr($&v.js_vm.dom, chid, "selected", "")
-                    chosen_val = hdom.js_dom_get_attr(&v.js_vm.dom, chid, "value")
-                    if chosen_val.len == 0 {
-                        chosen_val = hdom.js_dom_get_text(&v.js_vm.dom, chid)
-                    }
-                    found = true
-                } else {
-                    hdom.js_dom_remove_attr($&v.js_vm.dom, chid, "selected")
+        $opt_nids := []int{}
+        hz_collect_select_options(&v.js_vm.dom, nid, $&opt_nids)
+        for oi in 0:opt_nids.len {
+            chid := opt_nids[oi]
+            if cur == selected_index {
+                hdom.js_dom_set_attr($&v.js_vm.dom, chid, "selected", "")
+                chosen_val = hdom.js_dom_get_attr(&v.js_vm.dom, chid, "value")
+                if chosen_val.len == 0 {
+                    chosen_val = hdom.js_dom_get_text(&v.js_vm.dom, chid)
                 }
-                cur += 1
+                found = true
+            } else {
+                hdom.js_dom_remove_attr($&v.js_vm.dom, chid, "selected")
             }
+            cur += 1
         }
         if found {
             hdom.js_dom_set_ctrl_value($&v.js_vm.dom, nid, chosen_val)
