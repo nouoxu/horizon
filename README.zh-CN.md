@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-独立、零外部仓库依赖的纯 Xu 网页浏览器与可嵌入 WebView 引擎（`github.com/xulang-org/horizon`），支持跨平台运行于 **macOS**（`arm64` / `x64`）、**Linux**（`x64`）、**Windows**（`x64`）、**XUOS**（`xuos-x64` / `xuos-arm64`）以及无外壳（chrome-free）**无头 / 移动端 / 嵌入式 WebView** 目标。
+独立、零外部仓库依赖的纯 Xu 网页浏览器与可嵌入 WebView 引擎（`github.com/xu-language/horizon`），支持跨平台运行于 **macOS**（`arm64` / `x64`）、**Linux**（`x64`）、**Windows**（`x64`）、**XUOS**（`xuos-x64` / `xuos-arm64`）以及无外壳（chrome-free）**无头 / 移动端 / 嵌入式 WebView** 目标。
 
 ## 多平台与多端运行矩阵
 
@@ -82,8 +82,8 @@ make package-macos-app   # 仅在 macOS 上运行
 ```xu
 @main
 
-hplat #"github.com/xulang-org/horizon/platform"
-hengine #"github.com/xulang-org/horizon/engine"
+hplat #"github.com/xu-language/horizon/platform"
+hengine #"github.com/xu-language/horizon/engine"
 
 fn main() int {
     $fonts := hengine.engine_fonts_load(false) >>> (err) { << 1 }

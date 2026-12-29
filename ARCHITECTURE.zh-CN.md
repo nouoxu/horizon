@@ -1,6 +1,6 @@
 # Horizon 架构设计
 
-Horizon 采用独立、严格无环的纯 Xu 代码库架构（`github.com/xulang-org/horizon`），同时面向完整的桌面/操作系统浏览器外壳以及无外壳嵌入式无头/移动端 WebView 场景设计。
+Horizon 采用独立、严格无环的纯 Xu 代码库架构（`github.com/xu-language/horizon`），同时面向完整的桌面/操作系统浏览器外壳以及无外壳嵌入式无头/移动端 WebView 场景设计。
 
 ## 1. 分层结构与无环包依赖图（DAG）
 

@@ -2,7 +2,7 @@
 
 > **Maintenance Rule**: This file is audited and updated before every release (and whenever new algorithms, papers, protocols, or technical standards are introduced).
 
-**Horizon** (`github.com/xulang-org/horizon`) implements a pure-Xu web browser and embeddable WebView engine guided by the following academic papers and open web/networking standards.
+**Horizon** (`github.com/xu-language/horizon`) implements a pure-Xu web browser and embeddable WebView engine guided by the following academic papers and open web/networking standards.
 
 ## Web Platform, HTML, CSS & JavaScript
 
