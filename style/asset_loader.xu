@@ -1,0 +1,325 @@
+@"github.com/xu-language/horizon/style"
+
+hcore #"github.com/xu-language/horizon/core"
+himg #"github.com/xu-language/horizon/img"
+hnet #"github.com/xu-language/horizon/net"
+#time
+
+pub fn br_extract_and_fetch_webfonts(css &string, base_url &string, img_cache $&[]himg.AqImgCacheEntry) {
+    if hcore.br_index_of_ci(css, "@font-face", 0) < 0 { << }
+    $total_wf := 0
+    for i in 0:img_cache.len {
+        if hcore.aq_starts_with(&img_cache[i].key, "wf:") { total_wf += 1 }
+    }
+    if total_wf >= 32 { << }
+    $new_fetches := 0
+    $pos := 0
+    while pos < css.len {
+        if new_fetches >= 12 || total_wf >= 32 { <- }
+        at_idx := hcore.br_index_of_ci(css, "@font-face", pos)
+        if at_idx < 0 { <- }
+        pos = at_idx + 10
+        $ob := -1
+        $si := pos
+        while si < css.len {
+            ch := (*css)[si] & 255
+            if ch == 123 {
+                ob = si
+                <-
+            }
+            if ch != 32 && ch != 9 && ch != 10 && ch != 13 { <- }
+            si += 1
+        }
+        if ob < 0 { -> }
+        // Find matching closing '}'
+        $dp := 1
+        $qch := 0
+        $esc := false
+        $cb := -1
+        $bi := ob + 1
+        while bi < css.len {
+            ch := (*css)[bi] & 255
+            if esc {
+                esc = false
+            } else if ch == 92 {
+                esc = true
+            } else if qch != 0 {
+                if ch == qch { qch = 0 }
+            } else if ch == 34 || ch == 39 {
+                qch = ch
+            } else if ch == 123 {
+                dp += 1
+            } else if ch == 125 {
+                dp -= 1
+                if dp == 0 {
+                    cb = bi
+                    <-
+                }
+            }
+            bi += 1
+        }
+        if cb < 0 { <- }
+        body := (*css)[ob + 1 : cb]
+        pos = cb + 1
+
+        $best_ttf := ""
+        $best_woff2 := ""
+        $best_woff := ""
+        $up := 0
+        while up < body.len {
+            ui := hcore.br_index_of_ci(&body, "url(", up)
+            if ui < 0 { <- }
+            $uq := 0
+            $uesc := false
+            $uend := -1
+            $uj := ui + 4
+            while uj < body.len {
+                ch := body[uj] & 255
+                if uesc {
+                    uesc = false
+                } else if ch == 92 {
+                    uesc = true
+                } else if uq != 0 {
+                    if ch == uq { uq = 0 }
+                } else if ch == 34 || ch == 39 {
+                    uq = ch
+                } else if ch == 41 {
+                    uend = uj
+                    <-
+                }
+                uj += 1
+            }
+            if uend < 0 { <- }
+            raw_u := hcore.br_wf_strip_quotes_ws(&body[ui + 4 : uend])
+            up = uend + 1
+            // Inspect optional format(...) right after url(...)
+            $fmt := ""
+            $fi := up
+            while fi < body.len {
+                ch := body[fi] & 255
+                if ch != 32 && ch != 9 && ch != 10 && ch != 13 { <- }
+                fi += 1
+            }
+            if fi + 7 <= body.len {
+                fhead := hcore.br_to_lower_ascii(&body[fi : fi + 7])
+                if fhead == "format(" {
+                    fend := hcore.br_index_of(&body, ")", fi + 7)
+                    if fend > fi + 7 {
+                        fmt = hcore.br_to_lower_ascii(&hcore.br_wf_strip_quotes_ws(&body[fi + 7 : fend]))
+                        up = fend + 1
+                    }
+                }
+            }
+            if raw_u.len == 0 || (raw_u[0] & 255) == 35 { -> }
+            u_low := hcore.br_to_lower_ascii(&raw_u)
+            path_l := hnet.br_wf_url_path_no_q(&u_low)
+            if hcore.aq_ends_with(&path_l, ".eot") || hcore.aq_ends_with(&path_l, ".svg") {
+                ->
+            }
+            is_ttf := hcore.br_index_of(&fmt, "truetype", 0) >= 0 || hcore.aq_ends_with(&path_l, ".ttf") || hcore.aq_starts_with(&u_low, "data:font/ttf") || hcore.aq_starts_with(&u_low, "data:application/x-font-ttf") || hcore.aq_starts_with(&u_low, "data:application/font-sfnt")
+            if is_ttf {
+                if best_ttf.len == 0 { best_ttf = raw_u }
+            } else {
+                is_woff2 := fmt == "woff2" || hcore.aq_ends_with(&path_l, ".woff2") || hcore.aq_starts_with(&u_low, "data:font/woff2;") || hcore.aq_starts_with(&u_low, "data:application/font-woff2")
+                if is_woff2 {
+                    if best_woff2.len == 0 { best_woff2 = raw_u }
+                } else {
+                    is_woff := fmt == "woff" || hcore.aq_ends_with(&path_l, ".woff") || hcore.aq_starts_with(&u_low, "data:font/woff;") || hcore.aq_starts_with(&u_low, "data:application/font-woff")
+                    if is_woff && best_woff.len == 0 { best_woff = raw_u }
+                }
+            }
+        }
+        chosen := hcore.aq_sel_s(best_ttf.len > 0, best_ttf, hcore.aq_sel_s(best_woff2.len > 0, best_woff2, best_woff))
+        if chosen.len == 0 { -> }
+        fam_s := hnet.br_wf_extract_family(&body)
+        chosen_low := hcore.br_to_lower_ascii(&chosen)
+        res_u := hcore.aq_sel_s(hcore.aq_starts_with(&chosen_low, "data:"), chosen + "", hcore.br_resolve_url(base_url, &chosen))
+        wf_key := "wf:" + fam_s + "|" + res_u
+        if himg.br_cache_find(img_cache, &wf_key) >= 0 { -> }
+        $raw_font := ""
+        res_low := hcore.br_to_lower_ascii(&res_u)
+        if hcore.aq_starts_with(&res_low, "data:") {
+            raw_font = hnet.br_wf_decode_data_url(&res_u)
+        } else if hcore.aq_starts_with(&res_low, "http://") || hcore.aq_starts_with(&res_low, "https://") || hcore.aq_starts_with(&res_low, "file://") {
+            $fst := 0
+            $ferr := ""
+            raw_font = hnet.br_fetch_binary_asset_for(base_url, &res_u, $&fst, $&ferr)
+            new_fetches += 1
+        }
+        max_wf_bytes := hcore.aq_sel_i(xu_target_os() == 6, 524288, 2097152)
+        $valid_ttf := ""
+        if raw_font.len >= 12 && raw_font.len <= max_wf_bytes {
+            if raw_font[0:4] == "wOF2" {
+                conv2 := hnet.br_woff2_to_ttf(&raw_font)
+                if conv2.len >= 12 && conv2.len <= 8388608 && hnet.br_is_valid_ttf_sfnt(&conv2) {
+                    valid_ttf = conv2
+                }
+            } else if raw_font[0:4] == "wOFF" {
+                conv := hnet.br_woff1_to_ttf(&raw_font)
+                if conv.len >= 12 && conv.len <= 8388608 && hnet.br_is_valid_ttf_sfnt(&conv) {
+                    valid_ttf = conv
+                }
+            } else if hnet.br_is_valid_ttf_sfnt(&raw_font) {
+                valid_ttf = raw_font
+            }
+        }
+        himg.br_cache_store_raw(img_cache, wf_key, valid_ttf)
+        total_wf += 1
+    }
+}
+
+pub fn br_load_raw_asset_cached(
+    cache $&[]himg.AqImgCacheEntry,
+    base_url &string,
+    src_attr &string
+) string {
+    if src_attr.len == 0 { << "" }
+    $clean := *src_attr + ""
+    hash_i := hcore.br_index_of(&clean, "#", 0)
+    if hash_i >= 0 {
+        clean = clean[0:hash_i]
+    }
+    if clean.len == 0 { << "" }
+    src_l := hcore.br_to_lower_ascii(&clean)
+    res_url := hcore.aq_sel_s(hcore.aq_starts_with(&src_l, "data:") || hcore.aq_starts_with(&src_l, "paint://"), clean + "", hcore.br_resolve_url(base_url, &clean))
+    raw_key := "raw:" + res_url
+    raw_hit := himg.br_cache_find(cache, &raw_key)
+    if raw_hit >= 0 {
+        << cache[raw_hit].raw_body + ""
+    }
+    if hcore.aq_starts_with(&res_url, "paint://") {
+        << ""
+    }
+    $ast_st := 0
+    $ast_err := ""
+    $raw := hnet.br_fetch_binary_asset_for(base_url, &res_url, $&ast_st, $&ast_err)
+    if ast_st >= 400 { raw = "" }
+    himg.br_cache_store_raw(cache, raw_key, raw + "")
+    << raw
+}
+
+pub fn br_load_img_cached(
+    cache $&[]himg.AqImgCacheEntry,
+    base_url &string,
+    src_attr &string,
+    inline_svg &string,
+    target_w int,
+    target_h int,
+    cur_color int
+) int {
+    $res_url := ""
+    $ckey := ""
+    if inline_svg.len > 0 {
+        $svg_h := u64(14695981039346656037u64)
+        for si in 0:inline_svg.len {
+            svg_h = (svg_h ^ u64((*inline_svg)[si] & 255)) * u64(1099511628211u64)
+        }
+        svg_h_str := str(int(svg_h >> u64(32))) + "_" + str(int(svg_h & u64(0xFFFFFFFF)))
+        ckey = "svg:" + str(inline_svg.len) + ":" + svg_h_str + ":" + str(target_w) + "x" + str(target_h) + ":" + str(cur_color)
+    } else {
+        if src_attr.len == 0 { << -1 }
+        src_l := hcore.br_to_lower_ascii(src_attr)
+        res_url = hcore.aq_sel_s(hcore.aq_starts_with(&src_l, "data:") || hcore.aq_starts_with(&src_l, "paint://"), *src_attr + "", hcore.br_resolve_url(base_url, src_attr))
+        ckey = res_url + "|" + str(target_w) + "x" + str(target_h) + "|" + str(cur_color)
+    }
+
+    hit := himg.br_cache_find(cache, &ckey)
+    if hit >= 0 {
+        << hit
+    }
+
+    $iw := 0
+    $ih := 0
+    $pix := []u32{}
+    $ok := false
+    if inline_svg.len > 0 {
+        pix = himg.br_rasterize_svg(inline_svg, target_w, target_h, cur_color, $&iw, $&ih)
+        ok = iw > 0 && ih > 0 && pix.len >= iw * ih
+    } else {
+        raw_key := "raw:" + res_url
+        raw_hit := himg.br_cache_find(cache, &raw_key)
+        $raw := ""
+        if raw_hit >= 0 {
+            raw = cache[raw_hit].raw_body + ""
+        } else if hcore.aq_starts_with(&res_url, "paint://") {
+            << -1
+        } else {
+            $ast_st := 0
+            $ast_err := ""
+            raw = hnet.br_fetch_binary_asset_for(base_url, &res_url, $&ast_st, $&ast_err)
+            if ast_st >= 400 { raw = "" }
+            himg.br_cache_store_raw(cache, raw_key, raw + "")
+        }
+        if raw.len > 0 {
+            low_u := hcore.br_to_lower_ascii(&res_url)
+            lt_ch := hcore.aq_ascii_char(60)
+            is_svg := hcore.aq_ends_with(&low_u, ".svg") ||
+                      hcore.br_index_of_ci(&raw, lt_ch + "svg", 0) >= 0
+            if is_svg {
+                pix = himg.br_rasterize_svg(&raw, target_w, target_h, cur_color, $&iw, $&ih)
+                ok = iw > 0 && ih > 0 && pix.len >= iw * ih
+                << himg.br_cache_store(cache, ckey, iw, ih, ok, pix)
+            }
+            if raw.len >= 6 {
+                sig := raw[0:6]
+                if sig == "GIF87a" || sig == "GIF89a" {
+                    $anim_px := []u32{}
+                    $anim_del := []int{}
+                    $anim_nf := 0
+                    $anim_lp := 0
+                    if himg.br_decode_gif_anim(&raw, target_w, target_h, $&iw, $&ih, $&anim_px, $&anim_del, $&anim_nf, $&anim_lp) && anim_nf > 1 {
+                        << himg.br_cache_store_gif_anim(cache, ckey, iw, ih, anim_px, anim_del, anim_nf, anim_lp, int(time.now() / 1000000))
+                    }
+                }
+            }
+            pix = himg.br_decode_raster_scaled(&raw, target_w, target_h, $&iw, $&ih)
+            ok = iw > 0 && ih > 0 && pix.len >= iw * ih
+        }
+    }
+    << himg.br_cache_store(cache, ckey, iw, ih, ok, pix)
+}
+
+pub fn br_load_mask_img_cached(
+    cache $&[]himg.AqImgCacheEntry,
+    base_url &string,
+    src_url &string,
+    target_w int,
+    target_h int,
+    tint_rgb int
+) int {
+    if src_url.len == 0 { << -1 }
+    src_l := hcore.br_to_lower_ascii(src_url)
+    res_url := hcore.aq_sel_s(hcore.aq_starts_with(&src_l, "data:"), *src_url + "", hcore.br_resolve_url(base_url, src_url))
+    mkey := "mask:" + res_url + ":" + str(target_w) + "x" + str(target_h) + ":c" + str(tint_rgb)
+    hit := himg.br_cache_find(cache, &mkey)
+    if hit >= 0 { << hit }
+    raw_key := "raw:" + res_url
+    raw_hit := himg.br_cache_find(cache, &raw_key)
+    $raw := ""
+    if raw_hit >= 0 {
+        raw = cache[raw_hit].raw_body + ""
+    } else {
+        $ast_st := 0
+        $ast_err := ""
+        raw = hnet.br_fetch_binary_asset_for(base_url, &res_url, $&ast_st, $&ast_err)
+        himg.br_cache_store_raw(cache, raw_key, raw + "")
+    }
+    $iw := 0
+    $ih := 0
+    $pix := []u32{}
+    $ok := false
+    if raw.len > 0 {
+        low_u := hcore.br_to_lower_ascii(&res_url)
+        lt_ch := hcore.aq_ascii_char(60)
+        is_svg := hcore.aq_ends_with(&low_u, ".svg") || hcore.br_index_of_ci(&raw, lt_ch + "svg", 0) >= 0
+        if is_svg {
+            pix = himg.br_rasterize_svg(&raw, target_w, target_h, tint_rgb, $&iw, $&ih)
+        } else {
+            pix = himg.br_decode_raster_scaled(&raw, target_w, target_h, $&iw, $&ih)
+        }
+        ok = iw > 0 && ih > 0 && pix.len >= iw * ih
+        if ok { himg.br_tint_mask_rgba($&pix, tint_rgb) }
+    }
+    << himg.br_cache_store(cache, mkey, iw, ih, ok, pix)
+}
+

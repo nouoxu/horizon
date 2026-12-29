@@ -1,0 +1,512 @@
+@"github.com/xu-language/horizon/net"
+
+hcore #"github.com/xu-language/horizon/core"
+#compress/brotli
+#compress/flate
+#compress/gzip
+#compress/zlib
+#compress/zstd
+#net
+#strings
+
+pub fn br_http_chunked_end_pos(raw &string, body_off int) int {
+    $pos := body_off
+    for cg in 0:65536 {
+        if pos >= raw.len { << -1 }
+        nl := hcore.br_index_of(raw, "\r\n", pos)
+        if nl < 0 { << -1 }
+        sz_line := (*raw)[pos:nl]
+        $csz := 0
+        $any_hex := false
+        for si in 0:sz_line.len {
+            ch := sz_line[si] & 255
+            if ch == 59 || ch == 32 || ch == 9 {
+                if any_hex { <- }
+                ->
+            }
+            nib := hcore.br_hex_nibble(ch)
+            if nib < 0 { << -1 }
+            csz = (csz << 4) | nib
+            any_hex = true
+        }
+        if !any_hex { << -1 }
+        if csz == 0 {
+            $tpos := nl + 2
+            for tg in 0:128 {
+                if tpos + 2 <= raw.len && (*raw)[tpos : tpos + 2] == "\r\n" {
+                    << tpos + 2
+                }
+                tnl := hcore.br_index_of(raw, "\r\n", tpos)
+                if tnl < 0 { << -1 }
+                tpos = tnl + 2
+            }
+            << -1
+        }
+        next_pos := nl + 2 + csz + 2
+        if next_pos > raw.len { << -1 }
+        if (*raw)[nl + 2 + csz : next_pos] != "\r\n" { << -1 }
+        pos = next_pos
+    }
+    << -1
+}
+
+pub fn br_http_check_done_ex(
+    raw &string,
+    hdr_parsed $&bool,
+    body_off $&int,
+    exp_clen $&int,
+    exp_chunked $&bool,
+    is_head bool,
+    out_conn_close $&bool
+) bool {
+    if !(*hdr_parsed) {
+        $scan := 0
+        $final_end := -1
+        $status_code := 200
+        for _ in 0:8 {
+            he := hcore.br_index_of(raw, "\r\n\r\n", scan)
+            if he < 0 { << false }
+            hdr_blk := (*raw)[scan:he]
+            sl_end := hcore.br_index_of(&hdr_blk, "\r\n", 0)
+            $sl0 := ""
+            if sl_end > 0 { sl0 = hdr_blk[0:sl_end] }
+            else { sl0 = hdr_blk + "" }
+            $sc := 200
+            sp1 := hcore.br_index_of(&sl0, " ", 0)
+            if sp1 > 0 && sp1 + 4 <= sl0.len {
+                code_str := sl0[sp1 + 1 : sp1 + 4]
+                sc = hcore.br_parse_px_int(&code_str, 200)
+            }
+            if sc >= 100 && sc < 200 {
+                scan = he + 4
+                ->
+            }
+            status_code = sc
+            final_end = he
+            <-
+        }
+        if final_end < 0 { << false }
+        *hdr_parsed = true
+        *body_off = final_end + 4
+        *out_conn_close = false
+        hdr_raw := (*raw)[scan:final_end]
+        lines := strings.split(&hdr_raw, "\n")
+        if is_head || status_code == 204 || status_code == 304 {
+            *exp_clen = 0
+            *exp_chunked = false
+        }
+        for li in 1:lines.len {
+            hl := strings.trim_space(&lines[li])
+            col := hcore.br_index_of(&hl, ":", 0)
+            if col <= 0 { -> }
+            hk := hcore.br_to_lower_ascii(&strings.trim_space(&hl[0:col]))
+            hv := strings.trim_space(&hl[col + 1 : hl.len])
+            hv_low := hcore.br_to_lower_ascii(&hv)
+            if hk == "connection" {
+                if hcore.br_index_of(&hv_low, "close", 0) >= 0 {
+                    *out_conn_close = true
+                }
+            } else if !(is_head || status_code == 204 || status_code == 304) {
+                if hk == "transfer-encoding" {
+                    if hcore.br_index_of(&hv_low, "chunked", 0) >= 0 {
+                        *exp_chunked = true
+                    }
+                } else if hk == "content-length" && !(*exp_chunked) {
+                    *exp_clen = hcore.br_parse_px_int(&hv, -1)
+                }
+            }
+        }
+    }
+    if *exp_chunked {
+        << br_http_chunked_end_pos(raw, *body_off) > 0
+    }
+    if *exp_clen >= 0 {
+        << raw.len >= *body_off + *exp_clen
+    }
+    << false
+}
+
+fn br_decode_chunked_body(src &string) string {
+    $out := ""
+    $pos := 0
+    for cg in 0:65536 {
+        if pos >= src.len { <- }
+        nl := hcore.br_index_of(src, "\r\n", pos)
+        if nl < 0 {
+            out.push_str((*src)[pos:src.len])
+            <-
+        }
+        sz_line := (*src)[pos:nl]
+        $csz := 0
+        $any_hex := false
+        for si in 0:sz_line.len {
+            ch := sz_line[si] & 255
+            if ch == 59 || ch == 32 || ch == 9 {
+                if any_hex { <- }
+                ->
+            }
+            nib := hcore.br_hex_nibble(ch)
+            if nib < 0 { <- }
+            csz = (csz << 4) | nib
+            any_hex = true
+        }
+        if !any_hex || csz == 0 { <- }
+        data_start := nl + 2
+        data_end := hcore.aq_min_i(src.len, data_start + csz)
+        if data_end > data_start {
+            out.push_str((*src)[data_start:data_end])
+        }
+        pos = data_end
+        if pos + 2 <= src.len && (*src)[pos : pos + 2] == "\r\n" {
+            pos += 2
+        }
+    }
+    << out
+}
+
+fn br_try_gunzip(src &string) string {
+    << gzip.decompress_limit(src, 16 * 1024 * 1024) >>> (err) { << "" }
+}
+
+fn br_try_zlib(src &string) string {
+    << zlib.decompress_string_limit(src, 16 * 1024 * 1024) >>> (err) { << "" }
+}
+
+pub fn br_try_inflate_deflate(src &string) string {
+    z := br_try_zlib(src)
+    if z.len > 0 { << z }
+    << flate.inflate_limit(src, 16 * 1024 * 1024) >>> (err) { << "" }
+}
+
+pub fn br_try_brotli(src &string) string {
+    << brotli.decompress_limit(src, 16 * 1024 * 1024) >>> (err) { << "" }
+}
+
+pub fn br_try_zstd(src &string) string {
+    << zstd.decompress_limit(src, 16 * 1024 * 1024, 8 * 1024 * 1024) >>> (err) { << "" }
+}
+
+pub fn br_http_decompress_body(body_in &string, content_enc_list &string) string {
+    if content_enc_list.len == 0 || body_in.len == 0 { << *body_in + "" }
+    toks := strings.split(content_enc_list, ",")
+    $cur := *body_in + ""
+    $ti := toks.len - 1
+    while ti >= 0 {
+        tk := hcore.br_to_lower_ascii(&strings.trim_space(&toks[ti]))
+        if tk == "br" {
+            u := br_try_brotli(&cur)
+            if u.len > 0 { cur = u } else { << cur }
+        } else if tk == "zstd" {
+            u := br_try_zstd(&cur)
+            if u.len > 0 { cur = u } else { << cur }
+        } else if tk == "deflate" {
+            u := br_try_inflate_deflate(&cur)
+            if u.len > 0 { cur = u } else { << cur }
+        } else if tk == "gzip" || tk == "x-gzip" {
+            u := br_try_gunzip(&cur)
+            if u.len > 0 { cur = u } else { << cur }
+        }
+        ti -= 1
+    }
+    << cur
+}
+
+pub fn br_http_hdr_lookup(raw_hdrs &string, name &string, out_found $&bool) string {
+    *out_found = false
+    if raw_hdrs.len == 0 || name.len == 0 { << "" }
+    want := hcore.br_to_lower_ascii(&strings.trim_space(name))
+    lines := strings.split(raw_hdrs, "\n")
+    $val := ""
+    for i in 0:lines.len {
+        ln := strings.trim_space(&lines[i])
+        col := hcore.br_index_of(&ln, ":", 0)
+        if col > 0 {
+            k := hcore.br_to_lower_ascii(&strings.trim_space(&ln[0:col]))
+            if k == want {
+                v := strings.trim_space(&ln[col + 1 : ln.len])
+                if *out_found { val = val + ", " + v }
+                else { val = v }
+                *out_found = true
+            }
+        }
+    }
+    << val
+}
+
+fn br_is_valid_http_hdr_name(k &string) bool {
+    if k.len == 0 { << false }
+    for i in 0:k.len {
+        c := (*k)[i] & 255
+        ok := (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+              c == 45 || c == 95 || c == 46 || c == 33 || c == 35 || c == 36 || c == 37 || c == 38 || c == 39 || c == 42 || c == 43 || c == 94 || c == 96 || c == 124 || c == 126
+        if !ok { << false }
+    }
+    << true
+}
+
+pub fn br_sanitize_extra_req_hdrs(extra &string) string {
+    if extra.len == 0 { << "" }
+    lines := strings.split(extra, "\n")
+    $out := ""
+    for i in 0:lines.len {
+        $ln := lines[i] + ""
+        if ln.len > 0 && (ln[ln.len - 1] & 255) == 13 {
+            ln = ln[0 : ln.len - 1]
+        }
+        if ln.len == 0 { -> }
+        $has_bad := false
+        for bi in 0:ln.len {
+            c := ln[bi] & 255
+            if c == 0 || c == 10 || c == 13 {
+                has_bad = true
+                <-
+            }
+        }
+        if has_bad { -> }
+        col := hcore.br_index_of(&ln, ":", 0)
+        if col <= 0 { -> }
+        k := strings.trim_space(&ln[0:col])
+        if !br_is_valid_http_hdr_name(&k) { -> }
+        kl := hcore.br_to_lower_ascii(&k)
+        if kl == "host" || kl == "content-length" || kl == "transfer-encoding" || kl == "connection" ||
+           kl == "keep-alive" || kl == "upgrade" || kl == "cookie" || kl == "cookie2" ||
+           kl == "origin" || kl == "referer" || kl == "te" || kl == "trailer" ||
+           hcore.aq_starts_with(&kl, "proxy-") || hcore.aq_starts_with(&kl, "sec-") {
+            ->
+        }
+        raw_v := strings.trim_space(&ln[col + 1 : ln.len])
+        v := hcore.br_sanitize_hdr_part(&raw_v)
+        out = out + k + ": " + v + "\r\n"
+    }
+    << out
+}
+
+pub fn br_host_resolves_to_private(host &string) bool {
+    if host.len == 0 { << false }
+    if hcore.br_is_private_or_loopback_host(host) { << true }
+    if xu_target_os() == 6 || hcore.br_is_numeric_ip_literal(host) { << false }
+    ips := net.lookup_ip(*host + "") >>> (err) {
+        _ := err
+        << false
+    }
+    for i in 0:ips.len {
+        ip := ips[i] + ""
+        if hcore.br_is_private_or_loopback_host(&ip) { << true }
+    }
+    << false
+}
+
+fn br_cors_is_safelisted_req_hdr(kl &string, val &string) bool {
+    if *kl == "accept" || *kl == "accept-language" || *kl == "content-language" { << true }
+    if *kl == "content-type" {
+        $ct := hcore.br_to_lower_ascii(&strings.trim_space(val))
+        sc := hcore.br_index_of(&ct, ";", 0)
+        if sc >= 0 { ct = strings.trim_space(&ct[0:sc]) }
+        if ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data" || ct == "text/plain" {
+            << true
+        }
+        << false
+    }
+    << false
+}
+
+fn br_cors_collect_req_hdr_names(req_hdrs &string) []string {
+    $names := []string{}
+    if req_hdrs.len == 0 { << names }
+    lines := strings.split(req_hdrs, "\n")
+    for i in 0:lines.len {
+        ln := strings.trim_space(&lines[i])
+        col := hcore.br_index_of(&ln, ":", 0)
+        if col <= 0 { -> }
+        k := strings.trim_space(&ln[0:col])
+        kl := hcore.br_to_lower_ascii(&k)
+        v := strings.trim_space(&ln[col + 1 : ln.len])
+        if br_cors_is_safelisted_req_hdr(&kl, &v) { -> }
+        $seen := false
+        for j in 0:names.len {
+            if names[j] == kl {
+                seen = true
+                <-
+            }
+        }
+        if !seen && kl.len > 0 { names.push(kl) }
+    }
+    << names
+}
+
+pub fn br_cors_needs_preflight(method &string, req_hdrs &string) bool {
+    if *method != "GET" && *method != "HEAD" && *method != "POST" { << true }
+    req_names := br_cors_collect_req_hdr_names(req_hdrs)
+    << req_names.len > 0
+}
+
+fn br_cors_list_allows(allow_hdr &string, token_low &string) bool {
+    if allow_hdr.len == 0 { << false }
+    toks := strings.split(allow_hdr, ",")
+    for i in 0:toks.len {
+        tk := hcore.br_to_lower_ascii(&strings.trim_space(&toks[i]))
+        if tk == "*" || tk == *token_low { << true }
+    }
+    << false
+}
+
+pub fn br_cors_filter_resp_hdrs(resp_hdrs &string) string {
+    if resp_hdrs.len == 0 { << "" }
+    $has_exp := false
+    exp_v := br_http_hdr_lookup(resp_hdrs, &"access-control-expose-headers", $&has_exp)
+    $expose_all := false
+    $exposed := []string{}
+    if has_exp && exp_v.len > 0 {
+        toks := strings.split(&exp_v, ",")
+        for i in 0:toks.len {
+            tk := hcore.br_to_lower_ascii(&strings.trim_space(&toks[i]))
+            if tk == "*" { expose_all = true }
+            else if tk.len > 0 { exposed.push(tk) }
+        }
+    }
+    lines := strings.split(resp_hdrs, "\n")
+    $out := ""
+    for i in 0:lines.len {
+        ln := strings.trim_space(&lines[i])
+        col := hcore.br_index_of(&ln, ":", 0)
+        if col <= 0 { -> }
+        hk := hcore.br_to_lower_ascii(&strings.trim_space(&ln[0:col]))
+        if hk == "set-cookie" || hk == "set-cookie2" { -> }
+        $keep := hk == "cache-control" || hk == "content-language" || hk == "content-length" ||
+                 hk == "content-type" || hk == "expires" || hk == "last-modified" || hk == "pragma"
+        if !keep && expose_all { keep = true }
+        if !keep {
+            for ei in 0:exposed.len {
+                if exposed[ei] == hk {
+                    keep = true
+                    <-
+                }
+            }
+        }
+        if keep {
+            out = out + ln + "\r\n"
+        }
+    }
+    << out
+}
+
+pub fn br_http_decode_raw_response(
+    raw &string,
+    out_status $&int,
+    out_location $&string,
+    out_set_cookies $&[]string,
+    out_resp_hdrs $&string
+) string {
+    *out_status = 0
+    *out_location = ""
+    *out_resp_hdrs = ""
+    if raw.len == 0 { << "" }
+
+    $scan := 0
+    $hdr_end := -1
+    $hdr_sep := 4
+    $status_code := 200
+    for _ in 0:8 {
+        $he := hcore.br_index_of(raw, "\r\n\r\n", scan)
+        $hsep := 4
+        if he < 0 {
+            he = hcore.br_index_of(raw, "\n\n", scan)
+            hsep = 2
+        }
+        if he < 0 {
+            if scan == 0 {
+                *out_status = 200
+                << *raw + ""
+            }
+            <-
+        }
+        hdr_blk0 := (*raw)[scan:he]
+        blk_lines := strings.split(&hdr_blk0, "\n")
+        $sc := 200
+        if blk_lines.len > 0 {
+            sl0 := strings.trim_space(&blk_lines[0])
+            sp1 := hcore.br_index_of(&sl0, " ", 0)
+            if sp1 > 0 && sp1 + 4 <= sl0.len {
+                code_s := sl0[sp1 + 1 : sp1 + 4]
+                sc = hcore.aq_parse_int(&code_s)
+            }
+        }
+        if sc >= 100 && sc < 200 {
+            scan = he + hsep
+            ->
+        }
+        hdr_end = he
+        hdr_sep = hsep
+        status_code = sc
+        <-
+    }
+    if hdr_end < 0 {
+        *out_status = 200
+        << *raw + ""
+    }
+
+    *out_status = status_code
+    hdr_block := (*raw)[scan:hdr_end]
+    $body := (*raw)[hdr_end + hdr_sep : raw.len]
+    hdr_lines := strings.split(&hdr_block, "\n")
+    $is_chunked := false
+    $content_enc := ""
+    $clen := -1
+    for hi in 1:hdr_lines.len {
+        hl := strings.trim_space(&hdr_lines[hi])
+        colon := hcore.br_index_of(&hl, ":", 0)
+        if colon > 0 {
+            hk_raw := hl[0:colon]
+            hv_raw := hl[colon + 1 : hl.len]
+            hk := hcore.br_to_lower_ascii(&strings.trim_space(&hk_raw))
+            hv := strings.trim_space(&hv_raw)
+            hv_low := hcore.br_to_lower_ascii(&hv)
+            if (*out_resp_hdrs).len < 32768 && hk.len > 0 {
+                *out_resp_hdrs = *out_resp_hdrs + hk + ": " + hv + "\r\n"
+            }
+            if hk == "location" {
+                *out_location = hv
+            } else if hk == "set-cookie" && hv.len > 0 {
+                out_set_cookies.push(hv + "")
+            } else if hk == "transfer-encoding" && hcore.br_index_of(&hv_low, "chunked", 0) >= 0 {
+                is_chunked = true
+            } else if hk == "content-encoding" {
+                if content_enc.len > 0 { content_enc = content_enc + ", " + hv_low }
+                else { content_enc = hv_low }
+            } else if hk == "content-length" {
+                clen = hcore.br_parse_px_int(&hv, -1)
+            }
+        }
+    }
+    if is_chunked {
+        body = br_decode_chunked_body(&body)
+    } else if clen >= 0 && body.len > clen {
+        body = body[0:clen]
+    }
+    << br_http_decompress_body(&body, &content_enc)
+}
+
+pub fn br_http_pipeline_split_next(buf &string, out_conn_close $&bool) int {
+    *out_conn_close = false
+    $hdr_parsed := false
+    $body_off := 0
+    $exp_clen := -1
+    $exp_chunked := false
+    if !br_http_check_done_ex(buf, $&hdr_parsed, $&body_off, $&exp_clen, $&exp_chunked, false, out_conn_close) {
+        if hdr_parsed && !exp_chunked && exp_clen < 0 {
+            << -1
+        }
+        << 0
+    }
+    if exp_chunked {
+        cend := br_http_chunked_end_pos(buf, body_off)
+        if cend <= 0 { << 0 }
+        << cend
+    }
+    if exp_clen >= 0 {
+        tot := body_off + exp_clen
+        if tot > buf.len { << 0 }
+        << tot
+    }
+    << -1
+}

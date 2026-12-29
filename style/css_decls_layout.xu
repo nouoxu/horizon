@@ -1,0 +1,1446 @@
+@"github.com/xu-language/horizon/style"
+
+hcore #"github.com/xu-language/horizon/core"
+#math
+#strings
+
+fn br_decl_box_sizing(rule $&AqCssRule, k &string, v &string, vl_chk &string, ctx &BrDeclCtx) bool {
+    if *k == "padding" {
+        $pt := 0
+        $pr := 0
+        $pb := 0
+        $pl := 0
+        $pla := false
+        $pra := false
+        if br_parse_box_4_lens_ex_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&pt, $&pr, $&pb, $&pl, $&pla, $&pra) {
+            rule.pad_t = hcore.aq_clamp_i(pt, 0, 100000)
+            rule.pad_r = hcore.aq_clamp_i(pr, 0, 100000)
+            rule.pad_b = hcore.aq_clamp_i(pb, 0, 100000)
+            rule.pad_l = hcore.aq_clamp_i(pl, 0, 100000)
+            rule.pad_t_pct = 0
+            rule.pad_b_pct = 0
+            rule.pad = hcore.aq_max_i(rule.pad_t, hcore.aq_max_i(rule.pad_r, hcore.aq_max_i(rule.pad_b, rule.pad_l)))
+            rule.has_pad = true
+            rule.has_pad_t = true
+            rule.has_pad_r = true
+            rule.has_pad_b = true
+            rule.has_pad_l = true
+        }
+    } else if *k == "padding-top" || *k == "padding-block-start" {
+        vt := strings.trim_space(*v)
+        if hcore.aq_ends_with(&vt, "%") {
+            pf := hcore.br_css_parse_f64(&vt)
+            if !math.is_nan(pf) && !math.is_inf(pf) && pf >= 0.0 {
+                rule.pad_t_pct = hcore.aq_clamp_i(int(pf * 100.0 + 0.5), 0, 20000)
+                rule.pad_t = 0
+                rule.has_pad = true
+                rule.has_pad_t = true
+            }
+        } else {
+            rule.pad_t_pct = 0
+            pt := hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, rule.pad_t, ctx.vw, ctx.vh), 0, 100000)
+            rule.pad_t = pt
+            rule.pad = hcore.aq_max_i(pt, hcore.aq_max_i(rule.pad_r, hcore.aq_max_i(rule.pad_b, rule.pad_l)))
+            rule.has_pad = true
+            rule.has_pad_t = true
+        }
+    } else if *k == "padding-right" || *k == "padding-inline-end" {
+        pr := hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, rule.pad_r, ctx.vw, ctx.vh), 0, 100000)
+        rule.pad_r = pr
+        rule.pad = hcore.aq_max_i(rule.pad_t, hcore.aq_max_i(pr, hcore.aq_max_i(rule.pad_b, rule.pad_l)))
+        rule.has_pad = true
+        rule.has_pad_r = true
+    } else if *k == "padding-bottom" || *k == "padding-block-end" {
+        vb := strings.trim_space(*v)
+        if hcore.aq_ends_with(&vb, "%") {
+            pf := hcore.br_css_parse_f64(&vb)
+            if !math.is_nan(pf) && !math.is_inf(pf) && pf >= 0.0 {
+                rule.pad_b_pct = hcore.aq_clamp_i(int(pf * 100.0 + 0.5), 0, 20000)
+                rule.pad_b = 0
+                rule.has_pad = true
+                rule.has_pad_b = true
+            }
+        } else {
+            rule.pad_b_pct = 0
+            pb := hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, rule.pad_b, ctx.vw, ctx.vh), 0, 100000)
+            rule.pad_b = pb
+            rule.pad = hcore.aq_max_i(rule.pad_t, hcore.aq_max_i(rule.pad_r, hcore.aq_max_i(pb, rule.pad_l)))
+            rule.has_pad = true
+            rule.has_pad_b = true
+        }
+    } else if *k == "padding-left" || *k == "padding-inline-start" {
+        pl := hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, rule.pad_l, ctx.vw, ctx.vh), 0, 100000)
+        rule.pad_l = pl
+        rule.pad = hcore.aq_max_i(rule.pad_t, hcore.aq_max_i(rule.pad_r, hcore.aq_max_i(rule.pad_b, pl)))
+        rule.has_pad = true
+        rule.has_pad_l = true
+    } else if *k == "padding-inline" {
+        $pv0 := 0
+        $pv1 := 0
+        $pb0 := 0
+        $pl0 := 0
+        $la := false
+        $ra := false
+        if br_parse_box_4_lens_ex_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&pv0, $&pv1, $&pb0, $&pl0, $&la, $&ra) {
+            rule.pad_l = hcore.aq_clamp_i(pv0, 0, 100000)
+            rule.pad_r = hcore.aq_clamp_i(hcore.aq_sel_i(hcore.br_css_split_top_level_ws(*v).len >= 2, pv1, pv0), 0, 100000)
+            rule.pad = hcore.aq_max_i(rule.pad_t, hcore.aq_max_i(rule.pad_r, hcore.aq_max_i(rule.pad_b, rule.pad_l)))
+            rule.has_pad = true
+            rule.has_pad_l = true
+            rule.has_pad_r = true
+        }
+    } else if *k == "padding-block" {
+        $pv0 := 0
+        $pv1 := 0
+        $pb0 := 0
+        $pl0 := 0
+        $la := false
+        $ra := false
+        if br_parse_box_4_lens_ex_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&pv0, $&pv1, $&pb0, $&pl0, $&la, $&ra) {
+            rule.pad_t = hcore.aq_clamp_i(pv0, 0, 100000)
+            rule.pad_b = hcore.aq_clamp_i(hcore.aq_sel_i(hcore.br_css_split_top_level_ws(*v).len >= 2, pv1, pv0), 0, 100000)
+            rule.pad_t_pct = 0
+            rule.pad_b_pct = 0
+            rule.pad = hcore.aq_max_i(rule.pad_t, hcore.aq_max_i(rule.pad_r, hcore.aq_max_i(rule.pad_b, rule.pad_l)))
+            rule.has_pad = true
+            rule.has_pad_t = true
+            rule.has_pad_b = true
+        }
+    } else if *k == "field-sizing" {
+        if *vl_chk == "content" { rule.field_sizing_content = true }
+        else if *vl_chk == "fixed" { rule.field_sizing_content = false }
+    } else if *k == "interpolate-size" {
+        if *vl_chk == "allow-keywords" { rule.interpolate_size_allow = true }
+        else if *vl_chk == "numeric-only" { rule.interpolate_size_allow = false }
+    } else if *k == "content-visibility" {
+        if *vl_chk == "visible" { rule.content_vis = 0 }
+        else if *vl_chk == "auto" { rule.content_vis = 1 }
+        else if *vl_chk == "hidden" { rule.content_vis = 2 }
+    } else if *k == "contain-intrinsic-size" {
+        cis_s := strings.trim_space(*vl_chk)
+        $cis_toks := []string{}
+        $ci0 := 0
+        while ci0 < cis_s.len {
+            while ci0 < cis_s.len && ((cis_s[ci0] & 255) == 32 || (cis_s[ci0] & 255) == 9) { ci0 += 1 }
+            if ci0 >= cis_s.len { <- }
+            $ci1 := ci0
+            while ci1 < cis_s.len && !((cis_s[ci1] & 255) == 32 || (cis_s[ci1] & 255) == 9) { ci1 += 1 }
+            tk_c := cis_s[ci0:ci1]
+            if tk_c != "auto" { cis_toks.push(tk_c) }
+            ci0 = ci1
+        }
+        if cis_toks.len >= 1 {
+            $p0_ok := false
+            p0_v := br_parse_css_len_atom_f64_rem(&cis_toks[0], 16.0, 16.0, 1280, 800, $&p0_ok)
+            if p0_ok && p0_v >= 0.0 {
+                rule.intrinsic_w = int(p0_v + 0.5)
+                rule.intrinsic_h = int(p0_v + 0.5)
+            } else if cis_toks[0] == "none" {
+                rule.intrinsic_w = 0
+                rule.intrinsic_h = 0
+            }
+        }
+        if cis_toks.len >= 2 {
+            $p1_ok := false
+            p1_v := br_parse_css_len_atom_f64_rem(&cis_toks[1], 16.0, 16.0, 1280, 800, $&p1_ok)
+            if p1_ok && p1_v >= 0.0 {
+                rule.intrinsic_h = int(p1_v + 0.5)
+            } else if cis_toks[1] == "none" {
+                rule.intrinsic_h = 0
+            }
+        }
+    } else if *k == "contain-intrinsic-width" || *k == "contain-intrinsic-inline-size" {
+        cw_s := strings.trim_space(*vl_chk)
+        $cw_tok := cw_s
+        if hcore.aq_starts_with(&cw_tok, "auto ") { cw_tok = strings.trim_space(&cw_tok[5:cw_tok.len]) }
+        if cw_tok == "none" {
+            rule.intrinsic_w = 0
+        } else {
+            $cwk_ok := false
+            cwk_v := br_parse_css_len_atom_f64_rem(&cw_tok, 16.0, 16.0, 1280, 800, $&cwk_ok)
+            if cwk_ok && cwk_v >= 0.0 { rule.intrinsic_w = int(cwk_v + 0.5) }
+        }
+    } else if *k == "contain-intrinsic-height" || *k == "contain-intrinsic-block-size" {
+        ch_s := strings.trim_space(*vl_chk)
+        $ch_tok := ch_s
+        if hcore.aq_starts_with(&ch_tok, "auto ") { ch_tok = strings.trim_space(&ch_tok[5:ch_tok.len]) }
+        if ch_tok == "none" {
+            rule.intrinsic_h = 0
+        } else {
+            $chk_ok := false
+            chk_v := br_parse_css_len_atom_f64_rem(&ch_tok, 16.0, 16.0, 1280, 800, $&chk_ok)
+            if chk_ok && chk_v >= 0.0 { rule.intrinsic_h = int(chk_v + 0.5) }
+        }
+    } else if *k == "box-sizing" {
+        rule.has_box_sizing = true
+        rule.box_border_box = *vl_chk == "border-box"
+    } else if *k == "margin" {
+        $mt := 0
+        $mr := 0
+        $mb := 0
+        $ml := 0
+        $mta := false
+        $mba := false
+        $mla := false
+        $mra := false
+        if br_parse_box_4_lens_full_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mt, $&mr, $&mb, $&ml, $&mta, $&mba, $&mla, $&mra) {
+            rule.margin_top = hcore.aq_clamp_i(mt, -100000, 100000)
+            rule.margin_r = hcore.aq_clamp_i(mr, -100000, 100000)
+            rule.margin_bottom = hcore.aq_clamp_i(mb, -100000, 100000)
+            rule.margin_l = hcore.aq_clamp_i(ml, -100000, 100000)
+            rule.has_mt = true
+            rule.has_mr = true
+            rule.has_mb = true
+            rule.has_ml = true
+            rule.margin_t_auto = mta
+            rule.margin_b_auto = mba
+            rule.margin_l_auto = mla
+            rule.margin_r_auto = mra
+            rule.margin_auto = mla && mra
+        }
+    } else if *k == "margin-top" || *k == "margin-block-start" {
+        if *vl_chk == "auto" {
+            rule.margin_t_auto = true
+            rule.margin_top = 0
+        } else {
+            rule.margin_t_auto = false
+            rule.margin_top = hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000)
+        }
+        rule.has_mt = true
+    } else if *k == "margin-left" || *k == "margin-inline-start" {
+        if *vl_chk == "auto" {
+            rule.margin_l_auto = true
+            rule.margin_l = 0
+        } else {
+            rule.margin_l_auto = false
+            rule.margin_l = hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000)
+        }
+        rule.margin_auto = rule.margin_l_auto || rule.margin_r_auto
+        rule.has_ml = true
+    } else if *k == "margin-right" || *k == "margin-inline-end" {
+        if *vl_chk == "auto" {
+            rule.margin_r_auto = true
+            rule.margin_r = 0
+        } else {
+            rule.margin_r_auto = false
+            rule.margin_r = hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000)
+        }
+        rule.margin_auto = rule.margin_l_auto || rule.margin_r_auto
+        rule.has_mr = true
+    } else if *k == "margin-bottom" || *k == "margin-block-end" {
+        if *vl_chk == "auto" {
+            rule.margin_b_auto = true
+            rule.margin_bottom = 0
+        } else {
+            rule.margin_b_auto = false
+            rule.margin_bottom = hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000)
+        }
+        rule.has_mb = true
+    } else if *k == "margin-inline" {
+        mtoks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if mtoks.len >= 1 {
+            m0 := mtoks[0]
+            $m1 := m0 + ""
+            if mtoks.len >= 2 { m1 = mtoks[1] }
+            rule.margin_l_auto = (m0 == "auto")
+            rule.margin_r_auto = (m1 == "auto")
+            rule.margin_l = hcore.aq_sel_i(m0 == "auto", 0, hcore.aq_clamp_i(br_parse_css_len_ex_rem(&m0, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000))
+            rule.margin_r = hcore.aq_sel_i(m1 == "auto", 0, hcore.aq_clamp_i(br_parse_css_len_ex_rem(&m1, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000))
+            rule.has_ml = true
+            rule.has_mr = true
+            rule.margin_auto = rule.margin_l_auto || rule.margin_r_auto
+        }
+    } else if *k == "margin-block" {
+        mtoks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if mtoks.len >= 1 {
+            m0 := mtoks[0]
+            $m1 := m0 + ""
+            if mtoks.len >= 2 { m1 = mtoks[1] }
+            rule.margin_t_auto = (m0 == "auto")
+            rule.margin_b_auto = (m1 == "auto")
+            rule.margin_top = hcore.aq_sel_i(m0 == "auto", 0, hcore.aq_clamp_i(br_parse_css_len_ex_rem(&m0, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000))
+            rule.margin_bottom = hcore.aq_sel_i(m1 == "auto", 0, hcore.aq_clamp_i(br_parse_css_len_ex_rem(&m1, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -100000, 100000))
+            rule.has_mt = true
+            rule.has_mb = true
+        }
+    } else if *k == "width" || *k == "inline-size" {
+        if *vl_chk == "auto" {
+            rule.has_width = false
+            rule.width_cleared = true
+            rule.width_px = 0
+            rule.width_pct = 0.0
+            rule.width_em = 0.0
+            rule.width_expr = ""
+            rule.anchor.anchor_w = ""
+        } else if hcore.br_index_of(*vl_chk, "anchor-size(", 0) >= 0 {
+            rule.anchor.anchor_w = *vl_chk + ""
+            rule.has_width = true
+            rule.width_cleared = false
+        } else if br_is_cb_math_expr(*vl_chk) {
+            $mok_w := false
+            fb_w := br_eval_math_size_px(*vl_chk, ctx.vw, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mok_w)
+            if mok_w && fb_w >= 0 {
+                rule.width_px = fb_w
+                rule.width_pct = 0.0
+                rule.width_em = 0.0
+                rule.width_expr = *vl_chk + ""
+                rule.anchor.anchor_w = ""
+                rule.has_width = true
+                rule.width_cleared = false
+            }
+        } else {
+            $wpx := 0
+            $wpct := 0.0
+            if br_parse_size_expr_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&wpx, $&wpct) {
+                rule.width_px = wpx
+                rule.width_pct = wpct
+                rule.width_em = 0.0
+                rule.width_expr = ""
+                rule.anchor.anchor_w = ""
+                if hcore.aq_starts_with(*vl_chk, "calc(") && hcore.br_index_of(*vl_chk, "%", 0) >= 0 && hcore.br_index_of(*vl_chk, "em", 0) >= 0 {
+                    rule.width_expr = *vl_chk + ""
+                } else if hcore.aq_ends_with(*vl_chk, "em") && !hcore.aq_ends_with(*vl_chk, "rem") &&
+                   hcore.br_index_of(*vl_chk, "(", 0) < 0 && vl_chk.len > 2 {
+                    ew_s := (*vl_chk)[0 : vl_chk.len - 2]
+                    ew := hcore.br_css_parse_f64(&ew_s)
+                    if ew > 0.0 { rule.width_em = ew }
+                }
+                rule.has_width = true
+                rule.width_cleared = false
+            }
+        }
+    } else if *k == "max-width" || *k == "max-inline-size" {
+        if *vl_chk == "none" {
+            rule.max_w = 0
+            rule.max_w_pct = 0.0
+            rule.max_w_expr = ""
+            rule.has_max_w = true
+        } else if br_is_cb_math_expr(*vl_chk) {
+            $mok_mw := false
+            fb_mw := br_eval_math_size_px(*vl_chk, ctx.vw, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mok_mw)
+            if mok_mw && fb_mw >= 0 {
+                rule.max_w = fb_mw
+                rule.max_w_pct = 0.0
+                rule.max_w_expr = *vl_chk + ""
+                rule.has_max_w = true
+            }
+        } else {
+            $mwpx := 0
+            $mwpct := 0.0
+            if br_parse_size_expr_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mwpx, $&mwpct) {
+                rule.max_w = mwpx
+                rule.max_w_pct = mwpct
+                rule.max_w_expr = hcore.aq_sel_s(hcore.aq_starts_with(*vl_chk, "calc(") && hcore.br_index_of(*vl_chk, "%", 0) >= 0 && hcore.br_index_of(*vl_chk, "em", 0) >= 0, *vl_chk + "", "")
+                rule.has_max_w = true
+            }
+        }
+    } else if *k == "min-width" || *k == "min-inline-size" {
+        if *vl_chk == "0" || *vl_chk == "0px" || *vl_chk == "auto" {
+            rule.min_w = 0
+            rule.min_w_pct = 0.0
+            rule.min_w_expr = ""
+            rule.has_min_w = (*vl_chk != "auto")
+        } else if br_is_cb_math_expr(*vl_chk) {
+            $mok_mnw := false
+            fb_mnw := br_eval_math_size_px(*vl_chk, ctx.vw, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mok_mnw)
+            if mok_mnw && fb_mnw >= 0 {
+                rule.min_w = fb_mnw
+                rule.min_w_pct = 0.0
+                rule.min_w_expr = *vl_chk + ""
+                rule.has_min_w = true
+            }
+        } else {
+            $mnwpx := 0
+            $mnwpct := 0.0
+            if br_parse_size_expr_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mnwpx, $&mnwpct) {
+                rule.min_w = mnwpx
+                rule.min_w_pct = mnwpct
+                rule.min_w_expr = hcore.aq_sel_s(hcore.aq_starts_with(*vl_chk, "calc(") && hcore.br_index_of(*vl_chk, "%", 0) >= 0 && hcore.br_index_of(*vl_chk, "em", 0) >= 0, *vl_chk + "", "")
+                rule.has_min_w = true
+            }
+        }
+    } else if *k == "height" || *k == "block-size" {
+        if *vl_chk == "auto" {
+            rule.has_height = false
+            rule.height_cleared = true
+            rule.height_px = 0
+            rule.height_pct = 0.0
+            rule.height_expr = ""
+            rule.anchor.anchor_h = ""
+        } else if hcore.br_index_of(*vl_chk, "anchor-size(", 0) >= 0 {
+            rule.anchor.anchor_h = *vl_chk + ""
+            rule.has_height = true
+            rule.height_cleared = false
+        } else if br_is_cb_math_expr(*vl_chk) {
+            $mok_h := false
+            fb_h := br_eval_math_size_px(*vl_chk, ctx.vh, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mok_h)
+            if mok_h && fb_h >= 0 {
+                rule.height_px = fb_h
+                rule.height_pct = 0.0
+                rule.height_expr = *vl_chk + ""
+                rule.anchor.anchor_h = ""
+                rule.has_height = true
+                rule.height_cleared = false
+            }
+        } else {
+            $hpx := 0
+            $hpct := 0.0
+            if br_parse_size_expr_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&hpx, $&hpct) {
+                rule.height_px = hpx
+                rule.height_pct = hpct
+                rule.height_expr = hcore.aq_sel_s(hcore.aq_starts_with(*vl_chk, "calc(") && hcore.br_index_of(*vl_chk, "%", 0) >= 0 && hcore.br_index_of(*vl_chk, "em", 0) >= 0, *vl_chk + "", "")
+                rule.anchor.anchor_h = ""
+                rule.has_height = true
+                rule.height_cleared = false
+            }
+        }
+    } else if *k == "min-height" || *k == "min-block-size" {
+        if *vl_chk == "auto" {
+            rule.min_h = 0
+            rule.min_h_pct = 0.0
+            rule.min_h_expr = ""
+            rule.has_min_h = false
+        } else if br_is_cb_math_expr(*vl_chk) {
+            $mok_mnh := false
+            fb_mnh := br_eval_math_size_px(*vl_chk, ctx.vh, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mok_mnh)
+            if mok_mnh && fb_mnh >= 0 {
+                rule.min_h = fb_mnh
+                rule.min_h_pct = 0.0
+                rule.min_h_expr = *vl_chk + ""
+                rule.has_min_h = true
+            }
+        } else {
+            $mnhpx := 0
+            $mnhpct := 0.0
+            if br_parse_size_expr_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mnhpx, $&mnhpct) {
+                rule.min_h = mnhpx
+                rule.min_h_pct = mnhpct
+                rule.min_h_expr = hcore.aq_sel_s(hcore.aq_starts_with(*vl_chk, "calc(") && hcore.br_index_of(*vl_chk, "%", 0) >= 0 && hcore.br_index_of(*vl_chk, "em", 0) >= 0, *vl_chk + "", "")
+                rule.has_min_h = true
+            }
+        }
+    } else if *k == "max-height" || *k == "max-block-size" {
+        if *vl_chk == "none" || *vl_chk == "auto" {
+            rule.max_h = 0
+            rule.max_h_pct = 0.0
+            rule.max_h_expr = ""
+            rule.has_max_h = false
+        } else if br_is_cb_math_expr(*vl_chk) {
+            $mok_mxh := false
+            fb_mxh := br_eval_math_size_px(*vl_chk, ctx.vh, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mok_mxh)
+            if mok_mxh && fb_mxh >= 0 {
+                rule.max_h = fb_mxh
+                rule.max_h_pct = 0.0
+                rule.max_h_expr = *vl_chk + ""
+                rule.has_max_h = true
+            }
+        } else {
+            $mxhpx := 0
+            $mxhpct := 0.0
+            if br_parse_size_expr_rem_em(*v, ctx.cur_em, ctx.rem_px, ctx.vw, ctx.vh, $&mxhpx, $&mxhpct) {
+                rule.max_h = mxhpx
+                rule.max_h_pct = mxhpct
+                rule.max_h_expr = hcore.aq_sel_s(hcore.aq_starts_with(*vl_chk, "calc(") && hcore.br_index_of(*vl_chk, "%", 0) >= 0 && hcore.br_index_of(*vl_chk, "em", 0) >= 0, *vl_chk + "", "")
+                rule.has_max_h = true
+            }
+        }
+    } else if *k == "aspect-ratio" {
+        if *vl_chk != "auto" {
+            sl_ar := hcore.br_index_of(*vl_chk, "/", 0)
+            if sl_ar > 0 {
+                ar_w_raw := (*vl_chk)[0:sl_ar]
+                ar_w_t := strings.trim_space(&ar_w_raw)
+                ar_w := hcore.br_css_parse_f64(&ar_w_t)
+                ar_h_raw := (*vl_chk)[sl_ar + 1 : vl_chk.len]
+                ar_h_t := strings.trim_space(&ar_h_raw)
+                ar_h := hcore.br_css_parse_f64(&ar_h_t)
+                if ar_w > 0.0 && ar_h > 0.0 {
+                    rule.aspect_num = hcore.aq_max_i(1, int(ar_w * 100.0 + 0.5))
+                    rule.aspect_den = hcore.aq_max_i(1, int(ar_h * 100.0 + 0.5))
+                }
+            } else {
+                ar_r := hcore.br_css_parse_f64(*vl_chk)
+                if ar_r > 0.0 {
+                    rule.aspect_num = hcore.aq_max_i(1, int(ar_r * 100.0 + 0.5))
+                    rule.aspect_den = 100
+                }
+            }
+        }
+    } else if *k == "display" {
+        rule.has_display = true
+        if hcore.br_index_of_ci(&rule.sel, "[hidden", 0) >= 0 && *vl_chk != "none" {
+            rule.has_explicit_hidden_display = true
+        }
+        if *vl_chk == "none" { rule.display_none = true }
+        else {
+            rule.display_none = false
+            if *vl_chk == "flex" { rule.display_mode = 3 }
+            else if *vl_chk == "inline-flex" { rule.display_mode = 5 }
+            else if *vl_chk == "grid" { rule.display_mode = 4 }
+            else if *vl_chk == "inline-grid" { rule.display_mode = 6 }
+            else if *vl_chk == "table" || *vl_chk == "inline-table" { rule.display_mode = 7 }
+            else if *vl_chk == "list-item" { rule.display_mode = 8 }
+            else if *vl_chk == "inline-block" { rule.display_mode = 2 }
+            else if *vl_chk == "table-row" { rule.display_mode = 9 }
+            else if *vl_chk == "table-cell" { rule.display_mode = 10 }
+            else if *vl_chk == "contents" { rule.display_mode = 11 }
+            else if *vl_chk == "block" || *vl_chk == "flow-root" || *vl_chk == "table-caption" { rule.display_mode = 1 }
+            else if *vl_chk == "inline" { rule.display_mode = 0 }
+        }
+    } else if *k == "float" {
+        rule.has_float = true
+        if *vl_chk == "left" { rule.float_mode = 1 }
+        else if *vl_chk == "right" { rule.float_mode = 2 }
+        else { rule.float_mode = 0 }
+    } else if *k == "clear" {
+        rule.has_clear = true
+        if *vl_chk == "left" { rule.clear_mode = 1 }
+        else if *vl_chk == "right" { rule.clear_mode = 2 }
+        else if *vl_chk == "both" { rule.clear_mode = 3 }
+        else { rule.clear_mode = 0 }
+    } else if *k == "object-fit" {
+        if *vl_chk == "contain" || *vl_chk == "scale-down" { rule.object_fit = 1 }
+        else if *vl_chk == "cover" { rule.object_fit = 2 }
+        else if *vl_chk == "none" { rule.object_fit = 3 }
+        else { rule.object_fit = 0 }
+    } else if *k == "object-position" {
+        otoks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if otoks.len >= 1 {
+            $ox := 50
+            $oy := 50
+            if otoks.len == 1 {
+                t0 := otoks[0]
+                if t0 == "top" { oy = 0 }
+                else if t0 == "bottom" { oy = 100 }
+                else if t0 == "left" || t0 == "0" || t0 == "0px" { ox = 0 }
+                else if t0 == "right" { ox = 100 }
+                else if t0 == "center" { ox = 50 }
+                else if hcore.aq_ends_with(&t0, "%") {
+                    ox = hcore.aq_clamp_i(int(hcore.br_css_parse_f64(&t0[0 : t0.len - 1]) + 0.5), 0, 100)
+                }
+            } else {
+                $tx := otoks[0]
+                $ty := otoks[1]
+                if (tx == "top" || tx == "bottom") && (ty == "left" || ty == "right") {
+                    tmp := tx
+                    tx = ty
+                    ty = tmp
+                }
+                if tx == "left" || tx == "0" || tx == "0px" { ox = 0 }
+                else if tx == "right" { ox = 100 }
+                else if tx == "center" { ox = 50 }
+                else if hcore.aq_ends_with(&tx, "%") {
+                    ox = hcore.aq_clamp_i(int(hcore.br_css_parse_f64(&tx[0 : tx.len - 1]) + 0.5), 0, 100)
+                }
+                if ty == "top" || ty == "0" || ty == "0px" { oy = 0 }
+                else if ty == "bottom" { oy = 100 }
+                else if ty == "center" { oy = 50 }
+                else if hcore.aq_ends_with(&ty, "%") {
+                    oy = hcore.aq_clamp_i(int(hcore.br_css_parse_f64(&ty[0 : ty.len - 1]) + 0.5), 0, 100)
+                }
+            }
+            rule.obj_pos_x = ox
+            rule.obj_pos_y = oy
+            rule.has_obj_pos = true
+        }
+    } else if *k == "container-type" {
+        if *vl_chk == "inline-size" { rule.container_type = 1 }
+        else if *vl_chk == "size" { rule.container_type = 2 }
+        else if *vl_chk == "normal" { rule.container_type = 0 }
+    } else if *k == "container-name" {
+        if *vl_chk == "none" { rule.container_name = "" }
+        else { rule.container_name = *vl_chk + "" }
+    } else if *k == "container" {
+        sl_c := hcore.br_index_of(*vl_chk, "/", 0)
+        if sl_c >= 0 {
+            cname_raw := (*vl_chk)[0:sl_c]
+            cname_c := strings.trim_space(&cname_raw)
+            ctype_raw := (*vl_chk)[sl_c + 1 : vl_chk.len]
+            ctype_c := strings.trim_space(&ctype_raw)
+            if cname_c != "none" { rule.container_name = cname_c } else { rule.container_name = "" }
+            if ctype_c == "inline-size" { rule.container_type = 1 }
+            else if ctype_c == "size" { rule.container_type = 2 }
+            else if ctype_c == "normal" { rule.container_type = 0 }
+        } else {
+            if *vl_chk == "inline-size" { rule.container_type = 1 }
+            else if *vl_chk == "size" { rule.container_type = 2 }
+            else if *vl_chk == "normal" { rule.container_type = 0 }
+            else if *vl_chk != "none" { rule.container_name = *vl_chk + "" }
+        }
+    } else {
+        << false
+    }
+    << true
+}
+
+fn br_decl_flex_grid_table(rule $&AqCssRule, k &string, v &string, vl_chk &string, ctx &BrDeclCtx) bool {
+    if *k == "justify-content" {
+        $jv := *vl_chk + ""
+        if hcore.aq_starts_with(&jv, "safe ") { jv = strings.trim_space(&jv[5:jv.len]) }
+        else if hcore.aq_starts_with(&jv, "unsafe ") { jv = strings.trim_space(&jv[7:jv.len]) }
+        if jv == "center" { rule.justify = 1 }
+        else if jv == "space-between" { rule.justify = 2 }
+        else if jv == "space-around" { rule.justify = 4 }
+        else if jv == "space-evenly" { rule.justify = 5 }
+        else if jv == "flex-end" || jv == "end" || jv == "right" { rule.justify = 3 }
+        else { rule.justify = 0 }
+        rule.has_justify = true
+    } else if *k == "gap" || *k == "grid-gap" {
+        gtoks := hcore.br_css_split_top_level_ws(*v)
+        if gtoks.len >= 2 {
+            rg := hcore.aq_clamp_i(br_parse_css_len_ex_rem(&gtoks[0], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 10000)
+            cg := hcore.aq_clamp_i(br_parse_css_len_ex_rem(&gtoks[1], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 10000)
+            rule.row_gap = rg
+            rule.col_gap = cg
+            rule.gap = hcore.aq_max_i(rg, cg)
+            rule.has_gap = true
+        } else if gtoks.len == 1 {
+            gv := hcore.aq_clamp_i(br_parse_css_len_ex_rem(&gtoks[0], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 10000)
+            rule.row_gap = gv
+            rule.col_gap = gv
+            rule.gap = gv
+            rule.has_gap = true
+        }
+    } else if *k == "row-gap" || *k == "grid-row-gap" {
+        rg := hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 10000)
+        rule.row_gap = rg
+        rule.gap = hcore.aq_max_i(rg, rule.col_gap)
+        rule.has_gap = true
+    } else if *k == "column-gap" || *k == "grid-column-gap" {
+        cg := hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 10000)
+        rule.col_gap = cg
+        rule.gap = hcore.aq_max_i(rule.row_gap, cg)
+        rule.has_gap = true
+    } else if *k == "grid-auto-flow" {
+        if hcore.br_index_of(*vl_chk, "column", 0) >= 0 {
+            rule.grid_auto_flow_col = true
+        } else if hcore.br_index_of(*vl_chk, "row", 0) >= 0 {
+            rule.grid_auto_flow_col = false
+        }
+    } else if *k == "grid-template" {
+        sl_gt := br_find_top_level_slash(*vl_chk)
+        if sl_gt >= 0 {
+            rows_raw := (*vl_chk)[0:sl_gt]
+            rows_part := strings.trim_space(&rows_raw)
+            if rows_part.len > 0 {
+                br_parse_grid_rows_val(rule, &rows_part, ctx.rem_px, ctx.vw, ctx.vh)
+            }
+            if sl_gt + 1 < vl_chk.len {
+                cols_raw := (*vl_chk)[sl_gt + 1 : vl_chk.len]
+                cols_part := strings.trim_space(&cols_raw)
+                if cols_part.len > 0 {
+                    br_parse_grid_cols_val(rule, &cols_part, ctx.rem_px, ctx.vw, ctx.vh)
+                }
+            }
+        }
+    } else if *k == "grid-template-columns" {
+        br_parse_grid_cols_val(rule, *vl_chk, ctx.rem_px, ctx.vw, ctx.vh)
+    } else if *k == "grid-template-rows" {
+        br_parse_grid_rows_val(rule, *vl_chk, ctx.rem_px, ctx.vw, ctx.vh)
+    } else if *k == "grid-auto-rows" {
+        gar_toks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if gar_toks.len >= 1 {
+            gt0 := gar_toks[0]
+            if gt0 == "auto" || gt0 == "none" {
+                rule.grid_auto_rows_px = 0
+            } else {
+                $gar_v := br_parse_css_len_ex_rem(&gt0, 14.0, ctx.rem_px, 0, ctx.vw, ctx.vh)
+                if hcore.aq_starts_with(&gt0, "minmax(") && hcore.aq_ends_with(&gt0, ")") && gt0.len > 8 {
+                    mps := hcore.br_css_split_top_level_commas(&gt0[7 : gt0.len - 1])
+                    if mps.len >= 1 {
+                        gar_v = br_parse_css_len_ex_rem(&mps[0], 14.0, ctx.rem_px, 0, ctx.vw, ctx.vh)
+                    }
+                }
+                if gar_v > 0 { rule.grid_auto_rows_px = hcore.aq_clamp_i(gar_v, 1, 2000) }
+            }
+        }
+    } else if *k == "grid-template-areas" {
+        $ga_cells := []string{}
+        $ga_cols := 0
+        $gi := 0
+        while gi < vl_chk.len {
+            ch := (*vl_chk)[gi] & 255
+            if ch == 34 || ch == 39 {
+                qch := ch
+                gi += 1
+                s0 := gi
+                while gi < vl_chk.len && ((*vl_chk)[gi] & 255) != qch { gi += 1 }
+                row_s := (*vl_chk)[s0:gi]
+                rtoks := hcore.br_css_split_top_level_ws(&row_s)
+                if ga_cols == 0 && rtoks.len > 0 { ga_cols = rtoks.len }
+                for rt in rtoks { ga_cells.push(rt + "") }
+            }
+            gi += 1
+        }
+        if ga_cols > 0 && ga_cells.len >= ga_cols {
+            $ga_out := []string{}
+            for gci in 0:ga_cells.len { ga_out.push(ga_cells[gci] + "") }
+            rule.grid_areas = ga_out
+            rule.grid_area_cols = ga_cols
+        }
+    } else if *k == "grid-area" {
+        gtoks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if gtoks.len == 1 && gtoks[0].len > 0 {
+            rule.grid_area = gtoks[0] + ""
+        }
+    } else if *k == "grid-column" {
+        rule.has_grid_col = true
+        rule.has_grid_col_start = true
+        rule.has_grid_col_end = true
+        rule.grid_col_full = false
+        rule.grid_span = 1
+        rule.grid_col_start = 0
+        rule.grid_col_end = 0
+        rule.grid_col_start_name = ""
+        rule.grid_col_end_name = ""
+        sl_gc := hcore.br_index_of(*vl_chk, "/", 0)
+        if sl_gc > 0 {
+            lhs_gc_raw := (*vl_chk)[0:sl_gc]
+            lhs := strings.trim_space(&lhs_gc_raw)
+            rhs_gc_raw := (*vl_chk)[sl_gc + 1 : vl_chk.len]
+            rhs := strings.trim_space(&rhs_gc_raw)
+            $gc0 := 0
+            if br_grid_has_span_kw(&lhs) {
+                sp_p := hcore.br_index_of(&lhs, "span", 0) + 4
+                sp_sub := lhs[sp_p : lhs.len]
+                sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+                if sp_v >= 1 { rule.grid_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+            } else if br_is_grid_line_ident(&lhs) {
+                rule.grid_col_start_name = lhs + ""
+            } else {
+                gc0 = hcore.aq_parse_int(&lhs)
+                if gc0 != 0 { rule.grid_col_start = hcore.aq_clamp_i(gc0, -25, 25) }
+            }
+            if br_grid_has_span_kw(&rhs) {
+                sp_p := hcore.br_index_of(&rhs, "span", 0) + 4
+                sp_sub := rhs[sp_p : rhs.len]
+                sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+                if sp_v >= 1 { rule.grid_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+            } else if rhs == "-1" {
+                rule.grid_col_end = -1
+                if gc0 == 1 { rule.grid_col_full = true }
+                else { rule.grid_col_end_name = "-1" }
+            } else if br_is_grid_line_ident(&rhs) {
+                rule.grid_col_end_name = rhs + ""
+            } else {
+                gc1 := hcore.aq_parse_int(&rhs)
+                if gc1 < 0 {
+                    rule.grid_col_end = hcore.aq_clamp_i(gc1, -25, -1)
+                } else if gc1 > 0 {
+                    rule.grid_col_end = hcore.aq_clamp_i(gc1, 1, 25)
+                    if gc0 >= 1 && gc1 > gc0 { rule.grid_span = hcore.aq_clamp_i(gc1 - gc0, 1, 24) }
+                }
+            }
+        } else if br_grid_has_span_kw(*vl_chk) {
+            sp_p := hcore.br_index_of(*vl_chk, "span", 0) + 4
+            sp_sub := (*vl_chk)[sp_p : vl_chk.len]
+            sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+            if sp_v >= 1 { rule.grid_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+        } else if br_is_grid_line_ident(*vl_chk) {
+            rule.grid_col_start_name = *vl_chk + ""
+            rule.grid_col_end_name = *vl_chk + ""
+        } else {
+            gc_one := hcore.aq_parse_int(*vl_chk)
+            if gc_one != 0 { rule.grid_col_start = hcore.aq_clamp_i(gc_one, -25, 25) }
+        }
+    } else if *k == "grid-column-start" {
+        rule.has_grid_col_start = true
+        if br_is_grid_line_ident(*vl_chk) {
+            rule.grid_col_start = 0
+            rule.grid_col_start_name = *vl_chk + ""
+        } else {
+            gc_s := hcore.aq_parse_int(*vl_chk)
+            if gc_s != 0 {
+                rule.grid_col_start = hcore.aq_clamp_i(gc_s, -25, 25)
+                rule.grid_col_start_name = ""
+            }
+        }
+    } else if *k == "grid-column-end" {
+        rule.has_grid_col_end = true
+        if *vl_chk == "-1" {
+            rule.grid_col_end = -1
+            if rule.grid_col_start == 1 {
+                rule.grid_col_full = true
+            } else {
+                rule.grid_col_end_name = "-1"
+            }
+        } else if br_grid_has_span_kw(*vl_chk) {
+            sp_p := hcore.br_index_of(*vl_chk, "span", 0) + 4
+            sp_sub := (*vl_chk)[sp_p : vl_chk.len]
+            sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+            if sp_v >= 1 { rule.grid_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+            rule.grid_col_end_name = ""
+        } else if br_is_grid_line_ident(*vl_chk) {
+            rule.grid_col_end_name = *vl_chk + ""
+        } else {
+            gc_e := hcore.aq_parse_int(*vl_chk)
+            if gc_e < 0 {
+                rule.grid_col_end = hcore.aq_clamp_i(gc_e, -25, -1)
+            } else if gc_e > 0 {
+                rule.grid_col_end = hcore.aq_clamp_i(gc_e, 1, 25)
+                if rule.grid_col_start >= 1 && gc_e > rule.grid_col_start {
+                    rule.grid_span = hcore.aq_clamp_i(gc_e - rule.grid_col_start, 1, 24)
+                }
+            }
+            rule.grid_col_end_name = ""
+        }
+    } else if *k == "grid-row" {
+        rule.has_grid_row = true
+        rule.grid_row_span = 1
+        rule.grid_row_start = 0
+        rule.grid_row_end = 0
+        sl_gr := hcore.br_index_of(*vl_chk, "/", 0)
+        if sl_gr > 0 {
+            lhs_gr_raw := (*vl_chk)[0:sl_gr]
+            lhs := strings.trim_space(&lhs_gr_raw)
+            rhs_gr_raw := (*vl_chk)[sl_gr + 1 : vl_chk.len]
+            rhs := strings.trim_space(&rhs_gr_raw)
+            $gr0 := 0
+            if hcore.br_index_of(&lhs, "span", 0) >= 0 {
+                sp_p := hcore.br_index_of(&lhs, "span", 0) + 4
+                sp_sub := lhs[sp_p : lhs.len]
+                sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+                if sp_v >= 1 { rule.grid_row_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+            } else {
+                gr0 = hcore.aq_parse_int(&lhs)
+                if gr0 != 0 { rule.grid_row_start = hcore.aq_clamp_i(gr0, -256, 256) }
+            }
+            if hcore.br_index_of(&rhs, "span", 0) >= 0 {
+                sp_p := hcore.br_index_of(&rhs, "span", 0) + 4
+                sp_sub := rhs[sp_p : rhs.len]
+                sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+                if sp_v >= 1 { rule.grid_row_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+            } else {
+                gr1 := hcore.aq_parse_int(&rhs)
+                if gr1 < 0 {
+                    rule.grid_row_end = hcore.aq_clamp_i(gr1, -256, -1)
+                } else if gr1 > 0 {
+                    rule.grid_row_end = hcore.aq_clamp_i(gr1, 1, 256)
+                    if gr0 >= 1 && gr1 > gr0 { rule.grid_row_span = hcore.aq_clamp_i(gr1 - gr0, 1, 24) }
+                }
+            }
+        } else if hcore.br_index_of(*vl_chk, "span", 0) >= 0 {
+            sp_p := hcore.br_index_of(*vl_chk, "span", 0) + 4
+            sp_sub := (*vl_chk)[sp_p : vl_chk.len]
+            sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+            if sp_v >= 1 { rule.grid_row_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+        } else {
+            gr_one := hcore.aq_parse_int(*vl_chk)
+            if gr_one != 0 { rule.grid_row_start = hcore.aq_clamp_i(gr_one, -256, 256) }
+        }
+    } else if *k == "grid-row-start" {
+        rule.has_grid_row = true
+        gr_s := hcore.aq_parse_int(*vl_chk)
+        if gr_s != 0 { rule.grid_row_start = hcore.aq_clamp_i(gr_s, -256, 256) }
+    } else if *k == "grid-row-end" {
+        rule.has_grid_row = true
+        if hcore.br_index_of(*vl_chk, "span", 0) >= 0 {
+            sp_p := hcore.br_index_of(*vl_chk, "span", 0) + 4
+            sp_sub := (*vl_chk)[sp_p : vl_chk.len]
+            sp_v := hcore.br_parse_px_int(&sp_sub, 1)
+            if sp_v >= 1 { rule.grid_row_span = hcore.aq_clamp_i(sp_v, 1, 24) }
+        } else {
+            gr_e := hcore.aq_parse_int(*vl_chk)
+            if gr_e < 0 {
+                rule.grid_row_end = hcore.aq_clamp_i(gr_e, -256, -1)
+            } else if gr_e > 0 {
+                rule.grid_row_end = hcore.aq_clamp_i(gr_e, 1, 256)
+                if rule.grid_row_start >= 1 && gr_e > rule.grid_row_start { rule.grid_row_span = hcore.aq_clamp_i(gr_e - rule.grid_row_start, 1, 24) }
+            }
+        }
+    } else if *k == "flex-direction" {
+        if *vl_chk == "row" { rule.flex_dir = 1 }
+        else if *vl_chk == "column" { rule.flex_dir = 2 }
+        else if *vl_chk == "row-reverse" { rule.flex_dir = 3 }
+        else if *vl_chk == "column-reverse" { rule.flex_dir = 4 }
+    } else if *k == "flex-flow" {
+        ff_toks := hcore.br_css_split_top_level_ws(*vl_chk)
+        for ffi in 0:ff_toks.len {
+            ft := ff_toks[ffi]
+            if ft == "row" { rule.flex_dir = 1 }
+            else if ft == "column" { rule.flex_dir = 2 }
+            else if ft == "row-reverse" { rule.flex_dir = 3 }
+            else if ft == "column-reverse" { rule.flex_dir = 4 }
+            else if ft == "nowrap" {
+                rule.has_flex_wrap = true
+                rule.flex_wrap = false
+            } else if ft == "wrap" || ft == "wrap-reverse" {
+                rule.has_flex_wrap = true
+                rule.flex_wrap = true
+            }
+        }
+    } else if *k == "order" {
+        ord_v := hcore.aq_parse_int(*vl_chk)
+        rule.flex_order = hcore.aq_clamp_i(ord_v, -100, 100)
+        rule.has_flex_order = true
+    } else if *k == "flex-basis" {
+        if *vl_chk == "auto" || *vl_chk == "content" {
+            rule.has_flex_basis = false
+        } else {
+            $fb_px := 0
+            $fb_pct := 0.0
+            if br_parse_size_expr_rem(*v, ctx.rem_px, ctx.vw, ctx.vh, $&fb_px, $&fb_pct) {
+                rule.flex_basis_px = fb_px
+                rule.flex_basis_pct = fb_pct
+                rule.has_flex_basis = true
+            }
+        }
+    } else if *k == "flex-grow" {
+        $fg_f := hcore.br_css_parse_f64(*vl_chk)
+        if fg_f < 0.0 { fg_f = 0.0 }
+        if fg_f > 100.0 { fg_f = 100.0 }
+        rule.flex_grow = fg_f
+        rule.has_flex_grow = true
+    } else if *k == "flex-shrink" {
+        $fs_f := hcore.br_css_parse_f64(*vl_chk)
+        if fs_f < 0.0 { fs_f = 0.0 }
+        if fs_f > 100.0 { fs_f = 100.0 }
+        rule.flex_shrink = fs_f
+    } else if *k == "flex" {
+        if *vl_chk == "none" {
+            rule.flex_grow = 0.0
+            rule.flex_shrink = 0.0
+            rule.has_flex_basis = false
+            rule.has_flex_grow = true
+        } else if *vl_chk == "auto" {
+            rule.flex_grow = 1.0
+            rule.flex_shrink = 1.0
+            rule.has_flex_grow = true
+            rule.has_flex_basis = false
+        } else if *vl_chk == "initial" {
+            rule.flex_grow = 0.0
+            rule.flex_shrink = 1.0
+            rule.has_flex_grow = true
+            rule.has_flex_basis = false
+        } else {
+            ftoks := hcore.br_css_split_top_level_ws(*vl_chk)
+            if ftoks.len == 1 {
+                t0 := ftoks[0]
+                is_len0 := t0 == "auto" || t0 == "content" || hcore.aq_ends_with(&t0, "px") || hcore.aq_ends_with(&t0, "%") || hcore.aq_ends_with(&t0, "rem") || hcore.aq_ends_with(&t0, "em") || hcore.aq_ends_with(&t0, "vw") || hcore.aq_ends_with(&t0, "vh") || hcore.br_index_of(&t0, "(", 0) >= 0
+                if is_len0 {
+                    rule.flex_grow = 1.0
+                    rule.flex_shrink = 1.0
+                    rule.has_flex_grow = true
+                    if t0 == "auto" || t0 == "content" {
+                        rule.has_flex_basis = false
+                    } else {
+                        $fb_px := 0
+                        $fb_pct := 0.0
+                        if br_parse_size_expr_rem(&t0, ctx.rem_px, ctx.vw, ctx.vh, $&fb_px, $&fb_pct) {
+                            rule.flex_basis_px = fb_px
+                            rule.flex_basis_pct = fb_pct
+                            rule.has_flex_basis = true
+                        }
+                    }
+                } else {
+                    $fg_f := hcore.br_css_parse_f64(&t0)
+                    if fg_f >= 0.0 {
+                        if fg_f > 100.0 { fg_f = 100.0 }
+                        rule.flex_grow = fg_f
+                        rule.flex_shrink = 1.0
+                        rule.flex_basis_px = 0
+                        rule.flex_basis_pct = 0.0
+                        rule.has_flex_basis = true
+                        rule.has_flex_grow = true
+                    }
+                }
+            } else if ftoks.len >= 2 {
+                $fg_f := hcore.br_css_parse_f64(&ftoks[0])
+                if fg_f < 0.0 { fg_f = 0.0 }
+                if fg_f > 100.0 { fg_f = 100.0 }
+                rule.flex_grow = fg_f
+                rule.has_flex_grow = true
+                t1 := ftoks[1]
+                is_len1 := t1 == "auto" || t1 == "content" || hcore.aq_ends_with(&t1, "px") || hcore.aq_ends_with(&t1, "%") || hcore.aq_ends_with(&t1, "rem") || hcore.aq_ends_with(&t1, "em") || hcore.aq_ends_with(&t1, "vw") || hcore.aq_ends_with(&t1, "vh") || hcore.br_index_of(&t1, "(", 0) >= 0
+                if is_len1 && ftoks.len == 2 {
+                    rule.flex_shrink = 1.0
+                    if t1 == "auto" || t1 == "content" {
+                        rule.has_flex_basis = false
+                    } else {
+                        $fb_px := 0
+                        $fb_pct := 0.0
+                        if br_parse_size_expr_rem(&t1, ctx.rem_px, ctx.vw, ctx.vh, $&fb_px, $&fb_pct) {
+                            rule.flex_basis_px = fb_px
+                            rule.flex_basis_pct = fb_pct
+                            rule.has_flex_basis = true
+                        }
+                    }
+                } else {
+                    $fs_f := hcore.br_css_parse_f64(&t1)
+                    if fs_f < 0.0 { fs_f = 0.0 }
+                    if fs_f > 100.0 { fs_f = 100.0 }
+                    rule.flex_shrink = fs_f
+                    if ftoks.len >= 3 {
+                        t2 := ftoks[2]
+                        if t2 == "auto" || t2 == "content" {
+                            rule.has_flex_basis = false
+                            rule.flex_basis_px = 0
+                            rule.flex_basis_pct = 0.0
+                        } else {
+                            $fb_px := 0
+                            $fb_pct := 0.0
+                            if br_parse_size_expr_rem(&t2, ctx.rem_px, ctx.vw, ctx.vh, $&fb_px, $&fb_pct) {
+                                rule.flex_basis_px = fb_px
+                                rule.flex_basis_pct = fb_pct
+                                rule.has_flex_basis = true
+                            }
+                        }
+                    } else {
+                        rule.flex_basis_px = 0
+                        rule.flex_basis_pct = 0.0
+                        rule.has_flex_basis = true
+                    }
+                }
+            }
+        }
+    } else if *k == "flex-wrap" {
+        rule.has_flex_wrap = true
+        if hcore.br_index_of(*vl_chk, "wrap", 0) >= 0 && hcore.br_index_of(*vl_chk, "nowrap", 0) < 0 {
+            rule.flex_wrap = true
+        } else if *vl_chk == "nowrap" {
+            rule.flex_wrap = false
+        }
+    } else if *k == "align-items" {
+        $av := *vl_chk + ""
+        if hcore.aq_starts_with(&av, "safe ") { av = strings.trim_space(&av[5:av.len]) }
+        else if hcore.aq_starts_with(&av, "unsafe ") { av = strings.trim_space(&av[7:av.len]) }
+        if av == "center" { rule.align_items = 1 }
+        else if av == "flex-start" || av == "start" { rule.align_items = 2 }
+        else if av == "flex-end" || av == "end" { rule.align_items = 3 }
+        else { rule.align_items = 4 }
+    } else if *k == "justify-items" {
+        if *vl_chk == "center" { rule.justify_items = 1 }
+        else if *vl_chk == "flex-start" || *vl_chk == "start" || *vl_chk == "left" { rule.justify_items = 2 }
+        else if *vl_chk == "flex-end" || *vl_chk == "end" || *vl_chk == "right" { rule.justify_items = 3 }
+        else if *vl_chk == "stretch" { rule.justify_items = 4 }
+    } else if *k == "place-items" {
+        ptoks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if ptoks.len >= 1 {
+            a_tok := &ptoks[0]
+            $av := 4
+            if *a_tok == "center" { av = 1 }
+            else if *a_tok == "start" || *a_tok == "flex-start" { av = 2 }
+            else if *a_tok == "end" || *a_tok == "flex-end" { av = 3 }
+            rule.align_items = av
+            $jv := av
+            if ptoks.len >= 2 {
+                j_tok := &ptoks[1]
+                if *j_tok == "center" { jv = 1 }
+                else if *j_tok == "start" || *j_tok == "flex-start" { jv = 2 }
+                else if *j_tok == "end" || *j_tok == "flex-end" { jv = 3 }
+                else { jv = 4 }
+            }
+            rule.justify_items = jv
+        }
+    } else if *k == "align-self" {
+        if *vl_chk == "center" { rule.align_self = 1 }
+        else if *vl_chk == "flex-start" || *vl_chk == "start" { rule.align_self = 2 }
+        else if *vl_chk == "flex-end" || *vl_chk == "end" { rule.align_self = 3 }
+        else if *vl_chk == "stretch" { rule.align_self = 4 }
+    } else if *k == "justify-self" {
+        if *vl_chk == "center" { rule.justify_self = 1 }
+        else if *vl_chk == "flex-start" || *vl_chk == "start" || *vl_chk == "left" { rule.justify_self = 2 }
+        else if *vl_chk == "flex-end" || *vl_chk == "end" || *vl_chk == "right" { rule.justify_self = 3 }
+        else if *vl_chk == "stretch" { rule.justify_self = 4 }
+    } else if *k == "place-self" {
+        ptoks := hcore.br_css_split_top_level_ws(*vl_chk)
+        if ptoks.len >= 1 {
+            a_tok := &ptoks[0]
+            $av := 4
+            if *a_tok == "center" { av = 1 }
+            else if *a_tok == "start" || *a_tok == "flex-start" { av = 2 }
+            else if *a_tok == "end" || *a_tok == "flex-end" { av = 3 }
+            rule.align_self = av
+            $jv := av
+            if ptoks.len >= 2 {
+                j_tok := &ptoks[1]
+                if *j_tok == "center" { jv = 1 }
+                else if *j_tok == "start" || *j_tok == "flex-start" { jv = 2 }
+                else if *j_tok == "end" || *j_tok == "flex-end" { jv = 3 }
+                else { jv = 4 }
+            }
+            rule.justify_self = jv
+        }
+    } else if *k == "border-collapse" {
+        rule.has_border_collapse = true
+        rule.border_collapse = (*vl_chk == "collapse")
+    } else if *k == "border-spacing" {
+        bst := hcore.br_css_split_top_level_ws(*vl_chk)
+        if bst.len >= 1 {
+            bs_px := br_parse_css_len_ex_rem(&bst[0], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh)
+            if bs_px >= 0 {
+                rule.border_spacing = hcore.aq_clamp_i(bs_px, 0, 48)
+                rule.has_border_spacing = true
+            }
+        }
+    } else if *k == "table-layout" {
+        rule.has_table_layout = true
+        rule.table_layout_fixed = (*vl_chk == "fixed")
+    } else {
+        << false
+    }
+    << true
+}
+
+fn br_decl_position_scroll(rule $&AqCssRule, k &string, v &string, vl_chk &string, ctx &BrDeclCtx) bool {
+    if *k == "overflow" || *k == "overflow-x" || *k == "overflow-y" {
+        ov_clip := hcore.br_index_of(*vl_chk, "hidden", 0) >= 0 || hcore.br_index_of(*vl_chk, "clip", 0) >= 0 ||
+            hcore.br_index_of(*vl_chk, "auto", 0) >= 0 || hcore.br_index_of(*vl_chk, "scroll", 0) >= 0
+        ov_scroll := hcore.br_index_of(*vl_chk, "auto", 0) >= 0 || hcore.br_index_of(*vl_chk, "scroll", 0) >= 0
+        ov_vis := *vl_chk == "visible"
+        if *k == "overflow" {
+            if ov_clip {
+                rule.overflow_x_hidden = true
+                rule.overflow_y_hidden = true
+                rule.overflow_x_set = true
+                rule.overflow_y_set = true
+                rule.overflow_y_scroll = ov_scroll
+            } else if ov_vis {
+                rule.overflow_x_hidden = false
+                rule.overflow_y_hidden = false
+                rule.overflow_x_set = true
+                rule.overflow_y_set = true
+                rule.overflow_y_scroll = false
+            }
+        } else if *k == "overflow-x" {
+            if ov_clip {
+                rule.overflow_x_hidden = true
+                rule.overflow_x_set = true
+            } else if ov_vis {
+                rule.overflow_x_hidden = false
+                rule.overflow_x_set = true
+            }
+        } else {
+            if ov_clip {
+                rule.overflow_y_hidden = true
+                rule.overflow_y_set = true
+                rule.overflow_y_scroll = ov_scroll
+            } else if ov_vis {
+                rule.overflow_y_hidden = false
+                rule.overflow_y_set = true
+                rule.overflow_y_scroll = false
+            }
+        }
+        rule.overflow_hidden = rule.overflow_x_hidden || rule.overflow_y_hidden
+    } else if *k == "overscroll-behavior" || *k == "overscroll-behavior-y" {
+        if hcore.br_index_of(*vl_chk, "contain", 0) >= 0 || hcore.br_index_of(*vl_chk, "none", 0) >= 0 {
+            rule.overscroll_contain = true
+        } else if *vl_chk == "auto" {
+            rule.overscroll_contain = false
+        }
+    } else if *k == "position" {
+        if *vl_chk == "relative" {
+            rule.pos_kind = 1
+            rule.pos_cleared = false
+        } else if *vl_chk == "absolute" {
+            rule.pos_kind = 2
+            rule.pos_cleared = false
+        } else if *vl_chk == "fixed" {
+            rule.pos_kind = 3
+            rule.pos_cleared = false
+        } else if *vl_chk == "sticky" {
+            rule.pos_kind = 4
+            rule.pos_cleared = false
+        } else if *vl_chk == "static" {
+            rule.pos_kind = 0
+            rule.pos_cleared = true
+        }
+    } else if *k == "top" {
+        if *vl_chk == "auto" {
+            rule.has_pos_top = false
+            rule.pos_top = 0
+            rule.pos_top_pct = 0.0
+            rule.pos_top_cleared = true
+            rule.anchor.anchor_top = ""
+        } else if hcore.br_index_of(*vl_chk, "anchor(", 0) >= 0 {
+            rule.anchor.anchor_top = *vl_chk + ""
+            rule.has_pos_top = true
+            rule.pos_top_cleared = false
+        } else {
+            $px_v := 0
+            $pct_v := 0.0
+            if br_parse_signed_pos_rem(*v, ctx.rem_px, ctx.vw, ctx.vh, $&px_v, $&pct_v) {
+                rule.pos_top = px_v
+                rule.pos_top_pct = pct_v
+                rule.anchor.anchor_top = ""
+                rule.has_pos_top = true
+                rule.pos_top_cleared = false
+            }
+        }
+    } else if *k == "bottom" {
+        if *vl_chk == "auto" {
+            rule.has_pos_bottom = false
+            rule.pos_bottom = 0
+            rule.pos_bottom_pct = 0.0
+            rule.pos_bottom_cleared = true
+            rule.anchor.anchor_bottom = ""
+        } else if hcore.br_index_of(*vl_chk, "anchor(", 0) >= 0 {
+            rule.anchor.anchor_bottom = *vl_chk + ""
+            rule.has_pos_bottom = true
+            rule.pos_bottom_cleared = false
+        } else {
+            $px_v := 0
+            $pct_v := 0.0
+            if br_parse_signed_pos_rem(*v, ctx.rem_px, ctx.vw, ctx.vh, $&px_v, $&pct_v) {
+                rule.pos_bottom = px_v
+                rule.pos_bottom_pct = pct_v
+                rule.anchor.anchor_bottom = ""
+                rule.has_pos_bottom = true
+                rule.pos_bottom_cleared = false
+            }
+        }
+    } else if *k == "left" {
+        if *vl_chk == "auto" {
+            rule.has_pos_left = false
+            rule.pos_left = 0
+            rule.pos_left_pct = 0.0
+            rule.pos_left_cleared = true
+            rule.anchor.anchor_left = ""
+        } else if hcore.br_index_of(*vl_chk, "anchor(", 0) >= 0 {
+            rule.anchor.anchor_left = *vl_chk + ""
+            rule.has_pos_left = true
+            rule.pos_left_cleared = false
+        } else {
+            $px_v := 0
+            $pct_v := 0.0
+            if br_parse_signed_pos_rem(*v, ctx.rem_px, ctx.vw, ctx.vh, $&px_v, $&pct_v) {
+                rule.pos_left = px_v
+                rule.pos_left_pct = pct_v
+                rule.anchor.anchor_left = ""
+                rule.has_pos_left = true
+                rule.pos_left_cleared = false
+            }
+        }
+    } else if *k == "right" {
+        if *vl_chk == "auto" {
+            rule.has_pos_right = false
+            rule.pos_right = 0
+            rule.pos_right_pct = 0.0
+            rule.pos_right_cleared = true
+            rule.anchor.anchor_right = ""
+        } else if hcore.br_index_of(*vl_chk, "anchor(", 0) >= 0 {
+            rule.anchor.anchor_right = *vl_chk + ""
+            rule.has_pos_right = true
+            rule.pos_right_cleared = false
+        } else {
+            $px_v := 0
+            $pct_v := 0.0
+            if br_parse_signed_pos_rem(*v, ctx.rem_px, ctx.vw, ctx.vh, $&px_v, $&pct_v) {
+                rule.pos_right = px_v
+                rule.pos_right_pct = pct_v
+                rule.anchor.anchor_right = ""
+                rule.has_pos_right = true
+                rule.pos_right_cleared = false
+            }
+        }
+    } else if *k == "inset" {
+        itoks := hcore.br_css_split_top_level_ws(*v)
+        if itoks.len >= 1 && itoks.len <= 4 {
+            $t_s := &itoks[0]
+            $r_s := &itoks[0]
+            $b_s := &itoks[0]
+            $l_s := &itoks[0]
+            if itoks.len == 2 {
+                r_s = &itoks[1]
+                l_s = &itoks[1]
+            } else if itoks.len == 3 {
+                r_s = &itoks[1]
+                l_s = &itoks[1]
+                b_s = &itoks[2]
+            } else if itoks.len == 4 {
+                r_s = &itoks[1]
+                b_s = &itoks[2]
+                l_s = &itoks[3]
+            }
+            $px0 := 0
+            $pc0 := 0.0
+            if hcore.br_to_lower_ascii(t_s) == "auto" {
+                rule.has_pos_top = false
+                rule.pos_top = 0
+                rule.pos_top_pct = 0.0
+                rule.pos_top_cleared = true
+            } else if br_parse_signed_pos(t_s, ctx.vw, ctx.vh, $&px0, $&pc0) {
+                rule.pos_top = px0
+                rule.pos_top_pct = pc0
+                rule.has_pos_top = true
+                rule.pos_top_cleared = false
+            }
+            $px1 := 0
+            $pc1 := 0.0
+            if hcore.br_to_lower_ascii(r_s) == "auto" {
+                rule.has_pos_right = false
+                rule.pos_right = 0
+                rule.pos_right_pct = 0.0
+                rule.pos_right_cleared = true
+            } else if br_parse_signed_pos(r_s, ctx.vw, ctx.vh, $&px1, $&pc1) {
+                rule.pos_right = px1
+                rule.pos_right_pct = pc1
+                rule.has_pos_right = true
+                rule.pos_right_cleared = false
+            }
+            $px2 := 0
+            $pc2 := 0.0
+            if hcore.br_to_lower_ascii(b_s) == "auto" {
+                rule.has_pos_bottom = false
+                rule.pos_bottom = 0
+                rule.pos_bottom_pct = 0.0
+                rule.pos_bottom_cleared = true
+            } else if br_parse_signed_pos(b_s, ctx.vw, ctx.vh, $&px2, $&pc2) {
+                rule.pos_bottom = px2
+                rule.pos_bottom_pct = pc2
+                rule.has_pos_bottom = true
+                rule.pos_bottom_cleared = false
+            }
+            $px3 := 0
+            $pc3 := 0.0
+            if hcore.br_to_lower_ascii(l_s) == "auto" {
+                rule.has_pos_left = false
+                rule.pos_left = 0
+                rule.pos_left_pct = 0.0
+                rule.pos_left_cleared = true
+            } else if br_parse_signed_pos(l_s, ctx.vw, ctx.vh, $&px3, $&pc3) {
+                rule.pos_left = px3
+                rule.pos_left_pct = pc3
+                rule.has_pos_left = true
+                rule.pos_left_cleared = false
+            }
+        }
+    } else if *k == "inset-inline" {
+        itoks := hcore.br_css_split_top_level_ws(*v)
+        if itoks.len >= 1 {
+            l_s := &itoks[0]
+            r_idx := hcore.aq_sel_i(itoks.len >= 2, 1, 0)
+            r_s := &itoks[r_idx]
+            $px_l := 0
+            $pc_l := 0.0
+            if br_parse_signed_pos(l_s, ctx.vw, ctx.vh, $&px_l, $&pc_l) {
+                rule.pos_left = px_l
+                rule.pos_left_pct = pc_l
+                rule.has_pos_left = true
+            }
+            $px_r := 0
+            $pc_r := 0.0
+            if br_parse_signed_pos(r_s, ctx.vw, ctx.vh, $&px_r, $&pc_r) {
+                rule.pos_right = px_r
+                rule.pos_right_pct = pc_r
+                rule.has_pos_right = true
+            }
+        }
+    } else if *k == "inset-block" {
+        itoks := hcore.br_css_split_top_level_ws(*v)
+        if itoks.len >= 1 {
+            t_s := &itoks[0]
+            b_idx := hcore.aq_sel_i(itoks.len >= 2, 1, 0)
+            b_s := &itoks[b_idx]
+            $px_t := 0
+            $pc_t := 0.0
+            if br_parse_signed_pos(t_s, ctx.vw, ctx.vh, $&px_t, $&pc_t) {
+                rule.pos_top = px_t
+                rule.pos_top_pct = pc_t
+                rule.has_pos_top = true
+            }
+            $px_b := 0
+            $pc_b := 0.0
+            if br_parse_signed_pos(b_s, ctx.vw, ctx.vh, $&px_b, $&pc_b) {
+                rule.pos_bottom = px_b
+                rule.pos_bottom_pct = pc_b
+                rule.has_pos_bottom = true
+            }
+        }
+    } else if *k == "inset-inline-start" {
+        $px_v := 0
+        $pc_v := 0.0
+        if br_parse_signed_pos(*v, ctx.vw, ctx.vh, $&px_v, $&pc_v) {
+            rule.pos_left = px_v
+            rule.pos_left_pct = pc_v
+            rule.has_pos_left = true
+        }
+    } else if *k == "inset-inline-end" {
+        $px_v := 0
+        $pc_v := 0.0
+        if br_parse_signed_pos(*v, ctx.vw, ctx.vh, $&px_v, $&pc_v) {
+            rule.pos_right = px_v
+            rule.pos_right_pct = pc_v
+            rule.has_pos_right = true
+        }
+    } else if *k == "inset-block-start" {
+        $px_v := 0
+        $pc_v := 0.0
+        if br_parse_signed_pos(*v, ctx.vw, ctx.vh, $&px_v, $&pc_v) {
+            rule.pos_top = px_v
+            rule.pos_top_pct = pc_v
+            rule.has_pos_top = true
+        }
+    } else if *k == "inset-block-end" {
+        $px_v := 0
+        $pc_v := 0.0
+        if br_parse_signed_pos(*v, ctx.vw, ctx.vh, $&px_v, $&pc_v) {
+            rule.pos_bottom = px_v
+            rule.pos_bottom_pct = pc_v
+            rule.has_pos_bottom = true
+        }
+    } else if *k == "z-index" {
+        if *vl_chk != "auto" {
+            if hcore.aq_starts_with(*vl_chk, "calc(") && hcore.aq_ends_with(*vl_chk, ")") && vl_chk.len > 6 {
+                inner_z_raw := (*vl_chk)[5 : vl_chk.len - 1]
+                inner_z := strings.trim_space(&inner_z_raw)
+                $cp_z := BrCalcParser{s: inner_z, pos: 0, base: 1.0, pct_base: 1.0, rem_px: ctx.rem_px, vw: ctx.vw, vh: ctx.vh, ok: true}
+                zv := cp_z.parse_expr(0)
+                cp_z.skip_ws()
+                if cp_z.ok && cp_z.pos >= cp_z.s.len {
+                    $zi := int(zv + 0.5)
+                    if zv < 0.0 { zi = int(zv - 0.5) }
+                    rule.z_index = hcore.aq_clamp_i(zi, -2147483647, 2147483647)
+                    rule.has_z = true
+                }
+            } else {
+                rule.z_index = hcore.aq_clamp_i(hcore.aq_parse_int(*vl_chk), -2147483647, 2147483647)
+                rule.has_z = true
+            }
+        }
+    } else if *k == "scroll-snap-type" {
+        sst := br_parse_scroll_snap_type_kw(*vl_chk)
+        if sst >= 0 { rule.scroll_snap_type = sst }
+    } else if *k == "scroll-snap-align" {
+        toks_sa := hcore.br_css_split_top_level_ws(*vl_chk)
+        if toks_sa.len > 0 {
+            sa0 := &toks_sa[0]
+            if *sa0 == "none" { rule.scroll_snap_align = 0 }
+            else if *sa0 == "start" { rule.scroll_snap_align = 1 }
+            else if *sa0 == "center" { rule.scroll_snap_align = 2 }
+            else if *sa0 == "end" { rule.scroll_snap_align = 3 }
+        }
+    } else if *k == "scroll-padding" || *k == "scroll-padding-top" {
+        ptoks := hcore.br_css_split_top_level_ws(*v)
+        if ptoks.len > 0 {
+            rule.scroll_pad_t = hcore.aq_clamp_i(br_parse_css_len_ex_rem(&ptoks[0], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 4000)
+            if *k == "scroll-padding" {
+                il := hcore.aq_sel_i(ptoks.len >= 4, 3, hcore.aq_sel_i(ptoks.len >= 2, 1, 0))
+                rule.scroll_pad_l = hcore.aq_clamp_i(br_parse_css_len_ex_rem(&ptoks[il], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 4000)
+            }
+        }
+    } else if *k == "scroll-padding-left" {
+        rule.scroll_pad_l = hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), 0, 4000)
+    } else if *k == "scroll-margin" || *k == "scroll-margin-top" {
+        mtoks := hcore.br_css_split_top_level_ws(*v)
+        if mtoks.len > 0 {
+            rule.scroll_margin_t = hcore.aq_clamp_i(br_parse_css_len_ex_rem(&mtoks[0], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -4000, 4000)
+            if *k == "scroll-margin" {
+                il := hcore.aq_sel_i(mtoks.len >= 4, 3, hcore.aq_sel_i(mtoks.len >= 2, 1, 0))
+                rule.scroll_margin_l = hcore.aq_clamp_i(br_parse_css_len_ex_rem(&mtoks[il], ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -4000, 4000)
+            }
+        }
+    } else if *k == "scroll-margin-left" {
+        rule.scroll_margin_l = hcore.aq_clamp_i(br_parse_css_len_ex_rem(*v, ctx.cur_em, ctx.rem_px, 0, ctx.vw, ctx.vh), -4000, 4000)
+    } else if *k == "anchor-name" {
+        if *vl_chk == "none" { rule.anchor.anchor_name = "" }
+        else if hcore.aq_starts_with(*vl_chk, "--") { rule.anchor.anchor_name = *vl_chk + "" }
+    } else if *k == "position-anchor" {
+        if *vl_chk == "auto" || *vl_chk == "none" { rule.anchor.position_anchor = "" }
+        else if hcore.aq_starts_with(*vl_chk, "--") { rule.anchor.position_anchor = *vl_chk + "" }
+    } else {
+        << false
+    }
+    << true
+}
+

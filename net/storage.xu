@@ -1,0 +1,162 @@
+@"github.com/xu-language/horizon/net"
+
+hcore #"github.com/xu-language/horizon/core"
+hplat #"github.com/xu-language/horizon/platform"
+#strings
+
+fn br_ls_esc(s &string) string {
+    $out := ""
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 37 { out = out + "%25" }
+        else if c == 9 { out = out + "%09" }
+        else if c == 10 { out = out + "%0A" }
+        else if c == 13 { out = out + "%0D" }
+        else { out = out + (*s)[i : i + 1] }
+    }
+    << out
+}
+
+fn br_ls_unesc(s &string) string {
+    $out := ""
+    $i := 0
+    while i < s.len {
+        if ((*s)[i] & 255) == 37 && i + 2 < s.len {
+            hx := (*s)[i + 1 : i + 3]
+            if hx == "25" {
+                out = out + "%"
+                i += 3
+                ->
+            }
+            if hx == "09" {
+                out = out + "\t"
+                i += 3
+                ->
+            }
+            if hx == "0A" {
+                out = out + "\n"
+                i += 3
+                ->
+            }
+            if hx == "0D" {
+                out = out + "\r"
+                i += 3
+                ->
+            }
+        }
+        out = out + (*s)[i : i + 1]
+        i += 1
+    }
+    << out
+}
+
+pub fn br_ls_load_origin(origin &string, out_keys $&[]string, out_vals $&[]string) {
+    if origin.len == 0 { << }
+    raw := hplat.try_read(br_tmp_path("horizon_ls.txt"), "")
+    if raw.len == 0 { << }
+    lines := strings.split(&raw, "\n")
+    for i in 0:lines.len {
+        ln := lines[i]
+        t1 := hcore.br_index_of(&ln, "\t", 0)
+        if t1 <= 0 { -> }
+        orig := ln[0:t1]
+        if orig != *origin { -> }
+        t2 := hcore.br_index_of(&ln, "\t", t1 + 1)
+        if t2 <= t1 + 1 { -> }
+        if out_keys.len < 512 {
+            ek := ln[t1 + 1 : t2]
+            ev := ln[t2 + 1 : ln.len]
+            out_keys.push(br_ls_unesc(&ek))
+            out_vals.push(br_ls_unesc(&ev))
+        }
+    }
+}
+
+pub fn br_ls_save_origin(origin &string, keys &[]string, vals &[]string) {
+    if origin.len == 0 { << }
+    $out := ""
+    $total := 0
+    ls_p := br_tmp_path("horizon_ls.txt")
+    raw := hplat.try_read(ls_p + "", "")
+    if raw.len > 0 {
+        lines := strings.split(&raw, "\n")
+        for i in 0:lines.len {
+            ln := lines[i]
+            t1 := hcore.br_index_of(&ln, "\t", 0)
+            if t1 > 0 && ln[0:t1] != *origin && total < 3584 {
+                out = out + ln + "\n"
+                total += 1
+            }
+        }
+    }
+    for i in 0:keys.len {
+        if keys[i].len > 0 && i < vals.len && total < 4096 {
+            out = out + *origin + "\t" + br_ls_esc(&keys[i]) + "\t" + br_ls_esc(&vals[i]) + "\n"
+            total += 1
+        }
+    }
+    _ := hplat.atomic_write_file(ls_p + "", out)
+}
+
+pub fn br_ls_count_all() int {
+    raw := hplat.try_read(br_tmp_path("horizon_ls.txt"), "")
+    if raw.len == 0 { << 0 }
+    lines := strings.split(&raw, "\n")
+    $cnt := 0
+    for i in 0:lines.len {
+        if hcore.br_index_of(&lines[i], "\t", 0) > 0 { cnt += 1 }
+    }
+    << cnt
+}
+
+pub fn br_ls_clear_all() {
+    _ := hplat.atomic_write_file(br_tmp_path("horizon_ls.txt"), "")
+}
+
+pub fn br_idb_load_origin(origin &string) string {
+    if origin.len == 0 { << "" }
+    raw := hplat.try_read(br_tmp_path("horizon_idb.tsv"), "")
+    if raw.len == 0 { << "" }
+    lines := strings.split(&raw, "\n")
+    for i in 0:lines.len {
+        ln := &lines[i]
+        t1 := hcore.br_index_of(ln, "\t", 0)
+        if t1 <= 0 { -> }
+        if (*ln)[0:t1] == *origin {
+            enc := (*ln)[t1 + 1 : ln.len]
+            << br_ls_unesc(&enc)
+        }
+    }
+    << ""
+}
+
+pub fn br_idb_save_origin(origin &string, payload &string) {
+    if origin.len == 0 { << }
+    max_orig := hcore.aq_sel_i(xu_target_os() == 6, 65536, 1048576)
+    max_total := hcore.aq_sel_i(xu_target_os() == 6, 262144, 4194304)
+    if payload.len > max_orig { << }
+    idb_p := br_tmp_path("horizon_idb.tsv")
+    raw := hplat.try_read(idb_p + "", "")
+    $out := ""
+    if payload.len > 0 {
+        out = *origin + "\t" + br_ls_esc(payload) + "\n"
+    }
+    if raw.len > 0 {
+        lines := strings.split(&raw, "\n")
+        for i in 0:lines.len {
+            ln := &lines[i]
+            t1 := hcore.br_index_of(ln, "\t", 0)
+            if t1 > 0 && (*ln)[0:t1] != *origin {
+                if out.len + ln.len + 1 <= max_total {
+                    out = out + *ln + "\n"
+                }
+            }
+        }
+    }
+    _ := hplat.atomic_write_file(idb_p + "", out)
+}
+
+pub fn br_idb_clear_origin(origin &string) {
+    if origin.len == 0 { << }
+    br_idb_save_origin(origin, &"")
+}

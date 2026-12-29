@@ -387,7 +387,7 @@ fn br_lay_table(ctx $&BrLayCtx, bid int, rel_x int, rel_y int, iw int) int {
                     svg_xml := br_lay_serialize_styled_svg(ctx, cimg_svg_nid, img_fg, 0)
                     if svg_xml.len > 0 {
                         burl := ctx.base_url + ""
-                        tcidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &"", &svg_xml, iw_c, ih_c, img_fg)
+                        tcidx = br_load_img_cached(ctx.img_cache, &burl, &"", &svg_xml, iw_c, ih_c, img_fg)
                     }
                 } else {
                     cimg_l := hcore.br_to_lower_ascii(&cimg_u)
@@ -402,7 +402,7 @@ fn br_lay_table(ctx $&BrLayCtx, bid int, rel_x int, rel_y int, iw int) int {
                     }
                     if is_cached || ctx.ext_img_cnt < 96 {
                         burl := ctx.base_url + ""
-                        tcidx = hnet.br_load_img_cached(ctx.img_cache, &burl, &cimg_u, &"", iw_c, ih_c, img_fg)
+                        tcidx = br_load_img_cached(ctx.img_cache, &burl, &cimg_u, &"", iw_c, ih_c, img_fg)
                         if !is_cached { ctx.ext_img_cnt += 1 }
                     }
                 }
@@ -871,7 +871,7 @@ fn br_lay_replaced(ctx $&BrLayCtx, bid int, rel_x int, rel_y int, iw int, bw int
         req_bw := hcore.aq_sel_i(nat_bg_mode || cover_or_contain_bmp, 0, ctrl_w)
         req_bh := hcore.aq_sel_i(nat_bg_mode || cover_or_contain_bmp, 0, ctrl_h)
         burl_c := ctx.base_url + ""
-        cbg_cidx := hnet.br_load_img_cached(ctx.img_cache, &burl_c, &b_rule.bg_img_url, &"", req_bw, req_bh, cfg)
+        cbg_cidx := br_load_img_cached(ctx.img_cache, &burl_c, &b_rule.bg_img_url, &"", req_bw, req_bh, cfg)
         ctx.ext_img_cnt += 1
         if cbg_cidx >= 0 && cbg_cidx < ctx.img_cache.len && ctx.img_cache[cbg_cidx].ok {
             ctrl_bg_cidx = cbg_cidx
@@ -1619,10 +1619,10 @@ fn br_lay_box(ctx $&BrLayCtx, bid int, avail_x int, avail_y int, avail_w int, fo
     }
     }
 
-    if r.anchor_name.len > 0 {
+    if r.anchor.anchor_name.len > 0 {
         $f_ai := -1
         for ai in 0:ctx.anchor_names.len {
-            if ctx.anchor_names[ai] == r.anchor_name {
+            if ctx.anchor_names[ai] == r.anchor.anchor_name {
                 f_ai = ai
                 <-
             }
@@ -1630,7 +1630,7 @@ fn br_lay_box(ctx $&BrLayCtx, bid int, avail_x int, avail_y int, avail_w int, fo
         if f_ai >= 0 {
             ctx.anchor_bids[f_ai] = bid
         } else {
-            ctx.anchor_names.push(r.anchor_name + "")
+            ctx.anchor_names.push(r.anchor.anchor_name + "")
             ctx.anchor_bids.push(bid)
         }
     }
@@ -1647,11 +1647,11 @@ fn br_lay_box(ctx $&BrLayCtx, bid int, avail_x int, avail_y int, avail_w int, fo
     if rel_dx != 0 || rel_dy != 0 {
         br_lay_shift_box_rec(ctx, bid, rel_dx, rel_dy, 0)
     }
-    if r.has_3d_tx && !r.backface_hidden {
+    if r.has_3d_tx && !r.xform3d.backface_hidden {
         // Compute perspective foreshortening on layout box bounds around transform-origin
-        $eff_pd := r.tx_persp_px
+        $eff_pd := r.xform3d.tx_persp_px
         if eff_pd <= 0.0 && ctx.boxes[bid].parent >= 0 && ctx.boxes[bid].parent < ctx.boxes.len {
-            pp := ctx.boxes[ctx.boxes[bid].parent].rule.persp_px
+            pp := ctx.boxes[ctx.boxes[bid].parent].rule.xform3d.persp_px
             if pp > 0.0 { eff_pd = pp }
         }
         $p_sc := 1.0
@@ -1659,8 +1659,8 @@ fn br_lay_box(ctx $&BrLayCtx, bid int, avail_x int, avail_y int, avail_w int, fo
             p_sc = hcore.aq_clamp_f(eff_pd / (eff_pd - r.tx_dz), 0.05, 8.0)
         }
         deg_r := 3.141592653589793 / 180.0
-        fs_x := math.abs(math.cos(r.rot_y_deg * deg_r)) * p_sc
-        fs_y := math.abs(math.cos(r.rot_x_deg * deg_r)) * p_sc
+        fs_x := math.abs(math.cos(r.xform3d.rot_y_deg * deg_r)) * p_sc
+        fs_y := math.abs(math.cos(r.xform3d.rot_x_deg * deg_r)) * p_sc
         old_w := ctx.boxes[bid].w
         old_h := ctx.boxes[bid].h
         new_w := hcore.aq_max_i(0, int(math.round(f64(old_w) * fs_x)))
@@ -1840,37 +1840,37 @@ fn br_lay_place_oof_child(
     em_c := hcore.aq_sel_f(cr.font_sz > 0.0, cr.font_sz, 14.0)
     $missing_anc := false
     $left_px := cr.pos_left + br_lay_pct_px(cb_w, cr.pos_left_pct)
-    if cr.anchor_left.len > 0 {
+    if cr.anchor.anchor_left.len > 0 {
         $ap := 0
-        if br_lay_eval_anchor_expr(ctx, &cr.anchor_left, &cr.position_anchor, cb_x, cb_y, cb_w, cb_h, true, false, false, em_c, $&ap, $&missing_anc) {
+        if br_lay_eval_anchor_expr(ctx, &cr.anchor.anchor_left, &cr.anchor.position_anchor, cb_x, cb_y, cb_w, cb_h, true, false, false, em_c, $&ap, $&missing_anc) {
             left_px = ap
         }
     }
     $right_px := cr.pos_right + br_lay_pct_px(cb_w, cr.pos_right_pct)
-    if cr.anchor_right.len > 0 {
+    if cr.anchor.anchor_right.len > 0 {
         $ap := 0
-        if br_lay_eval_anchor_expr(ctx, &cr.anchor_right, &cr.position_anchor, cb_x, cb_y, cb_w, cb_h, true, true, false, em_c, $&ap, $&missing_anc) {
+        if br_lay_eval_anchor_expr(ctx, &cr.anchor.anchor_right, &cr.anchor.position_anchor, cb_x, cb_y, cb_w, cb_h, true, true, false, em_c, $&ap, $&missing_anc) {
             right_px = ap
         }
     }
     $top_px := cr.pos_top + br_lay_pct_px(cb_h, cr.pos_top_pct)
-    if cr.anchor_top.len > 0 {
+    if cr.anchor.anchor_top.len > 0 {
         $ap := 0
-        if br_lay_eval_anchor_expr(ctx, &cr.anchor_top, &cr.position_anchor, cb_x, cb_y, cb_w, cb_h, false, false, false, em_c, $&ap, $&missing_anc) {
+        if br_lay_eval_anchor_expr(ctx, &cr.anchor.anchor_top, &cr.anchor.position_anchor, cb_x, cb_y, cb_w, cb_h, false, false, false, em_c, $&ap, $&missing_anc) {
             top_px = ap
         }
     }
     $bottom_px := cr.pos_bottom + br_lay_pct_px(cb_h, cr.pos_bottom_pct)
-    if cr.anchor_bottom.len > 0 {
+    if cr.anchor.anchor_bottom.len > 0 {
         $ap := 0
-        if br_lay_eval_anchor_expr(ctx, &cr.anchor_bottom, &cr.position_anchor, cb_x, cb_y, cb_w, cb_h, false, true, false, em_c, $&ap, $&missing_anc) {
+        if br_lay_eval_anchor_expr(ctx, &cr.anchor.anchor_bottom, &cr.anchor.position_anchor, cb_x, cb_y, cb_w, cb_h, false, true, false, em_c, $&ap, $&missing_anc) {
             bottom_px = ap
         }
     }
     $aw := 24
-    if cr.anchor_w.len > 0 {
+    if cr.anchor.anchor_w.len > 0 {
         $apw := 0
-        if br_lay_eval_anchor_expr(ctx, &cr.anchor_w, &cr.position_anchor, cb_x, cb_y, cb_w, cb_h, true, false, true, em_c, $&apw, $&missing_anc) {
+        if br_lay_eval_anchor_expr(ctx, &cr.anchor.anchor_w, &cr.anchor.position_anchor, cb_x, cb_y, cb_w, cb_h, true, false, true, em_c, $&apw, $&missing_anc) {
             aw = hcore.aq_max_i(1, apw)
             if !ctx.boxes[cid].has_border_box {
                 aw += cr.pad_l + cr.pad_r + br_lay_effective_bw_l(&cr) + br_lay_effective_bw_r(&cr)
@@ -1894,9 +1894,9 @@ fn br_lay_place_oof_child(
     if eff_cid_mnw > 0 && aw < eff_cid_mnw { aw = eff_cid_mnw }
     if eff_cid_mw > 0 && aw > eff_cid_mw { aw = eff_cid_mw }
     $ah := -1
-    if cr.anchor_h.len > 0 {
+    if cr.anchor.anchor_h.len > 0 {
         $aph := 0
-        if br_lay_eval_anchor_expr(ctx, &cr.anchor_h, &cr.position_anchor, cb_x, cb_y, cb_w, cb_h, false, false, true, em_c, $&aph, $&missing_anc) {
+        if br_lay_eval_anchor_expr(ctx, &cr.anchor.anchor_h, &cr.anchor.position_anchor, cb_x, cb_y, cb_w, cb_h, false, false, true, em_c, $&aph, $&missing_anc) {
             if !ctx.boxes[cid].has_border_box {
                 aph += cr.pad_t + cr.pad_b + br_lay_effective_bw_t(&cr) + br_lay_effective_bw_b(&cr)
             }

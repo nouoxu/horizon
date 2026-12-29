@@ -11,371 +11,48 @@ hjs #"github.com/xu-language/horizon/js"
 hengine #"github.com/xu-language/horizon/engine"
 #strings
 
-pub fn br_cull_start_pmax(pmax &[]int, min_y int) int {
-    n := pmax.len
-    if n == 0 || min_y <= 0 { << 0 }
-    $lo := 0
-    $hi := n
-    while lo < hi {
-        mid := (lo + hi) / 2
-        if pmax[mid] < min_y { lo = mid + 1 } else { hi = mid }
-    }
-    << hcore.aq_min_i(n, lo)
-}
-
-pub fn br_cull_end_smin(smin &[]int, max_y int) int {
-    n := smin.len
-    if n == 0 { << -1 }
-    $lo := 0
-    $hi := n
-    while lo < hi {
-        mid := (lo + hi) / 2
-        if smin[mid] <= max_y { lo = mid + 1 } else { hi = mid }
-    }
-    << lo - 1
-}
-
-fn br_push_elev_layer_unique(layers $&[]int, pl int) {
-    if pl == 0 { << }
-    for i in 0:layers.len {
-        if layers[i] == pl { << }
-    }
-    layers.push(pl)
-}
-
-fn br_find_sorted_layer(layers &[]int, key int) int {
-    $lo := 0
-    $hi := layers.len
-    while lo < hi {
-        mid := (lo + hi) >> 1
-        mv := layers[mid]
-        if mv == key { << mid }
-        if mv < key { lo = mid + 1 } else { hi = mid }
-    }
-    << -1
-}
-
-fn br_bucket_elev_ids(ids &[]int, keys &[]int, layers &[]int, out_ids $&[]int, out_off $&[]int) {
-    nl := layers.len
-    nn := ids.len
-    $cnt := []int{}
-    cnt.resize_zero(nl)
-    $bidx := []int{}
-    bidx.reserve(nn)
-    for i in 0:nn {
-        bk := br_find_sorted_layer(layers, keys[i])
-        bidx.push(bk)
-        if bk >= 0 && bk < nl {
-            cnt[bk] += 1
-        }
-    }
-    $offs := []int{}
-    offs.reserve(nl + 1)
-    $acc := 0
-    for k in 0:nl {
-        offs.push(acc)
-        acc += cnt[k]
-    }
-    offs.push(acc)
-    $pos := []int{}
-    pos.reserve(nl)
-    for k in 0:nl {
-        pos.push(offs[k])
-    }
-    $sorted := []int{}
-    sorted.resize_zero(acc)
-    for i in 0:nn {
-        bk := bidx[i]
-        if bk >= 0 && bk < nl {
-            dst := pos[bk]
-            sorted[dst] = ids[i]
-            pos[bk] = dst + 1
-        }
-    }
-    unsafe {
-        hcore.wasm_swap_desc(out_ids as *raw u64, (&sorted) as *raw u64)
-        hcore.wasm_swap_desc(out_off as *raw u64, (&offs) as *raw u64)
+fn br_track_sticky_meta(sm int, y int, h int, st_top int, st_orig int, st_max int, content_h int, inv_sticky bool, any_sticky $&bool, hdr_h $&int, hdr_min_sc $&int, non_hdr_sticky $&bool) {
+    if sm == 0 || inv_sticky { << }
+    *any_sticky = true
+    bot_in_hdr := st_top + (y - st_orig) + h + 4
+    if sm == 1 && st_top >= 0 && st_orig <= 32 && (st_max >= content_h - 120 || st_max >= 100000) && bot_in_hdr <= 140 {
+        if bot_in_hdr > *hdr_h { *hdr_h = bot_in_hdr }
+        msc := hcore.aq_max_i(0, st_orig - st_top)
+        if msc > *hdr_min_sc { *hdr_min_sc = msc }
+    } else {
+        *non_hdr_sticky = true
     }
 }
 
-pub fn br_compute_tab_cull_bounds(t $&AqBrowserTab) {
+pub fn br_build_tab_display_list(t $&AqBrowserTab) {
     $any_sticky := false
     $hdr_h := 0
     $hdr_min_sc := 0
     $non_hdr_sticky := false
-    $any_elev := false
-    $elyrs := []int{}
-    $ebx := []int{}
-    $ebx_k := []int{}
-    $ebr := []int{}
-    $ebr_k := []int{}
-    $eim := []int{}
-    $eim_k := []int{}
-    $eln := []int{}
-    $eln_k := []int{}
-    nb := t.boxes.len
-    $bp := []int{}
-    $bs := []int{}
-    if nb > 0 {
-        $cm := -2147483647
-        for i in 0:nb {
-            sm := t.boxes[i].sticky_mode
-            bx_mid_s := t.boxes[i].motion_id
-            inv_sticky := t.boxes[i].alpha <= 0 && (bx_mid_s < 0 || (bx_mid_s < t.motions.len && !t.motions[bx_mid_s].has_anim && t.motions[bx_mid_s].transitions.len == 0))
-            if sm != 0 && !inv_sticky {
-                any_sticky = true
-                st_top := t.boxes[i].sticky_top
-                st_orig := t.boxes[i].sticky_orig_y
-                st_max := t.boxes[i].sticky_max_y
-                bot_in_hdr := st_top + (t.boxes[i].y - st_orig) + t.boxes[i].h + 4
-                if sm == 1 && st_top >= 0 && st_orig <= 32 && (st_max >= t.content_h - 120 || st_max >= 100000) && bot_in_hdr <= 140 {
-                    if bot_in_hdr > hdr_h { hdr_h = bot_in_hdr }
-                    msc := hcore.aq_max_i(0, st_orig - st_top)
-                    if msc > hdr_min_sc { hdr_min_sc = msc }
-                } else {
-                    non_hdr_sticky = true
-                }
-            }
-            pl := hstyle.br_paint_key(t.boxes[i].paint_layer, t.boxes[i].paint_sub)
-            if pl != 0 {
-                any_elev = true
-                ebx.push(i)
-                ebx_k.push(pl)
-                br_push_elev_layer_unique($&elyrs, pl)
-            }
-            $y1 := t.boxes[i].y + t.boxes[i].h + 16
-            sh_b := t.boxes[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y1 := t.boxes[sh_b].y + t.boxes[sh_b].h + 16
-                if hb_y1 > y1 { y1 = hb_y1 }
-            }
-            if y1 > cm { cm = y1 }
-            bp.push(cm)
-            bs.push(0)
-        }
-        $cn := 2147483647
-        $i := nb - 1
-        while i >= 0 {
-            $y0 := t.boxes[i].y - 16
-            sh_b := t.boxes[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y0 := t.boxes[sh_b].y - 16
-                if hb_y0 < y0 { y0 = hb_y0 }
-            }
-            if y0 < cn { cn = y0 }
-            bs[i] = cn
-            i -= 1
-        }
+    for i in 0:t.boxes.len {
+        b := &t.boxes[i]
+        bx_mid_s := b.motion_id
+        inv_sticky := b.alpha <= 0 && (bx_mid_s < 0 || (bx_mid_s < t.motions.len && !t.motions[bx_mid_s].has_anim && t.motions[bx_mid_s].transitions.len == 0))
+        br_track_sticky_meta(b.sticky_mode, b.y, b.h, b.sticky_top, b.sticky_orig_y, b.sticky_max_y, t.content_h, inv_sticky, $&any_sticky, $&hdr_h, $&hdr_min_sc, $&non_hdr_sticky)
     }
-    t.boxes_pmax = bp
-    t.boxes_smin = bs
-
-    nr := t.bars.len
-    $rp := []int{}
-    $rs := []int{}
-    if nr > 0 {
-        $cm := -2147483647
-        for i in 0:nr {
-            sm := t.bars[i].sticky_mode
-            if sm != 0 {
-                any_sticky = true
-                st_top := t.bars[i].sticky_top
-                st_orig := t.bars[i].sticky_orig_y
-                st_max := t.bars[i].sticky_max_y
-                bot_in_hdr := st_top + (t.bars[i].y - st_orig) + t.bars[i].h + 4
-                if sm == 1 && st_top >= 0 && st_orig <= 32 && (st_max >= t.content_h - 120 || st_max >= 100000) && bot_in_hdr <= 140 {
-                    if bot_in_hdr > hdr_h { hdr_h = bot_in_hdr }
-                    msc := hcore.aq_max_i(0, st_orig - st_top)
-                    if msc > hdr_min_sc { hdr_min_sc = msc }
-                } else {
-                    non_hdr_sticky = true
-                }
-            }
-            pl := hstyle.br_paint_key(t.bars[i].paint_layer, t.bars[i].paint_sub)
-            if pl != 0 {
-                any_elev = true
-                ebr.push(i)
-                ebr_k.push(pl)
-                br_push_elev_layer_unique($&elyrs, pl)
-            }
-            $y1 := t.bars[i].y + t.bars[i].h + 16
-            sh_b := t.bars[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y1 := t.boxes[sh_b].y + t.boxes[sh_b].h + 16
-                if hb_y1 > y1 { y1 = hb_y1 }
-            }
-            if y1 > cm { cm = y1 }
-            rp.push(cm)
-            rs.push(0)
-        }
-        $cn := 2147483647
-        $i := nr - 1
-        while i >= 0 {
-            $y0 := t.bars[i].y - 16
-            sh_b := t.bars[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y0 := t.boxes[sh_b].y - 16
-                if hb_y0 < y0 { y0 = hb_y0 }
-            }
-            if y0 < cn { cn = y0 }
-            rs[i] = cn
-            i -= 1
-        }
+    for i in 0:t.bars.len {
+        r := &t.bars[i]
+        br_track_sticky_meta(r.sticky_mode, r.y, r.h, r.sticky_top, r.sticky_orig_y, r.sticky_max_y, t.content_h, false, $&any_sticky, $&hdr_h, $&hdr_min_sc, $&non_hdr_sticky)
     }
-    t.bars_pmax = rp
-    t.bars_smin = rs
-
-    ni := t.imgs.len
-    $ip := []int{}
-    $is_arr := []int{}
-    if ni > 0 {
-        $cm := -2147483647
-        for i in 0:ni {
-            sm := t.imgs[i].sticky_mode
-            if sm != 0 {
-                any_sticky = true
-                st_top := t.imgs[i].sticky_top
-                st_orig := t.imgs[i].sticky_orig_y
-                st_max := t.imgs[i].sticky_max_y
-                bot_in_hdr := st_top + (t.imgs[i].y - st_orig) + t.imgs[i].h + 4
-                if sm == 1 && st_top >= 0 && st_orig <= 32 && (st_max >= t.content_h - 120 || st_max >= 100000) && bot_in_hdr <= 140 {
-                    if bot_in_hdr > hdr_h { hdr_h = bot_in_hdr }
-                    msc := hcore.aq_max_i(0, st_orig - st_top)
-                    if msc > hdr_min_sc { hdr_min_sc = msc }
-                } else {
-                    non_hdr_sticky = true
-                }
-            }
-            pl := hstyle.br_paint_key(t.imgs[i].paint_layer, t.imgs[i].paint_sub)
-            if pl != 0 {
-                any_elev = true
-                eim.push(i)
-                eim_k.push(pl)
-                br_push_elev_layer_unique($&elyrs, pl)
-            }
-            $y1 := t.imgs[i].y + t.imgs[i].h + 16
-            sh_b := t.imgs[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y1 := t.boxes[sh_b].y + t.boxes[sh_b].h + 16
-                if hb_y1 > y1 { y1 = hb_y1 }
-            }
-            if y1 > cm { cm = y1 }
-            ip.push(cm)
-            is_arr.push(0)
-        }
-        $cn := 2147483647
-        $i := ni - 1
-        while i >= 0 {
-            $y0 := t.imgs[i].y - 16
-            sh_b := t.imgs[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y0 := t.boxes[sh_b].y - 16
-                if hb_y0 < y0 { y0 = hb_y0 }
-            }
-            if y0 < cn { cn = y0 }
-            is_arr[i] = cn
-            i -= 1
-        }
+    for i in 0:t.imgs.len {
+        im := &t.imgs[i]
+        br_track_sticky_meta(im.sticky_mode, im.y, im.h, im.sticky_top, im.sticky_orig_y, im.sticky_max_y, t.content_h, false, $&any_sticky, $&hdr_h, $&hdr_min_sc, $&non_hdr_sticky)
     }
-    t.imgs_pmax = ip
-    t.imgs_smin = is_arr
-
-    nl := t.lines.len
-    $lp := []int{}
-    $ls := []int{}
-    if nl > 0 {
-        $cm := -2147483647
-        for i in 0:nl {
-            sm := t.lines[i].sticky_mode
-            if sm != 0 {
-                any_sticky = true
-                st_top := t.lines[i].sticky_top
-                st_orig := t.lines[i].sticky_orig_y
-                st_max := t.lines[i].sticky_max_y
-                bot_in_hdr := st_top + (t.lines[i].y - st_orig) + t.lines[i].h + 4
-                if sm == 1 && st_top >= 0 && st_orig <= 32 && (st_max >= t.content_h - 120 || st_max >= 100000) && bot_in_hdr <= 140 {
-                    if bot_in_hdr > hdr_h { hdr_h = bot_in_hdr }
-                    msc := hcore.aq_max_i(0, st_orig - st_top)
-                    if msc > hdr_min_sc { hdr_min_sc = msc }
-                } else {
-                    non_hdr_sticky = true
-                }
-            }
-            pl := hstyle.br_paint_key(t.lines[i].paint_layer, t.lines[i].paint_sub)
-            if pl != 0 {
-                any_elev = true
-                eln.push(i)
-                eln_k.push(pl)
-                br_push_elev_layer_unique($&elyrs, pl)
-            }
-            $y1 := t.lines[i].y + t.lines[i].h + 16
-            sh_b := t.lines[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y1 := t.boxes[sh_b].y + t.boxes[sh_b].h + 16
-                if hb_y1 > y1 { y1 = hb_y1 }
-            }
-            if y1 > cm { cm = y1 }
-            lp.push(cm)
-            ls.push(0)
-        }
-        $cn := 2147483647
-        $i := nl - 1
-        while i >= 0 {
-            $y0 := t.lines[i].y - 16
-            sh_b := t.lines[i].scroll_host_bidx
-            if sh_b >= 0 && sh_b < nb {
-                hb_y0 := t.boxes[sh_b].y - 16
-                if hb_y0 < y0 { y0 = hb_y0 }
-            }
-            if y0 < cn { cn = y0 }
-            ls[i] = cn
-            i -= 1
-        }
+    for i in 0:t.lines.len {
+        ln := &t.lines[i]
+        br_track_sticky_meta(ln.sticky_mode, ln.y, ln.h, ln.sticky_top, ln.sticky_orig_y, ln.sticky_max_y, t.content_h, false, $&any_sticky, $&hdr_h, $&hdr_min_sc, $&non_hdr_sticky)
     }
-    for i in 1:elyrs.len {
-        lv := elyrs[i]
-        $j := i - 1
-        while j >= 0 && elyrs[j] > lv {
-            elyrs[j + 1] = elyrs[j]
-            j -= 1
-        }
-        elyrs[j + 1] = lv
-    }
-    $neg_cnt := 0
-    for i in 0:elyrs.len {
-        if elyrs[i] < 0 { neg_cnt += 1 }
-        else { <- }
-    }
-    $sbx := []int{}
-    $sbx_off := []int{}
-    $sbr := []int{}
-    $sbr_off := []int{}
-    $sim := []int{}
-    $sim_off := []int{}
-    $sln := []int{}
-    $sln_off := []int{}
-    br_bucket_elev_ids(&ebx, &ebx_k, &elyrs, $&sbx, $&sbx_off)
-    br_bucket_elev_ids(&ebr, &ebr_k, &elyrs, $&sbr, $&sbr_off)
-    br_bucket_elev_ids(&eim, &eim_k, &elyrs, $&sim, $&sim_off)
-    br_bucket_elev_ids(&eln, &eln_k, &elyrs, $&sln, $&sln_off)
-    t.lines_pmax = lp
-    t.lines_smin = ls
     t.has_sticky = any_sticky
     t.sticky_hdr_h = hdr_h
     t.sticky_hdr_min_sc = hdr_min_sc
     t.has_non_hdr_sticky = non_hdr_sticky
-    t.has_elevated = any_elev
-    t.elev_layers = elyrs
-    t.elev_box_ids = sbx
-    t.elev_bar_ids = sbr
-    t.elev_img_ids = sim
-    t.elev_line_ids = sln
-    t.elev_neg_count = neg_cnt
-    t.elev_box_off = sbx_off
-    t.elev_bar_off = sbr_off
-    t.elev_img_off = sim_off
-    t.elev_line_off = sln_off
-    t.display_list = hengine.eng_build_display_list(&t.boxes, &t.bars, &t.imgs, &t.lines, 0, t.anim_nav_seq)
+    max_items := hcore.aq_sel_i(xu_target_os() == 6, 65536, 262144)
+    t.display_list = hengine.eng_build_display_list(&t.boxes, &t.bars, &t.imgs, &t.lines, max_items, t.display_list.built_gen + 1)
     t.dl_valid = true
 }
 
@@ -513,9 +190,8 @@ pub fn (d &AqDesktop) br_tab_has_modal_overlay(ti int) bool {
     min_mw := (vw * 3) / 4
     min_mh := (vp_h * 3) / 4
     t := &d.br.tabs[ti]
-    for bi in 0:t.elev_box_ids.len {
-        ebi := t.elev_box_ids[bi]
-        bx := &t.boxes[ebi]
+    for bi in 0:t.boxes.len {
+        bx := &t.boxes[bi]
         if bx.sticky_mode == 2 && bx.paint_layer > 0 && bx.dom_nid > -2 && bx.has_bg && bx.alpha > 0 && bx.w >= min_mw && bx.h >= min_mh {
             << true
         }
@@ -865,41 +541,22 @@ pub fn (d $&AqDesktop) br_apply_select_option(opt_idx int) {
 
 fn (d $&AqDesktop) browser_exec_form_sub(form_dest string) bool {
     if form_dest.len == 0 || d.br.tabs.len == 0 { << false }
-    if hcore.aq_starts_with(&form_dest, "__REQ_MISSING__:") {
-        d.show_hud("Required field missing: " + form_dest[16:form_dest.len])
+    sub := hengine.eng_parse_form_submission(&form_dest)
+    if sub.kind == hengine.ENG_FORM_MISSING {
+        d.show_hud("Required field missing: " + sub.missing_field)
         << true
     }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
     cur_u := d.br.tabs[ti].url + ""
     d.br.dom_input_nid = -1
-    if hcore.aq_starts_with(&form_dest, "__POST_CT__|") {
-        rest := form_dest[12:form_dest.len]
-        nl1 := hcore.br_index_of(&rest, "\n", 0)
-        if nl1 > 0 {
-            post_dst := rest[0:nl1]
-            rest2 := rest[nl1 + 1 : rest.len]
-            nl2 := hcore.br_index_of(&rest2, "\n", 0)
-            if nl2 >= 0 && hcore.br_is_allowed_target_url(&cur_u, &post_dst) {
-                ct := rest2[0:nl2]
-                body := rest2[nl2 + 1 : rest2.len]
-                d.browser_submit_post_ct(post_dst, ct, body)
-            }
+    if sub.kind == hengine.ENG_FORM_POST {
+        if hcore.br_is_allowed_target_url(&cur_u, &sub.url) {
+            d.browser_submit_post_ct(sub.url, sub.content_type, sub.body)
         }
         << true
     }
-    if hcore.aq_starts_with(&form_dest, "__POST__|") {
-        rest_p := form_dest[9:form_dest.len]
-        bar_p := hcore.br_index_of(&rest_p, "|", 0)
-        if bar_p > 0 {
-            post_dst := rest_p[0:bar_p]
-            if hcore.br_is_allowed_target_url(&cur_u, &post_dst) {
-                d.browser_submit_post(post_dst, rest_p[bar_p + 1 : rest_p.len])
-            }
-        }
-        << true
-    }
-    if hcore.br_is_allowed_target_url(&cur_u, &form_dest) {
-        d.browser_navigate(form_dest, true)
+    if sub.kind == hengine.ENG_FORM_GET && hcore.br_is_allowed_target_url(&cur_u, &sub.url) {
+        d.browser_navigate(sub.url, true)
     }
     << true
 }
@@ -1020,19 +677,20 @@ pub fn (d $&AqDesktop) br_sync_tab_after_js(ti int) bool {
 }
 
 fn br_find_iframe_by_nid(tab &AqBrowserTab, if_nid int) int {
-    for i in 0:tab.iframe_nids.len {
-        if tab.iframe_nids[i] == if_nid && i < tab.iframes.len { << i }
+    for i in 0:tab.iframes.len {
+        if tab.iframes[i].nid == if_nid { << i }
     }
     << -1
 }
 
 fn br_iframe_screen_rect(tab &AqBrowserTab, wx int, vp_top int, ifi int, out_x $&int, out_y $&int, out_w $&int, out_h $&int) bool {
     if ifi < 0 || ifi >= tab.iframes.len { << false }
-    *out_x = wx + 8 + tab.iframe_x[ifi]
-    sc := hcore.aq_sel_i(tab.iframe_fixed[ifi], 0, tab.scroll_y)
-    *out_y = vp_top + tab.iframe_y[ifi] - sc
-    *out_w = tab.iframe_w[ifi]
-    *out_h = tab.iframe_h[ifi]
+    fr := &tab.iframes[ifi]
+    *out_x = wx + 8 + fr.x
+    sc := hcore.aq_sel_i(fr.fixed, 0, tab.scroll_y)
+    *out_y = vp_top + fr.y - sc
+    *out_w = fr.w
+    *out_h = fr.h
     << *out_w > 0 && *out_h > 0
 }
 
@@ -1040,10 +698,10 @@ fn br_drain_iframe_open_url(d $&AqDesktop, ti int, ifi int) {
     if ti < 0 || ti >= d.br.tabs.len || ifi < 0 || ifi >= d.br.tabs[ti].iframes.len { << }
     $open_u := ""
     $cur_u := ""
-    if d.br.tabs[ti].iframes[ifi].js_vm.pending_open_url.len > 0 {
-        open_u = d.br.tabs[ti].iframes[ifi].js_vm.pending_open_url + ""
-        cur_u = d.br.tabs[ti].iframes[ifi].url + ""
-        d.br.tabs[ti].iframes[ifi].js_vm.pending_open_url = ""
+    if d.br.tabs[ti].iframes[ifi].wv.js_vm.pending_open_url.len > 0 {
+        open_u = d.br.tabs[ti].iframes[ifi].wv.js_vm.pending_open_url + ""
+        cur_u = d.br.tabs[ti].iframes[ifi].wv.url + ""
+        d.br.tabs[ti].iframes[ifi].wv.js_vm.pending_open_url = ""
     }
     if open_u.len > 0 {
         open_low := hcore.br_to_lower_ascii(&open_u)
@@ -1059,11 +717,10 @@ fn br_drain_iframe_open_url(d $&AqDesktop, ti int, ifi int) {
     }
 }
 fn br_elev_cover_href(t &AqBrowserTab, cur_lyr int, doc_x int, doc_y int, hit_dn int) string {
-    $bi := t.elev_box_ids.len - 1
+    $bi := t.boxes.len - 1
     while bi >= 0 {
-        ebi := t.elev_box_ids[bi]
+        bx := &t.boxes[bi]
         bi -= 1
-        bx := &t.boxes[ebi]
         if hstyle.br_paint_key(bx.paint_layer, bx.paint_sub) == cur_lyr && bx.dom_nid > -2 && bx.w > 0 && bx.h > 0 {
             sdy := br_sticky_dy(bx.sticky_mode, bx.sticky_top, bx.sticky_orig_y, bx.sticky_max_y, t.scroll_y)
             edy := doc_y - sdy
@@ -1106,18 +763,19 @@ pub fn (d &AqDesktop) br_hit_doc_pos(mx int, my int, out_row $&int, out_col $&in
             $ih_h := 0
             if br_iframe_screen_rect(t, lay.wx, vp_top, ifi_hit, $&ix_h, $&iy_h, $&iw_h, $&ih_h) {
                 $ok_clip_h := true
-                if t.iframe_has_clip[ifi_hit] {
-                    sc_hc := hcore.aq_sel_i(t.iframe_fixed[ifi_hit], 0, t.scroll_y)
-                    cx0_h := lay.wx + 8 + t.iframe_cx0[ifi_hit]
-                    cy0_h := vp_top + t.iframe_cy0[ifi_hit] - sc_hc
-                    cx1_h := lay.wx + 8 + t.iframe_cx1[ifi_hit]
-                    cy1_h := vp_top + t.iframe_cy1[ifi_hit] - sc_hc
+                if t.iframes[ifi_hit].has_clip {
+                    fr_h := &t.iframes[ifi_hit]
+                    sc_hc := hcore.aq_sel_i(fr_h.fixed, 0, t.scroll_y)
+                    cx0_h := lay.wx + 8 + fr_h.cx0
+                    cy0_h := vp_top + fr_h.cy0 - sc_hc
+                    cx1_h := lay.wx + 8 + fr_h.cx1
+                    cy1_h := vp_top + fr_h.cy1 - sc_hc
                     if mx < cx0_h || mx >= cx1_h || my < cy0_h || my >= cy1_h { ok_clip_h = false }
                 }
                 if ok_clip_h && mx >= ix_h && mx < ix_h + iw_h && my >= iy_h && my < iy_h + ih_h {
                     *out_row = -1
                     *out_col = 0
-                    *out_href = "xjs-iframe:" + str(t.iframe_nids[ifi_hit]) + "|" + str(mx - ix_h) + "|" + str(my - iy_h) + "|" + str(iw_h) + "|" + str(ih_h)
+                    *out_href = "xjs-iframe:" + str(t.iframes[ifi_hit].nid) + "|" + str(mx - ix_h) + "|" + str(my - iy_h) + "|" + str(iw_h) + "|" + str(ih_h)
                     << true
                 }
             }
@@ -1192,11 +850,14 @@ pub fn (d &AqDesktop) br_hit_doc_pos(mx int, my int, out_row $&int, out_col $&in
     }
 
     if t.lines.len == 0 { << false }
-    start_li := hcore.aq_sel_i(t.lines_pmax.len == t.lines.len, br_cull_start_pmax(&t.lines_pmax, doc_y - 6), 0)
-    $best_r := hcore.aq_min_i(start_li, t.lines.len - 1)
-    for i in start_li:t.lines.len {
-        if t.lines_smin.len == t.lines.len && t.lines_smin[i] > doc_y + 40 { <- }
-        if doc_y >= t.lines[i].y { best_r = i }
+    $best_r := 0
+    $best_y := -2147483647
+    for i in 0:t.lines.len {
+        ly := t.lines[i].y
+        if doc_y >= ly && ly >= best_y {
+            best_y = ly
+            best_r = i
+        }
     }
     ln := &t.lines[best_r]
     ch_px := hstyle.br_est_char_px(ln.font_sz, ln.bold, ln.kind == hcore.BR_LINE_CODE)
@@ -2525,12 +2186,15 @@ pub fn (d $&AqDesktop) browser_run_deferred_js() bool {
     $next_nav := ""
     $serialized := ""
     $new_dark := d.br.tabs[ti].page_dark
+    off_def := d.br.offline_mode
+    rules_d := hengine.eng_clone_net_rules(&d.br.net_rules)
+    routes_d := hengine.eng_clone_routes(&d.br.routes)
     if true {
         br_ref := $&d.br
         unsafe {
             hcore.wasm_swap_desc((&ic_d) as *raw u64, (&br_ref.img_cache) as *raw u64)
         }
-        dom_changed = br_finish_deferred_js($&br_ref.tabs[ti].js_vm, &tab_u, $&ic_d, $&cks_d, $&nlog_d)
+        dom_changed = br_finish_deferred_js_ex($&br_ref.tabs[ti].js_vm, &tab_u, is_priv_def, off_def, $&ic_d, $&cks_d, $&nlog_d, &rules_d, &routes_d)
         unsafe {
             hcore.wasm_swap_desc((&br_ref.img_cache) as *raw u64, (&ic_d) as *raw u64)
             if !is_priv_def {
@@ -2544,7 +2208,7 @@ pub fn (d $&AqDesktop) browser_run_deferred_js() bool {
             }
         }
         next_nav = br_ref.tabs[ti].js_vm.pending_nav + ""
-        if br_has_valid_pending_nav(&tab_u, &next_nav) {
+        if hengine.eng_has_valid_pending_nav(&tab_u, &next_nav) {
             br_ref.tabs[ti].js_vm.pending_nav = ""
         } else {
             next_nav = ""

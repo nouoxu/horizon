@@ -713,12 +713,12 @@ fn js_v090_init_globals(vm $&JsVm, win int, genv int, nav int, intl_o int) {
     js_obj_set(vm, nc, "addEventListener", jv_native("et.add", nc))
     js_obj_set(vm, nc, "removeEventListener", jv_native("et.remove", nc))
     js_obj_set(vm, nc, "dispatchEvent", jv_native("et.dispatch", nc))
-    vm.net_conn_oid = nc
+    vm.plat.net_conn_oid = nc
     js_obj_set(vm, nav, "connection", jv_obj(nc))
 
     js_obj_set(vm, nav, "deviceMemory", jv_num(8.0))
     js_obj_set(vm, nav, "pdfViewerEnabled", jv_bool(false))
-    js_obj_set(vm, nav, "webdriver", jv_bool(vm.is_webdriver))
+    js_obj_set(vm, nav, "webdriver", jv_bool(vm.plat.is_webdriver))
 
     vk := js_new_obj(vm, -1)
     js_et_init(vm, vk)
@@ -731,7 +731,7 @@ fn js_v090_init_globals(vm $&JsVm, win int, genv int, nav int, intl_o int) {
     js_obj_set(vm, vk, "addEventListener", jv_native("et.add", vk))
     js_obj_set(vm, vk, "removeEventListener", jv_native("et.remove", vk))
     js_obj_set(vm, vk, "dispatchEvent", jv_native("et.dispatch", vk))
-    vm.virtual_kb_oid = vk
+    vm.plat.virtual_kb_oid = vk
     js_obj_set(vm, nav, "virtualKeyboard", jv_obj(vk))
 
     wco := js_new_obj(vm, -1)
@@ -743,7 +743,7 @@ fn js_v090_init_globals(vm $&JsVm, win int, genv int, nav int, intl_o int) {
     js_obj_set(vm, wco, "addEventListener", jv_native("et.add", wco))
     js_obj_set(vm, wco, "removeEventListener", jv_native("et.remove", wco))
     js_obj_set(vm, wco, "dispatchEvent", jv_native("et.dispatch", wco))
-    vm.wco_oid = wco
+    vm.plat.wco_oid = wco
     js_obj_set(vm, nav, "windowControlsOverlay", jv_obj(wco))
 
     // Document Picture-in-Picture
@@ -756,7 +756,7 @@ fn js_v090_init_globals(vm $&JsVm, win int, genv int, nav int, intl_o int) {
     js_obj_set(vm, dpip, "addEventListener", jv_native("et.add", dpip))
     js_obj_set(vm, dpip, "removeEventListener", jv_native("et.remove", dpip))
     js_obj_set(vm, dpip, "dispatchEvent", jv_native("et.dispatch", dpip))
-    vm.doc_pip_oid = dpip
+    vm.plat.doc_pip_oid = dpip
     js_bind_global(vm, win, genv, "documentPictureInPicture", jv_obj(dpip))
     js_bind_global(vm, win, genv, "DocumentPictureInPicture", jv_native("DocumentPictureInPicture", 0))
     js_bind_global(vm, win, genv, "DocumentPictureInPictureEvent", jv_native("DocumentPictureInPictureEvent", 0))
@@ -786,7 +786,7 @@ fn js_v090_init_globals(vm $&JsVm, win int, genv int, nav int, intl_o int) {
 pub fn js_v090_feed_speech_recognition(vm $&JsVm, transcript string, confidence f64, is_final bool) bool {
     $hit_any := false
     $oids := []int{}
-    for i in 0:vm.speech_rec_oids.len { oids.push(vm.speech_rec_oids[i]) }
+    for i in 0:vm.plat.speech_rec_oids.len { oids.push(vm.plat.speech_rec_oids[i]) }
     for i in 0:oids.len {
         sro := oids[i]
         if sro < 0 || sro >= vm.objs.len { -> }
@@ -818,8 +818,8 @@ pub fn js_v090_feed_speech_recognition(vm $&JsVm, transcript string, confidence 
 }
 
 pub fn js_v090_set_network_info(vm $&JsVm, eff_type string, downlink f64, rtt int, save_data bool) {
-    if vm.net_conn_oid < 0 || vm.net_conn_oid >= vm.objs.len { << }
-    nc := vm.net_conn_oid
+    if vm.plat.net_conn_oid < 0 || vm.plat.net_conn_oid >= vm.objs.len { << }
+    nc := vm.plat.net_conn_oid
     js_obj_set(vm, nc, "effectiveType", jv_str(eff_type + ""))
     js_obj_set(vm, nc, "downlink", jv_num(downlink))
     js_obj_set(vm, nc, "rtt", jv_num(f64(rtt)))
@@ -838,7 +838,7 @@ pub fn js_v090_set_network_info(vm $&JsVm, eff_type string, downlink f64, rtt in
 }
 
 pub fn js_v090_set_webdriver(vm $&JsVm, enabled bool) {
-    vm.is_webdriver = enabled
+    vm.plat.is_webdriver = enabled
     if vm.window_obj >= 0 && vm.window_obj < vm.objs.len {
         nv := js_obj_get(vm, vm.window_obj, &"navigator")
         if nv.kind == JS_OBJ && nv.id >= 0 && nv.id < vm.objs.len {
@@ -1489,11 +1489,11 @@ fn js_v090_handle_native(
         if aux >= 0 && aux < vm.objs.len {
             js_obj_set(vm, aux, "__v9_sr_active", jv_bool(true))
             $found := false
-            for i in 0:vm.speech_rec_oids.len {
-                if vm.speech_rec_oids[i] == aux { found = true
+            for i in 0:vm.plat.speech_rec_oids.len {
+                if vm.plat.speech_rec_oids[i] == aux { found = true
                     <- }
             }
-            if !found && vm.speech_rec_oids.len < 64 { vm.speech_rec_oids.push(aux) }
+            if !found && vm.plat.speech_rec_oids.len < 64 { vm.plat.speech_rec_oids.push(aux) }
             ev := js_make_ev_obj(vm, "start", false, false)
             os := js_obj_get(vm, aux, &"onstart")
             if os.kind == JS_FUNC || os.kind == JS_NATIVE {

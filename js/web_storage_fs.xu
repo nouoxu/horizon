@@ -157,9 +157,9 @@ fn js_v110_make_math_obj(vm $&JsVm, ctor string, op string, vals []JsVal, css_s 
 fn js_v110_opfs_ensure_dir(vm $&JsVm, parent_id int, name string) int {
     js_opfs_ensure_root(vm)
     cid := js_opfs_find_child(vm, parent_id, &name)
-    if cid >= 0 && vm.opfs_entries[cid].is_dir { << cid }
-    nid := vm.opfs_entries.len
-    vm.opfs_entries.push(JsOpfsEntry{
+    if cid >= 0 && vm.plat.opfs_entries[cid].is_dir { << cid }
+    nid := vm.plat.opfs_entries.len
+    vm.plat.opfs_entries.push(JsOpfsEntry{
         parent: parent_id,
         is_dir: true,
         name: name + "",
@@ -173,12 +173,12 @@ fn js_v110_opfs_ensure_dir(vm $&JsVm, parent_id int, name string) int {
 fn js_v110_opfs_put_file(vm $&JsVm, parent_id int, name string, data string, overwrite bool) int {
     js_opfs_ensure_root(vm)
     cid := js_opfs_find_child(vm, parent_id, &name)
-    if cid >= 0 && !vm.opfs_entries[cid].is_dir {
-        if overwrite { vm.opfs_entries[cid].data = data + "" }
+    if cid >= 0 && !vm.plat.opfs_entries[cid].is_dir {
+        if overwrite { vm.plat.opfs_entries[cid].data = data + "" }
         << cid
     }
-    nid := vm.opfs_entries.len
-    vm.opfs_entries.push(JsOpfsEntry{
+    nid := vm.plat.opfs_entries.len
+    vm.plat.opfs_entries.push(JsOpfsEntry{
         parent: parent_id,
         is_dir: false,
         name: name + "",
@@ -190,8 +190,8 @@ fn js_v110_opfs_put_file(vm $&JsVm, parent_id int, name string, data string, ove
 }
 
 pub fn js_v110_set_picker_files(vm $&JsVm, names []string, data []string) {
-    vm.picker_file_names = names
-    vm.picker_file_data = data
+    vm.plat.picker_file_names = names
+    vm.plat.picker_file_data = data
 }
 
 // ============================================================
@@ -340,11 +340,11 @@ fn js_v110_handle_native(
     if *nm == "showOpenFilePicker" {
         dir_id := js_v110_opfs_ensure_dir(vm, 0, "__fsa_picker")
         $handles := []JsVal{}
-        if vm.picker_file_names.len > 0 {
-            for i in 0:vm.picker_file_names.len {
+        if vm.plat.picker_file_names.len > 0 {
+            for i in 0:vm.plat.picker_file_names.len {
                 $dat := ""
-                if i < vm.picker_file_data.len { dat = vm.picker_file_data[i] + "" }
-                fid := js_v110_opfs_put_file(vm, dir_id, vm.picker_file_names[i] + "", dat, true)
+                if i < vm.plat.picker_file_data.len { dat = vm.plat.picker_file_data[i] + "" }
+                fid := js_v110_opfs_put_file(vm, dir_id, vm.plat.picker_file_names[i] + "", dat, true)
                 handles.push(js_opfs_make_handle(vm, fid))
             }
         } else {
@@ -922,42 +922,42 @@ fn js_v110_handle_native(
         tag := js_arg_str(vm, args, 0, "")
         if tag.len == 0 { << js_v060_rej_type(vm, "PeriodicSync tag required") }
         $found := false
-        for i in 0:vm.sw_periodic_tags.len {
-            if vm.sw_periodic_tags[i] == tag { found = true
+        for i in 0:vm.plat.sw_periodic_tags.len {
+            if vm.plat.sw_periodic_tags[i] == tag { found = true
                 <- }
         }
-        if !found { vm.sw_periodic_tags.push(tag) }
+        if !found { vm.plat.sw_periodic_tags.push(tag) }
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v11n.ps.getTags" {
         $out := []JsVal{}
-        for i in 0:vm.sw_periodic_tags.len { out.push(jv_str(vm.sw_periodic_tags[i] + "")) }
+        for i in 0:vm.plat.sw_periodic_tags.len { out.push(jv_str(vm.plat.sw_periodic_tags[i] + "")) }
         << js_v060_res_prom(vm, jv_arr(js_new_arr(vm, out)))
     }
     if *nm == "v11n.ps.unregister" {
         tag := js_arg_str(vm, args, 0, "")
         $keep := []string{}
-        for i in 0:vm.sw_periodic_tags.len {
-            if vm.sw_periodic_tags[i] != tag { keep.push(vm.sw_periodic_tags[i] + "") }
+        for i in 0:vm.plat.sw_periodic_tags.len {
+            if vm.plat.sw_periodic_tags[i] != tag { keep.push(vm.plat.sw_periodic_tags[i] + "") }
         }
-        vm.sw_periodic_tags = keep
+        vm.plat.sw_periodic_tags = keep
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v11n.bf.fetch" {
         bid := js_arg_str(vm, args, 0, "")
         if bid.len == 0 { << js_v060_rej_type(vm, "BackgroundFetch id required") }
         $found := false
-        for i in 0:vm.sw_bg_fetch_ids.len {
-            if vm.sw_bg_fetch_ids[i] == bid { found = true
+        for i in 0:vm.plat.sw_bg_fetch_ids.len {
+            if vm.plat.sw_bg_fetch_ids[i] == bid { found = true
                 <- }
         }
-        if !found { vm.sw_bg_fetch_ids.push(bid + "") }
+        if !found { vm.plat.sw_bg_fetch_ids.push(bid + "") }
         << js_v060_res_prom(vm, jv_obj(js_v110_make_bg_fetch_reg(vm, bid)))
     }
     if *nm == "v11n.bf.get" {
         bid := js_arg_str(vm, args, 0, "")
-        for i in 0:vm.sw_bg_fetch_ids.len {
-            if vm.sw_bg_fetch_ids[i] == bid {
+        for i in 0:vm.plat.sw_bg_fetch_ids.len {
+            if vm.plat.sw_bg_fetch_ids[i] == bid {
                 << js_v060_res_prom(vm, jv_obj(js_v110_make_bg_fetch_reg(vm, bid)))
             }
         }
@@ -965,28 +965,28 @@ fn js_v110_handle_native(
     }
     if *nm == "v11n.bf.getIds" {
         $out := []JsVal{}
-        for i in 0:vm.sw_bg_fetch_ids.len { out.push(jv_str(vm.sw_bg_fetch_ids[i] + "")) }
+        for i in 0:vm.plat.sw_bg_fetch_ids.len { out.push(jv_str(vm.plat.sw_bg_fetch_ids[i] + "")) }
         << js_v060_res_prom(vm, jv_arr(js_new_arr(vm, out)))
     }
     if *nm == "v11n.bf.abort" { << js_v060_res_prom(vm, jv_bool(true)) }
     if *nm == "v11n.bf.match" { << js_v060_res_prom(vm, jv_undef()) }
     if *nm == "v11n.bf.matchAll" { << js_v060_res_prom(vm, jv_arr(js_new_arr(vm, []JsVal{}))) }
     if *nm == "v11n.np.enable" {
-        vm.sw_nav_preload_on = true
+        vm.plat.sw_nav_preload_on = true
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v11n.np.disable" {
-        vm.sw_nav_preload_on = false
+        vm.plat.sw_nav_preload_on = false
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v11n.np.setHeader" {
-        vm.sw_nav_preload_hdr = js_arg_str(vm, args, 0, "true")
+        vm.plat.sw_nav_preload_hdr = js_arg_str(vm, args, 0, "true")
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v11n.np.getState" {
         so := js_new_obj(vm, -1)
-        js_obj_set(vm, so, "enabled", jv_bool(vm.sw_nav_preload_on))
-        js_obj_set(vm, so, "headerValue", jv_str(vm.sw_nav_preload_hdr + ""))
+        js_obj_set(vm, so, "enabled", jv_bool(vm.plat.sw_nav_preload_on))
+        js_obj_set(vm, so, "headerValue", jv_str(vm.plat.sw_nav_preload_hdr + ""))
         << js_v060_res_prom(vm, jv_obj(so))
     }
     if *nm == "v11n.ci.add" {
@@ -995,16 +995,16 @@ fn js_v110_handle_native(
             ct := js_obj_get(vm, args[0].id, &"title").s
             if cid.len > 0 {
                 $updated := false
-                for i in 0:vm.sw_content_ids.len {
-                    if vm.sw_content_ids[i] == cid {
-                        vm.sw_content_titles[i] = ct
+                for i in 0:vm.plat.sw_content_ids.len {
+                    if vm.plat.sw_content_ids[i] == cid {
+                        vm.plat.sw_content_titles[i] = ct
                         updated = true
                         <-
                     }
                 }
                 if !updated {
-                    vm.sw_content_ids.push(cid)
-                    vm.sw_content_titles.push(ct)
+                    vm.plat.sw_content_ids.push(cid)
+                    vm.plat.sw_content_titles.push(ct)
                 }
             }
         }
@@ -1012,10 +1012,10 @@ fn js_v110_handle_native(
     }
     if *nm == "v11n.ci.getAll" {
         $out := []JsVal{}
-        for i in 0:vm.sw_content_ids.len {
+        for i in 0:vm.plat.sw_content_ids.len {
             it := js_new_obj(vm, -1)
-            js_obj_set(vm, it, "id", jv_str(vm.sw_content_ids[i] + ""))
-            js_obj_set(vm, it, "title", jv_str(vm.sw_content_titles[i] + ""))
+            js_obj_set(vm, it, "id", jv_str(vm.plat.sw_content_ids[i] + ""))
+            js_obj_set(vm, it, "title", jv_str(vm.plat.sw_content_titles[i] + ""))
             out.push(jv_obj(it))
         }
         << js_v060_res_prom(vm, jv_arr(js_new_arr(vm, out)))
@@ -1024,14 +1024,14 @@ fn js_v110_handle_native(
         cid := js_arg_str(vm, args, 0, "")
         $kids := []string{}
         $ktit := []string{}
-        for i in 0:vm.sw_content_ids.len {
-            if vm.sw_content_ids[i] != cid {
-                kids.push(vm.sw_content_ids[i] + "")
-                ktit.push(vm.sw_content_titles[i] + "")
+        for i in 0:vm.plat.sw_content_ids.len {
+            if vm.plat.sw_content_ids[i] != cid {
+                kids.push(vm.plat.sw_content_ids[i] + "")
+                ktit.push(vm.plat.sw_content_titles[i] + "")
             }
         }
-        vm.sw_content_ids = kids
-        vm.sw_content_titles = ktit
+        vm.plat.sw_content_ids = kids
+        vm.plat.sw_content_titles = ktit
         << js_v060_res_prom(vm, jv_undef())
     }
 

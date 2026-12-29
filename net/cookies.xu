@@ -1,0 +1,402 @@
+@"github.com/xu-language/horizon/net"
+
+hcore #"github.com/xu-language/horizon/core"
+#strings
+#time
+
+fn br_http_month_num(m &string) int {
+    ml := hcore.br_to_lower_ascii(m)
+    if ml == "jan" { << 1 }
+    if ml == "feb" { << 2 }
+    if ml == "mar" { << 3 }
+    if ml == "apr" { << 4 }
+    if ml == "may" { << 5 }
+    if ml == "jun" { << 6 }
+    if ml == "jul" { << 7 }
+    if ml == "aug" { << 8 }
+    if ml == "sep" { << 9 }
+    if ml == "oct" { << 10 }
+    if ml == "nov" { << 11 }
+    if ml == "dec" { << 12 }
+    << 0
+}
+
+fn br_days_from_civil(y_in int, m int, d int) i64 {
+    $y := y_in
+    if m <= 2 { y -= 1 }
+    $era := 0
+    if y >= 0 { era = y / 400 } else { era = (y - 399) / 400 }
+    yoe := y - era * 400
+    $m2 := m
+    if m > 2 { m2 = m - 3 } else { m2 = m + 9 }
+    doy := (153 * m2 + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    << i64(era) * i64(146097) + i64(doe) - i64(719468)
+}
+
+pub fn br_parse_http_date_ms(raw &string) i64 {
+    s := strings.trim_space(raw)
+    if s.len < 16 { << i64(-1) }
+    $rest := s + ""
+    cm := hcore.br_index_of(&rest, ",", 0)
+    if cm >= 0 {
+        rest = strings.trim_space(&rest[cm + 1 : rest.len])
+    } else {
+        sp0 := hcore.br_index_of(&rest, " ", 0)
+        if sp0 > 0 { rest = strings.trim_space(&rest[sp0 + 1 : rest.len]) }
+    }
+    // Split space/hyphen tokens cleanly
+    $toks := []string{}
+    $cur := ""
+    for i in 0:rest.len {
+        c := rest[i] & 255
+        if c == 32 || c == 9 || c == 45 {
+            if cur.len > 0 {
+                toks.push(cur)
+                cur = ""
+            }
+        } else {
+            cur.push_byte(c)
+        }
+    }
+    if cur.len > 0 { toks.push(cur) }
+    if toks.len < 4 { << i64(-1) }
+    $day := 0
+    $mon := 0
+    $yr := 0
+    $hms := ""
+    m0 := br_http_month_num(&toks[0])
+    if m0 > 0 {
+        // asctime: Nov 6 08:49:37 1994
+        if toks.len < 4 { << i64(-1) }
+        mon = m0
+        day = hcore.br_parse_px_int(&toks[1], -1)
+        hms = toks[2] + ""
+        yr = hcore.br_parse_px_int(&toks[3], -1)
+    } else {
+        // IMF-fixdate / RFC 850: 06 Nov 1994 08:49:37 [GMT]
+        if toks.len < 4 { << i64(-1) }
+        day = hcore.br_parse_px_int(&toks[0], -1)
+        mon = br_http_month_num(&toks[1])
+        yr = hcore.br_parse_px_int(&toks[2], -1)
+        if toks[2].len == 2 && yr >= 0 {
+            if yr >= 70 { yr += 1900 } else { yr += 2000 }
+        }
+        hms = toks[3] + ""
+    }
+    if yr < 1970 || yr > 9999 || mon < 1 || mon > 12 || day < 1 || day > 31 { << i64(-1) }
+    tp := strings.split(&hms, ":")
+    if tp.len != 3 { << i64(-1) }
+    hh := hcore.br_parse_px_int(&tp[0], -1)
+    mm := hcore.br_parse_px_int(&tp[1], -1)
+    ss := hcore.br_parse_px_int(&tp[2], -1)
+    if hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 60 { << i64(-1) }
+    days := br_days_from_civil(yr, mon, day)
+    secs := days * i64(86400) + i64(hh * 3600 + mm * 60 + ss)
+    << secs * i64(1000)
+}
+
+pub fn br_clone_cookies(src &[]hcore.AqHttpCookie) []hcore.AqHttpCookie {
+    $out := []hcore.AqHttpCookie{}
+    for i in 0:src.len {
+        c := &src[i]
+        out.push(hcore.AqHttpCookie{
+            domain: c.domain + "", path: c.path + "", name: c.name + "", val: c.val + "",
+            secure: c.secure, http_only: c.http_only, host_only: c.host_only,
+            expires_ms: c.expires_ms, same_site: c.same_site
+        })
+    }
+    << out
+}
+
+fn br_is_public_suffix(d &string) bool {
+    if d.len == 0 { << true }
+    dot := hcore.br_index_of(d, ".", 0)
+    if dot < 0 { << true }
+    if *d == "co.uk" || *d == "org.uk" || *d == "ac.uk" || *d == "gov.uk" ||
+       *d == "com.cn" || *d == "net.cn" || *d == "org.cn" || *d == "gov.cn" || *d == "edu.cn" ||
+       *d == "co.jp" || *d == "ne.jp" || *d == "or.jp" || *d == "ac.jp" || *d == "go.jp" ||
+       *d == "com.au" || *d == "net.au" || *d == "gov.au" || *d == "edu.au" || *d == "org.au" ||
+       *d == "co.kr" || *d == "or.kr" || *d == "ne.kr" ||
+       *d == "com.tw" || *d == "gov.tw" || *d == "edu.tw" || *d == "org.tw" ||
+       *d == "com.hk" || *d == "gov.hk" || *d == "edu.hk" || *d == "org.hk" ||
+       *d == "com.br" || *d == "co.in" || *d == "co.nz" || *d == "co.za" ||
+       *d == "com.sg" || *d == "com.my" || *d == "com.mx" || *d == "com.ar" ||
+       *d == "co.id" || *d == "com.tr" || *d == "com.ua" || *d == "com.vn" || *d == "co.th" ||
+       *d == "github.io" || *d == "gitlab.io" || *d == "pages.dev" || *d == "workers.dev" ||
+       *d == "vercel.app" || *d == "netlify.app" || *d == "herokuapp.com" || *d == "appspot.com" ||
+       *d == "cloudfront.net" || *d == "s3.amazonaws.com" || *d == "azurewebsites.net" ||
+       *d == "firebaseapp.com" || *d == "web.app" || *d == "eu.org" {
+        << true
+    }
+    << false
+}
+
+pub fn br_cookie_domain_matches_ex(host_low &string, dom_low &string, host_only bool) bool {
+    if host_low.len == 0 || dom_low.len == 0 { << false }
+    $d := *dom_low + ""
+    if (d[0] & 255) == 46 { d = d[1:d.len] }
+    if d.len == 0 { << false }
+    if *host_low == d { << true }
+    if host_only { << false }
+    if br_is_public_suffix(&d) { << false }
+    if host_low.len > d.len + 1 && hcore.aq_ends_with(host_low, "." + d) { << true }
+    << false
+}
+
+pub fn br_cookie_domain_matches(host_low &string, dom_low &string) bool {
+    << br_cookie_domain_matches_ex(host_low, dom_low, false)
+}
+
+pub fn br_cookie_path_matches(req_path &string, ck_path &string) bool {
+    if ck_path.len == 0 || *ck_path == "/" { << true }
+    $p := *req_path + ""
+    qm := hcore.br_index_of(&p, "?", 0)
+    if qm >= 0 { p = p[0:qm] }
+    if p.len == 0 { p = "/" }
+    if p == *ck_path { << true }
+    if hcore.aq_starts_with(&p, *ck_path) {
+        if hcore.aq_ends_with(ck_path, "/") { << true }
+        if p.len > ck_path.len && (p[ck_path.len] & 255) == 47 { << true }
+    }
+    << false
+}
+
+pub fn br_cookie_header_for_req_site(
+    cookies &[]hcore.AqHttpCookie,
+    host &string,
+    path &string,
+    is_tls bool,
+    for_js bool,
+    is_same_site bool,
+    is_top_nav_get bool
+) string {
+    if cookies.len == 0 || host.len == 0 { << "" }
+    hl := hcore.br_to_lower_ascii(host)
+    now_ms := i64(time.now_time().sec) * i64(1000) + i64(time.now_time().nsec / 1000000)
+    $out := ""
+    for i in 0:cookies.len {
+        c := &cookies[i]
+        if c.domain.len == 0 || c.name.len == 0 { -> }
+        if c.expires_ms > i64(0) && c.expires_ms <= now_ms { -> }
+        if c.secure && !is_tls { -> }
+        if c.http_only && for_js { -> }
+        if !is_same_site {
+            if c.same_site == 2 { -> }
+            if c.same_site == 1 && !is_top_nav_get { -> }
+            if c.same_site == 0 && !c.secure { -> }
+        }
+        if !br_cookie_domain_matches_ex(&hl, &c.domain, c.host_only) { -> }
+        if !br_cookie_path_matches(path, &c.path) { -> }
+        if out.len > 0 { out = out + "; " }
+        out = out + c.name + "=" + c.val
+    }
+    << out
+}
+
+pub fn br_cookie_header_for_req(cookies &[]hcore.AqHttpCookie, host &string, path &string, is_tls bool, for_js bool) string {
+    << br_cookie_header_for_req_site(cookies, host, path, is_tls, for_js, true, true)
+}
+
+pub fn br_cookie_store_header_tls(cookies $&[]hcore.AqHttpCookie, host &string, raw_sc &string, is_http_resp bool, is_https bool) {
+    if host.len == 0 || raw_sc.len == 0 { << }
+    hl := hcore.br_to_lower_ascii(host)
+    parts := strings.split(raw_sc, ";")
+    if parts.len == 0 { << }
+    nv := strings.trim_space(&parts[0])
+    eq := hcore.br_index_of(&nv, "=", 0)
+    if eq <= 0 { << }
+    cname := hcore.br_sanitize_hdr_part(&nv[0:eq])
+    cval := hcore.br_sanitize_hdr_part(&nv[eq + 1 : nv.len])
+    if cname.len == 0 { << }
+    $dom := hl + ""
+    $cpath := "/"
+    $is_sec := false
+    $is_ho := false
+    $is_host_only := true
+    $del_c := false
+    now_ms := i64(time.now_time().sec) * i64(1000) + i64(time.now_time().nsec / 1000000)
+    $has_max_age := false
+    $max_age_exp := i64(0)
+    $has_expires := false
+    $expires_ep := i64(0)
+    $same_site := 1
+    $has_domain_attr := false
+    $domain_valid := true
+    for pi in 1:parts.len {
+        at := strings.trim_space(&parts[pi])
+        at_low := hcore.br_to_lower_ascii(&at)
+        if at_low == "secure" {
+            is_sec = true
+            ->
+        }
+        if at_low == "httponly" {
+            if is_http_resp { is_ho = true }
+            ->
+        }
+        aeq := hcore.br_index_of(&at, "=", 0)
+        if aeq > 0 {
+            ak := hcore.br_to_lower_ascii(&strings.trim_space(&at[0:aeq]))
+            av := strings.trim_space(&at[aeq + 1 : at.len])
+            if ak == "domain" {
+                has_domain_attr = true
+                $dl := hcore.br_to_lower_ascii(&av)
+                if dl.len > 0 && (dl[0] & 255) == 46 { dl = dl[1:dl.len] }
+                if dl.len == 0 || hcore.br_is_numeric_ip_literal(&hl) || br_is_public_suffix(&dl) || !br_cookie_domain_matches_ex(&hl, &dl, false) {
+                    domain_valid = false
+                } else {
+                    dom = dl
+                    is_host_only = false
+                }
+            } else if ak == "path" {
+                if av.len > 0 && (av[0] & 255) == 47 {
+                    cpath = hcore.br_sanitize_hdr_part(&av)
+                }
+            } else if ak == "max-age" {
+                ma := hcore.br_parse_px_int(&av, -999999)
+                if ma != -999999 {
+                    has_max_age = true
+                    if ma <= 0 {
+                        del_c = true
+                    } else {
+                        max_age_exp = now_ms + i64(ma) * i64(1000)
+                    }
+                } else if av == "0" || hcore.aq_starts_with(&av, "-") {
+                    has_max_age = true
+                    del_c = true
+                }
+            } else if ak == "expires" {
+                ep := br_parse_http_date_ms(&av)
+                if ep >= i64(0) {
+                    has_expires = true
+                    expires_ep = ep
+                }
+            } else if ak == "samesite" {
+                ss_low := hcore.br_to_lower_ascii(&av)
+                if ss_low == "strict" { same_site = 2 }
+                else if ss_low == "lax" { same_site = 1 }
+                else if ss_low == "none" { same_site = 0 }
+            }
+        }
+    }
+    if has_domain_attr && !domain_valid { << }
+    if same_site == 0 && !is_sec { << }
+    $final_exp := i64(0)
+    if has_max_age {
+        final_exp = max_age_exp
+    } else if has_expires {
+        if expires_ep <= now_ms {
+            del_c = true
+        } else {
+            final_exp = expires_ep
+        }
+    }
+    if del_c {
+        for i in 0:cookies.len {
+            if cookies[i].domain == dom && cookies[i].name == cname && cookies[i].path == cpath {
+                if !is_http_resp && cookies[i].http_only { -> }
+                if cookies[i].secure && !is_https { -> }
+                cookies[i].domain = ""
+                cookies[i].path = ""
+                cookies[i].name = ""
+                cookies[i].val = ""
+                cookies[i].secure = false
+                cookies[i].http_only = false
+                cookies[i].host_only = false
+                cookies[i].expires_ms = i64(0)
+                cookies[i].same_site = 0
+            }
+        }
+        <<
+    }
+    if is_sec && !is_https { << }
+    $empty_slot := -1
+    for i in 0:cookies.len {
+        if cookies[i].domain == dom && cookies[i].name == cname && cookies[i].path == cpath {
+            if !is_http_resp && cookies[i].http_only { << }
+            if cookies[i].secure && !is_https { << }
+            cookies[i].val = cval
+            cookies[i].secure = is_sec
+            cookies[i].http_only = is_ho
+            cookies[i].host_only = is_host_only
+            cookies[i].expires_ms = final_exp
+            cookies[i].same_site = same_site
+            <<
+        }
+        if empty_slot < 0 && (cookies[i].domain.len == 0 || (cookies[i].expires_ms > i64(0) && cookies[i].expires_ms <= now_ms)) {
+            empty_slot = i
+        }
+    }
+    if empty_slot >= 0 {
+        cookies[empty_slot].domain = dom
+        cookies[empty_slot].path = cpath
+        cookies[empty_slot].name = cname
+        cookies[empty_slot].val = cval
+        cookies[empty_slot].secure = is_sec
+        cookies[empty_slot].http_only = is_ho
+        cookies[empty_slot].host_only = is_host_only
+        cookies[empty_slot].expires_ms = final_exp
+        cookies[empty_slot].same_site = same_site
+        <<
+    }
+    if cookies.len >= 1024 {
+        $ev_idx := 0
+        if !is_http_resp {
+            ev_idx = -1
+            for i in 0:cookies.len {
+                if !cookies[i].http_only {
+                    ev_idx = i
+                    <-
+                }
+            }
+            if ev_idx < 0 { << }
+        }
+        cookies[ev_idx].domain = dom
+        cookies[ev_idx].path = cpath
+        cookies[ev_idx].name = cname
+        cookies[ev_idx].val = cval
+        cookies[ev_idx].secure = is_sec
+        cookies[ev_idx].http_only = is_ho
+        cookies[ev_idx].host_only = is_host_only
+        cookies[ev_idx].expires_ms = final_exp
+        cookies[ev_idx].same_site = same_site
+        <<
+    }
+    cookies.push(hcore.AqHttpCookie{domain: dom, path: cpath, name: cname, val: cval, secure: is_sec, http_only: is_ho, host_only: is_host_only, expires_ms: final_exp, same_site: same_site})
+}
+
+pub fn br_cookie_store_header_ex(cookies $&[]hcore.AqHttpCookie, host &string, raw_sc &string, is_http_resp bool) {
+    br_cookie_store_header_tls(cookies, host, raw_sc, is_http_resp, true)
+}
+
+pub fn br_active_cookie_count(cookies &[]hcore.AqHttpCookie) int {
+    now_ms := i64(time.now_time().sec) * i64(1000) + i64(time.now_time().nsec / 1000000)
+    $cnt := 0
+    for i in 0:cookies.len {
+        c := &cookies[i]
+        if c.domain.len > 0 && c.name.len > 0 && !(c.expires_ms > i64(0) && c.expires_ms <= now_ms) {
+            cnt += 1
+        }
+    }
+    << cnt
+}
+
+pub fn br_clone_net_log(src &[]hcore.AqNetLogEntry) []hcore.AqNetLogEntry {
+    $out := []hcore.AqNetLogEntry{}
+    for i in 0:src.len {
+        e := &src[i]
+        out.push(hcore.AqNetLogEntry{method: e.method + "", url: e.url + "", status: e.status, remote_ip: e.remote_ip + "", bytes: e.bytes, hops: e.hops, set_ck_cnt: e.set_ck_cnt, has_auth: e.has_auth, tls_verified: e.tls_verified})
+    }
+    << out
+}
+
+pub fn br_push_net_log(log $&[]hcore.AqNetLogEntry, entry hcore.AqNetLogEntry) {
+    if log.len >= 24 {
+        for i in 0:(log.len - 1) {
+            log[i] = log[i + 1]
+        }
+        log[log.len - 1] = entry
+        <<
+    }
+    log.push(entry)
+}

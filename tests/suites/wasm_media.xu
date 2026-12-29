@@ -1,0 +1,1103 @@
+@"github.com/xu-language/horizon/tests/suites"
+
+hcore #"github.com/xu-language/horizon/core"
+hplat #"github.com/xu-language/horizon/platform"
+hdom #"github.com/xu-language/horizon/dom"
+himg #"github.com/xu-language/horizon/img"
+hmedia #"github.com/xu-language/horizon/media"
+hwasm #"github.com/xu-language/horizon/wasm"
+hnet #"github.com/xu-language/horizon/net"
+hstyle #"github.com/xu-language/horizon/style"
+hjs #"github.com/xu-language/horizon/js"
+hengine #"github.com/xu-language/horizon/engine"
+hbrowser #"github.com/xu-language/horizon/browser"
+#encoding/base64
+#math
+#media/video
+#media/wav
+#strings
+
+pub fn suite_wasm_and_js_wasm_api(fails $&int) {
+    // 1. Direct Wasm Fib(10) = 55 and IEEE f64 hypot(3, 4) = 5.0
+    fib_raw := hwasm.wasm_build_demo_fib()
+    $m_fib := hwasm.wasm_decode_module(&fib_raw)
+    $i_fib := hwasm.wasm_instantiate_limited($&m_fib, 100000)
+    rep_fib := hwasm.wasm_call_export($&m_fib, $&i_fib, "fib", &[hwasm.WasmVal{kind: hwasm.WASM_T_I32, iv: 10, fv: 0.0, hi: i64(0)}])
+    t_check("wasm.fib_10", m_fib.ok && i_fib.ok && rep_fib.ok && rep_fib.results.len == 1 && rep_fib.results[0].iv == 55, fails)
+
+    f64_raw := hwasm.wasm_build_demo_f64()
+    $m_f64 := hwasm.wasm_decode_module(&f64_raw)
+    $i_f64 := hwasm.wasm_instantiate_limited($&m_f64, 100000)
+    rep_f64 := hwasm.wasm_call_export($&m_f64, $&i_f64, "hypot", &[hwasm.WasmVal{kind: hwasm.WASM_T_I32, iv: 3, fv: 0.0, hi: i64(0)}, hwasm.WasmVal{kind: hwasm.WASM_T_I32, iv: 4, fv: 0.0, hi: i64(0)}])
+    t_check("wasm.ieee_f64_hypot", rep_f64.ok && rep_f64.results.len == 1 && math.abs(rep_f64.results[0].fv - 5.0) < 0.0001, fails)
+
+    // 2. call_indirect type mismatch must trap cleanly
+    bad_tbl := t_make_wasm_bad_table()
+    $m_bad := hwasm.wasm_decode_module(&bad_tbl)
+    $i_bad := hwasm.wasm_instantiate_limited($&m_bad, 10000)
+    rep_bad := hwasm.wasm_call_export($&m_bad, $&i_bad, "bad", &[]hwasm.WasmVal{})
+    t_check("wasm.call_indirect_trap", m_bad.ok && i_bad.ok && !rep_bad.ok, fails)
+
+    // 3. Real JS WebAssembly.validate / compile / instantiate + vm clone independence
+    add_raw := t_make_wasm_add()
+    $arr_s := "["
+    for bi in 0:add_raw.len {
+        if bi > 0 { arr_s = arr_s + "," }
+        arr_s = arr_s + str(add_raw[bi] & 255)
+    }
+    arr_s = arr_s + "]"
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    wjs := "var wb = new Uint8Array(" + arr_s + ");\n" +
+        "var vOk = WebAssembly.validate(wb) && !WebAssembly.validate(new Uint8Array([1, 2, 3]));\n" +
+        "var iSum = 0;\n" +
+        "WebAssembly.instantiate(wb).then(res => { iSum = res.instance.exports.add(19, 23); });\n"
+    _ := hjs.js_eval_script($&vm, &wjs)
+    wres := hjs.js_eval_script($&vm, &"vOk && iSum === 42;")
+    $vm_c := hjs.js_vm_clone(&vm)
+    t_check("wasm.js_api_and_clone", wres.kind == hjs.JS_BOOL && wres.b && vm_c.wasm_insts.len == 1, fails)
+}
+
+pub fn suite_img_and_svg(fails $&int) {
+    $rw := 0
+    $rh := 0
+    $bad_png := ""
+    hwasm.wasm_push_bytes($&bad_png, &[0x89, 80, 78, 71, 13, 10, 26, 10])
+    pix_bad := himg.br_decode_raster_scaled(&bad_png, 32, 32, $&rw, $&rh)
+    t_check("img.reject_corrupt_png", pix_bad.len == 0 && rw == 0 && rh == 0, fails)
+
+    svg := "<svg width=\"48\" height=\"48\" viewBox=\"0 0 48 48\">" +
+           "<linearGradient id=\"g\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">" +
+           "<stop offset=\"0%\" stop-color=\"#38BDF8\"/><stop offset=\"100%\" stop-color=\"#A78BFA\"/></linearGradient>" +
+           "<g transform=\"translate(4, 4)\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" rx=\"6\" fill=\"url(#g)\"/></g>" +
+           "<path d=\"M 8 24 L 40 24\" stroke=\"#FFFFFF\" stroke-width=\"3\"/></svg>"
+    $sw := 0
+    $sh := 0
+    pix_svg := himg.br_rasterize_svg(&svg, 48, 48, 0x000000, $&sw, $&sh)
+    $nz_alpha := 0
+    for pi in 0:pix_svg.len {
+        if ((pix_svg[pi] >> u32(24)) & u32(255)) > u32(0) {
+            nz_alpha += 1
+        }
+    }
+    t_check("svg.gradient_transform_path", sw == 48 && sh == 48 && pix_svg.len == 48 * 48 && nz_alpha > 500, fails)
+}
+
+pub fn suite_media_audio_video_playback(fails $&int) {
+    // 1. Real WAV data URI -> <audio controls> + HTMLMediaElement + Web Audio
+    tone := wav.synth_tone_pcm16(440.0, 250, 22050, 0.5)
+    wav_bytes := wav.encode_pcm16(22050, 2, &tone)
+    wav_b64 := hjs.js_b64_encode_bytes(&wav_bytes)
+    wav_uri := "data:audio/wav;base64," + wav_b64
+
+    html_a := "<!doctype html><html><body><audio id='aud' controls src='" + wav_uri + "'></audio></body></html>"
+    $vm_a := hjs.js_vm_new("https://test.local/audio", &html_a, false)
+    js_a := "var a = document.getElementById('aud');\n" +
+            "var log = [];\n" +
+            "a.addEventListener('play', function(){ log.push('play'); });\n" +
+            "a.addEventListener('playing', function(){ log.push('playing'); });\n" +
+            "a.addEventListener('pause', function(){ log.push('pause'); });\n" +
+            "a.addEventListener('seeking', function(){ log.push('seeking'); });\n" +
+            "a.addEventListener('seeked', function(){ log.push('seeked'); });\n" +
+            "a.addEventListener('volumechange', function(){ log.push('vol'); });\n" +
+            "var preOk = a.readyState === 4 && a.duration > 0.2 && a.paused === true && a.controls === true && a.canPlayType('audio/wav') === 'probably';\n" +
+            "var pr = a.play();\n" +
+            "var playOk = preOk && (pr && typeof pr.then === 'function') && a.paused === false;\n" +
+            "a.currentTime = 0.1; a.volume = 0.5; a.muted = true; a.loop = true;\n" +
+            "var propOk = a.currentTime >= 0.09 && a.currentTime <= 0.11 && a.volume === 0.5 && a.muted === true && a.loop === true;\n" +
+            "a.pause();\n" +
+            "var au2 = new Audio('" + wav_uri + "');\n" +
+            "var ctorOk = au2.tagName === 'AUDIO' && au2.readyState === 4 && au2.duration > 0.2;\n" +
+            "var ac = new AudioContext(); var osc = ac.createOscillator(); var gn = ac.createGain();\n" +
+            "osc.type = 'triangle'; osc.frequency.value = 523.25; gn.gain.value = 0.7; osc.connect(gn); osc.start();\n" +
+            "var waOk = ac.state === 'running' && osc.__submitted > 0;\n" +
+            "window.__media_a_ok = playOk && propOk && a.paused === true && ctorOk && waOk && log.join(',') === 'play,playing,seeking,seeked,vol,vol,pause';\n"
+    _ := hjs.js_eval_script($&vm_a, &js_a)
+    t_check("media.html5_audio_and_webaudio", hjs.js_obj_get(&vm_a, vm_a.window_obj, &"__media_a_ok").b, fails)
+
+    // Verify Audio tick progression and ended event
+    aud_nid := hdom.js_dom_query_one(&vm_a.dom, 0, &"#aud")
+    aud_idx := hjs.js_media_find(&vm_a, aud_nid)
+    if aud_idx >= 0 {
+        vm_a.media_players[aud_idx].looped = false
+        vm_a.media_players[aud_idx].paused = false
+        _ := hmedia.br_media_tick($&vm_a.media_players[aud_idx], 100)
+        t_check("media.audio_tick_advances_cursor", vm_a.media_players[aud_idx].audio_cursor > 0 && vm_a.media_players[aud_idx].current_time_ms >= 180, fails)
+        ev_end := hmedia.br_media_tick($&vm_a.media_players[aud_idx], 200)
+        t_check("media.audio_reaches_ended", (ev_end & 2) != 0 && vm_a.media_players[aud_idx].ended && vm_a.media_players[aud_idx].paused, fails)
+    } else {
+        t_check("media.audio_player_found", false, fails)
+    }
+
+    // 2. Real AVI-MJPEG data URI -> <video> layout + rendered frame + click controls
+    f0 := test_solid_rgba(32, 24, 210, 40, 40)
+    f1 := test_solid_rgba(32, 24, 30, 200, 40)
+    f2 := test_solid_rgba(32, 24, 40, 60, 220)
+    frames := [f0, f1, f2]
+    av_tone := wav.synth_tone_pcm16(392.0, 300, 48000, 0.4)
+    av_clip := wav.clip_from_pcm16(48000, 2, av_tone)
+    avi_bytes := video.encode_avi_mjpeg(&frames, 10, &av_clip, true) >>> (err) {
+        _ := err
+        t_check("media.encode_avi_mjpeg", false, fails)
+        <<
+    }
+    avi_uri := "data:video/avi;base64," + hjs.js_b64_encode_bytes(&avi_bytes)
+    html_v := "<!doctype html><html><body><video id='vid' controls width='160' height='120' src='" + avi_uri + "'></video></body></html>"
+
+    $br := hbrowser.aq_browser_state_new_loading("https://test.local/video")
+    br.tabs[0].dom_html = html_v + ""
+    br.tabs[0].js_vm = hjs.js_vm_new("https://test.local/video", &html_v, false)
+    br.sync_tab_canvases(0)
+    vid_nid := hdom.js_dom_query_one(&br.tabs[0].js_vm.dom, 0, &"#vid")
+    vidx := hjs.js_media_find(&br.tabs[0].js_vm, vid_nid)
+    t_check("media.video_decoded_meta", vidx >= 0 && br.tabs[0].js_vm.media_players[vidx].video_width == 32 && br.tabs[0].js_vm.media_players[vidx].video_height == 24 && br.tabs[0].js_vm.media_players[vidx].cur_frame_idx == 0, fails)
+
+    mkey := "media:" + str(br.tabs[0].js_vm.vm_id) + ":" + str(vid_nid)
+    ck_idx := himg.br_cache_find(&br.img_cache, &mkey)
+    t_check("media.video_rendered_cache", ck_idx >= 0 && br.img_cache[ck_idx].ok && br.img_cache[ck_idx].w == 160 && br.img_cache[ck_idx].h == 120 && br.img_cache[ck_idx].pixels.len == 160 * 120, fails)
+
+    // Verify layout produces BR_REP_IMG box with xjs-media:<nid>
+    $v_cache := hstyle.br_css_cache_new()
+    $v_ttl := ""
+    $v_l := []hstyle.AqDomLine{}
+    $v_b := []hstyle.AqDomBox{}
+    $v_im := []hstyle.AqDomImg{}
+    $v_br := []hstyle.AqDomBar{}
+    $v_ai := []string{}
+    $v_ay := []int{}
+    $v_bg := -1
+    $v_kfs := []hstyle.BrKeyframeRule{}
+    $v_mots := []hstyle.BrMotionNode{}
+    _ := hstyle.br_layout_document_ex(&html_v, &"https://test.local/video", "v", 800, false, true, 100, $&br.img_cache, $&v_cache, $&v_ttl, $&v_l, $&v_b, $&v_im, $&v_br, $&v_ai, $&v_ay, $&v_bg, -1, -1, -1, $&v_kfs, $&v_mots)
+    $found_media_im := false
+    for ii in 0:v_im.len {
+        if v_im[ii].href == "xjs-media:" + str(vid_nid) {
+            found_media_im = true
+        }
+    }
+    t_check("media.video_layout_box", found_media_im, fails)
+
+    // Click play button (bottom-left at x=18, y=104), advance frames, then click seek
+    if vidx >= 0 {
+        act_play := hmedia.br_media_handle_click($&br.tabs[0].js_vm.media_players[vidx], 18, 104, 160, 120)
+        t_check("media.video_click_play", act_play == "play" && br.has_active_media(), fails)
+        _ := br.tick_tab_media(0, 150)
+        vidx2 := hjs.js_media_find(&br.tabs[0].js_vm, vid_nid)
+        t_check("media.video_frame_stepped", vidx2 >= 0 && br.tabs[0].js_vm.media_players[vidx2].cur_frame_idx >= 1, fails)
+        act_seek := hmedia.br_media_handle_click($&br.tabs[0].js_vm.media_players[vidx2], 64, 104, 160, 120)
+        t_check("media.video_click_seek", act_seek == "seek" && br.tabs[0].js_vm.media_players[vidx2].current_time_ms > 150, fails)
+        act_mute := hmedia.br_media_handle_click($&br.tabs[0].js_vm.media_players[vidx2], 140, 104, 160, 120)
+        t_check("media.video_click_mute", act_mute == "mute" && br.tabs[0].js_vm.media_players[vidx2].muted, fails)
+    }
+
+    // 3. CSS3 fixes: ::before rgba blend, padding-top: 56.25%, @container + CSS.supports
+    html_css3 := "<!doctype html><html><head><style>" +
+        "body { margin: 0; background: #FFFFFF; }" +
+        "#aspectWrap { width: 320px; }" +
+        "#aspect { padding-top: 56.25%; background: #EEEEEE; }" +
+        "#skel { width: 100px; height: 20px; background: #FFFFFF; position: relative; }" +
+        "#skel::before { content: ''; position: absolute; left: 0; top: 0; width: 100px; height: 20px; background: rgba(0, 0, 0, 0.1); }" +
+        "#cqwrap { container-type: inline-size; width: 500px; }" +
+        "@container (min-width: 400px) { #cqbox { width: 44px; height: 44px; background: #123456; } }" +
+        "</style></head><body><div id='aspectWrap'><div id='aspect'></div></div><div id='skel'></div><div id='cqwrap'><div id='cqbox'></div></div></body></html>"
+    $c3_cache := hstyle.br_css_cache_new()
+    $c3_ttl := ""
+    $c3_l := []hstyle.AqDomLine{}
+    $c3_b := []hstyle.AqDomBox{}
+    $c3_im := []hstyle.AqDomImg{}
+    $c3_br := []hstyle.AqDomBar{}
+    $c3_ai := []string{}
+    $c3_ay := []int{}
+    $c3_bg := -1
+    $c3_kfs := []hstyle.BrKeyframeRule{}
+    $c3_mots := []hstyle.BrMotionNode{}
+    _ := hstyle.br_layout_document_ex(&html_css3, &"https://test.local/css3", "c3", 800, false, true, 100, $&br.img_cache, $&c3_cache, $&c3_ttl, $&c3_l, $&c3_b, $&c3_im, $&c3_br, $&c3_ai, $&c3_ay, $&c3_bg, -1, -1, -1, $&c3_kfs, $&c3_mots)
+    $ok_aspect := false
+    $ok_rgba_before := false
+    $ok_cq := false
+    for bi in 0:c3_b.len {
+        bx := &c3_b[bi]
+        if bx.w == 320 && bx.h >= 176 && bx.h <= 184 { ok_aspect = true }
+        if bx.w == 100 && bx.h == 20 && bx.has_bg {
+            rc := (bx.bg >> 16) & 255
+            gc := (bx.bg >> 8) & 255
+            bc := bx.bg & 255
+            if rc > 200 && rc < 250 && gc > 200 && bc > 200 { ok_rgba_before = true }
+        }
+        if bx.w == 44 && bx.h == 44 && bx.has_bg && bx.bg == 0x123456 { ok_cq = true }
+    }
+    t_check("css3.padding_top_56_25_pct", ok_aspect, fails)
+    t_check("css3.before_rgba_alpha_blend", ok_rgba_before, fails)
+    t_check("css3.at_container_min_width", ok_cq, fails)
+
+    // 4. JS thrown error formatting + CSS.supports('container-type') + real MSE MediaSource/SourceBuffer
+    $vm_err := hjs.js_vm_new("https://test.local/err", &"<!doctype html><html><body></body></html>", false)
+    _ := hjs.js_eval_script($&vm_err, &"throw new TypeError('boom');")
+    t_check("js.thrown_typeerror_formatted", vm_err.last_err == "TypeError: boom", fails)
+
+    avi_b64 := hjs.js_b64_encode_bytes(&avi_bytes)
+    $vm_mse := hjs.js_vm_new("https://test.local/mse", &"<!doctype html><html><body><video id='mv' controls width='160' height='120'></video></body></html>", false)
+    mse_script := "var sup1 = CSS.supports('container-type', 'inline-size');" +
+        "var ms1 = MediaSource.isTypeSupported('video/mp4; codecs=\"avc1.42E01E\"');" +
+        "var ms0 = MediaSource.isTypeSupported('video/mp4; codecs=\"bogus999\"');" +
+        "var ms = new MediaSource();" +
+        "var evs = [];" +
+        "var sbRef = null;" +
+        "ms.addEventListener('sourceopen', function() {" +
+        "  evs.push('open:' + ms.readyState);" +
+        "  sbRef = ms.addSourceBuffer('video/avi');" +
+        "  sbRef.addEventListener('updatestart', function() { evs.push('us'); });" +
+        "  sbRef.addEventListener('update', function() { evs.push('u'); });" +
+        "  sbRef.addEventListener('updateend', function() { evs.push('ue'); });" +
+        "});" +
+        "var mv = document.getElementById('mv');" +
+        "mv.src = URL.createObjectURL(ms);" +
+        "var rawArr = Uint8Array.fromBase64('" + avi_b64 + "');" +
+        "sbRef.appendBuffer(rawArr);" +
+        "var bufLen = sbRef.buffered.length;" +
+        "ms.endOfStream();" +
+        "sup1 + '|' + ms1 + '|' + ms0 + '|' + ms.readyState + '|' + bufLen + '|' + evs.join(',') + '|' + mv.videoWidth + 'x' + mv.videoHeight;"
+    mse_out := hjs.js_to_str(&vm_mse, &hjs.js_eval_script($&vm_mse, &mse_script))
+    ms1_exp := hcore.aq_sel_s(hmedia.br_media_has_h264(), "true", "false")
+    t_check("mse.full_pipeline_events_and_decode", mse_out == "true|" + ms1_exp + "|false|ended|1|open:open,us,u,ue|32x24", fails)
+
+    // 5. Real H.264+AAC MP4 file:// + <track> WebVTT + poster via sync_tab_canvases (guarded if fixtures present)
+    h264_probe := hplat.try_read("/tmp/xum_test_fixtures/sample_h264_aac.mp4", "")
+    if h264_probe.len > 0 {
+        html_real := "<!doctype html><html><body><video id='h264v' controls poster='file:///tmp/xum_test_fixtures/poster.png' width='320' height='180' src='file:///tmp/xum_test_fixtures/sample_h264_aac.mp4'><track kind='subtitles' default src='file:///tmp/xum_test_fixtures/sample.vtt'></video></body></html>"
+        $br_r := hbrowser.aq_browser_state_new_loading("file:///tmp/xum_test_fixtures/demo.html")
+        br_r.tabs[0].dom_html = html_real + ""
+        br_r.tabs[0].js_vm = hjs.js_vm_new("file:///tmp/xum_test_fixtures/demo.html", &html_real, false)
+        br_r.sync_tab_canvases(0)
+        rnid := hdom.js_dom_query_one(&br_r.tabs[0].js_vm.dom, 0, &"#h264v")
+        ridx := hjs.js_media_find(&br_r.tabs[0].js_vm, rnid)
+        t_check("media.real_h264_aac_mp4_poster_track", ridx >= 0 && br_r.tabs[0].js_vm.media_players[ridx].has_video && br_r.tabs[0].js_vm.media_players[ridx].video_width == 160 && br_r.tabs[0].js_vm.media_players[ridx].video_height == 90 && br_r.tabs[0].js_vm.media_players[ridx].has_audio && br_r.tabs[0].js_vm.media_players[ridx].subtitles.len >= 1 && br_r.tabs[0].js_vm.media_players[ridx].poster_pixels.len > 0 && br_r.tabs[0].js_vm.media_players[ridx].poster_w > 0 && br_r.tabs[0].js_vm.media_players[ridx].poster_h > 0 && br_r.tabs[0].js_vm.media_players[ridx].cur_frame_pixels.len > 0, fails)
+    }
+
+    // 6. JS VM regressions discovered during real-world player bootstrap (global var<->window sync,
+    //    function-level var hoisting across untaken branches/for..of, >1200-key object literals, deep guard)
+    reg_html := "<!doctype html><html><body></body></html>"
+    $vm_reg := hjs.js_vm_new("https://example.com/reg.html", &reg_html, false)
+    $big_src := "var big = {"
+    for bi in 0:1300 {
+        if bi > 0 { big_src = big_src + "," }
+        big_src = big_src + "k" + str(bi) + ":" + str(bi)
+    }
+    big_src = big_src + "};"
+    reg_script := "var g_sync_obj = {a: 7};" +
+        "let g_lex_only = 1;" +
+        "function hoistInner(){ if (false) { for (var e of []) {} } else { e = 'inner_e'; } return e; }" +
+        "function hoistOuter(flag){ if (flag) { var e = 'x'; } else { e = 'outer_e'; } var r = hoistInner(); return e + ':' + r; }" +
+        big_src +
+        "var ternSrc = 'true ? 1 : 0';" +
+        "var stackOk = false; try { (function rec(){ return rec(); })(); } catch (ex) { stackOk = String(ex).indexOf('RangeError') >= 0 || String(ex).indexOf('stack') >= 0; }" +
+        "var ok1 = (g_sync_obj === window.g_sync_obj && window.g_sync_obj.a === 7 && typeof window.g_lex_only === 'undefined');" +
+        "var ok2 = (hoistOuter(false) === 'outer_e:inner_e' && typeof window.e === 'undefined');" +
+        "var ok3 = (Object.keys(big).length === 1300 && big.k1299 === 1299);" +
+        "ok1 + '|' + ok2 + '|' + ok3 + '|' + stackOk;"
+    reg_out := hjs.js_to_str(&vm_reg, &hjs.js_eval_script($&vm_reg, &reg_script))
+    t_check("js.player_bootstrap_regressions", reg_out == "true|true|true|true", fails)
+}
+
+pub fn suite_round17_xuos_fonts_and_wasm(fails $&int) {
+    // 1. Verify assets/cjk.ttf exceeds old 384-page VMO cap, fits 2048-page VMO limit, and rasterizes CJK glyphs
+    cjk_raw := hplat.try_read("assets/cjk.ttf", "")
+    cjk_fits_vmo := cjk_raw.len > 384 * 4096 && cjk_raw.len <= 2048 * 4096
+    cjk_ok := t_check_cjk_ttf(&cjk_raw)
+    t_check("polish17.cjk_ttf_parses_and_fits_xuos_vmo",
+        cjk_fits_vmo && cjk_ok,
+        fails)
+}
+
+pub fn suite_m21_webfonts_svg_canvas_media_wasm_engine(fails $&int) {
+    // 1. Track A: WOFF2 -> TTF decode + rejection + multi-subset @font-face sync
+    bad_w2 := hnet.br_woff2_to_ttf(&"wOFF0000")
+    $head_tbl := ""
+    for _ in 0:54 { head_tbl.push_byte(0) }
+    comp_w2 := t_brotli_comp(&head_tbl)
+    $w2 := "wOF2"
+    t_m21_push_u32_be($&w2, 0x00010000) // flavor
+    t_m21_push_u32_be($&w2, 48 + 6 + comp_w2.len) // length
+    w2.push_byte(0)
+    w2.push_byte(1) // numTables = 1
+    w2.push_byte(0)
+    w2.push_byte(0) // reserved (u16)
+    t_m21_push_u32_be($&w2, 12 + 16 + 56) // totalSfntSize
+    t_m21_push_u32_be($&w2, comp_w2.len) // totalCompressedSize
+    t_m21_push_u32_be($&w2, 0x00010000) // major/minor version
+    t_m21_push_u32_be($&w2, 0) // metaOffset
+    t_m21_push_u32_be($&w2, 0) // metaLength
+    t_m21_push_u32_be($&w2, 0) // metaOrigLength
+    t_m21_push_u32_be($&w2, 0) // privOffset
+    t_m21_push_u32_be($&w2, 0) // privLength
+    // Table directory entry: flags=63 (custom 4-byte tag), tag="head", origLen=54
+    w2.push_byte(63)
+    w2.push_str("head")
+    w2.push_byte(54)
+    w2.push_str(comp_w2)
+    ttf_out := hnet.br_woff2_to_ttf(&w2)
+    $ttf_magic := 0
+    if ttf_out.len >= 4 {
+        ttf_magic = ((ttf_out[0] & 255) << 24) | ((ttf_out[1] & 255) << 16) | ((ttf_out[2] & 255) << 8) | (ttf_out[3] & 255)
+    }
+    w2_uri := "data:font/woff2;base64," + base64.encode_to_string(w2 + "")
+    w2_css := "@font-face { font-family: 'M21Face'; src: url('" + w2_uri + "') format('woff2'); }"
+    $w2_cache := []himg.AqImgCacheEntry{}
+    hstyle.br_extract_and_fetch_webfonts(&w2_css, &"https://wf.test/s.css", $&w2_cache)
+    want_w2_k := "wf:m21face|" + w2_uri
+    w2_cidx := himg.br_cache_find(&w2_cache, &want_w2_k)
+    $fb_vars := []hstyle.AqCssVar{}
+    fb_rules := hstyle.br_parse_stylesheet_ex(&".fb { font-family: 'M21Face', 'BackupFace', sans-serif; }", false, 1200, $&fb_vars)
+    fb_res := hstyle.br_resolve_rule_ex(&fb_rules, &fb_vars, "div", &"", &"fb", &"", false)
+    wf_ok := bad_w2.len == 0 && hnet.br_is_valid_ttf_sfnt(&ttf_out) && ttf_magic == 0x00010000 &&
+        w2_cidx >= 0 && w2_cache[w2_cidx].raw_body == ttf_out && fb_res.font_fam == "m21face,backupface"
+    if !wf_ok {
+        println("[DIAG m21.woff2] bad_len=" + str(bad_w2.len) + " ttf_len=" + str(ttf_out.len) + " magic=" + str(ttf_magic) + " cidx=" + str(w2_cidx) + " fam=" + fb_res.font_fam)
+    }
+    t_check("m21.woff2_to_ttf_and_webfont_sync", wf_ok, fails)
+
+    // 2. Track B: ICO decode, animated GIF tick, SVG <style> + <clipPath> + display:none + preserveAspectRatio
+    $ico := ""
+    t_m21_push_u16_le($&ico, 0) // reserved
+    t_m21_push_u16_le($&ico, 1) // type=1 (ICO)
+    t_m21_push_u16_le($&ico, 1) // count=1
+    ico.push_byte(2) // width=2
+    ico.push_byte(2) // height=2
+    ico.push_byte(0)
+    ico.push_byte(0)
+    t_m21_push_u16_le($&ico, 1) // planes
+    t_m21_push_u16_le($&ico, 32) // bpp
+    t_m21_push_u32_le($&ico, 40 + 16 + 8) // bytesInRes
+    t_m21_push_u32_le($&ico, 22) // imageOffset
+    // BITMAPINFOHEADER (40 bytes)
+    t_m21_push_u32_le($&ico, 40)
+    t_m21_push_u32_le($&ico, 2)
+    t_m21_push_u32_le($&ico, 4) // 2 * 2 (XOR + AND)
+    t_m21_push_u16_le($&ico, 1)
+    t_m21_push_u16_le($&ico, 32)
+    t_m21_push_u32_le($&ico, 0)
+    t_m21_push_u32_le($&ico, 16)
+    for _ in 0:16 { ico.push_byte(0) }
+    // 4 BGRA pixels (bottom-up): pure red (B=0,G=0,R=255,A=255)
+    for _ in 0:4 {
+        ico.push_byte(0)
+        ico.push_byte(0)
+        ico.push_byte(255)
+        ico.push_byte(255)
+    }
+    for _ in 0:8 { ico.push_byte(0) } // AND mask
+    $iw := 0
+    $ih := 0
+    ico_probe := himg.br_probe_raster_dims(&ico, $&iw, $&ih)
+    $dw := 0
+    $dh := 0
+    ico_px := himg.br_decode_raster_scaled(&ico, 2, 2, $&dw, $&dh)
+    ico_r0 := (int(ico_px[0]) >> 16) & 255
+
+    $ic := []himg.AqImgCacheEntry{}
+    $gif_px := [u32(0xFFFF0000), u32(0xFFFF0000), u32(0xFFFF0000), u32(0xFFFF0000), u32(0xFF00FF00), u32(0xFF00FF00), u32(0xFF00FF00), u32(0xFF00FF00)]
+    $gif_d := [100, 100]
+    gidx := himg.br_cache_store_gif_anim($&ic, "gif:m21", 2, 2, gif_px, gif_d, 2, 0, 1000)
+    gif_has := himg.br_img_cache_has_anim_gifs(&ic)
+    gif_tick0 := himg.br_img_cache_tick_gifs($&ic, 1050)
+    gif_tick1 := himg.br_img_cache_tick_gifs($&ic, 1150)
+
+    svg_doc := "<svg width='20' height='20' viewBox='0 0 20 20' preserveAspectRatio='xMidYMid meet'>" +
+        "<style>.hi{fill:#ff0000;}.gone{display:none;}</style>" +
+        "<clipPath id='cp'><rect x='0' y='0' width='10' height='20'/></clipPath>" +
+        "<rect class='hi' x='0' y='0' width='20' height='20' clip-path='url(#cp)'/>" +
+        "<rect class='gone' x='0' y='0' width='20' height='20' fill='#00ff00'/></svg>"
+    $sw := 0
+    $sh := 0
+    svg_px := himg.br_rasterize_svg(&svg_doc, 20, 20, 0x000000, $&sw, $&sh)
+    $svg_in_ok := false
+    $svg_out_ok := false
+    if sw == 20 && sh == 20 && svg_px.len == 400 {
+        p_in := svg_px[10 * 20 + 4]
+        p_out := svg_px[10 * 20 + 16]
+        svg_in_ok = ((int(p_in) >> 16) & 255) > 200 && ((int(p_in) >> 8) & 255) < 30 && ((int(p_in) >> 24) & 255) > 200
+        svg_out_ok = ((int(p_out) >> 24) & 255) == 0
+    }
+    t_check("m21.ico_gif_anim_and_svg_css_clip",
+        ico_probe && iw == 2 && ih == 2 && dw == 2 && dh == 2 && ico_px.len == 4 && ico_r0 == 255 &&
+        gidx >= 0 && gif_has && !gif_tick0 && gif_tick1 && ic[gidx].anim_idx == 1 && ic[gidx].pixels[0] == 0xFF00FF00 &&
+        svg_in_ok && svg_out_ok, fails)
+
+    // 3. Track C: Canvas2D RGBA compositing, pattern, gradient, 9-arg drawImage, ccw arc, clip, shadow, ImageData + 7-arg putImageData
+    $wv_c := hengine.webview_new(hengine.engine_config_default())
+    wv_c.load_html("https://m21.canvas/", &"<canvas id='s' width='4' height='4'></canvas><canvas id='c' width='20' height='20'></canvas>")
+    c_js := "var s = document.getElementById('s'); var sctx = s.getContext('2d');\n" +
+        "sctx.fillStyle = '#00ff00'; sctx.fillRect(0, 0, 4, 4);\n" +
+        "var c = document.getElementById('c'); var ctx = c.getContext('2d');\n" +
+        "var pat = ctx.createPattern(s, 'repeat'); ctx.fillStyle = pat; ctx.fillRect(0, 0, 4, 4);\n" +
+        "var p0 = ctx.getImageData(1, 1, 1, 1);\n" +
+        "var grd = ctx.createLinearGradient(0, 0, 10, 0);\n" +
+        "grd.addColorStop(0, '#ff0000'); grd.addColorStop(0.5, '#ffff00'); grd.addColorStop(1, '#0000ff');\n" +
+        "ctx.fillStyle = grd; ctx.fillRect(4, 0, 6, 4);\n" +
+        "ctx.save(); ctx.beginPath(); ctx.rect(0, 10, 6, 6); ctx.clip();\n" +
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 10, 12, 6); ctx.restore();\n" +
+        "var pClipIn = ctx.getImageData(2, 12, 1, 1).data[0];\n" +
+        "var pClipOut = ctx.getImageData(9, 12, 1, 1).data[3];\n" +
+        "ctx.globalCompositeOperation = 'copy'; ctx.fillStyle = 'rgba(10, 20, 30, 0.5)'; ctx.fillRect(14, 0, 4, 4);\n" +
+        "ctx.globalCompositeOperation = 'source-over';\n" +
+        "ctx.drawImage(s, 0, 0, 2, 2, 14, 14, 2, 2);\n" +
+        "var pDraw = ctx.getImageData(15, 15, 1, 1).data;\n" +
+        "ctx.beginPath(); ctx.arc(10, 8, 3, 0, Math.PI, true); ctx.stroke();\n" +
+        "ctx.shadowBlur = 2; ctx.shadowColor = 'rgba(0,0,255,0.5)'; ctx.fillRect(0, 18, 2, 2);\n" +
+        "var id = ctx.createImageData(2, 2); id.data[0] = 123; id.data[1] = 45; id.data[2] = 67; id.data[3] = 255;\n" +
+        "ctx.putImageData(id, 6, 6, 0, 0, 2, 2);\n" +
+        "var g = ctx.getImageData(6, 6, 2, 2);\n" +
+        "(p0.data instanceof Uint8ClampedArray && p0.data[1] > 200 && pClipIn > 200 && pClipOut === 0 && pDraw[1] > 200 && g.data instanceof Uint8ClampedArray && g.data[0] === 123 && g.data[1] === 45) ? 'OK' : JSON.stringify({p0:p0.data[1],ci:pClipIn,co:pClipOut,pd:pDraw[1],g0:g.data[0]});"
+    c_res := wv_c.eval_js(&c_js)
+    if c_res != "OK" {
+        println("[DIAG m21.canvas] c_res=" + c_res + " err=" + wv_c.last_err)
+    }
+    wv_c.close()
+    t_check("m21.canvas2d_rgba_pattern_clip_drawimage_imagedata", c_res == "OK", fails)
+
+    // 4. Track D: Media HLS, WebVTT, canPlayType, TimeRanges, seeking, lifecycle, per-VM cache key isolation
+    pl_media := hmedia.br_media_parse_hls_playlist(&"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:5.0,\nseg1.ts\n#EXTINF:4.0,\nseg2.ts\n#EXT-X-ENDLIST\n", &"https://cdn.example/live/master.m3u8")
+    pl_master := hmedia.br_media_parse_hls_playlist(&"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/idx.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nhi/idx.m3u8\n", &"https://cdn.example/live/master.m3u8")
+    vtt_cues := hmedia.br_media_parse_webvtt(&"WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nHello Horizon\n")
+    mp4_cpt := hmedia.br_media_can_play_type(&"video/mp4")
+    cpt_ok := hmedia.br_media_can_play_type(&"audio/wav") == "probably" &&
+        (mp4_cpt.len == 0 || mp4_cpt == "probably" || mp4_cpt == "maybe") &&
+        hmedia.br_media_can_play_type(&"video/bogus-codec").len == 0
+
+    $wv_m1 := hengine.webview_new(hengine.engine_config_default())
+    $wv_m2 := hengine.webview_new(hengine.engine_config_default())
+    $ic_m := []himg.AqImgCacheEntry{}
+    $m_nr := []hengine.EngineNetPolicyRule{}
+    $m_rt := []hengine.EngineRouteRule{}
+    wv_m1.load_html("https://m1.media/", &"<video id='v'><source src='a.mp4' type='video/mp4'></video>")
+    wv_m2.load_html("https://m2.media/", &"<video id='v'><source src='b.mp4' type='video/mp4'></video>")
+    _ := wv_m1.eval_js(&"var v = document.getElementById('v'); v.canPlayType('video/mp4');")
+    _ := wv_m2.eval_js(&"var v = document.getElementById('v'); v.canPlayType('video/mp4');")
+    m_tr := wv_m1.eval_js(&"var v = document.getElementById('v'); (typeof v.seeking === 'boolean' && v.buffered && typeof v.buffered.length === 'number' && v.seekable && v.played && typeof v.buffered.start === 'function' && typeof v.buffered.end === 'function') ? 'OK' : 'BAD';")
+    vnid1 := hdom.js_dom_query_one(&wv_m1.js_vm.dom, 0, &"#v")
+    vnid2 := hdom.js_dom_query_one(&wv_m2.js_vm.dom, 0, &"#v")
+    _ := hengine.eng_sync_vm_media($&wv_m1.js_vm, $&ic_m, false, true, 100, &m_nr, &m_rt)
+    _ := hengine.eng_sync_vm_media($&wv_m2.js_vm, $&ic_m, false, true, 100, &m_nr, &m_rt)
+    k_m1 := "media:" + str(wv_m1.js_vm.vm_id) + ":" + str(vnid1)
+    k_m2 := "media:" + str(wv_m2.js_vm.vm_id) + ":" + str(vnid2)
+    iso_ok := wv_m1.js_vm.vm_id != wv_m2.js_vm.vm_id && k_m1 != k_m2 &&
+        himg.br_cache_find(&ic_m, &k_m1) >= 0 && himg.br_cache_find(&ic_m, &k_m2) >= 0
+    wv_m1.close()
+    wv_m2.close()
+    t_check("m21.media_hls_vtt_canplay_timeranges_isolation",
+        !pl_media.is_master && pl_media.seg_urls.len == 2 && pl_media.seg_urls[0] == "https://cdn.example/live/seg1.ts" &&
+        pl_master.is_master && pl_master.variant_url == "https://cdn.example/live/low/idx.m3u8" &&
+        vtt_cues.len == 1 && vtt_cues[0].start_ms == 1000 && vtt_cues[0].end_ms == 3500 &&
+        cpt_ok && m_tr == "OK" && iso_ok, fails)
+
+    // 5. Track E: WebAssembly JS API (Errors, Memory detach, Table, Global, Module introspection, importObject JS callback + i64 + multi-value + frozen exports + compileStreaming/instantiateStreaming)
+    wasm_re := t_m21_make_wasm_reentrant_mv()
+    wasm_tr := t_m21_make_wasm_trap()
+    $vm_w := hjs.js_vm_new("https://m21.wasm/", &"", false)
+    w_js := "var bytes = " + t_m21_bytes_to_js_u8arr(&wasm_re) + ";\n" +
+        "var trapBytes = " + t_m21_bytes_to_js_u8arr(&wasm_tr) + ";\n" +
+        "var errProtoOk = (new WebAssembly.CompileError('c') instanceof Error) && (new WebAssembly.LinkError('l') instanceof Error) && (new WebAssembly.RuntimeError('r') instanceof Error);\n" +
+        "var compErr = false; try { new WebAssembly.Module(new Uint8Array([0,1,2,3])); } catch (e) { compErr = e instanceof WebAssembly.CompileError; }\n" +
+        "var mod = new WebAssembly.Module(bytes);\n" +
+        "var linkErr = false; try { new WebAssembly.Instance(mod, {}); } catch (e) { linkErr = e instanceof WebAssembly.LinkError; }\n" +
+        "var inst = new WebAssembly.Instance(mod, { env: { cb: function(x) { return x * 2; } } });\n" +
+        "var hostRet = inst.exports.callHost(10);\n" +
+        "var pairRet = inst.exports.pair(7);\n" +
+        "var i64Ret = inst.exports.inc64(41n);\n" +
+        "var frozenOk = Object.isFrozen(inst.exports) === true;\n" +
+        "var trapInst = new WebAssembly.Instance(new WebAssembly.Module(trapBytes), {});\n" +
+        "var runErr = false; try { trapInst.exports.boom(); } catch (e) { runErr = e instanceof WebAssembly.RuntimeError; }\n" +
+        "var mem = new WebAssembly.Memory({ initial: 1, maximum: 2 });\n" +
+        "var b0 = mem.buffer; new Uint8Array(b0)[0] = 77; var prevP = mem.grow(1); var b1 = mem.buffer;\n" +
+        "var memOk = (prevP === 1 && b0.byteLength === 0 && b1.byteLength === 131072 && new Uint8Array(b1)[0] === 77);\n" +
+        "var tbl = new WebAssembly.Table({ initial: 1, element: 'anyfunc' }); var tOld = tbl.grow(1);\n" +
+        "var g0 = new WebAssembly.Global({ value: 'i32', mutable: false }, 42);\n" +
+        "var gMutErr = false; try { g0.value = 99; } catch (e) { gMutErr = e instanceof TypeError; }\n" +
+        "var g1 = new WebAssembly.Global({ value: 'i64', mutable: true }, 99n); g1.value = 100n;\n" +
+        "var exps = WebAssembly.Module.exports(mod); var imps = WebAssembly.Module.imports(mod); var cs = WebAssembly.Module.customSections(mod, 'note');\n" +
+        "var introOk = exps.length === 3 && imps.length === 1 && imps[0].module === 'env' && cs.length === 1 && new Uint8Array(cs[0])[0] === 104;\n" +
+        "window.__csDone = false; window.__isDone = false;\n" +
+        "WebAssembly.compileStreaming(new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })).then(function(m) { window.__csDone = m instanceof WebAssembly.Module; });\n" +
+        "WebAssembly.instantiateStreaming(new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } }), { env: { cb: function(x) { return x + 5; } } }).then(function(r) { window.__isDone = (r.module instanceof WebAssembly.Module) && r.instance.exports.callHost(3) === 9; });\n" +
+        "window.__syncOk = errProtoOk && compErr && linkErr && runErr && hostRet === 21 && Array.isArray(pairRet) && pairRet[0] === 7 && pairRet[1] === 8 && i64Ret === 42n && frozenOk && memOk && tOld === 1 && tbl.length === 2 && g0.value === 42 && g0.valueOf() === 42 && gMutErr && g1.value === 100n && introOk;\n"
+    _ := hjs.js_eval_script($&vm_w, &w_js)
+    hjs.js_drain_microtasks($&vm_w)
+    w_res := hjs.js_to_str(&vm_w, &hjs.js_eval_script($&vm_w, &"(window.__syncOk && window.__csDone && window.__isDone) ? 'OK' : JSON.stringify({s:window.__syncOk,cs:window.__csDone,is:window.__isDone,ep:errProtoOk,ce:compErr,le:linkErr,re:runErr,hr:hostRet,pr:pairRet,i64:String(i64Ret),fr:frozenOk,mo:memOk,to:tOld,tl:tbl.length,g0:g0.value,g0v:g0.valueOf(),gm:gMutErr,g1:String(g1.value),io:introOk})"))
+    if w_res != "OK" {
+        println("[DIAG m21.wasm] w_res=" + w_res + " err=" + vm_w.last_err)
+    }
+    hjs.js_vm_release($&vm_w)
+    t_check("m21.wasm_js_api_errors_memory_reentrant_streaming", w_res == "OK", fails)
+
+    // 6. Track F: engine.WebView parity (@import data:, defer scripts, label-for click, live :hover/:focus, canvas render_to_raster, meta refresh tick)
+    $fonts21 := hengine.engine_fonts_load(false) >>> (err) {
+        _ := err
+        t_check("m21.engine_webview_unification_parity", false, fails)
+        <<
+    }
+    hengine.engine_fonts_bind_svg($&fonts21)
+    $cfg21 := hengine.engine_config_default()
+    cfg21.viewport_w = 320
+    cfg21.viewport_h = 200
+    $wv21 := hengine.webview_new(cfg21)
+    wv21.register_route("https://m21.eng/next", "text/html", "<!doctype html><html><body><h1>Next</h1></body></html>")
+    eng_html := "<!doctype html><html><head>" +
+        "<meta http-equiv='refresh' content='0;url=https://m21.eng/next'>" +
+        "<style>@import url('data:text/css,.imp{color:#ff0000;}'); body{margin:0;background:#101010;}" +
+        "#btn{width:80px;height:30px;background:#222;} #btn:hover{background:#00ff00;}</style>" +
+        "<script>window.__order = [];</script>" +
+        "<script defer>window.__order.push('defer'); var c=document.getElementById('cv').getContext('2d'); c.fillStyle='#ff00ff'; c.fillRect(0,0,40,40);</script>" +
+        "<script>window.__order.push('sync');</script>" +
+        "</head><body>" +
+        "<label for='cb' id='lbl'>Check</label><input id='cb' type='checkbox'>" +
+        "<button id='btn'>Go</button>" +
+        "<canvas id='cv' width='40' height='40'></canvas>" +
+        "</body></html>"
+    wv21.load_html("https://m21.eng/", &eng_html)
+    order_res := wv21.eval_js(&"window.__order.join(',')")
+    $imp_ok := false
+    for ci in 0:wv21.js_vm.ext_css_texts.len {
+        if hcore.br_index_of(&wv21.js_vm.ext_css_texts[ci], ".imp", 0) >= 0 {
+            imp_ok = true
+        }
+    }
+    wv21.layout()
+    _ := wv21.click_selector(&"#lbl")
+    cb_checked := wv21.eval_js(&"document.getElementById('cb').checked ? 'Y' : 'N'")
+    wv21.layout()
+    $raster21 := hplat.sw_raster_new(320, 200)
+    wv21.render_to_raster($&raster21, &fonts21.fstack, $&fonts21.fatlas, &fonts21.mfstack, $&fonts21.matlas)
+    pix_h21 := raster21.pixel_sample_hash()
+    meta_before := wv21.meta_refresh_url
+    _ := wv21.tick(50)
+    meta_after_url := wv21.current_url()
+    eng_ok := imp_ok && order_res == "sync,defer" && cb_checked == "Y" && pix_h21 != 0 &&
+        meta_before == "https://m21.eng/next" && meta_after_url == "https://m21.eng/next"
+    if !eng_ok {
+        println("[DIAG m21.engine] imp=" + str(imp_ok) + " order=" + order_res + " cb=" + cb_checked + " pix=" + str(pix_h21) + " mb=" + meta_before + " mu=" + meta_after_url)
+    }
+    wv21.close()
+    hengine.engine_fonts_unbind_svg()
+    t_check("m21.engine_webview_unification_parity", eng_ok, fails)
+}
+
+pub fn suite_m32_wasm2_and_simd128(fails $&int) {
+    // 1. m32.wasm2_multivalue_reftypes_and_multitable
+    $w1 := ""
+    hwasm.wasm_push_bytes($&w1, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $s1 := ""
+    // Type 0: (i32)->(i32, i32); Type 1: ()->(i32); Type 2: ()->(i32, i32)
+    hwasm.wasm_push_bytes($&s1, &[
+        3,
+        0x60, 1, 0x7F, 2, 0x7F, 0x7F,
+        0x60, 0, 1, 0x7F,
+        0x60, 0, 2, 0x7F, 0x7F
+    ])
+    hwasm.wasm_push_sec($&w1, 1, &s1)
+    $s3 := ""
+    hwasm.wasm_push_bytes($&s3, &[2, 0, 1])
+    hwasm.wasm_push_sec($&w1, 3, &s3)
+    $s4 := ""
+    // 2 tables: table 0 funcref min=2 max=4; table 1 funcref min=2 max=4
+    hwasm.wasm_push_bytes($&s4, &[2, 0x70, 0x01, 2, 4, 0x70, 0x01, 2, 4])
+    hwasm.wasm_push_sec($&w1, 4, &s4)
+    $s5 := ""
+    hwasm.wasm_push_bytes($&s5, &[1, 0x00, 1])
+    hwasm.wasm_push_sec($&w1, 5, &s5)
+    $s6 := ""
+    // global 0: i32 const 1 (immut); global 1: funcref mut ref.null func
+    hwasm.wasm_push_bytes($&s6, &[2, 0x7F, 0x00, 0x41, 1, 0x0B, 0x70, 0x01, 0xD0, 0x70, 0x0B])
+    hwasm.wasm_push_sec($&w1, 6, &s6)
+    $s7 := ""
+    hwasm.wasm_push_bytes($&s7, &[2])
+    hwasm.wasm_push_str($&s7, "mv")
+    hwasm.wasm_push_bytes($&s7, &[0, 0])
+    hwasm.wasm_push_str($&s7, "run")
+    hwasm.wasm_push_bytes($&s7, &[0, 1])
+    hwasm.wasm_push_sec($&w1, 7, &s7)
+    $s9 := ""
+    // 3 elems:
+    // 0: mode 1 passive elemkind=0x00, [0, 1]
+    // 1: mode 3 declarative elemkind=0x00, [1]
+    // 2: mode 2 active table=1, offset=1, elemkind=0x00, [0]
+    hwasm.wasm_push_bytes($&s9, &[
+        3,
+        1, 0x00, 2, 0, 1,
+        3, 0x00, 1, 1,
+        2, 1, 0x41, 1, 0x0B, 0x00, 1, 0
+    ])
+    hwasm.wasm_push_sec($&w1, 9, &s9)
+    $s12 := ""
+    hwasm.wasm_push_bytes($&s12, &[1])
+    hwasm.wasm_push_sec($&w1, 12, &s12)
+
+    $b0 := ""
+    // block (type 2: ()->(i32, i32)): push p0+10, p0*2
+    hwasm.wasm_push_bytes($&b0, &[0, 0x02, 2, 0x20, 0, 0x41, 10, 0x6A, 0x20, 0, 0x41, 2, 0x6C, 0x0B, 0x0B])
+    $b1 := ""
+    hwasm.wasm_push_bytes($&b1, &[0])
+    // ref.func 1 -> ref.is_null == 0; global.set 1; ref.null extern -> ref.is_null == 1
+    hwasm.wasm_push_bytes($&b1, &[0xD2, 1, 0x24, 1, 0x23, 1, 0xD1]) // 0
+    hwasm.wasm_push_bytes($&b1, &[0xD0, 0x6F, 0xD1, 0x6A])         // +1 = 1
+    // typed select (i32): select(100, 200, 1) -> 100 -> *1 + 100
+    hwasm.wasm_push_bytes($&b1, &[0x41, 0xE4, 0x00, 0x41, 0xC8, 0x01, 0x41, 1, 0x1C, 1, 0x7F, 0x6A]) // 101
+    // table.init elem 0 -> tbl 0 (d=0,s=0,n=2); elem.drop 0; table.grow tbl 0 (ref.null func, 1 -> prev 2)
+    hwasm.wasm_push_bytes($&b1, &[0x41, 0, 0x41, 0, 0x41, 2])
+    t_wasm_push_fc($&b1, 12)
+    hwasm.wasm_push_bytes($&b1, &[0, 0])
+    t_wasm_push_fc($&b1, 13)
+    hwasm.wasm_push_bytes($&b1, &[0])
+    hwasm.wasm_push_bytes($&b1, &[0xD0, 0x70, 0x41, 1])
+    t_wasm_push_fc($&b1, 15)
+    hwasm.wasm_push_bytes($&b1, &[0, 0x6A]) // +2 = 103
+    // table.size 0 -> 3; table.fill 0 (idx=2, val=ref.func 1, n=1); table.get 0 (2) -> ref.is_null (0)
+    t_wasm_push_fc($&b1, 16)
+    hwasm.wasm_push_bytes($&b1, &[0, 0x6A]) // +3 = 106
+    hwasm.wasm_push_bytes($&b1, &[0x41, 2, 0xD2, 1, 0x41, 1])
+    t_wasm_push_fc($&b1, 17)
+    hwasm.wasm_push_bytes($&b1, &[0])
+    hwasm.wasm_push_bytes($&b1, &[0x41, 2, 0x25, 0, 0xD1, 0x6A]) // +0 = 106
+    // table.copy dst=0 src=1 (d=0, s=1, n=1); call_indirect (type 0, table 1) idx=1 arg=7 -> (17, 14) sum=31
+    hwasm.wasm_push_bytes($&b1, &[0x41, 0, 0x41, 1, 0x41, 1])
+    t_wasm_push_fc($&b1, 14)
+    hwasm.wasm_push_bytes($&b1, &[0, 1])
+    hwasm.wasm_push_bytes($&b1, &[0x41, 7, 0x41, 1, 0x11, 0, 1, 0x6A, 0x6A]) // +31 = 137
+    // memory.init seg=0 (d=0,s=0,n=3); data.drop 0; i32.load8_u 0 ('X'=88) -> 137+88 = 225
+    hwasm.wasm_push_bytes($&b1, &[0x41, 0, 0x41, 0, 0x41, 3])
+    t_wasm_push_fc($&b1, 8)
+    hwasm.wasm_push_bytes($&b1, &[0, 0])
+    t_wasm_push_fc($&b1, 9)
+    hwasm.wasm_push_bytes($&b1, &[0])
+    hwasm.wasm_push_bytes($&b1, &[0x41, 0, 0x2D, 0, 0, 0x6A, 0x0B])
+    $s10 := ""
+    hwasm.wasm_push_bytes($&s10, &[2])
+    hwasm.wasm_push_uleb($&s10, b0.len)
+    s10.push_str(b0)
+    hwasm.wasm_push_uleb($&s10, b1.len)
+    s10.push_str(b1)
+    hwasm.wasm_push_sec($&w1, 10, &s10)
+    $s11 := ""
+    hwasm.wasm_push_bytes($&s11, &[1, 1, 3, 88, 89, 90]) // passive data "XYZ"
+    hwasm.wasm_push_sec($&w1, 11, &s11)
+
+    $m1 := hwasm.wasm_decode_module(&w1)
+    $i1 := hwasm.wasm_instantiate_limited($&m1, 100000)
+    mv_rep := hwasm.wasm_call_export($&m1, $&i1, "mv", &[hwasm.WasmVal{kind: hwasm.WASM_T_I32, iv: i64(5), fv: 0.0, hi: i64(0)}])
+    run_rep := hwasm.wasm_call_export($&m1, $&i1, "run", &[]hwasm.WasmVal{})
+    // Imported immutable i32 global.get in active elem & active data offset
+    $wg := ""
+    hwasm.wasm_push_bytes($&wg, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $sg1 := ""
+    hwasm.wasm_push_bytes($&sg1, &[1, 0x60, 0, 1, 0x7F])
+    hwasm.wasm_push_sec($&wg, 1, &sg1)
+    $sg2 := ""
+    hwasm.wasm_push_bytes($&sg2, &[1, 1, 109, 3, 111, 102, 102, 0x03, 0x7F, 0x00])
+    hwasm.wasm_push_sec($&wg, 2, &sg2)
+    $sg3 := ""
+    hwasm.wasm_push_bytes($&sg3, &[2, 0, 0])
+    hwasm.wasm_push_sec($&wg, 3, &sg3)
+    $sg4 := ""
+    hwasm.wasm_push_bytes($&sg4, &[1, 0x70, 0x00, 8])
+    hwasm.wasm_push_sec($&wg, 4, &sg4)
+    $sg5 := ""
+    hwasm.wasm_push_bytes($&sg5, &[1, 0x00, 1])
+    hwasm.wasm_push_sec($&wg, 5, &sg5)
+    $sg7 := ""
+    hwasm.wasm_push_bytes($&sg7, &[1, 2, 103, 111, 0, 1])
+    hwasm.wasm_push_sec($&wg, 7, &sg7)
+    $sg9 := ""
+    hwasm.wasm_push_bytes($&sg9, &[1, 0, 0x23, 0, 0x0B, 1, 0])
+    hwasm.wasm_push_sec($&wg, 9, &sg9)
+    $sg10 := ""
+    hwasm.wasm_push_bytes($&sg10, &[
+        2,
+        4, 0, 0x41, 42, 0x0B,
+        13, 0, 0x41, 4, 0x2D, 0, 0, 0x41, 4, 0x11, 0, 0, 0x6A, 0x0B
+    ])
+    hwasm.wasm_push_sec($&wg, 10, &sg10)
+    $sg11 := ""
+    hwasm.wasm_push_bytes($&sg11, &[1, 0, 0x23, 0, 0x0B, 1, 77])
+    hwasm.wasm_push_sec($&wg, 11, &sg11)
+    $mg := hwasm.wasm_decode_module(&wg)
+    bg := hwasm.WasmImportBindings{
+        func_host_ids: []int{}, has_mem: false, mem: []u8{}, mem_pages: 0, mem_max_pages: 0,
+        has_table: false, table: []int{}, table_max: 65536, tables: []hwasm.WasmTable{},
+        global_vals: [hwasm.WasmVal{kind: hwasm.WASM_T_I32, iv: i64(4), fv: 0.0, hi: i64(0)}]
+    }
+    $ig := hwasm.wasm_instantiate_with_imports($&mg, 10000, &bg, true)
+    go_rep := hwasm.wasm_call_export($&mg, $&ig, "go", &[]hwasm.WasmVal{})
+    // Negative: data.drop without DataCount must fail decode validation
+    $wnodc := ""
+    hwasm.wasm_push_bytes($&wnodc, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $snd1 := ""
+    hwasm.wasm_push_bytes($&snd1, &[1, 0x60, 0, 0])
+    hwasm.wasm_push_sec($&wnodc, 1, &snd1)
+    $snd3 := ""
+    hwasm.wasm_push_bytes($&snd3, &[1, 0])
+    hwasm.wasm_push_sec($&wnodc, 3, &snd3)
+    $snd5 := ""
+    hwasm.wasm_push_bytes($&snd5, &[1, 0x00, 1])
+    hwasm.wasm_push_sec($&wnodc, 5, &snd5)
+    $cb_nd := ""
+    t_wasm_push_fc($&cb_nd, 9)
+    hwasm.wasm_push_bytes($&cb_nd, &[0, 0x0B])
+    $bnd := ""
+    hwasm.wasm_push_bytes($&bnd, &[0])
+    bnd.push_str(cb_nd)
+    $snd10 := ""
+    hwasm.wasm_push_bytes($&snd10, &[1])
+    hwasm.wasm_push_uleb($&snd10, bnd.len)
+    snd10.push_str(bnd)
+    hwasm.wasm_push_sec($&wnodc, 10, &snd10)
+    $snd11 := ""
+    hwasm.wasm_push_bytes($&snd11, &[1, 1, 1, 65])
+    hwasm.wasm_push_sec($&wnodc, 11, &snd11)
+    m_nodc := hwasm.wasm_decode_module(&wnodc)
+    // Negative: active elem out of bounds traps on instantiation
+    $woob := ""
+    hwasm.wasm_push_bytes($&woob, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $so1 := ""
+    hwasm.wasm_push_bytes($&so1, &[1, 0x60, 0, 0])
+    hwasm.wasm_push_sec($&woob, 1, &so1)
+    $so3 := ""
+    hwasm.wasm_push_bytes($&so3, &[1, 0])
+    hwasm.wasm_push_sec($&woob, 3, &so3)
+    $so4 := ""
+    hwasm.wasm_push_bytes($&so4, &[1, 0x70, 0x00, 2])
+    hwasm.wasm_push_sec($&woob, 4, &so4)
+    $so9 := ""
+    hwasm.wasm_push_bytes($&so9, &[1, 0, 0x41, 5, 0x0B, 1, 0])
+    hwasm.wasm_push_sec($&woob, 9, &so9)
+    $so10 := ""
+    hwasm.wasm_push_bytes($&so10, &[1, 2, 0, 0x0B])
+    hwasm.wasm_push_sec($&woob, 10, &so10)
+    $moob := hwasm.wasm_decode_module(&woob)
+    ioob := hwasm.wasm_instantiate_limited($&moob, 10000)
+
+    t_check(
+        "m32.wasm2_multivalue_reftypes_and_multitable",
+        m1.ok && i1.ok && mv_rep.ok && mv_rep.results.len == 2 && mv_rep.results[0].iv == 15 && mv_rep.results[1].iv == 10 &&
+        run_rep.ok && run_rep.results.len == 1 && run_rep.results[0].iv == 225 &&
+        mg.ok && ig.ok && go_rep.ok && go_rep.results.len == 1 && go_rep.results[0].iv == 119 &&
+        !m_nodc.ok && moob.ok && !ioob.ok,
+        fails
+    )
+
+    // 2. m32.wasm_simd128_memory_lanes_shuffle
+    $w2 := ""
+    hwasm.wasm_push_bytes($&w2, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $s2_1 := ""
+    hwasm.wasm_push_bytes($&s2_1, &[1, 0x60, 0, 1, 0x7F])
+    hwasm.wasm_push_sec($&w2, 1, &s2_1)
+    $s2_3 := ""
+    hwasm.wasm_push_bytes($&s2_3, &[1, 0])
+    hwasm.wasm_push_sec($&w2, 3, &s2_3)
+    $s2_5 := ""
+    hwasm.wasm_push_bytes($&s2_5, &[1, 0x00, 1])
+    hwasm.wasm_push_sec($&w2, 5, &s2_5)
+    $s2_6 := ""
+    // global 0: v128.const [10,20,30,40]
+    hwasm.wasm_push_bytes($&s2_6, &[1, 0x7B, 0x00])
+    t_wasm_push_v128_i32($&s2_6, 10, 20, 30, 40)
+    hwasm.wasm_push_bytes($&s2_6, &[0x0B])
+    hwasm.wasm_push_sec($&w2, 6, &s2_6)
+    $s2_7 := ""
+    hwasm.wasm_push_bytes($&s2_7, &[1])
+    hwasm.wasm_push_str($&s2_7, "test")
+    hwasm.wasm_push_bytes($&s2_7, &[0, 0])
+    hwasm.wasm_push_sec($&w2, 7, &s2_7)
+    $b2 := ""
+    // local 0: v128
+    hwasm.wasm_push_bytes($&b2, &[1, 1, 0x7B])
+    // global.get 0 -> local.set 0; local.get 0 -> drop; v128.load 0 -> store 64 -> load 64
+    hwasm.wasm_push_bytes($&b2, &[0x23, 0, 0x21, 0, 0x20, 0, 0x1A])
+    hwasm.wasm_push_bytes($&b2, &[0x41, 0])
+    t_wasm_push_fd($&b2, 0x00)
+    hwasm.wasm_push_bytes($&b2, &[0, 0, 0x21, 0, 0x41, 0xC0, 0x00, 0x20, 0])
+    t_wasm_push_fd($&b2, 0x0B)
+    hwasm.wasm_push_bytes($&b2, &[0, 0])
+    // v128.load8x8_s at 32 -> extract_lane_s 0 + extract_lane_s 7 -> (-128 + -1 = -129 -> wait load8x8_s puts 16-bit lanes, extract i16x8.extract_lane_s)
+    hwasm.wasm_push_bytes($&b2, &[0x41, 32])
+    t_wasm_push_fd($&b2, 0x01)
+    hwasm.wasm_push_bytes($&b2, &[0, 0])
+    t_wasm_push_fd($&b2, 0x18) // i16x8.extract_lane_s 0 -> -128
+    hwasm.wasm_push_bytes($&b2, &[0])
+    // select(global 0, v128.load32_zero(0), 1) -> i32x4.extract_lane 2 (30) -> + (-128) = -98
+    hwasm.wasm_push_bytes($&b2, &[0x23, 0, 0x41, 0])
+    t_wasm_push_fd($&b2, 0x5C)
+    hwasm.wasm_push_bytes($&b2, &[0, 0, 0x41, 1, 0x1B])
+    t_wasm_push_fd($&b2, 0x1B)
+    hwasm.wasm_push_bytes($&b2, &[2, 0x6A])
+    // i8x16.shuffle [0,16, 1,17, ...] of (load 64, load 64) -> extract_lane_u 1 (from lane 16 -> byte 0 = 1) -> -97
+    hwasm.wasm_push_bytes($&b2, &[0x41, 0xC0, 0x00])
+    t_wasm_push_fd($&b2, 0x00)
+    hwasm.wasm_push_bytes($&b2, &[0, 0, 0x20, 0])
+    t_wasm_push_fd($&b2, 0x0D)
+    hwasm.wasm_push_bytes($&b2, &[0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23])
+    // swizzle with indices [3, 2, 1, 0, ...] -> extract u8 0 == byte 3 == 4
+    t_wasm_push_v128_i32($&b2, 0x00010203, 0x04050607, 0, 0)
+    t_wasm_push_fd($&b2, 0x0E)
+    t_wasm_push_fd($&b2, 0x16)
+    hwasm.wasm_push_bytes($&b2, &[0, 0x6A]) // -98 + 4 = -94
+    // i64x2.splat(100) replace/extract + i16x8.splat/replace/extract + store32_lane -> +1077
+    hwasm.wasm_push_bytes($&b2, &[0x42, 0xE4, 0x00]) // i64.const 100
+    t_wasm_push_fd($&b2, 0x12)
+    t_wasm_push_fd($&b2, 0x1D)
+    hwasm.wasm_push_bytes($&b2, &[1, 0xA7, 0x6A]) // +100 -> 6
+    hwasm.wasm_push_bytes($&b2, &[0x41, 5])
+    t_wasm_push_fd($&b2, 0x10)
+    hwasm.wasm_push_bytes($&b2, &[0x41, 9])
+    t_wasm_push_fd($&b2, 0x1A)
+    hwasm.wasm_push_bytes($&b2, &[3])
+    t_wasm_push_fd($&b2, 0x19)
+    hwasm.wasm_push_bytes($&b2, &[3, 0x6A]) // 6 + 9 = 15
+    // v128.load8_lane & v128.store32_lane check memory roundtrip: load8_lane(addr=15, lane=0) -> store32_lane(addr=80, lane=0) -> i32.load8_u 80 == 16 -> 15+16 = 31
+    hwasm.wasm_push_bytes($&b2, &[0x41, 0xD0, 0x00, 0x41, 15, 0x20, 0])
+    t_wasm_push_fd($&b2, 0x54)
+    hwasm.wasm_push_bytes($&b2, &[0, 0, 0])
+    t_wasm_push_fd($&b2, 0x5A)
+    hwasm.wasm_push_bytes($&b2, &[0, 0, 0])
+    hwasm.wasm_push_bytes($&b2, &[0x41, 0xD0, 0x00, 0x2D, 0, 0, 0x6A, 0x0B])
+
+    $s2_10 := ""
+    hwasm.wasm_push_bytes($&s2_10, &[1])
+    hwasm.wasm_push_uleb($&s2_10, b2.len)
+    s2_10.push_str(b2)
+    hwasm.wasm_push_sec($&w2, 10, &s2_10)
+    $s2_11 := ""
+    hwasm.wasm_push_bytes($&s2_11, &[
+        2,
+        0, 0x41, 0, 0x0B, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        0, 0x41, 32, 0x0B, 8, 0x80, 0xFF, 1, 2, 3, 4, 5, 6
+    ])
+    hwasm.wasm_push_sec($&w2, 11, &s2_11)
+    $m2 := hwasm.wasm_decode_module(&w2)
+    $i2 := hwasm.wasm_instantiate_limited($&m2, 100000)
+    r2 := hwasm.wasm_call_export($&m2, $&i2, "test", &[]hwasm.WasmVal{})
+    t_check("m32.wasm_simd128_memory_lanes_shuffle", m2.ok && i2.ok && r2.ok && r2.results.len == 1 && r2.results[0].iv == 29, fails)
+
+    // 3. m32.wasm_simd128_int_ops
+    $w3 := ""
+    hwasm.wasm_push_bytes($&w3, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $s3_1 := ""
+    hwasm.wasm_push_bytes($&s3_1, &[1, 0x60, 0, 1, 0x7F])
+    hwasm.wasm_push_sec($&w3, 1, &s3_1)
+    $s3_3 := ""
+    hwasm.wasm_push_bytes($&s3_3, &[1, 0])
+    hwasm.wasm_push_sec($&w3, 3, &s3_3)
+    $s3_7 := ""
+    hwasm.wasm_push_bytes($&s3_7, &[1])
+    hwasm.wasm_push_str($&s3_7, "calc")
+    hwasm.wasm_push_bytes($&s3_7, &[0, 0])
+    hwasm.wasm_push_sec($&w3, 7, &s3_7)
+    $b3 := ""
+    hwasm.wasm_push_bytes($&b3, &[0])
+    // (a) i8x16.add_sat_s(120, 20) == 127
+    hwasm.wasm_push_bytes($&b3, &[0x41, 0xF8, 0x00]) // 120
+    t_wasm_push_fd($&b3, 0x0F)
+    hwasm.wasm_push_bytes($&b3, &[0x41, 20])
+    t_wasm_push_fd($&b3, 0x0F)
+    t_wasm_push_fd($&b3, 0x6F)
+    t_wasm_push_fd($&b3, 0x15)
+    hwasm.wasm_push_bytes($&b3, &[0]) // 127
+    // (b) i8x16.avgr_u(200, 101) == 151
+    hwasm.wasm_push_bytes($&b3, &[0x41, 0xC8, 0x01]) // 200
+    t_wasm_push_fd($&b3, 0x0F)
+    hwasm.wasm_push_bytes($&b3, &[0x41, 0xE5, 0x00])
+    t_wasm_push_fd($&b3, 0x0F)
+    t_wasm_push_fd($&b3, 0x7B)
+    t_wasm_push_fd($&b3, 0x16)
+    hwasm.wasm_push_bytes($&b3, &[15, 0x6A]) // 127 + 151 = 278
+    // (c) i16x8.q15mulr_sat_s(-32768, -32768) == 32767
+    t_wasm_push_v128_i32($&b3, -2147450880, 0, 0, 0) // lane0 = -32768 (0x8000)
+    t_wasm_push_v128_i32($&b3, -2147450880, 0, 0, 0)
+    t_wasm_push_fd($&b3, 0x82)
+    t_wasm_push_fd($&b3, 0x18)
+    hwasm.wasm_push_bytes($&b3, &[0, 0x6A]) // 278 + 32767 = 33045
+    // (d) i32x4.dot_i16x8_s([1, 2, ...], [3, 4, ...]) == 11
+    t_wasm_push_v128_i32($&b3, 0x00020001, 0, 0, 0)
+    t_wasm_push_v128_i32($&b3, 0x00040003, 0, 0, 0)
+    t_wasm_push_fd($&b3, 0xBA)
+    t_wasm_push_fd($&b3, 0x1B)
+    hwasm.wasm_push_bytes($&b3, &[0, 0x6A]) // 33045 + 11 = 33056
+    // (e) i8x16.bitmask([-1, 0, -2, 0, ...]) -> bits 0 & 2 -> 5; i32x4.all_true([1,1,1,1]) -> 1; v128.bitselect
+    t_wasm_push_v128_i32($&b3, 0x00FE00FF, 0, 0, 0)
+    t_wasm_push_fd($&b3, 0x64)
+    hwasm.wasm_push_bytes($&b3, &[0x6A]) // 33061
+    hwasm.wasm_push_bytes($&b3, &[0x41, 1])
+    t_wasm_push_fd($&b3, 0x11)
+    t_wasm_push_fd($&b3, 0xA3)
+    hwasm.wasm_push_bytes($&b3, &[0x6A]) // 33062
+    // (f) i64x2.extmul_low_i32x4_u([3, 5, ...], [7, 11, ...]) -> 55
+    t_wasm_push_v128_i32($&b3, 3, 5, 0, 0)
+    t_wasm_push_v128_i32($&b3, 7, 11, 0, 0)
+    t_wasm_push_fd($&b3, 0xDE)
+    t_wasm_push_fd($&b3, 0x1D)
+    hwasm.wasm_push_bytes($&b3, &[1, 0xA7, 0x6A]) // 33062 + 55 = 33117
+    // (g) v128.bitselect(0xFF, 0x11, 0x0F) -> (0xFF & 0x0F) | (0x11 & ~0x0F) = 0x1F (31)
+    t_wasm_push_v128_i32($&b3, 0xFF, 0, 0, 0)
+    t_wasm_push_v128_i32($&b3, 0x11, 0, 0, 0)
+    t_wasm_push_v128_i32($&b3, 0x0F, 0, 0, 0)
+    t_wasm_push_fd($&b3, 0x52)
+    t_wasm_push_fd($&b3, 0x1B)
+    hwasm.wasm_push_bytes($&b3, &[0, 0x6A, 0x0B]) // 33117 + 31 = 33148
+
+    $s3_10 := ""
+    hwasm.wasm_push_bytes($&s3_10, &[1])
+    hwasm.wasm_push_uleb($&s3_10, b3.len)
+    s3_10.push_str(b3)
+    hwasm.wasm_push_sec($&w3, 10, &s3_10)
+    $m3 := hwasm.wasm_decode_module(&w3)
+    $i3 := hwasm.wasm_instantiate_limited($&m3, 100000)
+    r3 := hwasm.wasm_call_export($&m3, $&i3, "calc", &[]hwasm.WasmVal{})
+    t_check("m32.wasm_simd128_int_ops", m3.ok && i3.ok && r3.ok && r3.results.len == 1 && r3.results[0].iv == 33148, fails)
+
+    // 4. m32.wasm_simd128_float_and_conv
+    $w4 := ""
+    hwasm.wasm_push_bytes($&w4, &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+    $s4_1 := ""
+    hwasm.wasm_push_bytes($&s4_1, &[1, 0x60, 0, 1, 0x7F])
+    hwasm.wasm_push_sec($&w4, 1, &s4_1)
+    $s4_3 := ""
+    hwasm.wasm_push_bytes($&s4_3, &[1, 0])
+    hwasm.wasm_push_sec($&w4, 3, &s4_3)
+    $s4_7 := ""
+    hwasm.wasm_push_bytes($&s4_7, &[1])
+    hwasm.wasm_push_str($&s4_7, "fcalc")
+    hwasm.wasm_push_bytes($&s4_7, &[0, 0])
+    hwasm.wasm_push_sec($&w4, 7, &s4_7)
+    $b4 := ""
+    hwasm.wasm_push_bytes($&b4, &[0])
+    // f32x4.nearest(-0.5) preserves -0.0 sign bit (0x80000000 -> i32 < 0 -> extract bit == 1)
+    hwasm.wasm_push_bytes($&b4, &[0x43])
+    t_wasm_push_f32_le($&b4, -0.5)
+    t_wasm_push_fd($&b4, 0x13)
+    t_wasm_push_fd($&b4, 0x6A) // f32x4.nearest
+    t_wasm_push_fd($&b4, 0x1B) // reinterpret bit pattern as i32
+    hwasm.wasm_push_bytes($&b4, &[0, 0x41, 0x1F, 0x76]) // shr_u 31 == 1
+    // f32x4.sqrt(f32x4.splat(9.0)) + f32x4.splat(4.5) -> trunc_sat_s -> 7
+    hwasm.wasm_push_bytes($&b4, &[0x43])
+    t_wasm_push_f32_le($&b4, 9.0)
+    t_wasm_push_fd($&b4, 0x13)
+    t_wasm_push_fd($&b4, 0xE3)
+    hwasm.wasm_push_bytes($&b4, &[0x43])
+    t_wasm_push_f32_le($&b4, 4.5)
+    t_wasm_push_fd($&b4, 0x13)
+    t_wasm_push_fd($&b4, 0xE4)
+    t_wasm_push_fd($&b4, 0xF8) // trunc_sat_f32x4_s -> 7
+    t_wasm_push_fd($&b4, 0x1B)
+    hwasm.wasm_push_bytes($&b4, &[0, 0x6A]) // 1 + 7 = 8
+    // f64x2.pmin(12.0, 5.0) = 5.0; demote -> convert -> +5 = 13
+    hwasm.wasm_push_bytes($&b4, &[0x44])
+    t_wasm_push_f64_le($&b4, 12.0)
+    t_wasm_push_fd($&b4, 0x14)
+    hwasm.wasm_push_bytes($&b4, &[0x44])
+    t_wasm_push_f64_le($&b4, 5.0)
+    t_wasm_push_fd($&b4, 0x14)
+    t_wasm_push_fd($&b4, 0xF6) // f64x2.pmin
+    t_wasm_push_fd($&b4, 0xFC) // i32x4.trunc_sat_f64x2_s_zero
+    t_wasm_push_fd($&b4, 0x1B)
+    hwasm.wasm_push_bytes($&b4, &[0, 0x6A]) // 8 + 5 = 13
+    // f32x4.min(NaN, 1.0) -> extract lane 0 != lane 0 (NaN propagates -> 1)
+    hwasm.wasm_push_bytes($&b4, &[0x43])
+    t_wasm_push_f32_le($&b4, math.nan())
+    t_wasm_push_fd($&b4, 0x13)
+    hwasm.wasm_push_bytes($&b4, &[0x43])
+    t_wasm_push_f32_le($&b4, 1.0)
+    t_wasm_push_fd($&b4, 0x13)
+    t_wasm_push_fd($&b4, 0xE8)
+    hwasm.wasm_push_bytes($&b4, &[0x43])
+    t_wasm_push_f32_le($&b4, 0.0)
+    t_wasm_push_fd($&b4, 0x13)
+    t_wasm_push_fd($&b4, 0x41) // f32x4.eq(NaN, 0.0) -> 0
+    t_wasm_push_fd($&b4, 0x1B)
+    hwasm.wasm_push_bytes($&b4, &[0, 0x45, 0x6A, 0x0B]) // 13 + 1 = 14
+
+    $s4_10 := ""
+    hwasm.wasm_push_bytes($&s4_10, &[1])
+    hwasm.wasm_push_uleb($&s4_10, b4.len)
+    s4_10.push_str(b4)
+    hwasm.wasm_push_sec($&w4, 10, &s4_10)
+    $m4 := hwasm.wasm_decode_module(&w4)
+    $i4 := hwasm.wasm_instantiate_limited($&m4, 100000)
+    r4 := hwasm.wasm_call_export($&m4, $&i4, "fcalc", &[]hwasm.WasmVal{})
+    t_check("m32.wasm_simd128_float_and_conv", m4.ok && i4.ok && r4.ok && r4.results.len == 1 && r4.results[0].iv == 14, fails)
+
+    // 5. m32.js_wasm2_reftypes_multitable_and_v128_boundary
+    $vm5 := hjs.js_vm_new("https://m32.test/", &"", true)
+    js5_setup := "var tExt = new WebAssembly.Table({ element: 'externref', initial: 2 }, { tag: 'init' });\n" +
+        "var tExtDef = new WebAssembly.Table({ element: 'externref', initial: 1 });\n" +
+        "var tFn = new WebAssembly.Table({ element: 'anyfunc', initial: 2 });\n" +
+        "var gExt = new WebAssembly.Global({ value: 'externref', mutable: true });\n" +
+        "var okExt = (tExt.get(0).tag === 'init' && tExtDef.get(0) === undefined && gExt.value === undefined);\n" +
+        "var gOld = tExt.grow(2, 'hi');\n" +
+        "okExt = okExt && gOld === 2 && tExt.length === 4 && tExt.get(3) === 'hi';\n" +
+        "tExt.set(1, null); okExt = okExt && tExt.get(1) === null;\n" +
+        "var errFnGlob = false; try { new WebAssembly.Global({ value: 'funcref' }, 123); } catch (e) { errFnGlob = e.name === 'TypeError'; }\n" +
+        "var errV128Glob = false; try { new WebAssembly.Global({ value: 'v128' }); } catch (e) { errV128Glob = e.name === 'TypeError'; }\n" +
+        "var modBytes = new Uint8Array([" +
+        "0,97,115,109,1,0,0,0," +
+        "1,11,2,96,1,111,1,127,96,1,127,1,127," +
+        "2,27,3, 1,109, 2,116,101, 1,111,0,2, 1,109, 2,116,102, 1,112,0,2, 1,109, 2,103,101, 3,111,1," +
+        "3,3,2,0,1," +
+        "7,13,2, 3,112,117,116, 0,0, 3,109,117,108, 0,1," +
+        "9,5,1, 3,0,1,1," +
+        "10,31,2, " +
+        "21,0, 65,0, 32,0, 38,0, 32,0, 36,0, 65,1, 210,1, 38,1, 32,0, 209, 11," +
+        "7,0, 32,0, 65,2, 108, 11" +
+        "]);\n" +
+        "var inst = new WebAssembly.Instance(new WebAssembly.Module(modBytes), { m: { te: tExt, tf: tFn, ge: gExt } });\n" +
+        "var n1 = inst.exports.put({ alive: 77 });\n"
+    _ := hjs.js_eval_script($&vm5, &js5_setup)
+    _ := hjs.js_gc_collect($&vm5)
+    js5_check := "var gcLive77 = (tExt.get(0).alive === 77 && gExt.value.alive === 77);\n" +
+        "var n0 = inst.exports.put(undefined);\n" +
+        "var nNull = inst.exports.put(null);\n" +
+        "gExt.value = { alive: 88 };\n" +
+        "var v128Bytes = new Uint8Array([0,97,115,109,1,0,0,0, 1,5,1,96,0,1,123, 3,2,1,0, 7,5,1,1,118,0,0, 10,22,1,20,0, 253,12, 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 11]);\n" +
+        "var vi = new WebAssembly.Instance(new WebAssembly.Module(v128Bytes));\n" +
+        "var errV128Call = false; try { vi.exports.v(); } catch (e) { errV128Call = e.name === 'TypeError'; }\n" +
+        "JSON.stringify({ okExt: okExt, errFnGlob: errFnGlob, errV128Glob: errV128Glob, errV128Call: errV128Call, " +
+        "n1: n1, n0: n0, nNull: nNull, tblNull: tExt.get(0) === null, gcLive77: gcLive77, globAlive: gExt.value.alive, tfRes: tFn.get(1)(21) });"
+    _ := hjs.js_gc_collect($&vm5)
+    r5 := hjs.js_eval_script($&vm5, &js5_check)
+    hjs.js_vm_release($&vm5)
+    t_check(
+        "m32.js_wasm2_reftypes_multitable_and_v128_boundary",
+        r5.kind == hjs.JS_STR &&
+        strings.contains(&r5.s, "\"okExt\":true") &&
+        strings.contains(&r5.s, "\"errFnGlob\":true") &&
+        strings.contains(&r5.s, "\"errV128Glob\":true") &&
+        strings.contains(&r5.s, "\"errV128Call\":true") &&
+        strings.contains(&r5.s, "\"n1\":0") &&
+        strings.contains(&r5.s, "\"n0\":0") &&
+        strings.contains(&r5.s, "\"nNull\":1") &&
+        strings.contains(&r5.s, "\"tblNull\":true") &&
+        strings.contains(&r5.s, "\"gcLive77\":true") &&
+        strings.contains(&r5.s, "\"globAlive\":88") &&
+        strings.contains(&r5.s, "\"tfRes\":42"),
+        fails
+    )
+
+    // 6. m32.html5test_wasm2_simd128_verified
+    h6 := hbrowser.aq_default_html5test_html()
+    $vm6 := hjs.js_vm_new("horizon://html5test", &h6, true)
+    sc6_s := hcore.br_index_of(&h6, "<scr" + "ipt>", 0)
+    sc6_e := hcore.br_index_of(&h6, "</scr" + "ipt>", 0)
+    $rep6 := ""
+    $sc6 := ""
+    if sc6_s >= 0 && sc6_e > sc6_s {
+        body6 := h6[sc6_s + 8 : sc6_e]
+        _ := hjs.js_eval_script($&vm6, &body6)
+        hjs.js_fire_dom_ready($&vm6)
+        hjs.js_drain_microtasks($&vm6)
+        rep6 = hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-report"))
+        sc6 = hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-score"))
+    }
+    hjs.js_vm_release($&vm6)
+    t_check(
+        "m32.html5test_wasm2_simd128_verified",
+        strings.contains(&rep6, "[PASS] [WebAssembly 2.0 + SIMD128]") &&
+        strings.contains(&sc6, "Real Engine: 66 / 66 verified"),
+        fails
+    )
+}

@@ -1,0 +1,1814 @@
+@"github.com/xu-language/horizon/tests/suites"
+
+hcore #"github.com/xu-language/horizon/core"
+hdom #"github.com/xu-language/horizon/dom"
+himg #"github.com/xu-language/horizon/img"
+hstyle #"github.com/xu-language/horizon/style"
+hjs #"github.com/xu-language/horizon/js"
+hengine #"github.com/xu-language/horizon/engine"
+#net
+#strings
+#time
+
+pub fn suite_js_es6_promises_selectors(fails $&int) {
+    dlr := hcore.aq_ascii_char(36)
+    html := "<html><body>" +
+            "<ul id='u'><li id='a' class='hit' data-k='pre_val_suf'>A</li><li id='b' class='hit skip'>B</li><li id='c' class='hit'></li></ul>" +
+            "<canvas id='cv' width='20' height='20'></canvas>" +
+            "</body></html>"
+    $vm := hjs.js_vm_new("https://example.com/", &html, true)
+    src := "var c1 = (isNaN(Number('abc')) && (null == 0) === false && (null == undefined) === true);\n" +
+        "var j1 = JSON.stringify({a: 'x\"y\\nz', b: NaN});\n" +
+        "var tpl = `x=" + dlr + "{1 + 2}-\\`" + "`;\n" +
+        "var fn0 = () => 7;\n" +
+        "var fn1 = (a, b = 10, ...r) => a + b + r.length;\n" +
+        "var spr = [0, ...[1, 2]];\n" +
+        "var mx = Math.max(...[3, 9, 4]);\n" +
+        "var aOut = 0;\n" +
+        "new Promise(r => setTimeout(() => r(21), 5)).then(v => v * 2).then(v => { aOut = v; });\n" +
+        "var preDrain = aOut;\n" +
+        "var pAll = null; Promise.all([Promise.resolve(1), Promise.resolve(2)]).then(a => { pAll = a.join(','); });\n" +
+        "var pAny = null; Promise.any([Promise.reject('e'), Promise.resolve(77)]).then(v => { pAny = v; });\n" +
+        "var c = document.getElementById('cv').getContext('2d');\n" +
+        "c.fillStyle = '#00ff00'; c.save(); c.fillStyle = '#ff0000'; c.restore();\n" +
+        "var restColor = c.fillStyle;\n" +
+        "c.strokeStyle = '#ffffff'; c.beginPath(); c.moveTo(1, 1); c.lineTo(5, 1); c.moveTo(15, 15); c.lineTo(18, 15); c.stroke();\n" +
+        "var midPx = c.getImageData(10, 8, 1, 1).data[3];\n" +
+        "var s1 = document.querySelectorAll('#u > li:first-child').length;\n" +
+        "var s2 = document.querySelectorAll('#u > li:nth-child(2n+1)').length;\n" +
+        "var s3 = document.querySelectorAll('#u > *.hit:not(.skip)').length;\n" +
+        "var s4 = document.querySelectorAll('#u > li:empty').length;\n" +
+        "var s5 = document.querySelectorAll('[data-k^=\"pre\"]').length;\n" +
+        "var s6 = document.querySelectorAll('[data-k" + dlr + "=\"suf\"]').length;\n" +
+        "var detEl = document.createElement('div'); detEl.id = 'detached';\n" +
+        "var detFound = document.getElementById('detached') === null;\n" +
+        "sessionStorage.setItem('k', 'v'); sessionStorage.removeItem('k');\n" +
+        "var ssGone = sessionStorage.getItem('k') === null;\n"
+    _ := hjs.js_eval_script($&vm, &src)
+    t_check("js.pre_timer_async", int(hjs.js_eval_script($&vm, &"preDrain").n) == 0, fails)
+    hjs.js_drain_timers($&vm, 16)
+    j1_v := hjs.js_eval_script($&vm, &"j1")
+    expected_j1 := "{\"a\":\"x\\\"y\\nz\",\"b\":null}"
+    res_check := "c1 && fn0() === 7 && fn1(5, undefined, 1, 2) === 17 && spr.length === 3 && mx === 9 && aOut === 42 && pAll === '1,2' && pAny === 77 && restColor === '#00ff00' && midPx === 0 && s1 === 1 && s2 === 2 && s3 === 2 && s4 === 1 && s5 === 1 && s6 === 1 && detFound && ssGone && tpl === 'x=3-`'"
+    ok_v := hjs.js_eval_script($&vm, &res_check)
+    t_check("js.es6_promises_canvas_selectors", j1_v.kind == hjs.JS_STR && j1_v.s == expected_j1 && ok_v.kind == hjs.JS_BOOL && ok_v.b, fails)
+}
+
+pub fn suite_js_es6_complete(fails $&int) {
+    dlr := hcore.aq_ascii_char(36)
+
+    // 1. class / extends / super / static / getters & setters
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    cls_js := "class Animal { constructor(n) { this.name = n; this._age = 3; } speak() { return this.name; } static kind() { return 'creature'; } get age() { return this._age; } set age(v) { this._age = v; } }\n" +
+        "class Dog extends Animal { constructor(n) { super(n); } speak() { return super.speak() + ':woof'; } }\n" +
+        "var dog = new Dog('Rex'); dog.age = 6;\n" +
+        "dog.speak() === 'Rex:woof' && dog.age === 6 && Animal.kind() === 'creature' && (dog instanceof Dog) && (dog instanceof Animal);"
+    r_cls := hjs.js_eval_script($&vm, &cls_js)
+    t_check("js.es6_class_extends_getter", r_cls.kind == hjs.JS_BOOL && r_cls.b, fails)
+
+    // 2. async/await, destructuring, spread, computed props, let closures, operators, templates, delete
+    es_js := "async function addAsync(a, b) { var v = await Promise.resolve(a + b); return v * 2; }\n" +
+        "var asyncRes = 0; addAsync(10, 11).then(v => { asyncRes = v; });\n" +
+        "var [x, y = 9, ...rest] = [1, undefined, 3, 4];\n" +
+        "var sa = 1, sb = 2; [sa, sb] = [sb, sa];\n" +
+        "function psum({a, b = 5}) { return a + b; }\n" +
+        "var kname = 'dyn'; var o1 = {a: 1, [kname]: 42}; var o2 = {...o1, c: 3}; delete o2.a;\n" +
+        "var entSum = 0; for (var [ek, ev] of Object.entries({k1: 10, k2: 20})) { entSum += ev; }\n" +
+        "var closures = []; for (let i = 0; i < 3; i++) { closures.push(() => i); }\n" +
+        "var p = 2 ** 5; p ??= 99; var q = null; q ??= 7; var bnum = 1_000 + 0b1010 + 0o10;\n" +
+        "var ntpl = `v=" + dlr + "{`in=" + dlr + "{1 + 2}`}`;\n"
+    _ := hjs.js_eval_script($&vm, &es_js)
+    r_es := hjs.js_eval_script($&vm, &"asyncRes === 42 && x === 1 && y === 9 && rest.length === 2 && sa === 2 && sb === 1 && psum({a: 4}) === 9 && o2.dyn === 42 && !('a' in o2) && entSum === 30 && (closures[0]() === 0 && closures[1]() === 1 && closures[2]() === 2) && p === 32 && q === 7 && bnum === 1018 && ntpl === 'v=in=3';")
+    t_check("js.es6_async_destructure_ops", r_es.kind == hjs.JS_BOOL && r_es.b, fails)
+
+    // 3. Math, Array, String, Object stdlib
+    std_js := "var mOk = Math.abs(Math.sin(0)) < 1e-9 && Math.abs(Math.cos(0) - 1) < 1e-9 && Math.cbrt(27) === 3 && Math.hypot(3, 4) === 5 && Math.clz32(1) === 31 && Math.imul(2, -4) === -8 && Math.random() >= 0 && Math.random() < 1;\n" +
+        "var a1 = Array.of(1, 2, 3); var a2 = Array.from('abc');\n" +
+        "var aOk = a1.findLast(v => v < 3) === 2 && [1, [2, 3]].flat()[2] === 3 && [1, 2].flatMap(v => [v, v * 10]).length === 4 && [3, 1, 2].toSorted((a, b) => a - b)[0] === 1 && [1, 2].toReversed()[0] === 2 && [1, 2].with(1, 9)[1] === 9 && a2.at(-1) === 'c';\n" +
+        "var rep = 'item-12'.replace(/([a-z]+)-([0-9]+)/, '" + dlr + "2:" + dlr + "1:" + dlr + "&');\n" +
+        "var sOk = String.fromCodePoint(65) === 'A' && 'a-b-a'.replaceAll('a', 'z') === 'z-b-z' && rep === '12:item:item-12' && '7'.padStart(3, '0') === '007';\n" +
+        "var obj = {x: 1}; Object.freeze(obj); var dp = {}; Object.defineProperty(dp, 'v', { get: function() { return this._v || 5; }, set: function(n) { this._v = n * 2; } }); dp.v = 9;\n" +
+        "var oOk = Object.hasOwn(obj, 'x') && Object.isFrozen(obj) && Object.fromEntries([['k', 7]]).k === 7 && dp.v === 18;\n" +
+        "mOk && aOk && sOk && oOk;"
+    r_std := hjs.js_eval_script($&vm, &std_js)
+    t_check("js.es6_stdlib_math_arr_str_obj", r_std.kind == hjs.JS_BOOL && r_std.b, fails)
+
+    // 4. Date UTC, Map, Set, bind, structuredClone, JSON space, setInterval
+    tm_js := "var du = Date.UTC(2026, 5, 15, 12, 30, 0); var dt = new Date(du);\n" +
+        "var dOk = dt.getUTCFullYear() === 2026 && dt.getUTCMonth() === 5 && dt.getUTCDate() === 15 && Date.parse('2026-06-15T12:30:00Z') === du && dt.toISOString().indexOf('2026-06-15T12:30:00') === 0;\n" +
+        "var mp = new Map([['a', 1]]); mp.set('b', 2); var st = new Set([1, 2, 2]); st.add(3);\n" +
+        "var fnB = function(a, b) { return this.x + a + b; }.bind({x: 10}, 5);\n" +
+        "var cl = structuredClone({a: [1, {b: 2}]}); cl.a[1].b = 99;\n" +
+        "var jsSp = JSON.stringify({k: 1}, null, 2);\n" +
+        "var ticks = 0; var iv = setInterval(() => { ticks++; if (ticks >= 3) clearInterval(iv); }, 5);\n" +
+        "dOk && mp.size === 2 && mp.get('b') === 2 && st.size === 3 && st.has(2) && fnB(7) === 22 && cl.a[1].b === 99 && jsSp.indexOf('\\n') >= 0;"
+    r_tm := hjs.js_eval_script($&vm, &tm_js)
+    hjs.js_drain_timers($&vm, 12)
+    r_ticks := hjs.js_eval_script($&vm, &"ticks === 3;")
+    t_check("js.es6_date_map_set_bind_interval", r_tm.kind == hjs.JS_BOOL && r_tm.b && r_ticks.kind == hjs.JS_BOOL && r_ticks.b, fails)
+}
+
+pub fn suite_js_core_semantics_and_classes(fails $&int) {
+    dlr := hcore.aq_ascii_char(36)
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+
+    // 1. Error hierarchy & const reassignment TypeError
+    js1 := "var e1 = new Error('base'); var e2 = new TypeError('ty'); var e3 = new ReferenceError('ref'); " +
+        "var e4 = new RangeError('rng'); var e5 = new SyntaxError('syn'); var e6 = new URIError('uri'); " +
+        "var e7 = new EvalError('ev'); var e8 = new AggregateError([e2, e3], 'agg'); " +
+        "var cErr = ''; try { const K = 10; K = 20; } catch (ex) { cErr = ex.name + ':' + (ex instanceof TypeError); } " +
+        "e1.name === 'Error' && e1.message === 'base' && (e1 instanceof Error) && " +
+        "e2.name === 'TypeError' && (e2 instanceof TypeError) && (e2 instanceof Error) && " +
+        "e3.name === 'ReferenceError' && (e3 instanceof Error) && " +
+        "e4.name === 'RangeError' && (e4 instanceof Error) && " +
+        "e5.name === 'SyntaxError' && (e5 instanceof Error) && " +
+        "e6.name === 'URIError' && (e6 instanceof Error) && " +
+        "e7.name === 'EvalError' && (e7 instanceof Error) && " +
+        "e8.name === 'AggregateError' && e8.errors.length === 2 && e8.errors[1].message === 'ref' && " +
+        "cErr === 'TypeError:true';"
+    r1 := hjs.js_eval_script($&vm, &js1)
+    t_check("js.core_error_hierarchy_and_const", r1.kind == hjs.JS_BOOL && r1.b, fails)
+
+    // 2. var hoisting, let block scope & loop closures, arrow lexical this/arguments/new.target, named fn expr, new.target, direct eval
+    js2 := "var hoistOk = (function() { var seen = typeof x; var x = 42; return seen === 'undefined' && x === 42; })(); " +
+        "var blkOk = (function() { let a = 1; { let a = 2; if (a !== 2) return false; } return a === 1; })(); " +
+        "var loopClos = []; for (let i = 0; i < 3; i++) { loopClos.push(() => i * 10); } " +
+        "function Outer(v) { this.v = v; this.nt = new.target ? 'ctor' : 'call'; this.getArrow = () => ({ self: this.v, a0: arguments[0], nt: new.target ? 'ctor' : 'call' }); } " +
+        "var oCtor = new Outer(7); var arRes = oCtor.getArrow(); " +
+        "var oCall = (function() { return new.target ? 'ctor' : 'call'; })(); " +
+        "var fact = function myFact(n) { return n <= 1 ? 1 : n * myFact(n - 1); }; " +
+        "var myFactLeaked = (typeof myFact === 'undefined'); " +
+        "var evalOk = (function() { var localV = 10; var r = eval('localV + 5'); eval('localV = 99'); return r === 15 && localV === 99; })(); " +
+        "hoistOk && blkOk && loopClos[0]() === 0 && loopClos[2]() === 20 && " +
+        "oCtor.nt === 'ctor' && arRes.self === 7 && arRes.a0 === 7 && arRes.nt === 'ctor' && " +
+        "oCall === 'call' && fact(5) === 120 && myFactLeaked && evalOk;"
+    r2 := hjs.js_eval_script($&vm, &js2)
+    t_check("js.core_hoisting_lexical_arrow_eval", r2.kind == hjs.JS_BOOL && r2.b, fails)
+
+    // 3. ES2022 classes: public fields, private #fields/#methods, static fields & static {}, extends/super
+    js3 := "class Base { " +
+        "pub = 10; #secret; static tag = 'base'; static inited = 0; " +
+        "static { this.inited = 77; } " +
+        "constructor(s) { this.#secret = s; } " +
+        "#double() { return this.#secret * 2; } " +
+        "reveal() { return this.pub + this.#double(); } " +
+        "describe() { return 'Base:' + this.#secret; } " +
+        "} " +
+        "class Sub extends Base { " +
+        "extra = 5; #subPriv = 3; " +
+        "constructor(s) { super(s); } " +
+        "describe() { return super.describe() + '+Sub:' + this.#subPriv; } " +
+        "} " +
+        "var sub = new Sub(20); " +
+        "var privBlocked = false; try { var bad = eval('sub.#secret'); } catch (e) { privBlocked = true; } " +
+        "sub.pub === 10 && sub.extra === 5 && sub.reveal() === 50 && sub.describe() === 'Base:20+Sub:3' && " +
+        "Base.tag === 'base' && Base.inited === 77 && (sub instanceof Sub) && (sub instanceof Base) && privBlocked;"
+    r3 := hjs.js_eval_script($&vm, &js3)
+    t_check("js.core_classes_private_static_super", r3.kind == hjs.JS_BOOL && r3.b, fails)
+
+    // 4. Control flow (labeled break/continue, with, 2-pass switch, catch destructuring), tagged templates, Array semantics
+    js4 := "var lblHits = []; " +
+        "outer: for (var i = 0; i < 3; i++) { " +
+        "  for (var j = 0; j < 3; j++) { " +
+        "    if (i === 1 && j === 1) continue outer; " +
+        "    if (i === 2 && j === 1) break outer; " +
+        "    lblHits.push(i + ':' + j); " +
+        "  } " +
+        "} " +
+        "var wObj = { a: 5, b: 10 }; with (wObj) { b = a + b; } " +
+        "var sw = ''; switch (99) { case 1: sw += '1'; break; default: sw += 'D'; case 2: sw += '2'; break; } " +
+        "var catMsg = ''; try { throw { msg: 'boom', code: 42 }; } catch ({msg, code}) { catMsg = msg + ':' + code; } " +
+        "function myTag(strings, v1, v2) { return strings.raw[0] + '|' + strings[1] + '|' + v1 + '|' + v2; } " +
+        "var tagRes = myTag`a\\nb" + dlr + "{10}c" + dlr + "{20}`; " +
+        "var rawRes = String.raw`x\\ny=" + dlr + "{3 + 4}`; " +
+        "var aLen = Array(3); var aTrunc = [1, 2, 3, 4]; aTrunc.length = 2; " +
+        "var sp = [1, 2, 3, 4].toSpliced(1, 2, 9, 8); " +
+        "lblHits.join(',') === '0:0,0:1,0:2,1:0,2:0' && wObj.b === 15 && sw === 'D2' && catMsg === 'boom:42' && " +
+        "tagRes === 'a\\\\nb|c|10|20' && rawRes === 'x\\\\ny=7' && " +
+        "aLen.length === 3 && aTrunc.length === 2 && aTrunc[1] === 2 && sp.join(',') === '1,9,8,4' && (~5 === -6 && ~0 === -1);"
+    r4 := hjs.js_eval_script($&vm, &js4)
+    t_check("js.core_control_flow_templates_array", r4.kind == hjs.JS_BOOL && r4.b, fails)
+}
+
+pub fn suite_js_symbols_bigint_iterators_generators(fails $&int) {
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+
+    // 1. Symbols & well-known symbols
+    js1 := "var s1 = Symbol('a'); var s2 = Symbol('a'); " +
+        "var sf1 = Symbol.for('shared'); var sf2 = Symbol.for('shared'); " +
+        "var o = { a: 1, [s1]: 99 }; var copy = { ...o }; " +
+        "var syms = Object.getOwnPropertySymbols(o); " +
+        "var tagged = { [Symbol.toStringTag]: 'CustomTag' }; " +
+        "class Even { static [Symbol.hasInstance](x) { return typeof x === 'number' && (x % 2) === 0; } } " +
+        "s1 !== s2 && typeof s1 === 'symbol' && sf1 === sf2 && Symbol.keyFor(sf1) === 'shared' && " +
+        "syms.length === 1 && syms[0] === s1 && copy[s1] === 99 && " +
+        "Object.prototype.toString.call(tagged) === '[object CustomTag]' && (4 instanceof Even) && !(5 instanceof Even);"
+    r1 := hjs.js_eval_script($&vm, &js1)
+    t_check("js.symbols_well_known", r1.kind == hjs.JS_BOOL && r1.b, fails)
+
+    // 2. Arbitrary-precision BigInt
+    js2 := "var big = 2n ** 128n; " +
+        "var parsed = BigInt('123456789012345678901234567890'); " +
+        "var sum = (big + 5n) - 2n; var prod = 1000000000000n * 1000000000000n; " +
+        "var quot = 100n / 3n; var rem = -10n % 3n; var neg = -42n; " +
+        "var bw = ((0b1100n & 0b1010n) | 0b0001n) ^ 0b0010n; var sh = (1n << 40n) >> 10n; " +
+        "var i8 = BigInt.asIntN(8, 255n); var u8 = BigInt.asUintN(8, -1n); " +
+        "var mixErr = false; try { var bad = 1n + 1; } catch (e) { mixErr = (e instanceof TypeError); } " +
+        "var div0Err = false; try { var bad2 = 1n / 0n; } catch (e) { div0Err = (e instanceof RangeError); } " +
+        "big.toString() === '340282366920938463463374607431768211456' && " +
+        "parsed.toString() === '123456789012345678901234567890' && " +
+        "sum === big + 3n && prod === 1000000000000000000000000n && quot === 33n && rem === -1n && neg === -42n && " +
+        "bw === 11n && sh === (1n << 30n) && i8 === -1n && u8 === 255n && " +
+        "(1n == 1) && !(1n === 1) && (10n > 9n) && !(9n > 10n) && mixErr && div0Err;"
+    r2 := hjs.js_eval_script($&vm, &js2)
+    t_check("js.bigint_arbitrary_precision", r2.kind == hjs.JS_BOOL && r2.b, fails)
+
+    // 3. Lazy [Symbol.iterator] protocol, .return() on break, destructuring, spread
+    js3 := "var retCalled = false; var infTicks = 0; " +
+        "var inf = { [Symbol.iterator]() { return { next() { infTicks++; return { value: infTicks, done: false }; }, return() { retCalled = true; return { done: true }; } }; } }; " +
+        "var collected = []; for (var x of inf) { collected.push(x); if (x === 3) break; } " +
+        "var ticksBeforeDestr = infTicks; var [d1, d2] = inf; var ticksAfterDestr = infTicks; " +
+        "var fin = { [Symbol.iterator]() { var n = 0; return { next() { n++; return n <= 3 ? { value: n * 10, done: false } : { done: true }; } }; } }; " +
+        "var spr = [...fin]; " +
+        "collected.join(',') === '1,2,3' && retCalled && d1 === 4 && d2 === 5 && " +
+        "(ticksAfterDestr - ticksBeforeDestr) === 2 && spr.join(',') === '10,20,30';"
+    r3 := hjs.js_eval_script($&vm, &js3)
+    t_check("js.iterators_lazy_protocol", r3.kind == hjs.JS_BOOL && r3.b, fails)
+
+    // 4. function* generators: next(val), return(val) + finally, throw(err), yield*
+    js4 := "function* chat() { var a = yield 'q1'; var b = yield ('q2:' + a); return a + '+' + b; } " +
+        "var cg = chat(); var c1 = cg.next().value; var c2 = cg.next('hi').value; var c3 = cg.next('ok'); " +
+        "var finRan = false; " +
+        "function* withFin() { try { yield 1; yield 2; } finally { finRan = true; } } " +
+        "var fg = withFin(); fg.next(); var rFin = fg.return(99); " +
+        "function* catcher() { try { yield 'try'; } catch (e) { yield 'caught:' + e; } } " +
+        "var tg = catcher(); tg.next(); var rThrow = tg.throw('err42'); " +
+        "function* inner() { yield 2; yield 3; return 'doneInner'; } " +
+        "function* outer() { yield 1; var ir = yield* inner(); yield* [4, 5]; yield ir; } " +
+        "var ys = [...outer()]; " +
+        "c1 === 'q1' && c2 === 'q2:hi' && c3.value === 'hi+ok' && c3.done === true && " +
+        "finRan && rFin.value === 99 && rFin.done === true && rThrow.value === 'caught:err42' && " +
+        "ys.join(',') === '1,2,3,4,5,doneInner';"
+    r4 := hjs.js_eval_script($&vm, &js4)
+    t_check("js.generators_full_protocol", r4.kind == hjs.JS_BOOL && r4.b, fails)
+
+    // 5. async function awaiting pending timer Promise + async function* with for await..of
+    js5 := "var asyncOut = 0; var asyncGenSum = 0; " +
+        "function delayVal(v) { return new Promise(res => setTimeout(() => res(v), 5)); } " +
+        "async function runAsync() { var a = await delayVal(21); var b = await Promise.resolve(a * 2); asyncOut = b; } " +
+        "async function* asyncSeq() { yield await delayVal(5); yield await Promise.resolve(10); yield 15; } " +
+        "async function runGen() { for await (const item of asyncSeq()) { asyncGenSum += item; } } " +
+        "runAsync(); runGen();"
+    _ := hjs.js_eval_script($&vm, &js5)
+    hjs.js_drain_timers($&vm, 12)
+    r5 := hjs.js_eval_script($&vm, &"asyncOut === 42 && asyncGenSum === 30;")
+    t_check("js.async_await_and_async_gen", r5.kind == hjs.JS_BOOL && r5.b, fails)
+}
+
+pub fn suite_js_proxy_reflect_descriptors_stdlib(fails $&int) {
+    dlr := hcore.aq_ascii_char(36)
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+
+    // 1. Proxy traps, Proxy.revocable, all 13 Reflect.* methods
+    js1 := "var log = []; var target = { x: 1, y: 2 }; " +
+        "var p = new Proxy(target, { " +
+        "  get(t, k, r) { log.push('get:' + String(k)); return Reflect.get(t, k, r); }, " +
+        "  set(t, k, v, r) { log.push('set:' + String(k)); return Reflect.set(t, k, v * 2, r); }, " +
+        "  has(t, k) { log.push('has:' + String(k)); return Reflect.has(t, k); }, " +
+        "  deleteProperty(t, k) { log.push('del:' + String(k)); return Reflect.deleteProperty(t, k); }, " +
+        "  ownKeys(t) { log.push('keys'); return Reflect.ownKeys(t); } " +
+        "}); " +
+        "p.z = 5; var gotZ = p.z; var hasX = ('x' in p); delete p.y; var ks = Object.keys(p); " +
+        "function FnTarget(a) { this.a = a; } FnTarget.prototype.tag = 'fn'; " +
+        "var fp = new Proxy(FnTarget, { " +
+        "  apply(t, th, args) { return Reflect.apply(t, th, args) || ('applied:' + args[0]); }, " +
+        "  construct(t, args, nt) { var inst = Reflect.construct(t, args, nt); inst.fromProxy = true; return inst; } " +
+        "}); " +
+        "var apRes = fp(3); var ctRes = new fp(9); " +
+        "var rev = Proxy.revocable({ k: 7 }, {}); var beforeRev = rev.proxy.k; rev.revoke(); " +
+        "var revErr = false; try { var bad = rev.proxy.k; } catch (e) { revErr = (e instanceof TypeError); } " +
+        "var ro = { a: 1 }; var rp = { protoProp: 88 }; " +
+        "var dOk = Reflect.defineProperty(ro, 'b', { value: 2, writable: true, enumerable: true, configurable: true }); " +
+        "var gd = Reflect.getOwnPropertyDescriptor(ro, 'b'); " +
+        "var spOk = Reflect.setPrototypeOf(ro, rp); var gp = Reflect.getPrototypeOf(ro); " +
+        "var ext1 = Reflect.isExtensible(ro); var peOk = Reflect.preventExtensions(ro); var ext2 = Reflect.isExtensible(ro); " +
+        "gotZ === 10 && hasX && !('y' in target) && ks.join(',') === 'x,z' && " +
+        "log.indexOf('get:z') >= 0 && log.indexOf('set:z') >= 0 && log.indexOf('has:x') >= 0 && log.indexOf('del:y') >= 0 && log.indexOf('keys') >= 0 && " +
+        "ctRes.a === 9 && ctRes.fromProxy === true && beforeRev === 7 && revErr && " +
+        "dOk && gd.value === 2 && spOk && gp === rp && ro.protoProp === 88 && ext1 && peOk && !ext2;"
+    r1 := hjs.js_eval_script($&vm, &js1)
+    t_check("js.proxy_and_reflect", r1.kind == hjs.JS_BOOL && r1.b, fails)
+
+    // 2. Descriptors, preventExtensions/seal/freeze, Object.is, own-only, groupBy, toPrimitive
+    js2 := "var o = { a: 1 }; " +
+        "Object.defineProperty(o, 'ro', { value: 10, writable: false, enumerable: false, configurable: false }); " +
+        "o.ro = 99; delete o.ro; " +
+        "var names = Object.getOwnPropertyNames(o); var keys = Object.keys(o); " +
+        "var descs = Object.getOwnPropertyDescriptors(o); " +
+        "var pe = { x: 1 }; Object.preventExtensions(pe); pe.y = 2; pe.x = 3; " +
+        "var sl = { x: 1 }; Object.seal(sl); sl.x = 5; delete sl.x; " +
+        "var fr = { x: 1 }; Object.freeze(fr); fr.x = 9; " +
+        "var proto = { inherited: 1 }; var child = Object.create(proto); child.own = 2; " +
+        "var items = [{ k: 'a', v: 1 }, { k: 'b', v: 2 }, { k: 'a', v: 3 }]; " +
+        "var og = Object.groupBy(items, x => x.k); var mg = Map.groupBy(items, x => x.k); " +
+        "var prim = { [Symbol.toPrimitive](hint) { return hint === 'number' ? 100 : 'strVal'; } }; " +
+        "o.ro === 10 && names.length === 2 && keys.length === 1 && descs.ro.writable === false && " +
+        "!Object.isExtensible(pe) && !Object.isSealed(pe) && pe.y === undefined && pe.x === 3 && " +
+        "Object.isSealed(sl) && !Object.isFrozen(sl) && sl.x === 5 && " +
+        "Object.isSealed(fr) && Object.isFrozen(fr) && fr.x === 1 && " +
+        "!Object.is(+0, -0) && Object.is(NaN, NaN) && " +
+        "Object.hasOwn(child, 'own') && !Object.hasOwn(child, 'inherited') && child.hasOwnProperty('own') && !child.hasOwnProperty('inherited') && " +
+        "og.a.length === 2 && mg.get('b').length === 1 && " +
+        "(+prim) === 100 && ('' + prim) === 'strVal';"
+    r2 := hjs.js_eval_script($&vm, &js2)
+    t_check("js.descriptors_seal_freeze_object", r2.kind == hjs.JS_BOOL && r2.b, fails)
+
+    // 3. UTF-8 URI functions, parseInt/parseFloat/Number methods, String UTF-8/substring/split, Date setters
+    js3 := "var uRaw = 'https://ex.com/a?q=hi world&c=中'; " +
+        "var enc = encodeURI(uRaw); var dec = decodeURI(enc); " +
+        "var compEnc = encodeURIComponent('a=1&b=中'); var compDec = decodeURIComponent(compEnc); " +
+        "var uriErr = false; try { decodeURIComponent('%E0%A4%A'); } catch (e) { uriErr = (e instanceof URIError); } " +
+        "var nOk = parseInt('ff', 16) === 255 && parseInt('101', 2) === 5 && Math.abs(parseFloat('3.25px') - 3.25) < 1e-9 && " +
+        "(255).toString(16) === 'ff' && (1234.5).toExponential(2) === '1.23e+3' && (123.456).toPrecision(4) === '123.5' && " +
+        "Number.isSafeInteger(9007199254740991) && !Number.isSafeInteger(9007199254740992); " +
+        "var sOk = 'A😀'.codePointAt(1) === 128512 && '😀'.at(0) === '😀' && 'hello'.isWellFormed() && 'hello'.toWellFormed() === 'hello' && " +
+        "'abcdef'.substring(4, 1) === 'bcd' && 'a,b,c,d'.split(',', 2).join('|') === 'a|b'; " +
+        "var d = new Date(Date.UTC(2025, 0, 1, 0, 0, 0)); " +
+        "d.setUTCFullYear(2026); d.setUTCMonth(5); d.setUTCDate(15); d.setUTCHours(14, 30, 0, 0); " +
+        "var inv = new Date('invalid'); " +
+        "dec === uRaw && enc.indexOf('%20') >= 0 && compDec === 'a=1&b=中' && uriErr && nOk && sOk && " +
+        "d.getUTCFullYear() === 2026 && d.getUTCMonth() === 5 && d.getUTCDate() === 15 && d.getUTCHours() === 14 && " +
+        "d.toUTCString().indexOf('2026') >= 0 && Number.isNaN(inv.getTime()) && inv.toString() === 'Invalid Date';"
+    r3 := hjs.js_eval_script($&vm, &js3)
+    t_check("js.uri_number_string_date", r3.kind == hjs.JS_BOOL && r3.b, fails)
+
+    // 4. JSON strict + reviver/replacer/toJSON/errors, Promise.withResolvers/try/any, Set ES2025, Intl
+    js4 := "var jSynErr = false; try { JSON.parse('{bad}'); } catch (e) { jSynErr = (e instanceof SyntaxError); } " +
+        "var revd = JSON.parse('{\"a\":1,\"b\":2}', (k, v) => k === 'a' ? v * 10 : v); " +
+        "var repd = JSON.stringify({ a: 1, b: 2, c: 3 }, ['a', 'c']); " +
+        "var tj = { x: 5, toJSON() { return { wrapped: this.x }; } }; " +
+        "var cyc = {}; cyc.self = cyc; " +
+        "var cycErr = false; try { JSON.stringify(cyc); } catch (e) { cycErr = (e instanceof TypeError); } " +
+        "var biErr = false; try { JSON.stringify({ n: 1n }); } catch (e) { biErr = (e instanceof TypeError); } " +
+        "var wr = Promise.withResolvers(); var wrVal = 0; wr.promise.then(v => { wrVal = v; }); wr.resolve(77); " +
+        "var tryVal = 0; Promise.try(() => 33).then(v => { tryVal = v; }); " +
+        "var anyName = ''; Promise.any([Promise.reject('e1'), Promise.reject('e2')]).catch(e => { anyName = e.name + ':' + (e instanceof AggregateError) + ':' + e.errors.length; }); " +
+        "var sA = new Set([1, 2, 3]); var sB = new Set([2, 3, 4]); " +
+        "var setOk = sA.union(sB).size === 4 && sA.intersection(sB).size === 2 && sA.difference(sB).has(1) && !sA.difference(sB).has(2) && " +
+        "sA.symmetricDifference(sB).size === 2 && (new Set([2, 3])).isSubsetOf(sA) && sA.isSupersetOf(new Set([1, 2])) && sA.isDisjointFrom(new Set([9])); " +
+        "var nf = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(1234.5); " +
+        "var dtf = new Intl.DateTimeFormat('en-US').format(new Date(Date.UTC(2026, 5, 15))); " +
+        "var col = new Intl.Collator('en-US').compare('apple', 'banana'); "
+    _ := hjs.js_eval_script($&vm, &js4)
+    js4_chk := "jSynErr && revd.a === 10 && repd === '{\"a\":1,\"c\":3}' && JSON.stringify(tj) === '{\"wrapped\":5}' && " +
+        "cycErr && biErr && JSON.stringify(undefined) === undefined && " +
+        "wrVal === 77 && tryVal === 33 && anyName === 'AggregateError:true:2' && setOk && " +
+        "nf === '" + dlr + "1,234.50' && dtf.indexOf('2026') >= 0 && col < 0;"
+    r4 := hjs.js_eval_script($&vm, &js4_chk)
+    t_check("js.json_promise_set_intl", r4.kind == hjs.JS_BOOL && r4.b, fails)
+}
+
+pub fn suite_js_regexp_and_binary_buffers(fails $&int) {
+    dlr := hcore.aq_ascii_char(36)
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+
+    // 1. RegExp engine + String methods
+    js1 := "var rSame = (/a/ !== /a/); " +
+        "var flagErr = false; try { new RegExp('a', 'z'); } catch (e) { flagErr = (e instanceof SyntaxError); } " +
+        "var dateRe = /(?<year>[0-9]{4})-(?<mon>[0-9]{2})/g; " +
+        "var m1 = dateRe.exec('d1: 2026-06, d2: 2027-12'); var li1 = dateRe.lastIndex; " +
+        "var m2 = dateRe.exec('d1: 2026-06, d2: 2027-12'); " +
+        "var all = [...'x10 y20'.matchAll(/([a-z])([0-9]+)/g)]; " +
+        "var la = /foo(?=bar)/.test('foobar') && !/foo(?=bar)/.test('foobaz') && /foo(?!bar)/.test('foobaz'); " +
+        "var br = /([a-z]+)-\\1/.test('ha-ha') && !/([a-z]+)-\\1/.test('ha-ho'); " +
+        "var lazy = '<p>a</p><p>b</p>'.match(/<p>.*?<\\/p>/g); " +
+        "var flagsOk = /abc/i.test('ABC') && /^mid/m.test('top\\nmid') && /a.b/s.test('a\\nb') && /\\bcat\\b/.test('a cat!') && !/\\bcat\\b/.test('scatter'); " +
+        "var stk = /ab/y; stk.lastIndex = 2; var stkOk = stk.test('xxab') && stk.lastIndex === 4; " +
+        "var repNamed = '2026-06'.replace(/(?<y>[0-9]{4})-(?<m>[0-9]{2})/, '" + dlr + "<m>/" + dlr + "<y>'); " +
+        "var repCb = 'a1b2'.replace(/[0-9]/g, d => String(Number(d) * 10)); " +
+        "var repAllErr = false; try { 'aaa'.replaceAll(/a/, 'b'); } catch (e) { repAllErr = (e instanceof TypeError); } " +
+        "var spCap = 'a1b2c'.split(/([0-9])/); " +
+        "rSame && flagErr && m1[0] === '2026-06' && m1.groups.year === '2026' && m1.groups.mon === '06' && m1.index === 4 && li1 === 11 && " +
+        "m2[0] === '2027-12' && all.length === 2 && all[1][2] === '20' && la && br && " +
+        "lazy.length === 2 && lazy[0] === '<p>a</p>' && flagsOk && stkOk && " +
+        "repNamed === '06/2026' && repCb === 'a10b20' && repAllErr && spCap.join('|') === 'a|1|b|2|c';"
+    r1 := hjs.js_eval_script($&vm, &js1)
+    t_check("js.regexp_engine_and_string_methods", r1.kind == hjs.JS_BOOL && r1.b, fails)
+
+    // 2. ArrayBuffer, DataView, all 11 TypedArrays, shared buffer, subarray/slice, clamping, BigInt64, numeric sort
+    js2 := "var ab = new ArrayBuffer(24); var abSl = ab.slice(0, 8); " +
+        "var dv = new DataView(ab); " +
+        "dv.setInt16(0, -1234, false); dv.setUint32(2, 0x12345678, true); " +
+        "dv.setFloat32(6, 1.5, true); dv.setFloat64(10, 3.5, false); " +
+        "var dvOk = ArrayBuffer.isView(dv) && !ArrayBuffer.isView(ab) && abSl.byteLength === 8 && " +
+        "dv.getInt16(0, false) === -1234 && dv.getUint32(2, true) === 0x12345678 && " +
+        "dv.getFloat32(6, true) === 1.5 && dv.getFloat64(10, false) === 3.5; " +
+        "var i8 = new Int8Array(ab, 0, 2); var u8 = new Uint8Array(ab, 0, 2); " +
+        "u8[0] = 0xFF; u8[1] = 0x7F; " +
+        "var sharedOk = (i8[0] === -1 && i8[1] === 127); " +
+        "var u8c = new Uint8ClampedArray([-5, 12.6, 300]); " +
+        "var ta11 = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array]; " +
+        "var sub = u8.subarray(1, 2); sub[0] = 42; " +
+        "var cp = u8.slice(0, 2); cp[0] = 7; " +
+        "var sArr = new Int32Array([10, 2, 1]); sArr.sort(); " +
+        "var bi64 = new BigInt64Array([10n, -20n]); bi64.set([30n], 1); " +
+        "var bu64 = new BigUint64Array([2n ** 60n]); " +
+        "var biErr = false; try { bi64[0] = 5; } catch (e) { biErr = (e instanceof TypeError); } " +
+        "dv.setBigInt64(16, -9007199254740993n, true); " +
+        "dvOk && dv.getBigInt64(16, true) === -9007199254740993n && sharedOk && " +
+        "u8c[0] === 0 && u8c[1] === 13 && u8c[2] === 255 && ta11.length === 11 && " +
+        "u8[1] === 42 && u8[0] === 255 && sArr[0] === 1 && sArr[1] === 2 && sArr[2] === 10 && " +
+        "bi64[0] === 10n && bi64[1] === 30n && bu64[0] === (2n ** 60n) && biErr;"
+    r2 := hjs.js_eval_script($&vm, &js2)
+    t_check("js.arraybuffer_dataview_typedarrays", r2.kind == hjs.JS_BOOL && r2.b, fails)
+
+    // 3. TextEncoder/TextDecoder, crypto.getRandomValues, Blob.arrayBuffer, FileReader.readAsArrayBuffer, WebAssembly.validate
+    js3 := "var te = new TextEncoder(); var td = new TextDecoder(); " +
+        "var bytes = te.encode('Hello中'); " +
+        "var rnd = new Uint8Array(8); crypto.getRandomValues(rnd); " +
+        "var bl = new Blob(['ABCD'], { type: 'text/plain' }); " +
+        "var blobLen = 0; var blobB0 = 0; " +
+        "bl.arrayBuffer().then(buf => { blobLen = buf.byteLength; blobB0 = new Uint8Array(buf)[0]; }); " +
+        "var fr = new FileReader(); var frB1 = 0; " +
+        "fr.onload = function() { frB1 = new Uint8Array(fr.result)[1]; }; " +
+        "fr.readAsArrayBuffer(bl); " +
+        "var wasmValid = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); " +
+        "var wasmInvalid = WebAssembly.validate(new Uint8Array([1, 2, 3, 4])); "
+    _ := hjs.js_eval_script($&vm, &js3)
+    js3_chk := "(bytes instanceof Uint8Array) && td.decode(bytes) === 'Hello中' && rnd.length === 8 && " +
+        "blobLen === 4 && blobB0 === 65 && frB1 === 66 && wasmValid === true && wasmInvalid === false;"
+    r3 := hjs.js_eval_script($&vm, &js3_chk)
+    t_check("js.binary_webapi_interop", r3.kind == hjs.JS_BOOL && r3.b, fails)
+}
+
+// --- Suite 17: ES2022-ES2025 Error/Promise, WeakCollections & Iterator Helpers ---
+
+pub fn suite_js_es2025_lang_iterators_weak(fails $&int) {
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    err_js := "var e0 = new Error('root');" +
+        "var e1 = new Error('outer', { cause: e0 });" +
+        "var e2 = new TypeError('bad', { cause: 'why' });" +
+        "var errOk = Error.isError(e1) && Error.isError(e2) && !Error.isError({ name: 'Error', message: 'fake' }) && !Error.isError(null) && e1.cause === e0 && e2.cause === 'why';" +
+        "var finVal = 0; var finLog = []; var finRej = '';" +
+        "Promise.resolve({ then: function(res) { res(42); } }).then(function(v) { finVal = v; });" +
+        "Promise.resolve('ok').finally(function() {" +
+        "  return new Promise(function(res) { setTimeout(function() { finLog.push('f1'); res('ignored'); }, 1); });" +
+        "}).then(function(v) { finLog.push('v:' + v); });" +
+        "Promise.reject('boom').finally(function() { return Promise.resolve('ign2'); }).catch(function(e) { finRej = e; });"
+    _ := hjs.js_eval_script($&vm, &err_js)
+    hjs.js_drain_timers($&vm, 16)
+    r_err := hjs.js_eval_script($&vm, &"errOk && finVal === 42 && finLog.join(',') === 'f1,v:ok' && finRej === 'boom';")
+    t_check("js.error_cause_isError_and_promise_thenable", r_err.b, fails)
+
+    weak_js := "var wkObj = { a: 1 }; var wkSym = Symbol('local'); var gSym = Symbol.for('global');" +
+        "var wm = new WeakMap([[wkObj, 10]]); wm.set(wkSym, 20);" +
+        "var ws = new WeakSet([wkObj]); ws.add(wkSym);" +
+        "var wmBad = 0; try { wm.set('str', 1); } catch (e) { if (e instanceof TypeError) wmBad++; }" +
+        "try { wm.set(gSym, 2); } catch (e) { if (e instanceof TypeError) wmBad++; }" +
+        "var wsBad = false; try { ws.add(gSym); } catch (e) { wsBad = e instanceof TypeError; }" +
+        "var wr = new WeakRef(wkObj); var wrSym = new WeakRef(wkSym);" +
+        "var wrBad = false; try { new WeakRef(gSym); } catch (e) { wrBad = e instanceof TypeError; }" +
+        "var fr = new FinalizationRegistry(function() {}); var tok = {};" +
+        "fr.register(wkObj, 'held', tok);" +
+        "var unreg1 = fr.unregister(tok); var unreg2 = fr.unregister(tok);" +
+        "wm.get(wkObj) === 10 && wm.get(wkSym) === 20 && wm.has(wkSym) && wm.delete(wkObj) && !wm.has(wkObj) && " +
+        "ws.has(wkObj) && ws.has(wkSym) && ws.delete(wkSym) && !ws.has(wkSym) && " +
+        "wmBad === 2 && wsBad && wr.deref() === wkObj && wrSym.deref() === wkSym && wrBad && unreg1 && !unreg2;"
+    r_weak := hjs.js_eval_script($&vm, &weak_js)
+    t_check("js.weak_collections_and_refs", r_weak.b, fails)
+
+    iter_js := "var ih1 = Iterator.from([1, 2, 3, 4, 5]).filter(x => x % 2 === 1).map(x => x * 10).drop(1).take(2).toArray().join(',');" +
+        "var ihFlat = Iterator.from([1, 3]).flatMap(x => [x, x + 1]).toArray().join(',');" +
+        "var ihRed = Iterator.from([1, 2, 3, 4]).reduce((a, b) => a + b, 0);" +
+        "var ihSome = Iterator.from([1, 4, 7]).some(x => x === 4);" +
+        "var ihEvery = Iterator.from([2, 4, 6]).every(x => x % 2 === 0);" +
+        "var ihFind = Iterator.from([5, 9, 12]).find(x => x > 8);" +
+        "var ihFor = 0; Iterator.from([2, 3]).forEach(x => { ihFor += x; });" +
+        "function* igGen() { yield 10; yield 20; yield 30; }" +
+        "var genHelp = igGen().filter(x => x >= 20).map(x => x + 1).toArray().join(',');" +
+        "var fromAsyncOut = '';" +
+        "async function* agSeq() {" +
+        "  yield await new Promise(function(r) { setTimeout(function() { r(10); }, 1); });" +
+        "  yield await new Promise(function(r) { setTimeout(function() { r(20); }, 1); });" +
+        "}" +
+        "Array.fromAsync(agSeq(), function(x, i) { return x + i; }).then(function(arr) { fromAsyncOut = arr.join(','); });"
+    _ := hjs.js_eval_script($&vm, &iter_js)
+    hjs.js_drain_timers($&vm, 16)
+    r_iter := hjs.js_eval_script($&vm, &"ih1 === '30,50' && ihFlat === '1,2,3,4' && ihRed === 10 && ihSome && ihEvery && ihFind === 9 && ihFor === 5 && genHelp === '21,31' && fromAsyncOut === '10,21';")
+    t_check("js.es2025_iterator_helpers_and_fromAsync", r_iter.b, fails)
+}
+
+// --- Suite 18: ES2025 RegExp (Lookbehind/Indices/Escape), Resizable AB, SAB/Atomics, Float16, Base64/Hex ---
+
+pub fn suite_js_es2025_regexp_binary_atomics(fails $&int) {
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    re_js := "var rLbPos = '10px'.replace(/(?<=\\d)px/, 'em') === '10em' && 'abc'.match(/(?<=a)bc/)[0] === 'bc';" +
+        "var rLbNeg = 'foo1 bar1'.match(/(?<!foo)1/g).length === 1;" +
+        "var rBack = /(?<w>[a-z]+)-\\k<w>/.test('ha-ha') && !/(?<w>[a-z]+)-\\k<w>/.test('ha-ho');" +
+        "var reD = /(?<ch>b)(c)/d; var mD = reD.exec('abcd');" +
+        "var rIdx = reD.hasIndices === true && mD.indices[0][0] === 1 && mD.indices[0][1] === 3 && " +
+        "mD.indices[1][0] === 1 && mD.indices[1][1] === 2 && mD.indices[2][0] === 2 && mD.indices[2][1] === 3 && " +
+        "mD.indices.groups.ch[0] === 1 && mD.indices.groups.ch[1] === 2;" +
+        "var escStr = RegExp.escape('a.b+c*(d)?[e]{1}|^');" +
+        "var rEsc = new RegExp(escStr).test('a.b+c*(d)?[e]{1}|^') && (/ab/gi).toString() === '/ab/gi';" +
+        "rLbPos && rLbNeg && rBack && rIdx && rEsc;"
+    r_re := hjs.js_eval_script($&vm, &re_js)
+    t_check("js.regexp_lookbehind_indices_escape", r_re.b, fails)
+
+    ab_js := "var ab = new ArrayBuffer(4, { maxByteLength: 16 });" +
+        "var step1 = ab.resizable && ab.maxByteLength === 16 && ab.byteLength === 4 && !ab.detached;" +
+        "ab.resize(8); var len8 = ab.byteLength; var u8 = new Uint8Array(ab); u8[0] = 77;" +
+        "var ab2 = ab.transfer(12);" +
+        "var detErr = false; try { ab.resize(4); } catch (e) { detErr = e instanceof TypeError; }" +
+        "var step2 = len8 === 8 && ab.detached && ab.byteLength === 0 && !ab2.detached && ab2.byteLength === 12 && new Uint8Array(ab2)[0] === 77;" +
+        "var sab = new SharedArrayBuffer(16); var i32 = new Int32Array(sab);" +
+        "var atOk = Atomics.store(i32, 0, 10) === 10 && Atomics.load(i32, 0) === 10 && " +
+        "Atomics.add(i32, 0, 5) === 10 && Atomics.sub(i32, 0, 3) === 15 && " +
+        "Atomics.and(i32, 0, 6) === 12 && Atomics.or(i32, 0, 1) === 4 && " +
+        "Atomics.xor(i32, 0, 3) === 5 && Atomics.exchange(i32, 0, 99) === 6 && " +
+        "Atomics.compareExchange(i32, 0, 99, 123) === 99 && Atomics.load(i32, 0) === 123;" +
+        "step1 && step2 && detErr && atOk;"
+    r_ab := hjs.js_eval_script($&vm, &ab_js)
+    t_check("js.resizable_ab_sab_atomics", r_ab.b, fails)
+
+    bin_js := "var f16r = Math.f16round(1.5) === 1.5 && Math.f16round(1.0001) === 1;" +
+        "var f16a = new Float16Array([1.5, -2.25, 0.5]);" +
+        "var dv = new DataView(new ArrayBuffer(4)); dv.setFloat16(0, 3.5, true);" +
+        "var b64 = Uint8Array.fromBase64('SGVsbG8=');" +
+        "var t64 = new Uint8Array(4); var r64 = t64.setFromBase64('SGk=');" +
+        "var hx = Uint8Array.fromHex('48656c6c6f');" +
+        "var thx = new Uint8Array(4); var rhx = thx.setFromHex('cafebabe');" +
+        "f16r && f16a.length === 3 && f16a[0] === 1.5 && f16a[1] === -2.25 && dv.getFloat16(0, true) === 3.5 && " +
+        "b64.length === 5 && b64[0] === 72 && b64.toBase64() === 'SGVsbG8=' && " +
+        "r64.read === 4 && r64.written === 2 && t64[0] === 72 && t64[1] === 105 && " +
+        "hx.length === 5 && hx.toHex() === '48656c6c6f' && " +
+        "rhx.read === 8 && rhx.written === 4 && thx[0] === 0xca && thx[3] === 0xbe;"
+    r_bin := hjs.js_eval_script($&vm, &bin_js)
+    t_check("js.float16_and_u8_base64_hex", r_bin.b, fails)
+
+    std_re_js := "var uProp = /\\p{L}+/u.exec('123Hello456')[0] === 'Hello' && " +
+        "/\\p{Script=Greek}+/u.exec('ab \\u03b1\\u03b2\\u03b3 cd')[0] === '\\u03b1\\u03b2\\u03b3' && " +
+        "/\\p{General_Category=Decimal_Number}+/u.exec('x987y')[0] === '987';" +
+        "var uEsc = /\\u0041\\u{42}/u.test('AB');" +
+        "var sy = /\\bbar/y; sy.lastIndex = 4; var sy1 = sy.exec('foo bar');" +
+        "sy.lastIndex = 1; var sy2 = sy.exec('foobar');" +
+        "var namedStd = /(?<n>[a-z]+)-([0-9]+)/.exec('id:ab-42');" +
+        "var redosOk = /(a+)+b/.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac') === false;" +
+        "var biStd = (-5n >> 1n) === -3n && (-4n >> 1n) === -2n && ((-3n >> 10n) === -1n) && (2n ** 64n === 18446744073709551616n);" +
+        "uProp && uEsc && (sy1 && sy1[0] === 'bar' && sy2 === null) && " +
+        "(namedStd && namedStd.groups.n === 'ab' && namedStd[2] === '42') && redosOk && biStd;"
+    r_std_re := hjs.js_eval_script($&vm, &std_re_js)
+    t_check("js.regexp_stdlib_unicode_redos_sticky", r_std_re.b, fails)
+}
+
+// --- Suite 19: Web Platform EventTarget/Abort/CustomElements, structuredClone & SHA-256 ---
+
+pub fn suite_round26_js_parser_dom_perf(fails $&int) {
+    // 1. JS function metadata cache, lazy arguments/this/new.target, arrow prototype & hoist semantics
+    html := "<!doctype html><html><body><div id='el' style='color:#2266aa;margin-left:12px'>Hi</div></body></html>"
+    $vm := hjs.js_vm_new("https://example.com/", &html, true)
+    sem_js := "function directArgs(a) { return arguments.length + ':' + arguments[1]; }\n" +
+        "function arrowArgs(a) { const g = () => arguments[0]; return g(); }\n" +
+        "function arrowThis() { const g = () => this.v; return g(); }\n" +
+        "function strictThis() { 'use strict'; return this === undefined; }\n" +
+        "function sloppyThis() { return this === window; }\n" +
+        "function Ctor() { return { ok: (new.target === Ctor) && ((() => new.target === Ctor)()) }; }\n" +
+        "function hoistCheck(flag) {\n" +
+        "  var first = arguments[0];\n" +
+        "  if (flag) { for (var k = 0; k < 2; k++) { var inside = this.v + k; } }\n" +
+        "  return first + ':' + inside;\n" +
+        "}\n" +
+        "function evalCheck() { return eval('arguments[0] + this.v'); }\n" +
+        "var arrowNoProto = ((() => {}).prototype === undefined);\n" +
+        "var forClos = [];\n" +
+        "for (let i = 0; i < 4; i++) { forClos.push(() => i); }\n" +
+        "let fastSum = 0;\n" +
+        "for (let i = 0; i < 1000; i++) { fastSum += i; }\n" +
+        "function varLoop() { let s = 0; for (var vi = 0; vi < 10; vi++) { s += vi; } return s + ':' + vi; }\n" +
+        "window.globX = 7;\n" +
+        "var wObj = { wx: 10 };\n" +
+        "with (wObj) { wx++; }\n" +
+        "var accVal = 0;\n" +
+        "var gObj = {};\n" +
+        "Object.defineProperty(gObj, 'p', { get() { return accVal + 5; }, set(v) { accVal = v * 2; } });\n" +
+        "gObj.p = 4;\n" +
+        "var pLog = '';\n" +
+        "var px = new Proxy({ k: 1 }, {\n" +
+        "  get(t, k) { pLog += 'g:' + k + ';'; return t[k]; },\n" +
+        "  set(t, k, v) { pLog += 's:' + k + '=' + v + ';'; t[k] = v; return true; }\n" +
+        "});\n" +
+        "px.k = 9;\n" +
+        "var pxGot = px.k;\n" +
+        "var cs = getComputedStyle(document.getElementById('el'));\n" +
+        "var csCol = cs.color;\n" +
+        "var csMl = cs.marginLeft;\n" +
+        "var numSep = 1_000_000 + 0x1_0;\n" +
+        "var okAll = directArgs(3, 9) === '2:9' &&\n" +
+        "  arrowArgs(77) === 77 &&\n" +
+        "  arrowThis.call({ v: 15 }) === 15 &&\n" +
+        "  strictThis() === true &&\n" +
+        "  sloppyThis() === true &&\n" +
+        "  (new Ctor()).ok === true &&\n" +
+        "  hoistCheck.call({ v: 30 }, 11) === '11:31' &&\n" +
+        "  evalCheck.call({ v: 5 }, 8) === 13 &&\n" +
+        "  arrowNoProto === true &&\n" +
+        "  forClos[0]() === 0 && forClos[1]() === 1 && forClos[2]() === 2 && forClos[3]() === 3 &&\n" +
+        "  fastSum === 499500 &&\n" +
+        "  varLoop() === '45:10' &&\n" +
+        "  globX === 7 && window.globX === 7 &&\n" +
+        "  wObj.wx === 11 &&\n" +
+        "  gObj.p === 13 &&\n" +
+        "  pxGot === 9 && pLog === 's:k=9;g:k;' &&\n" +
+        "  csCol === '#2266aa' && csMl === '12px' &&\n" +
+        "  numSep === 1000016;\n" +
+        "if (!okAll) { console.log('FAIL_FLAGS:', directArgs(3,9), arrowArgs(77), arrowThis.call({v:15}), strictThis(), sloppyThis(), (new Ctor()).ok, hoistCheck.call({v:30},11), evalCheck.call({v:5},8), arrowNoProto, fastSum, varLoop(), globX, window.globX, wObj.wx, gObj.p, pxGot, pLog, csCol, csMl, numSep); }\n" +
+        "okAll;"
+    r_sem := hjs.js_eval_script($&vm, &sem_js)
+    if !r_sem.b {
+        println("[DIAG r26.1] okAll failed last_err=" + vm.last_err + " logs=" + str(vm.console_logs.len))
+        for ci in 0:vm.console_logs.len { println("  " + vm.console_logs[ci]) }
+    }
+    t_check("round26.js_meta_for_eval_semantics", r_sem.kind == hjs.JS_BOOL && r_sem.b, fails)
+
+    // 2. HTML parser mixed-case/entity fast path + img cache prefix discrimination
+    h_mix := "<HTML><BODY><DIV DATA-ID='a&amp;b' Class='x'>Hello &lt;world&gt;</DIV><P class='plain'>PlainText123</P></BODY></HTML>"
+    hdoc := hdom.js_dom_parse_html(&h_mix)
+    $div_nid := -1
+    $p_nid := -1
+    for ni in 0:hdoc.nodes.len {
+        if hdoc.nodes[ni].tag == "div" { div_nid = ni }
+        if hdoc.nodes[ni].tag == "p" { p_nid = ni }
+    }
+    html_ok := div_nid >= 0 && p_nid >= 0 &&
+        hdom.js_dom_get_attr(&hdoc, div_nid, "data-id") == "a&b" &&
+        hdom.js_dom_get_attr(&hdoc, div_nid, "class") == "x" &&
+        hdom.js_dom_get_text(&hdoc, div_nid) == "Hello <world>" &&
+        hdom.js_dom_get_attr(&hdoc, p_nid, "class") == "plain" &&
+        hdom.js_dom_get_text(&hdoc, p_nid) == "PlainText123"
+
+    $c_entries := []himg.AqImgCacheEntry{}
+    himg.br_cache_store_raw($&c_entries, "https://cdn.example.com/static/assets/bundles/tile_alpha_001.js", "A")
+    himg.br_cache_store_raw($&c_entries, "https://cdn.example.com/static/assets/bundles/tile_betaa_001.js", "B")
+    himg.br_cache_store_raw($&c_entries, "https://cdn.example.com/static/assets/bundles/tile_alpha_002.js", "C")
+    cache_ok := himg.br_cache_find(&c_entries, &"https://cdn.example.com/static/assets/bundles/tile_alpha_001.js") == 0 &&
+        himg.br_cache_find(&c_entries, &"https://cdn.example.com/static/assets/bundles/tile_betaa_001.js") == 1 &&
+        himg.br_cache_find(&c_entries, &"https://cdn.example.com/static/assets/bundles/tile_alpha_002.js") == 2 &&
+        himg.br_cache_find(&c_entries, &"https://cdn.example.com/static/assets/bundles/tile_gamma_001.js") < 0 &&
+        himg.br_cache_find(&c_entries, &"") < 0
+    t_check("round26.html_and_cache_fastpath", html_ok && cache_ok, fails)
+
+    // 3. Microbenchmark: 20k JS loop with member access, call, arithmetic & ++
+    $vm_b := hjs.js_vm_new("https://example.com/", &html, true)
+    loop_js := "function f(n) { return (n & 7) + 1; }\n" +
+        "var obj = { a: 3 };\n" +
+        "var s = 0;\n" +
+        "for (let i = 0; i < 20000; i++) { s += obj.a + f(i); }\n" +
+        "s;"
+    t_js0 := int(time.now() / 1000000)
+    r_loop := hjs.js_eval_script($&vm_b, &loop_js)
+    js_loop_ms := int(time.now() / 1000000) - t_js0
+    println("[BENCH] round26.js_loop_20k total_ms=" + str(js_loop_ms) + " sum=" + str(int(r_loop.n)))
+    t_check("round26.js_loop_20k_bench", int(r_loop.n) == 150000 && js_loop_ms < 5000, fails)
+
+    // 4. Microbenchmark: ~40KB JS parse
+    $big_js := ""
+    for bi in 0:300 {
+        big_js = big_js + "function fn_" + str(bi) + "(a, b) { const x = a + " + str(bi * 17 + 3) + "; return { k: 'item_" + str(bi) + "', v: x * 2 + b }; }\n"
+    }
+    t_p0 := int(time.now() / 1000000)
+    ast_big := hjs.js_parse(&big_js)
+    parse_ms := int(time.now() / 1000000) - t_p0
+    println("[BENCH] round26.js_parse_big bytes=" + str(big_js.len) + " nodes=" + str(ast_big.nodes.len) + " total_ms=" + str(parse_ms))
+    t_check("round26.js_parse_big_bench", ast_big.err.len == 0 && ast_big.root >= 0 && ast_big.nodes.len > 3000 && parse_ms < 5000, fails)
+
+    // 5. Microbenchmark: 2000-element HTML parse
+    $big_html := "<!doctype html><html><body>"
+    for hi in 0:2000 {
+        big_html = big_html + "<div id='n" + str(hi) + "' class='row item'>Row " + str(hi) + "</div>"
+    }
+    big_html = big_html + "</body></html>"
+    t_h0 := int(time.now() / 1000000)
+    bdoc := hdom.js_dom_parse_html(&big_html)
+    html_ms := int(time.now() / 1000000) - t_h0
+    println("[BENCH] round26.html_parse_2k nodes=" + str(bdoc.nodes.len) + " total_ms=" + str(html_ms))
+    t_check("round26.html_parse_2k_bench", bdoc.nodes.len >= 4000 && html_ms < 5000, fails)
+}
+
+pub fn suite_round28_cs_cache_sib_map_perf(fails $&int) {
+    println("[SUITE] round28_cs_cache_sib_map_perf")
+
+    // 1. Computed-style cache correctness + dynamic <style> invalidation + specificity/important/var/complex selectors
+    cs_html := "<!doctype html><html><head>" +
+        "<style id='s1'>" +
+        ":root { --wbase: 120px; }\n" +
+        "#box.c1 { width: 80px; width: 140px !important; width: 200px; height: 50px; }\n" +
+        ".c1 { width: 60px; color: #112233; }\n" +
+        "div.wrap > div[data-k='ok']:not(.skip) { padding-left: 12px; color: #223344; }\n" +
+        "div:is(#box, .other) { margin-top: 18px; }\n" +
+        "@media (min-width: 800px) { .mcard { width: var(--wbase); height: 64px; } }\n" +
+        "</style></head><body>" +
+        "<div class='wrap'><div id='box' class='c1'>B</div><div id='mc' class='mcard'>M</div><div id='inl' class='c1' style='width: 210px'>I</div></div>" +
+        "</body></html>"
+    $vm1 := hjs.js_vm_new("https://example.com/r28", &cs_html, false)
+    hjs.js_set_viewport_size($&vm1, 1280, 720)
+    vm1.ext_css_texts.push("#box { margin-bottom: 9px; } .c1 { opacity: 0.75; } .wrap > div[data-k='ok']:not(.skip) { padding-right: 16px; }")
+    cs_js1 := "var box = document.getElementById('box'); box.setAttribute('data-k', 'ok');\n" +
+        "var mc = document.getElementById('mc');\n" +
+        "var inl = document.getElementById('inl');\n" +
+        "var csB = getComputedStyle(box);\n" +
+        "var ok1 = (box.offsetWidth === 140 && box.offsetHeight === 50 && mc.offsetWidth === 120 && mc.offsetHeight === 64 && inl.offsetWidth === 210 && " +
+        "csB.paddingLeft === '12px' && csB.paddingRight === '16px' && csB.marginTop === '18px' && csB.marginBottom === '9px' && csB.opacity === '0.75');\n" +
+        "document.getElementById('s1').textContent = '#box.c1 { width: 310px; height: 90px; }';\n" +
+        "var ok2 = (box.offsetWidth === 310 && box.offsetHeight === 90);\n" +
+        "var s2 = document.createElement('style'); s2.textContent = '#box { width: 420px !important; }'; document.head.appendChild(s2);\n" +
+        "var ok3 = (box.offsetWidth === 420);\n" +
+        "ok1 && ok2 && ok3;"
+    r_cs1 := hjs.js_eval_script($&vm1, &cs_js1)
+    cs_ok := r_cs1.kind == hjs.JS_BOOL && r_cs1.b
+    if !cs_ok {
+        diag_cs := hjs.js_eval_script($&vm1, &"[ok1, ok2, ok3, box.offsetWidth, box.offsetHeight, getComputedStyle(box).marginTop].join(',')")
+        println("[DIAG r28.cs] res=" + diag_cs.s)
+    }
+    t_check("round28.cs_cache_and_invalidation", cs_ok, fails)
+    hjs.js_vm_release($&vm1)
+
+    // 2. Sibling pseudo-class early-exit correctness (with interleaved text & comment nodes + mixed tags)
+    sib_html := "<!doctype html><html><body>" +
+        "<div id='only-box'><div>only</div></div>" +
+        "<div id='list'>" +
+        "<!-- c0 -->t0<span id='s1'>1</span><!-- c1 --><p id='p1'>2</p><span id='s2'>3</span>t1<p id='p2'>4</p><span id='s3'>5</span>t2" +
+        "</div></body></html>"
+    $vm2 := hjs.js_vm_new("https://example.com/r28sib", &sib_html, false)
+    sib_js := "var fc = document.querySelectorAll('#list > :first-child');\n" +
+        "var lc = document.querySelectorAll('#list > :last-child');\n" +
+        "var oc = document.querySelectorAll('#only-box > :only-child');\n" +
+        "var nc = document.querySelectorAll('#list > :nth-child(2n+1)');\n" +
+        "var nlc = document.querySelectorAll('#list > :nth-last-child(2)');\n" +
+        "var fot = document.querySelectorAll('#list > :first-of-type');\n" +
+        "var lot = document.querySelectorAll('#list > :last-of-type');\n" +
+        "var oot = document.querySelectorAll('#only-box > :only-of-type');\n" +
+        "var not2 = document.querySelectorAll('#list > span:nth-of-type(2)');\n" +
+        "var nlot = document.querySelectorAll('#list > span:nth-last-of-type(2)');\n" +
+        "fc.length === 1 && fc[0].id === 's1' && " +
+        "lc.length === 1 && lc[0].id === 's3' && " +
+        "oc.length === 1 && " +
+        "nc.length === 3 && nc[0].id === 's1' && nc[1].id === 's2' && nc[2].id === 's3' && " +
+        "nlc.length === 1 && nlc[0].id === 'p2' && " +
+        "fot.length === 2 && fot[0].id === 's1' && fot[1].id === 'p1' && " +
+        "lot.length === 2 && lot[0].id === 'p2' && lot[1].id === 's3' && " +
+        "oot.length === 1 && " +
+        "not2.length === 1 && not2[0].id === 's2' && " +
+        "nlot.length === 1 && nlot[0].id === 's2';"
+    r_sib := hjs.js_eval_script($&vm2, &sib_js)
+    sib_ok := r_sib.kind == hjs.JS_BOOL && r_sib.b
+    t_check("round28.sibling_early_exit_selectors", sib_ok, fails)
+    hjs.js_vm_release($&vm2)
+
+    // 3. Map & Set SameValueZero hash index correctness (1500+ mixed keys, -0/+0, NaN, symbols, objs, delete, clear)
+    $vm3 := hjs.js_vm_new("https://example.com/r28map", &"<!doctype html><html><body></body></html>", false)
+    map_js := "var m = new Map(); var s = new Set(); var objs = [];\n" +
+        "for (var i = 0; i < 600; i++) { var o = {i: i}; objs.push(o); m.set('k' + i, i); m.set(i + 0.5, i * 2); m.set(o, i + 1000); s.add('s' + i); s.add(o); }\n" +
+        "m.set(-0, 'zero'); m.set(NaN, 'nan1'); m.set(NaN, 'nan2'); m.set(null, 'nl'); m.set(undefined, 'un'); m.set(true, 'tb');\n" +
+        "var sym = Symbol('x'); m.set(sym, 'sv');\n" +
+        "var ok1 = (m.get(+0) === 'zero' && m.get(NaN) === 'nan2' && m.get(null) === 'nl' && m.get(undefined) === 'un' && m.get(true) === 'tb' && m.get(sym) === 'sv');\n" +
+        "var ok2 = (m.get('k599') === 599 && m.get(599.5) === 1198 && m.get(objs[400]) === 1400 && s.has('s321') && s.has(objs[123]));\n" +
+        "m.delete('k10'); m.delete(objs[10]); m.set('k10', 9999);\n" +
+        "var ok3 = (!m.has(objs[10]) && m.get('k10') === 9999 && m.get('k11') === 11);\n" +
+        "m.clear(); m.set('after', 42);\n" +
+        "ok1 && ok2 && ok3 && m.size === 1 && m.get('after') === 42;"
+    r_map := hjs.js_eval_script($&vm3, &map_js)
+    map_ok := r_map.kind == hjs.JS_BOOL && r_map.b
+    t_check("round28.map_set_hash_samevaluezero", map_ok, fails)
+
+    // 4. var hoisting deduplication correctness (400+ vars + duplicates + destructuring)
+    $vh_js := "function vhTest() {\n  var seenUndef = (typeof v350 === 'undefined');\n"
+    for vi in 0:220 {
+        vh_js = vh_js + "  var v" + str(vi) + " = " + str(vi) + "; var v" + str(vi & 31) + " = " + str(vi) + ";\n"
+    }
+    for vi in 220:420 {
+        vh_js = vh_js + "  var { p" + str(vi) + ", q" + str(vi) + " } = { p" + str(vi) + ": 1, q" + str(vi) + ": 2 };\n"
+    }
+    vh_js = vh_js + "  return seenUndef && v219 === 219 && p400 === 1 && q419 === 2;\n}\nvhTest();"
+    r_vh := hjs.js_eval_script($&vm3, &vh_js)
+    vh_ok := r_vh.kind == hjs.JS_BOOL && r_vh.b
+    t_check("round28.var_hoist_dedup", vh_ok, fails)
+    hjs.js_vm_release($&vm3)
+
+    // 5. Microbenchmarks
+    // 5a. round28.cs_offset_dim_200
+    $css150 := ""
+    for ri in 0:150 {
+        css150 = css150 + ".rc_" + str(ri) + " { width: " + str(100 + (ri % 50)) + "px; height: 40px; color: #334455; margin-left: 4px; }\n"
+    }
+    bcs_html := "<!doctype html><html><head><style>" + css150 + "</style></head><body><div id='bnode' class='rc_149'>B</div></body></html>"
+    $vm_bcs := hjs.js_vm_new("https://example.com/r28bcs", &bcs_html, false)
+    hjs.js_set_viewport_size($&vm_bcs, 1280, 720)
+    bcs_js := "var el = document.getElementById('bnode'); var acc = 0;\n" +
+        "for (var i = 0; i < 200; i++) { acc += el.offsetWidth + el.offsetHeight; }\nacc;"
+    tb0 := int(time.now() / 1000000)
+    r_bcs := hjs.js_eval_script($&vm_bcs, &bcs_js)
+    bcs_ms := int(time.now() / 1000000) - tb0
+    println("[BENCH] round28.cs_offset_dim_200 total_ms=" + str(bcs_ms) + " acc=" + str(int(r_bcs.n)))
+    t_check("round28.cs_offset_dim_200_bench", int(r_bcs.n) == 37800 && bcs_ms < 5000, fails)
+    hjs.js_vm_release($&vm_bcs)
+
+    // 5b. round28.sib_pseudo_100
+    $sib_items := ""
+    for si in 0:100 {
+        sib_items = sib_items + "<li class='it'>" + str(si) + "</li>"
+    }
+    bsib_html := "<!doctype html><html><body><ul id='u'>" + sib_items + "</ul></body></html>"
+    $vm_bsib := hjs.js_vm_new("https://example.com/r28bsib", &bsib_html, false)
+    bsib_js := "var n = document.querySelectorAll('#u > li:first-child').length + " +
+        "document.querySelectorAll('#u > li:last-child').length + " +
+        "document.querySelectorAll('#u > li:nth-child(even)').length + " +
+        "document.querySelectorAll('#u > li:last-of-type').length;\nn;"
+    tb1 := int(time.now() / 1000000)
+    r_bsib := hjs.js_eval_script($&vm_bsib, &bsib_js)
+    bsib_ms := int(time.now() / 1000000) - tb1
+    println("[BENCH] round28.sib_pseudo_100 total_ms=" + str(bsib_ms) + " matched=" + str(int(r_bsib.n)))
+    t_check("round28.sib_pseudo_100_bench", int(r_bsib.n) == 53 && bsib_ms < 5000, fails)
+    hjs.js_vm_release($&vm_bsib)
+
+    // 5c. round28.map_set_2k & 5d. round28.var_hoist_500
+    $vm_bm := hjs.js_vm_new("https://example.com/r28bm", &"<!doctype html><html><body></body></html>", false)
+    bmap_js := "var mp = new Map(); var acc = 0;\n" +
+        "for (var i = 0; i < 2000; i++) { mp.set('m' + i, i); }\n" +
+        "for (var i = 0; i < 2000; i++) { acc += mp.get('m' + i); }\n" +
+        "for (var i = 0; i < 500; i++) { mp.delete('m' + (i * 2)); }\n" +
+        "acc + mp.size;"
+    tb2 := int(time.now() / 1000000)
+    r_bmap := hjs.js_eval_script($&vm_bm, &bmap_js)
+    bmap_ms := int(time.now() / 1000000) - tb2
+    println("[BENCH] round28.map_set_2k total_ms=" + str(bmap_ms) + " res=" + str(int(r_bmap.n)))
+    t_check("round28.map_set_2k_bench", int(r_bmap.n) == 2000500 && bmap_ms < 5000, fails)
+
+    $bvh_js := "function vhBench() {\n"
+    for vi in 0:500 {
+        bvh_js = bvh_js + "  var x" + str(vi) + " = " + str(vi) + ";\n"
+    }
+    bvh_js = bvh_js + "  return x499;\n}\nvhBench();"
+    tb3 := int(time.now() / 1000000)
+    r_bvh := hjs.js_eval_script($&vm_bm, &bvh_js)
+    bvh_ms := int(time.now() / 1000000) - tb3
+    println("[BENCH] round28.var_hoist_500 total_ms=" + str(bvh_ms) + " res=" + str(int(r_bvh.n)))
+    t_check("round28.var_hoist_500_bench", int(r_bvh.n) == 499 && bvh_ms < 5000, fails)
+    hjs.js_vm_release($&vm_bm)
+}
+
+pub fn suite_round29_re_ifc_vars_lex_perf(fails $&int) {
+    println("[SUITE] round29_re_ifc_vars_lex_perf")
+
+    // 1. RegExp zero-alloc fast paths + capture rollback correctness + bounded UTF-16 helpers
+    $vm1 := hjs.js_vm_new("https://example.com/r29", &"<!doctype html><html><body></body></html>", false)
+    re_js := "var tokRe = /(fn|let|if)\\s+([a-z_]+)|\"([^\"]*)\"|([0-9]+)|(=>)/g;\n" +
+        "var src = 'fn main() { let x = 42; if x { \"ok\" } } => y';\n" +
+        "var seen = []; var m;\n" +
+        "while ((m = tokRe.exec(src)) !== null) { seen.push((m[1]||m[3]||m[4]||m[5]||'') + ':' + (m[2]||'')); }\n" +
+        "var reCap = /(foo)\\1(?<=foofoo)(?=bar)|(alt)/;\n" +
+        "var m1 = reCap.exec('alt');\n" +
+        "var m2 = reCap.exec('foo' + 'foobar');\n" +
+        "var reLazy = /<b>.*?<\\/b>/;\n" +
+        "var m3 = reLazy.exec('x<b>hi</b><b>yo</b>');\n" +
+        "var reBk = /<([a-z]+)>([^<]*)<\\/\\1>/;\n" +
+        "var m4 = reBk.exec('<i>hey</i>');\n" +
+        "var bigPrefix = ''; for (var i = 0; i < 1500; i++) bigPrefix += 'a';\n" +
+        "var bigMix = bigPrefix + '\\u4E2D\\uD83D\\uDE00end';\n" +
+        "var sSub = bigMix.slice(1498, 1503);\n" +
+        "var cAt = bigMix.charCodeAt(1500);\n" +
+        "var cpAt = bigMix.codePointAt(1501);\n" +
+        "(seen.join(',') === 'fn:main,let:x,42:,if:x,ok:,=>:' && " +
+        "m1 !== null && m1[1] === undefined && m1[2] === 'alt' && " +
+        "m2 !== null && m2[1] === 'foo' && m2[2] === undefined && " +
+        "m3 !== null && m3[0] === '<b>hi</b>' && " +
+        "m4 !== null && m4[1] === 'i' && m4[2] === 'hey' && " +
+        "sSub === 'aa\\u4E2D\\uD83D\\uDE00' && cAt === 0x4E2D && cpAt === 0x1F600);"
+    r_re := hjs.js_eval_script($&vm1, &re_js)
+    re_ok := r_re.kind == hjs.JS_BOOL && r_re.b
+    if !re_ok {
+        d_re := hjs.js_eval_script($&vm1, &"[seen.join(','), m1 && m1[2], m2 && m2[1], m3 && m3[2], cAt, cpAt].join('|')")
+        println("[DIAG r29.re] " + d_re.s)
+    }
+    t_check("round29.re_backtrack_and_bounded_utf16", re_ok, fails)
+
+    // 2. Lexer fast paths & AST precomputed hash lookups across deep nested scopes + >12 obj props
+    lex_js := "// line comment with <tag> and -->\n" +
+        "var o = { k0:1, k1:2, k2:3, k3:4, k4:5, k5:6, k6:7, k7:8, k8:9, k9:10, k10:11, k11:12, k12:13, k13:14 };\n" +
+        "function outer(a) { var b = 10; return function inner(c) { return (1 < 2) && (3 - 1 === 2) ? (a + b + c + o.k13) : 0; }; }\n" +
+        "var fnIn = outer(5);\n" +
+        "fnIn(6) === 35 && '~'.charCodeAt(0) === 126;"
+    r_lex := hjs.js_eval_script($&vm1, &lex_js)
+    t_check("round29.lex_fastpath_and_ast_hashes", r_lex.kind == hjs.JS_BOOL && r_lex.b, fails)
+    hjs.js_vm_release($&vm1)
+
+    // 3. IFC pure-text rich wrapping + scoped CSS variable eff_vars cache correctness
+    $vdefs := ""
+    for vi in 0:40 {
+        vdefs = vdefs + "--sv" + str(vi) + ": " + str(10 + vi) + "px; "
+    }
+    $pre_spans := ""
+    for si in 0:120 {
+        pre_spans = pre_spans + "<span style='color: #112233'>tok" + str(si) + " </span>"
+    }
+    $var_children := ""
+    for ci in 0:24 {
+        var_children = var_children + "<div class='vchild' style='width: var(--sv5);'>C" + str(ci) + "</div>"
+    }
+    ifc_html := "<!doctype html><html><head><style>" +
+        ":root { --sc: #224466; }\n" +
+        ".vparent { " + vdefs + " --sc: #336699; }\n" +
+        ".vover { --sc: #993322; }\n" +
+        ".vchild { height: 20px; color: var(--sc); }\n" +
+        "pre { white-space: pre; font-family: monospace; width: 420px; }\n" +
+        "</style></head><body>" +
+        "<pre id='p1'>" + pre_spans + "</pre>" +
+        "<p id='p2'>Lead <b>bold</b> and <span style='padding-left: 6px; padding-right: 6px'>pad</span> end</p>" +
+        "<div class='vparent'>" + var_children + "<div class='vover'><div id='ovc' class='vchild'>OV</div></div></div>" +
+        "</body></html>"
+    $idoc := hdom.js_dom_parse_html(&ifc_html)
+    $iic := []himg.AqImgCacheEntry{}
+    $icc := hstyle.br_css_cache_new()
+    $ittl := ""
+    $ibh := ""
+    $iln := []hstyle.AqDomLine{}
+    $ibx := []hstyle.AqDomBox{}
+    $iim := []hstyle.AqDomImg{}
+    $ibr := []hstyle.AqDomBar{}
+    $iai := []string{}
+    $iay := []int{}
+    $ibg := 0
+    $ikf := []hstyle.BrKeyframeRule{}
+    $imo := []hstyle.BrMotionNode{}
+    _ := hstyle.br_layout_live_dom_ex($&idoc, &"https://example.com/r29ifc", "R29", 900, false, 100, $&iic, $&icc, $&ittl, $&ibh, $&iln, $&ibx, $&iim, $&ibr, $&iai, $&iay, $&ibg, -1, -1, -1, $&ikf, $&imo)
+    $saw_tok0 := false
+    $saw_c0_col := false
+    $saw_ov_col := false
+    $saw_pad := false
+    for li in 0:iln.len {
+        ln := &iln[li]
+        if hcore.br_index_of(&ln.text, "tok0", 0) >= 0 && ln.spans.len >= 50 { saw_tok0 = true }
+        if ln.text == "C0" && ((ln.has_fg && ln.fg == 0x336699) || (ln.spans.len > 0 && ln.spans[0].fg == 0x336699)) { saw_c0_col = true }
+        if ln.text == "OV" && ((ln.has_fg && ln.fg == 0x993322) || (ln.spans.len > 0 && ln.spans[0].fg == 0x993322)) { saw_ov_col = true }
+        if hcore.br_index_of(&ln.text, "pad", 0) >= 0 { saw_pad = true }
+    }
+    if !(saw_tok0 && saw_c0_col && saw_ov_col && saw_pad) {
+        println("[DIAG r29.ifc] tok0=" + str(saw_tok0) + " c0=" + str(saw_c0_col) + " ov=" + str(saw_ov_col) + " pad=" + str(saw_pad) + " lines=" + str(iln.len))
+    }
+    t_check("round29.ifc_and_scoped_vars", saw_tok0 && saw_c0_col && saw_ov_col && saw_pad, fails)
+
+    // 4. Microbenchmarks
+    // 4a. round29.re_syntax_hl_3k
+    $vm_b := hjs.js_vm_new("https://example.com/r29b", &"<!doctype html><html><body></body></html>", false)
+    re_bench_js := "var hl = /(fn|let|var|return|if|else)\\b|([A-Za-z_][A-Za-z0-9_]*)|\"([^\"]*)\"|([0-9]+)|([(){};,=+-])/g;\n" +
+        "var seg = 'fn step(x, y) { let z = x + 12; if z { return \"hi\"; } else { return y; } }\\n';\n" +
+        "var body = ''; for (var i = 0; i < 40; i++) body += seg;\n" +
+        "var cnt = 0; var m;\n" +
+        "while ((m = hl.exec(body)) !== null) { cnt += 1; if (cnt > 2000) break; }\n" +
+        "cnt;"
+    tb0 := int(time.now() / 1000000)
+    r_b0 := hjs.js_eval_script($&vm_b, &re_bench_js)
+    re_ms := int(time.now() / 1000000) - tb0
+    println("[BENCH] round29.re_syntax_hl_3k total_ms=" + str(re_ms) + " tokens=" + str(int(r_b0.n)))
+    t_check("round29.re_syntax_hl_3k_bench", int(r_b0.n) > 800 && re_ms < 5000, fails)
+
+    // 4b. round29.js_lex_ident_hot
+    $lex_b_src := "var obj = { a0:1,a1:2,a2:3,a3:4,a4:5,a5:6,a6:7,a7:8,a8:9,a9:10,a10:11,a11:12,a12:13,a13:14 };\nfunction runHot() { var acc = 0;\n"
+    for hi in 0:150 {
+        lex_b_src = lex_b_src + "  var local_" + str(hi) + " = obj.a" + str(hi % 14) + " + " + str(hi) + "; acc += local_" + str(hi) + ";\n"
+    }
+    lex_b_src = lex_b_src + "  return acc;\n}\nrunHot();"
+    tb1 := int(time.now() / 1000000)
+    r_b1 := hjs.js_eval_script($&vm_b, &lex_b_src)
+    lex_ms := int(time.now() / 1000000) - tb1
+    println("[BENCH] round29.js_lex_ident_hot bytes=" + str(lex_b_src.len) + " total_ms=" + str(lex_ms) + " acc=" + str(int(r_b1.n)))
+    t_check("round29.js_lex_ident_hot_bench", int(r_b1.n) > 10000 && lex_ms < 5000, fails)
+    hjs.js_vm_release($&vm_b)
+
+    // 4c. round29.ifc_code_400_spans
+    $sp400 := ""
+    for si in 0:400 {
+        sp400 = sp400 + "<span style='color: #445566'>w" + str(si) + " </span>"
+    }
+    bifc_html := "<!doctype html><html><head><style>pre { font-family: monospace; width: 480px; }</style></head><body><pre>" + sp400 + "</pre></body></html>"
+    $bdoc := hdom.js_dom_parse_html(&bifc_html)
+    $bic := []himg.AqImgCacheEntry{}
+    $bcc := hstyle.br_css_cache_new()
+    $bttl := ""
+    $bbh := ""
+    $bln := []hstyle.AqDomLine{}
+    $bbx := []hstyle.AqDomBox{}
+    $bim := []hstyle.AqDomImg{}
+    $bbr := []hstyle.AqDomBar{}
+    $bai := []string{}
+    $bay := []int{}
+    $bbg := 0
+    $bkf := []hstyle.BrKeyframeRule{}
+    $bmo := []hstyle.BrMotionNode{}
+    tb2 := int(time.now() / 1000000)
+    _ := hstyle.br_layout_live_dom_ex($&bdoc, &"https://example.com/r29bifc", "BIFC", 800, false, 100, $&bic, $&bcc, $&bttl, $&bbh, $&bln, $&bbx, $&bim, $&bbr, $&bai, $&bay, $&bbg, -1, -1, -1, $&bkf, $&bmo)
+    ifc_ms := int(time.now() / 1000000) - tb2
+    println("[BENCH] round29.ifc_code_400_spans total_ms=" + str(ifc_ms) + " lines=" + str(bln.len))
+    t_check("round29.ifc_code_400_spans_bench", bln.len > 0 && ifc_ms < 5000, fails)
+
+    // 4d. round29.scoped_css_vars_200
+    $sv_nodes := ""
+    for vi in 0:200 {
+        sv_nodes = sv_nodes + "<div class='vi'>v" + str(vi) + "</div>"
+    }
+    bsv_html := "<!doctype html><html><head><style>" +
+        ".vp { " + vdefs + " --sc: #113355; }\n" +
+        ".vi { width: var(--sv7); color: var(--sc); margin-top: var(--sv1); }\n" +
+        "</style></head><body><div class='vp'>" + sv_nodes + "</div></body></html>"
+    $sdoc := hdom.js_dom_parse_html(&bsv_html)
+    $sic := []himg.AqImgCacheEntry{}
+    $scc := hstyle.br_css_cache_new()
+    $sttl := ""
+    $sbh := ""
+    $sln := []hstyle.AqDomLine{}
+    $sbx := []hstyle.AqDomBox{}
+    $sim := []hstyle.AqDomImg{}
+    $sbr := []hstyle.AqDomBar{}
+    $sai := []string{}
+    $say := []int{}
+    $sbg := 0
+    $skf := []hstyle.BrKeyframeRule{}
+    $smo := []hstyle.BrMotionNode{}
+    tb3 := int(time.now() / 1000000)
+    _ := hstyle.br_layout_live_dom_ex($&sdoc, &"https://example.com/r29bsv", "BSV", 800, false, 100, $&sic, $&scc, $&sttl, $&sbh, $&sln, $&sbx, $&sim, $&sbr, $&sai, $&say, $&sbg, -1, -1, -1, $&skf, $&smo)
+    sv_ms := int(time.now() / 1000000) - tb3
+    println("[BENCH] round29.scoped_css_vars_200 total_ms=" + str(sv_ms) + " lines=" + str(sln.len))
+    t_check("round29.scoped_css_vars_200_bench", sln.len >= 200 && sv_ms < 5000, fails)
+}
+
+pub fn suite_round30_zeroalloc_dom_re_str_perf(fails $&int) {
+    println("[SUITE] round30_zeroalloc_dom_re_str_perf")
+
+    // 1. aq_starts_with / aq_ends_with correctness
+    s_pre := "https://xulang.org/playground/"
+    s_emp := ""
+    pre_ok := hcore.aq_starts_with(&s_pre, "https://") &&
+        hcore.aq_starts_with(&s_pre, "") &&
+        !hcore.aq_starts_with(&s_pre, "http://") &&
+        !hcore.aq_starts_with(&s_emp, "a") &&
+        hcore.aq_starts_with(&s_emp, "") &&
+        hcore.aq_ends_with(&s_pre, "playground/") &&
+        hcore.aq_ends_with(&s_pre, "") &&
+        !hcore.aq_ends_with(&s_pre, "/index.html") &&
+        !hcore.aq_ends_with(&s_emp, "a")
+    t_check("round30.zeroalloc_starts_ends_with", pre_ok, fails)
+
+    // 2. Compiled RegExp deduplication cache + independent lastIndex
+    $vm1 := hjs.js_vm_new("https://example.com/r30", &"<!doctype html><html><body></body></html>", false)
+    re_before := vm1.std_res.len
+    re_dedup_js := "var r1 = /abc([0-9]+)/g; var r2 = new RegExp('abc([0-9]+)', 'g');\n" +
+        "var hits = 0;\n" +
+        "for (var i = 0; i < 200; i++) { var rx = new RegExp('xyz_[0-9]+', 'i'); if (rx.test('XYZ_42')) hits += 1; }\n" +
+        "var m1a = r1.exec('abc11 abc22'); var m1b = r1.exec('abc11 abc22'); var m2a = r2.exec('abc33 abc44');\n" +
+        "hits === 200 && m1a[1] === '11' && m1b[1] === '22' && m2a[1] === '33' && r1.lastIndex > 0 && r2.lastIndex === 5;"
+    r_red := hjs.js_eval_script($&vm1, &re_dedup_js)
+    re_after := vm1.std_res.len
+    re_dedup_ok := r_red.kind == hjs.JS_BOOL && r_red.b && (re_after - re_before) <= 3
+    if !re_dedup_ok {
+        println("[DIAG r30.re] b=" + str(r_red.b) + " delta_std_res=" + str(re_after - re_before))
+    }
+    t_check("round30.re_intern_dedup_cache", re_dedup_ok, fails)
+
+    // 3. Zero-alloc js_dom_match_simple_ex + escaped selector fallback + String UTF-16 methods
+    dom_html := "<!doctype html><html><body>" +
+        "<div id='main' class='btn primary a:b'>M</div>" +
+        "<div id='sub' class='btn-outline'>S</div>" +
+        "<span data-kind='tag'>T</span>" +
+        "</body></html>"
+    $vm2 := hjs.js_vm_new("https://example.com/r30dom", &dom_html, false)
+    dom_str_js := "var m = document.getElementById('main'); var s = document.getElementById('sub');\n" +
+        "var domOk = (m.matches('  DIV#main.btn.primary  ') && m.matches('*') && m.matches('.a\\\\:b') && " +
+        "!s.matches('.btn') && document.querySelectorAll('div.btn').length === 1 && " +
+        "document.querySelectorAll('[data-kind=\"tag\"]').length === 1);\n" +
+        "var pfx = ''; for (var i = 0; i < 1200; i++) pfx += 'z';\n" +
+        "var st = pfx + '\\u4E2D\\uD83D\\uDE00end!';\n" +
+        "var strOk = (st.indexOf('end', 1190) === 1203 && st.includes('\\uD83D\\uDE00', 1200) && " +
+        "st.startsWith('\\u4E2D', 1200) && st.endsWith('end!', 1207) && !st.endsWith('end!', 1205) && " +
+        "st.slice(1199, 1203) === 'z\\u4E2D\\uD83D\\uDE00' && st.slice(-4) === 'end!' && " +
+        "st.substring(1203, 1200) === '\\u4E2D\\uD83D\\uDE00' && st.substr(1201, 2) === '\\uD83D\\uDE00' && st.substr(-4, 3) === 'end');\n" +
+        "domOk && strOk;"
+    r_ds := hjs.js_eval_script($&vm2, &dom_str_js)
+    ds_ok := r_ds.kind == hjs.JS_BOOL && r_ds.b
+    if !ds_ok {
+        d_ds := hjs.js_eval_script($&vm2, &"[domOk, strOk, m.matches('.a\\\\:b'), st.indexOf('end', 1190), st.slice(1199, 1203).length, st.substr(-4, 3)].join('|')")
+        println("[DIAG r30.dom_str] " + d_ds.s)
+    }
+    t_check("round30.zeroalloc_dom_match_and_utf16_str", ds_ok, fails)
+
+    // 4. Microbenchmarks
+    // 4a. round30.dom_sel_match_500
+    $list_html := "<!doctype html><html><body><div id='root'>"
+    for i in 0:200 {
+        list_html = list_html + "<div id='n" + str(i) + "' class='row c" + str(i % 7) + "'>r" + str(i) + "</div>"
+    }
+    list_html = list_html + "</div></body></html>"
+    $vm3 := hjs.js_vm_new("https://example.com/r30b1", &list_html, false)
+    dom_b_js := "var kids = document.getElementById('root').children; var acc = 0;\n" +
+        "for (var r = 0; r < 3; r++) { for (var i = 0; i < kids.length; i++) { var el = kids[i]; if (el.matches('div.row.c3') || el.matches('#n199')) acc += 1; } }\n" +
+        "acc;"
+    tb0 := int(time.now() / 1000000)
+    r_db := hjs.js_eval_script($&vm3, &dom_b_js)
+    db_ms := int(time.now() / 1000000) - tb0
+    println("[BENCH] round30.dom_sel_match_500 total_ms=" + str(db_ms) + " acc=" + str(int(r_db.n)))
+    t_check("round30.dom_sel_match_500_bench", int(r_db.n) > 80 && db_ms < 5000, fails)
+    hjs.js_vm_release($&vm3)
+
+    // 4b. round30.re_loop_dedup_300 & 4c. round30.str_slice_starts_2k
+    reb_js := "var cnt = 0; for (var i = 0; i < 300; i++) { var r = new RegExp('item_([0-9]+)', 'i'); if (r.test('item_88')) cnt += 1; } cnt;"
+    tb1 := int(time.now() / 1000000)
+    r_reb := hjs.js_eval_script($&vm1, &reb_js)
+    reb_ms := int(time.now() / 1000000) - tb1
+    println("[BENCH] round30.re_loop_dedup_300 total_ms=" + str(reb_ms) + " cnt=" + str(int(r_reb.n)))
+    t_check("round30.re_loop_dedup_300_bench", int(r_reb.n) == 300 && reb_ms < 5000, fails)
+    hjs.js_vm_release($&vm1)
+
+    strb_js := "var base = ''; for (var i = 0; i < 300; i++) base += '0123456789';\n" +
+        "var acc = 0;\n" +
+        "for (var i = 0; i < 500; i++) {\n" +
+        "  var off = (i * 5) % 2900;\n" +
+        "  if (base.startsWith('012', off - (off % 10))) acc += 1;\n" +
+        "  if (base.endsWith('789', 3000)) acc += 1;\n" +
+        "  acc += base.slice(off, off + 8).length + base.substring(off + 4, off).length;\n" +
+        "  if (base.indexOf('5678', off) >= 0) acc += 1;\n" +
+        "}\nacc;"
+    tb2 := int(time.now() / 1000000)
+    r_strb := hjs.js_eval_script($&vm2, &strb_js)
+    strb_ms := int(time.now() / 1000000) - tb2
+    println("[BENCH] round30.str_slice_starts_2k total_ms=" + str(strb_ms) + " acc=" + str(int(r_strb.n)))
+    t_check("round30.str_slice_starts_2k_bench", int(r_strb.n) >= 6500 && strb_ms < 5000, fails)
+    hjs.js_vm_release($&vm2)
+}
+
+pub fn suite_m20_js_esm_async_observers_gc(fails $&int) {
+    println("=== Suite M20: JS semantics, ESM, clocks/timers/Promises, async net/SSE/observers, GC ===")
+
+    // 1. Strict mode, TDZ, ReferenceError vs typeof, null/undef TypeError, >100k loops, RangeError budget
+    $vm1 := hjs.js_vm_new("https://m20.test/", &"", false)
+    s1 := "var out = {};\n" +
+        "try { (function(){ 'use strict'; var o = {}; Object.defineProperty(o, 'x', { value: 1, writable: false }); o.x = 2; })(); out.ro = false; } catch (e) { out.ro = (e instanceof TypeError); }\n" +
+        "try { (function(){ 'use strict'; var v = 1; delete v; })(); out.del = false; } catch (e) { out.del = (e.name === 'SyntaxError' || e instanceof TypeError); }\n" +
+        "try { (function(){ var x = tdzVar; let tdzVar = 1; })(); out.tdz = false; } catch (e) { out.tdz = (e instanceof ReferenceError); }\n" +
+        "try { missingIdent + 1; out.ref = false; } catch (e) { out.ref = (e instanceof ReferenceError); }\n" +
+        "out.typeofMissing = (typeof totallyMissingIdent === 'undefined');\n" +
+        "try { null.foo; out.nullRd = false; } catch (e) { out.nullRd = (e instanceof TypeError); }\n" +
+        "try { undefined.bar = 1; out.undefWr = false; } catch (e) { out.undefWr = (e instanceof TypeError); }\n" +
+        "var sum = 0; for (var i = 0; i < 120000; i++) { sum += 1; }\n" +
+        "out.bigLoop = (sum === 120000);\n" +
+        "try { (function(){ while (true) {} })(); out.inf = false; } catch (e) { out.inf = (e instanceof RangeError); }\n" +
+        "(out.ro && out.del && out.tdz && out.ref && out.typeofMissing && out.nullRd && out.undefWr && out.bigLoop && out.inf) ? 'OK' : JSON.stringify(out);"
+    r1 := hjs.js_to_str(&vm1, &hjs.js_eval_script($&vm1, &s1))
+    // Verify VM remains responsive after RangeError budget trip
+    r1_post := hjs.js_to_str(&vm1, &hjs.js_eval_script($&vm1, &"1 + 2;"))
+    if r1 != "OK" || r1_post != "3" {
+        println("  [m20.1] r1=" + r1 + " post=" + r1_post + " err=" + vm1.last_err)
+    }
+    t_check("m20.js_semantics_strict_tdz_errors_budget", r1 == "OK" && r1_post == "3", fails)
+    hjs.js_vm_release($&vm1)
+
+    // 2. ESM live bindings, re-exports, export *, import.meta.url & resolve()
+    $vm2 := hjs.js_vm_new("https://m20.test/app/index.html", &"", false)
+    vm2.mod_route_urls = [
+        "https://m20.test/app/counter.mjs",
+        "https://m20.test/app/reexp.mjs",
+        "https://m20.test/app/all_src.mjs"
+    ]
+    vm2.mod_route_bodies = [
+        "export let count = 1;\nexport function inc() { count += 1; return count; }\nexport default 'cntr';",
+        "export { count as c, inc } from './counter.mjs';\nexport const metaUrl = import.meta.url;\nexport const relResolved = import.meta.resolve('./leaf.mjs');",
+        "export const starA = 10;\nexport const starB = 20;\nexport * from './counter.mjs';"
+    ]
+    mod_main := "import { count, inc } from './counter.mjs';\n" +
+        "import { c, metaUrl, relResolved } from './reexp.mjs';\n" +
+        "import * as allNs from './all_src.mjs';\n" +
+        "const before = count;\n" +
+        "inc();\n" +
+        "const after = count;\n" +
+        "const afterReexp = c;\n" +
+        "const afterNs = allNs.count;\n" +
+        "window.__m20_esm = (before === 1 && after === 2 && afterReexp === 2 && afterNs === 2 && metaUrl === 'https://m20.test/app/reexp.mjs' && relResolved === 'https://m20.test/app/leaf.mjs' && allNs.starA === 10 && allNs.starB === 20) ? 'OK' : JSON.stringify({before,after,afterReexp,afterNs,metaUrl,relResolved});"
+    _ := hjs.js_eval_module_ast($&vm2, hjs.js_parse(&mod_main), "https://m20.test/app/main.mjs")
+    r2 := hjs.js_to_str(&vm2, &hjs.js_eval_script($&vm2, &"window.__m20_esm || ''"))
+    t_check("m20.esm_live_bindings_reexports_meta", r2 == "OK", fails)
+    hjs.js_vm_release($&vm2)
+
+    // 3. Dynamic import() and Top-Level await
+    $vm3 := hjs.js_vm_new("https://m20.test/app/index.html", &"", false)
+    vm3.mod_route_urls = [
+        "https://m20.test/app/tla.mjs",
+        "https://m20.test/app/dep_tla.mjs"
+    ]
+    vm3.mod_route_bodies = [
+        "const v = await Promise.resolve(21);\nexport const doubled = v * 2;\nexport default 'tla-ok';",
+        "import { doubled } from './tla.mjs';\nwindow.__depTla = doubled + 8;"
+    ]
+    dyn_src := "window.__dynOk = ''; window.__missErr = false;\n" +
+        "import('./tla.mjs').then(m => { window.__dynOk = m.default + ':' + m.doubled; });\n" +
+        "import('./missing.mjs').catch(() => { window.__missErr = true; });"
+    _ := hjs.js_eval_script($&vm3, &dyn_src)
+    _ := hjs.js_eval_module_ast($&vm3, hjs.js_parse(&"import './dep_tla.mjs';"), "https://m20.test/app/entry.mjs")
+    hjs.js_drain_microtasks($&vm3)
+    r3 := hjs.js_to_str(&vm3, &hjs.js_eval_script($&vm3, &"(window.__dynOk === 'tla-ok:42' && window.__missErr && window.__depTla === 50) ? 'OK' : JSON.stringify({d:window.__dynOk,m:window.__missErr,t:window.__depTla})"))
+    if r3 != "OK" {
+        println("  [m20.3] r3=" + r3 + " err=" + vm3.last_err)
+    }
+    t_check("m20.esm_dynamic_import_and_tla", r3 == "OK", fails)
+    hjs.js_vm_release($&vm3)
+
+    // 4. Monotonic clocks, >30s timers + ID stability + compaction, monotonic rAF
+    $vm4 := hjs.js_vm_new("https://m20.test/", &"", false)
+    s4 := "var t0 = performance.now();\n" +
+        "var acc = 0; for (var k = 0; k < 2000; k++) acc += k;\n" +
+        "var t1 = performance.now();\n" +
+        "window.__longFired = false; window.__canceledFired = false;\n" +
+        "setTimeout(function() { window.__longFired = true; }, 45000);\n" +
+        "var keepId = setTimeout(function() { window.__keepFired = true; }, 50);\n" +
+        "for (var i = 0; i < 24; i++) { var cid = setTimeout(function(){ window.__canceledFired = true; }, 10); clearTimeout(cid); }\n" +
+        "clearTimeout(0);\n" +
+        "window.__rafTs = [];\n" +
+        "var r1 = requestAnimationFrame(function(ts1) { window.__rafTs.push(ts1); requestAnimationFrame(function(ts2) { window.__rafTs.push(ts2); }); });\n" +
+        "var r2 = requestAnimationFrame(function() { window.__rafBad = true; });\n" +
+        "cancelAnimationFrame(r2);\n" +
+        "(t0 >= 0 && t1 >= t0 && r2 > r1 && keepId > 0) ? 'OK' : JSON.stringify({t0,t1,r1,r2,keepId});"
+    r4a := hjs.js_to_str(&vm4, &hjs.js_eval_script($&vm4, &s4))
+    _ := hjs.js_drain_timers_budget($&vm4, 100.0, 64)
+    hjs.js_tick_raf($&vm4, 4)
+    _ := hjs.js_drain_timers_budget($&vm4, 50000.0, 64)
+    r4b := hjs.js_to_str(&vm4, &hjs.js_eval_script($&vm4, &"(window.__longFired && window.__keepFired && !window.__canceledFired && !window.__rafBad && window.__rafTs.length === 2 && window.__rafTs[1] > window.__rafTs[0]) ? 'OK' : JSON.stringify({lf:window.__longFired,kf:window.__keepFired,cf:window.__canceledFired,rb:window.__rafBad,rt:window.__rafTs})"))
+    t_check("m20.clocks_timers_raf_compaction", r4a == "OK" && r4b == "OK" && vm4.timer_fns.len < 25, fails)
+    hjs.js_vm_release($&vm4)
+
+    // 5. Promise.resolve(p)===p, one-shot latch, async thenables, unhandledrejection/rejectionhandled, async generator FIFO
+    $vm5 := hjs.js_vm_new("https://m20.test/", &"", false)
+    s5 := "var baseP = new Promise(function(res, rej) { res(10); res(20); rej(new Error('late')); });\n" +
+        "window.__idSame = (Promise.resolve(baseP) === baseP);\n" +
+        "window.__latchVal = 0; baseP.then(function(v) { window.__latchVal = v; });\n" +
+        "var thenable = { then: function(resolve) { queueMicrotask(function() { resolve(99); }); } };\n" +
+        "window.__combOut = ''; Promise.all([baseP, thenable]).then(function(a) { window.__combOut = a.join(','); });\n" +
+        "window.__unh = ''; window.__han = '';\n" +
+        "window.addEventListener('unhandledrejection', function(e) { window.__unh = String(e.reason && e.reason.message || e.reason); });\n" +
+        "window.addEventListener('rejectionhandled', function(e) { window.__han = String(e.reason && e.reason.message || e.reason); });\n" +
+        "var badP = Promise.reject(new Error('unh-boom'));\n" +
+        "window.__badP = badP;\n" +
+        "async function* agSeq() { var x = await Promise.resolve(1); yield x; var y = await Promise.resolve(2); yield y; return 3; }\n" +
+        "var it = agSeq(); window.__agLog = [];\n" +
+        "it.next().then(function(r) { window.__agLog.push(r.value + ':' + r.done); });\n" +
+        "it.next().then(function(r) { window.__agLog.push(r.value + ':' + r.done); });\n" +
+        "it.next().then(function(r) { window.__agLog.push(r.value + ':' + r.done); });\n"
+    _ := hjs.js_eval_script($&vm5, &s5)
+    hjs.js_drain_microtasks($&vm5)
+    _ := hjs.js_eval_script($&vm5, &"window.__badP.catch(function(){});")
+    hjs.js_drain_microtasks($&vm5)
+    r5 := hjs.js_to_str(&vm5, &hjs.js_eval_script($&vm5, &"(window.__idSame && window.__latchVal === 10 && window.__combOut === '10,99' && window.__unh.indexOf('unh-boom') >= 0 && window.__han.indexOf('unh-boom') >= 0 && window.__agLog.join(',') === '1:false,2:false,3:true') ? 'OK' : JSON.stringify({id:window.__idSame,lv:window.__latchVal,co:window.__combOut,unh:window.__unh,han:window.__han,ag:window.__agLog})"))
+    t_check("m20.promises_microtasks_rejections_agen_fifo", r5 == "OK", fails)
+    hjs.js_vm_release($&vm5)
+
+    // 6. Non-blocking fetch() + AbortController
+    ln6 := net.listen_on("tcp", "127.0.0.1:0") >>> (err) {
+        _ := err
+        t_check("m20.async_fetch_nonblocking_and_abort", false, fails)
+        <<
+    }
+    addr6 := ln6.addr()
+    done6 := chan string{cap: 1}
+    xu t_m20_http_srv(ln6, 2, done6)
+    $vm6 := hjs.js_vm_new("http://127.0.0.1/", &"", false)
+    s6 := "window.__fRes = ''; window.__abErr = '';\n" +
+        "var ac = new AbortController();\n" +
+        "var t0 = Date.now();\n" +
+        "fetch('http://" + addr6 + "/slow').then(r => r.json()).then(j => { window.__fRes = String(j.ok) + ':' + j.val; });\n" +
+        "fetch('http://" + addr6 + "/abort', { signal: ac.signal }).catch(e => { window.__abErr = e.name || 'ERR'; });\n" +
+        "var dt = Date.now() - t0;\n" +
+        "ac.abort();\n" +
+        "(dt < 35 && window.async_pending === undefined && window.__fRes === '') ? 'ASYNC_OK' : ('BLOCKED:' + dt + ':' + window.__fRes);"
+    r6_sync := hjs.js_to_str(&vm6, &hjs.js_eval_script($&vm6, &s6))
+    has_active := vm6.async_fetches.len >= 1
+    t_m20_wait_async($&vm6, 60)
+    _ := <-done6
+    r6_done := hjs.js_to_str(&vm6, &hjs.js_eval_script($&vm6, &"(window.__fRes === 'true:77' && window.__abErr === 'AbortError') ? 'OK' : JSON.stringify({f:window.__fRes,a:window.__abErr})"))
+    t_check("m20.async_fetch_nonblocking_and_abort", r6_sync == "ASYNC_OK" && has_active && r6_done == "OK", fails)
+    hjs.js_vm_release($&vm6)
+
+    // 7. Async XMLHttpRequest (text/json/arraybuffer/blob/document/abort + honest network failure)
+    ln7 := net.listen_on("tcp", "127.0.0.1:0") >>> (err) {
+        _ := err
+        t_check("m20.async_xhr_response_types_and_honest_error", false, fails)
+        <<
+    }
+    addr7 := ln7.addr()
+    done7 := chan string{cap: 1}
+    xu t_m20_http_srv(ln7, 5, done7)
+    $vm7 := hjs.js_vm_new("http://127.0.0.1/", &"", false)
+    s7 := "window.__xr = { txt: '', jsonVal: 0, ab: '', bl: '', doc: '', abEv: false, errEv: false };\n" +
+        "var x1 = new XMLHttpRequest(); x1.open('GET', 'http://" + addr7 + "/txt'); x1.onload = function(){ window.__xr.txt = x1.responseText; }; x1.send();\n" +
+        "var x2 = new XMLHttpRequest(); x2.responseType = 'json'; x2.open('GET', 'http://" + addr7 + "/slow'); x2.onload = function(){ window.__xr.jsonVal = x2.response && x2.response.val || 0; }; x2.send();\n" +
+        "var x3 = new XMLHttpRequest(); x3.responseType = 'arraybuffer'; x3.open('GET', 'http://" + addr7 + "/bin'); x3.onload = function(){ var u = new Uint8Array(x3.response); window.__xr.ab = u.length + ':' + u[0] + ':' + u[3]; }; x3.send();\n" +
+        "var x4 = new XMLHttpRequest(); x4.responseType = 'blob'; x4.open('GET', 'http://" + addr7 + "/bin'); x4.onload = function(){ x4.response.text().then(t => { window.__xr.bl = x4.response.size + ':' + t; }); }; x4.send();\n" +
+        "var x5 = new XMLHttpRequest(); x5.responseType = 'document'; x5.open('GET', 'http://" + addr7 + "/doc'); x5.onload = function(){ window.__xr.doc = x5.response.getElementById('t').textContent; }; x5.send();\n" +
+        "var x6 = new XMLHttpRequest(); x6.open('GET', 'http://127.0.0.1:59997/'); x6.onerror = function(){ if (x6.status === 0) window.__xr.errEv = true; }; x6.send();\n" +
+        "var x7 = new XMLHttpRequest(); x7.open('GET', 'http://127.0.0.1:59996/'); x7.onabort = function(){ window.__xr.abEv = (x7.readyState === 0); }; x7.send(); x7.abort();"
+    _ := hjs.js_eval_script($&vm7, &s7)
+    t_m20_wait_async($&vm7, 600)
+    _ := <-done7
+    r7 := hjs.js_to_str(&vm7, &hjs.js_eval_script($&vm7, &"(window.__xr.txt === 'hello-txt' && window.__xr.jsonVal === 77 && window.__xr.ab === '4:65:68' && window.__xr.bl === '4:ABCD' && window.__xr.doc === 'HelloDoc' && window.__xr.errEv && window.__xr.abEv) ? 'OK' : JSON.stringify(window.__xr)"))
+    if r7 != "OK" {
+        println("  [m20.7] r7=" + r7 + " err=" + vm7.last_err)
+    }
+    t_check("m20.async_xhr_response_types_and_honest_error", r7 == "OK", fails)
+    hjs.js_vm_release($&vm7)
+
+    // 8. Real SSE EventSource against local HTTP server
+    ln8 := net.listen_on("tcp", "127.0.0.1:0") >>> (err) {
+        _ := err
+        t_check("m20.real_eventsource_sse", false, fails)
+        <<
+    }
+    addr8 := ln8.addr()
+    done8 := chan string{cap: 1}
+    xu t_m20_http_srv(ln8, 1, done8)
+    $vm8 := hjs.js_vm_new("http://127.0.0.1/", &"", false)
+    s8 := "window.__es = { opened: false, msg: '', id: '', ping: '', rs: -1 };\n" +
+        "var es = new EventSource('http://" + addr8 + "/sse');\n" +
+        "es.onopen = function() { window.__es.opened = (es.readyState === 1); };\n" +
+        "es.onmessage = function(e) { window.__es.msg = e.data; window.__es.id = e.lastEventId; };\n" +
+        "es.addEventListener('ping', function(e) { window.__es.ping = e.data; es.close(); window.__es.rs = es.readyState; });"
+    _ := hjs.js_eval_script($&vm8, &s8)
+    t_m20_wait_async($&vm8, 80)
+    _ := <-done8
+    r8 := hjs.js_to_str(&vm8, &hjs.js_eval_script($&vm8, &"(window.__es.opened && window.__es.msg === 'hello\\nworld' && window.__es.id === '42' && window.__es.ping === 'pong-1' && window.__es.rs === 2) ? 'OK' : JSON.stringify(window.__es)"))
+    t_check("m20.real_eventsource_sse", r8 == "OK", fails)
+    hjs.js_vm_release($&vm8)
+
+    // 9. Real MutationObserver, IntersectionObserver & ResizeObserver
+    $wvo_cfg := hengine.engine_config_default()
+    wvo_cfg.viewport_w = 400
+    wvo_cfg.viewport_h = 200
+    $wvo := hengine.webview_new(wvo_cfg)
+    obs_html := "<!doctype html><html><body style='margin:0'>" +
+        "<div id='top-spacer' style='height:260px;background:#fff'></div>" +
+        "<div id='target' style='width:120px;height:60px;background:#eef'></div>" +
+        "<div id='mo-host' data-a='init'><span id='mo-sub'>x</span></div>" +
+        "</body></html>"
+    wvo.load_html("https://m20obs.test/", &obs_html)
+    wvo.layout()
+    s9 := "window.__moLog = []; window.__moSync = true;\n" +
+        "var host = document.getElementById('mo-host');\n" +
+        "var mo = new MutationObserver(function(recs) { for (var i = 0; i < recs.length; i++) { var r = recs[i]; window.__moLog.push(r.type + ':' + (r.attributeName||'') + ':' + (r.oldValue||'') + ':' + r.addedNodes.length); } });\n" +
+        "mo.observe(host, { childList: true, attributes: true, subtree: true, attributeFilter: ['data-a'], attributeOldValue: true });\n" +
+        "host.setAttribute('data-ignored', 'nope');\n" +
+        "host.setAttribute('data-a', 'next');\n" +
+        "var sp = document.createElement('b'); document.getElementById('mo-sub').appendChild(sp);\n" +
+        "window.__moSync = (window.__moLog.length === 0);\n" +
+        "var tgt = document.getElementById('target');\n" +
+        "window.__ioEvents = [];\n" +
+        "var io = new IntersectionObserver(function(es) { window.__ioEvents.push(es[0].isIntersecting + ':' + (es[0].intersectionRatio >= 0.5 ? 'hi' : 'lo')); }, { threshold: [0, 0.5] });\n" +
+        "io.observe(tgt);\n" +
+        "window.__roSizes = [];\n" +
+        "var ro = new ResizeObserver(function(es) { window.__roSizes.push(es[0].contentRect.width + 'x' + es[0].contentRect.height); });\n" +
+        "ro.observe(tgt);"
+    _ := wvo.eval_js(&s9)
+    hjs.js_drain_microtasks($&wvo.js_vm)
+    // Scroll down to reveal target box into viewport (top=260..320, viewport=0..200 -> scroll_y=120 => visible 140..200 => 100%)
+    wvo.content_h = 800
+    wvo.scroll_to(120)
+    // Trigger ResizeObserver update via layout rect update + tick
+    tgt_nid9 := hdom.js_dom_get_by_id(&wvo.js_vm.dom, &"target")
+    hjs.js_set_dom_rect($&wvo.js_vm, tgt_nid9, 0, 260, 180, 90)
+    _ := hjs.js_observers_tick($&wvo.js_vm)
+    r9 := wvo.eval_js(&"(window.__moSync && window.__moLog.join('|') === 'attributes:data-a:init:0|childList:::1' && window.__ioEvents[0] === 'false:lo' && window.__ioEvents[window.__ioEvents.length - 1] === 'true:hi' && window.__roSizes.length >= 2 && window.__roSizes[window.__roSizes.length - 1] === '180x90') ? 'OK' : JSON.stringify({ms:window.__moSync,mo:window.__moLog,io:window.__ioEvents,ro:window.__roSizes})")
+    if r9 != "OK" {
+        println("  [m20.9] r9=" + r9 + " err=" + wvo.last_err)
+    }
+    t_check("m20.real_mutation_intersection_resize_observers", r9 == "OK", fails)
+    wvo.close()
+
+    // 10. Mark-and-Sweep GC, free-list reuse, WeakRef, WeakMap ephemeron & FinalizationRegistry
+    $vm10 := hjs.js_vm_new("https://m20.test/", &"", false)
+    s10a := "window.__kept = { tag: 'root', arr: [1, 2, 3] };\n" +
+        "window.__wm = new WeakMap(); window.__finalLog = [];\n" +
+        "window.__fr = new FinalizationRegistry(function(held) { window.__finalLog.push(held); });\n" +
+        "var kLive = { k: 1 }; window.__wm.set(kLive, { val: 'live-val' }); window.__liveKey = kLive;\n" +
+        "function mkDead() {\n" +
+        "  var kDead = { k: 2 }; var cycA = {}; var cycB = { a: cycA }; cycA.b = cycB;\n" +
+        "  window.__wm.set(kDead, cycA);\n" +
+        "  window.__wrDead = new WeakRef(kDead);\n" +
+        "  window.__fr.register(kDead, 'cleaned-dead');\n" +
+        "  for (var i = 0; i < 6000; i++) { var t = { idx: i, arr: [i] }; }\n" +
+        "}\n" +
+        "mkDead();"
+    _ := hjs.js_eval_script($&vm10, &s10a)
+    objs_before := vm10.objs.len
+    _ := hjs.js_gc_collect($&vm10)
+    hjs.js_drain_microtasks($&vm10)
+    _ := hjs.js_eval_script($&vm10, &"for (var j = 0; j < 2000; j++) { var r = { j: j }; }")
+    objs_after_reuse := vm10.objs.len
+    r10 := hjs.js_to_str(&vm10, &hjs.js_eval_script($&vm10, &"(window.__kept.tag === 'root' && window.__wm.get(window.__liveKey).val === 'live-val' && window.__wrDead.deref() === undefined && window.__finalLog.join(',') === 'cleaned-dead') ? 'OK' : JSON.stringify({k:window.__kept,lv:window.__wm.get(window.__liveKey),wr:window.__wrDead.deref(),fl:window.__finalLog})"))
+    if r10 != "OK" || vm10.gc_reclaimed < 4000 || vm10.gc_collections < 1 || objs_after_reuse > objs_before + 64 {
+        println("  [m20.10] r10=" + r10 + " rec=" + str(vm10.gc_reclaimed) + " cols=" + str(vm10.gc_collections) + " before=" + str(objs_before) + " after=" + str(objs_after_reuse) + " err=" + vm10.last_err)
+    }
+    t_check("m20.mark_sweep_gc_and_weak_ephemerons", r10 == "OK" && vm10.gc_reclaimed >= 4000 && vm10.gc_collections >= 1 && objs_after_reuse <= objs_before + 64, fails)
+    hjs.js_vm_release($&vm10)
+}
+
+pub fn suite_m28_modern_js_streams_and_sw(fails $&int) {
+    // 1. m28.using_and_disposable_stack
+    $vm1 := hjs.js_vm_new("https://m28.test/", &"", false)
+    s1 := "(async function(){\n" +
+        "  var log = [];\n" +
+        "  function res(tag) { return { tag: tag, [Symbol.dispose]: function() { log.push(tag); } }; }\n" +
+        "  function runSync() { using a = res('a'); using b = res('b'); return a.tag + b.tag; }\n" +
+        "  var rv = runSync();\n" +
+        "  var loopItems = [res('L1'), res('L2'), res('L3')];\n" +
+        "  for (using lx of loopItems) { log.push('in:' + lx.tag); if (lx.tag === 'L2') break; }\n" +
+        "  var stk = new DisposableStack();\n" +
+        "  stk.use(res('s1')); stk.adopt({ v: 9 }, function(x){ log.push('adopt:' + x.v); }); stk.defer(function(){ log.push('def'); });\n" +
+        "  var mv = stk.move(); var wasDisp = stk.disposed; mv.dispose();\n" +
+        "  await (async function(){ await using ax = { [Symbol.asyncDispose]: function(){ return Promise.resolve().then(function(){ log.push('asyncD'); }); } }; log.push('inAsync'); })();\n" +
+        "  var astk = new AsyncDisposableStack();\n" +
+        "  astk.defer(function(){ return Promise.resolve().then(function(){ log.push('as1'); }); });\n" +
+        "  await astk.disposeAsync();\n" +
+        "  var supOk = false;\n" +
+        "  try {\n" +
+        "    using bad = { [Symbol.dispose]: function(){ throw new Error('disp-err'); } };\n" +
+        "    throw new Error('body-err');\n" +
+        "  } catch (e) {\n" +
+        "    supOk = (e instanceof SuppressedError) && e.error.message === 'disp-err' && e.suppressed.message === 'body-err';\n" +
+        "  }\n" +
+        "  var expect = 'b,a,in:L1,L1,in:L2,L2,def,adopt:9,s1,inAsync,asyncD,as1';\n" +
+        "  return (rv === 'ab' && wasDisp === true && mv.disposed === true && supOk && log.join(',') === expect) ? 'OK' : (rv + '|' + wasDisp + '|' + mv.disposed + '|' + supOk + '|' + log.join(','));\n" +
+        "})().then(function(r){ window.__m28_1 = r; }, function(e){ window.__m28_1 = 'ERR:' + e; });"
+    _ := hjs.js_eval_script($&vm1, &s1)
+    hjs.js_drain_microtasks($&vm1)
+    r1 := hjs.js_to_str(&vm1, &hjs.js_eval_script($&vm1, &"window.__m28_1"))
+    if r1 != "OK" { println("  [m28.1] r1=" + r1 + " err=" + vm1.last_err) }
+    t_check("m28.using_and_disposable_stack", r1 == "OK", fails)
+    hjs.js_vm_release($&vm1)
+
+    // 2. m28.es2025_stdlib
+    $vm2 := hjs.js_vm_new("https://m28.test/", &"", false)
+    s2 := "(function(){\n" +
+        "  var sum1 = Math.sumPrecise([1e20, 1, -1e20]);\n" +
+        "  var sumEmpty = Math.sumPrecise([]);\n" +
+        "  var sumDec = Math.sumPrecise([0.1, 0.2]);\n" +
+        "  var rawN = JSON.rawJSON('9007199254740993');\n" +
+        "  var isRaw = JSON.isRawJSON(rawN) === true && JSON.isRawJSON({ rawJSON: '1' }) === false;\n" +
+        "  var strOut = JSON.stringify({ big: rawN, ok: JSON.rawJSON('\"hi\"') });\n" +
+        "  var ctxMap = {};\n" +
+        "  var parsed = JSON.parse('{\"n\":9007199254740993,\"s\":\"hi\"}', function(k, v, ctx){\n" +
+        "    ctxMap[k || '_root'] = ctx && ('source' in ctx ? ctx.source : 'NOSRC');\n" +
+        "    return k === 'n' && ctx ? ctx.source : v;\n" +
+        "  });\n" +
+        "  var ap = Atomics.pause(2);\n" +
+        "  var using = 41;\n" +
+        "  var ok = (sum1 === 1 && Object.is(sumEmpty, -0) && Math.abs(sumDec - 0.3) < 1e-15 && isRaw &&\n" +
+        "    strOut === '{\"big\":9007199254740993,\"ok\":\"hi\"}' && parsed.n === '9007199254740993' &&\n" +
+        "    ctxMap.n === '9007199254740993' && ctxMap.s === '\"hi\"' && ctxMap._root === 'NOSRC' &&\n" +
+        "    ap === undefined && (using + 1) === 42);\n" +
+        "  return ok ? 'OK' : JSON.stringify({ sum1: sum1, negZ: Object.is(sumEmpty, -0), strOut: strOut, ctxMap: ctxMap, using: using });\n" +
+        "})()"
+    r2 := hjs.js_to_str(&vm2, &hjs.js_eval_script($&vm2, &s2))
+    if r2 != "OK" { println("  [m28.2] r2=" + r2 + " err=" + vm2.last_err) }
+    t_check("m28.es2025_stdlib", r2 == "OK", fails)
+    hjs.js_vm_release($&vm2)
+
+    // 3. m28.temporal_core
+    $vm3 := hjs.js_vm_new("https://m28.test/", &"", false)
+    s3 := "(function(){\n" +
+        "  var pd = Temporal.PlainDate.from('2024-02-29');\n" +
+        "  var pd1y = pd.add({ years: 1 });\n" +
+        "  var diff = pd.until('2024-03-10');\n" +
+        "  var pt = Temporal.PlainTime.from('14:30:05.123456789');\n" +
+        "  var pdt = pd.toPlainDateTime(pt);\n" +
+        "  var dur = Temporal.Duration.from('PT1H30M');\n" +
+        "  var inst = new Date(1704067200000).toTemporalInstant();\n" +
+        "  var zdtTokyo = inst.toZonedDateTimeISO('Asia/Tokyo');\n" +
+        "  var zdtNy = zdtTokyo.withTimeZone('-05:00');\n" +
+        "  var pym = Temporal.PlainYearMonth.from('2024-02').add({ months: 1 });\n" +
+        "  var pmd = Temporal.PlainMonthDay.from('--02-29').toPlainDate({ year: 2024 });\n" +
+        "  var nowIso = Temporal.Now.plainDateISO('UTC').toString();\n" +
+        "  var ok = (pd.inLeapYear === true && pd.dayOfWeek === 4 && pd.dayOfYear === 60 &&\n" +
+        "    pd1y.toString() === '2025-02-28' && diff.days === 10 &&\n" +
+        "    pdt.toString() === '2024-02-29T14:30:05.123456789' && dur.total('minutes') === 90 &&\n" +
+        "    inst.toString() === '2024-01-01T00:00:00Z' &&\n" +
+        "    zdtTokyo.hour === 9 && zdtTokyo.offset === '+09:00' &&\n" +
+        "    zdtNy.year === 2023 && zdtNy.month === 12 && zdtNy.day === 31 && zdtNy.hour === 19 &&\n" +
+        "    pym.toString() === '2024-03' && pmd.toString() === '2024-02-29' && nowIso.length >= 10);\n" +
+        "  return ok ? 'OK' : JSON.stringify({ pd1y: pd1y.toString(), pdt: pdt.toString(), tot: dur.total('minutes'), inst: inst.toString(), tky: zdtTokyo.toString(), ny: zdtNy.toString() });\n" +
+        "})()"
+    r3 := hjs.js_to_str(&vm3, &hjs.js_eval_script($&vm3, &s3))
+    if r3 != "OK" { println("  [m28.3] r3=" + r3 + " err=" + vm3.last_err) }
+    t_check("m28.temporal_core", r3 == "OK", fails)
+    hjs.js_vm_release($&vm3)
+
+    // 4. m28.streams_pipe_and_tee
+    $vm4 := hjs.js_vm_new("https://m28.test/", &"", false)
+    s4 := "(async function(){\n" +
+        "  var srcItems = ['alpha', 'beta', 'gamma'];\n" +
+        "  var rs1 = new ReadableStream({\n" +
+        "    start: function(c) { c.enqueue('head'); },\n" +
+        "    pull: function(c) { if (srcItems.length) c.enqueue(srcItems.shift()); else c.close(); }\n" +
+        "  });\n" +
+        "  var branches = rs1.tee();\n" +
+        "  var rdr = branches[0].getReader(); var outA = [];\n" +
+        "  while (true) { var step = await rdr.read(); if (step.done) break; outA.push(step.value); }\n" +
+        "  var upperTs = new TransformStream({\n" +
+        "    transform: function(chunk, ctrl) { ctrl.enqueue(String(chunk).toUpperCase()); }\n" +
+        "  });\n" +
+        "  var sunk = [];\n" +
+        "  var ws = new WritableStream({\n" +
+        "    write: function(ch) { sunk.push(ch); },\n" +
+        "    close: function() { sunk.push('DONE'); }\n" +
+        "  });\n" +
+        "  await branches[1].pipeThrough(upperTs).pipeTo(ws);\n" +
+        "  var rsIter = new ReadableStream({ start: function(c){ c.enqueue(10); c.enqueue(20); c.close(); } });\n" +
+        "  var iterSum = 0;\n" +
+        "  for await (var n of rsIter) { iterSum += n; }\n" +
+        "  var ok = (outA.join(',') === 'head,alpha,beta,gamma' && sunk.join(',') === 'HEAD,ALPHA,BETA,GAMMA,DONE' && iterSum === 30);\n" +
+        "  return ok ? 'OK' : (outA.join(',') + '|' + sunk.join(',') + '|' + iterSum);\n" +
+        "})().then(function(r){ window.__m28_4 = r; }, function(e){ window.__m28_4 = 'ERR:' + e; });"
+    _ := hjs.js_eval_script($&vm4, &s4)
+    hjs.js_drain_microtasks($&vm4)
+    r4 := hjs.js_to_str(&vm4, &hjs.js_eval_script($&vm4, &"window.__m28_4"))
+    if r4 != "OK" { println("  [m28.4] r4=" + r4 + " err=" + vm4.last_err) }
+    t_check("m28.streams_pipe_and_tee", r4 == "OK", fails)
+    hjs.js_vm_release($&vm4)
+
+    // 5. m28.compression_and_text_streams
+    $vm5 := hjs.js_vm_new("https://m28.test/", &"", false)
+    s5 := "(async function(){\n" +
+        "  var textSample = 'Hello 世界 🚀';\n" +
+        "  var enc = new TextEncoder().encode(textSample);\n" +
+        "  var p1 = enc.slice(0, 8); var p2 = enc.slice(8);\n" +
+        "  var splitStream = new ReadableStream({ start: function(c){ c.enqueue(p1); c.enqueue(p2); c.close(); } });\n" +
+        "  var decoded = await new Response(splitStream.pipeThrough(new TextDecoderStream())).text();\n" +
+        "  var tesStream = new ReadableStream({ start: function(c){ c.enqueue('abc'); c.enqueue('123'); c.close(); } });\n" +
+        "  var teBytes = await new Response(tesStream.pipeThrough(new TextEncoderStream())).bytes();\n" +
+        "  var payload = 'Horizon-Compression-Payload-'.repeat(16);\n" +
+        "  var fmts = ['gzip', 'deflate', 'deflate-raw'];\n" +
+        "  var compOk = true;\n" +
+        "  for (var fi = 0; fi < fmts.length; fi++) {\n" +
+        "    var fmt = fmts[fi];\n" +
+        "    var cBuf = await new Response(new Blob([payload]).stream().pipeThrough(new CompressionStream(fmt))).arrayBuffer();\n" +
+        "    if (cBuf.byteLength === 0 || cBuf.byteLength >= payload.length) compOk = false;\n" +
+        "    var outTxt = await new Response(new Blob([cBuf]).stream().pipeThrough(new DecompressionStream(fmt))).text();\n" +
+        "    if (outTxt !== payload) compOk = false;\n" +
+        "  }\n" +
+        "  var respBodyOk = (await new Response('hello-body').body.getReader().read()).value.length === 10;\n" +
+        "  return (decoded === textSample && teBytes.length === 6 && compOk && respBodyOk) ? 'OK' : (decoded + '|' + teBytes.length + '|' + compOk + '|' + respBodyOk);\n" +
+        "})().then(function(r){ window.__m28_5 = r; }, function(e){ window.__m28_5 = 'ERR:' + e; });"
+    _ := hjs.js_eval_script($&vm5, &s5)
+    hjs.js_drain_microtasks($&vm5)
+    r5 := hjs.js_to_str(&vm5, &hjs.js_eval_script($&vm5, &"window.__m28_5"))
+    if r5 != "OK" { println("  [m28.5] r5=" + r5 + " err=" + vm5.last_err) }
+    t_check("m28.compression_and_text_streams", r5 == "OK", fails)
+    hjs.js_vm_release($&vm5)
+
+    // 6. m28.service_worker_lifecycle
+    $vm6 := hjs.js_vm_new("https://m28.test/app/", &"", false)
+    s6 := "(async function(){\n" +
+        "  var swSrc = 'var stage=[]; self.addEventListener(\"install\", function(e){ stage.push(\"install\"); e.waitUntil(Promise.resolve().then(function(){ self.__inst=true; })); }); ' +\n" +
+        "    'self.addEventListener(\"activate\", function(e){ stage.push(\"activate\"); e.waitUntil(clients.claim()); }); ' +\n" +
+        "    'self.addEventListener(\"message\", function(e){ self.__msg = e.data; });';\n" +
+        "  var swUrl = 'data:application/javascript,' + encodeURIComponent(swSrc);\n" +
+        "  var reg = await navigator.serviceWorker.register(swUrl);\n" +
+        "  var rdy = await navigator.serviceWorker.ready;\n" +
+        "  var regs = await navigator.serviceWorker.getRegistrations();\n" +
+        "  var stBefore = reg.active && reg.active.state;\n" +
+        "  var hasCtrl = navigator.serviceWorker.controller !== null && navigator.serviceWorker.controller.state === 'activated';\n" +
+        "  var unreg = await reg.unregister();\n" +
+        "  var afterCtrl = navigator.serviceWorker.controller;\n" +
+        "  var regsAfter = await navigator.serviceWorker.getRegistrations();\n" +
+        "  var ok = (rdy === reg && stBefore === 'activated' && regs.length === 1 && hasCtrl && unreg === true && reg.active === null && afterCtrl === null && regsAfter.length === 0);\n" +
+        "  return ok ? 'OK' : JSON.stringify({ same: rdy === reg, st: stBefore, n1: regs.length, hasCtrl: hasCtrl, unreg: unreg, afterActive: reg.active, afterCtrl: afterCtrl, n2: regsAfter.length });\n" +
+        "})().then(function(r){ window.__m28_6 = r; }, function(e){ window.__m28_6 = 'ERR:' + e; });"
+    _ := hjs.js_eval_script($&vm6, &s6)
+    hjs.js_drain_microtasks($&vm6)
+    r6 := hjs.js_to_str(&vm6, &hjs.js_eval_script($&vm6, &"window.__m28_6"))
+    if r6 != "OK" { println("  [m28.6] r6=" + r6 + " err=" + vm6.last_err) }
+    t_check("m28.service_worker_lifecycle", r6 == "OK", fails)
+    hjs.js_vm_release($&vm6)
+
+    // 7. m28.service_worker_fetch_intercept
+    $vm7 := hjs.js_vm_new("https://sw.test/index.html", &"", false)
+    s7 := "(async function(){\n" +
+        "  var swSrc = 'self.addEventListener(\"fetch\", function(e){ ' +\n" +
+        "    'if (e.request.url === \"https://sw.test/api/hello\") { e.respondWith(new Response(\"from-sw\", { status: 201 })); } ' +\n" +
+        "    'else if (e.request.url === \"https://sw.test/proxy\") { e.respondWith(fetch(\"data:text/plain,sw-inner\")); } ' +\n" +
+        "    '});';\n" +
+        "  await navigator.serviceWorker.register('data:application/javascript,' + encodeURIComponent(swSrc));\n" +
+        "  var rApi = await fetch('https://sw.test/api/hello');\n" +
+        "  var tApi = await rApi.text();\n" +
+        "  var rPass = await fetch('data:text/plain,passthrough');\n" +
+        "  var tPass = await rPass.text();\n" +
+        "  var rProxy = await fetch('https://sw.test/proxy');\n" +
+        "  var tProxy = await rProxy.text();\n" +
+        "  var wRes = await new Promise(function(resolve){ var w = new Worker('data:application/javascript,postMessage([typeof Temporal, typeof DisposableStack, typeof CompressionStream].join(\",\"))'); w.onmessage = function(ev){ resolve(ev.data); }; });\n" +
+        "  var ok = (rApi.status === 201 && tApi === 'from-sw' && tPass === 'passthrough' && tProxy === 'sw-inner' && wRes === 'object,function,function');\n" +
+        "  return ok ? 'OK' : JSON.stringify({ st: rApi.status, tApi: tApi, tPass: tPass, tProxy: tProxy, wRes: wRes });\n" +
+        "})().then(function(r){ window.__m28_7 = r; }, function(e){ window.__m28_7 = 'ERR:' + e; });"
+    _ := hjs.js_eval_script($&vm7, &s7)
+    hjs.js_drain_microtasks($&vm7)
+    r7 := hjs.js_to_str(&vm7, &hjs.js_eval_script($&vm7, &"window.__m28_7"))
+    if r7 != "OK" { println("  [m28.7] r7=" + r7 + " err=" + vm7.last_err) }
+    t_check("m28.service_worker_fetch_intercept", r7 == "OK", fails)
+    hjs.js_vm_release($&vm7)
+}
+
+pub fn suite_m31_js_bytecode_vm(fails $&int) {
+    // 1. Arithmetic, bitwise, short-circuit, ??, labeled break/continue, switch & recursion parity
+    js1 := "function compute(n) {\n" +
+        "  let acc = 0;\n" +
+        "  outer: for (let i = 0; i < n; i++) {\n" +
+        "    for (let j = 0; j < 6; j++) {\n" +
+        "      if (j === 2) continue;\n" +
+        "      if (i === 5 && j === 4) break outer;\n" +
+        "      switch (j) {\n" +
+        "        case 0: acc += (i ^ 3) - (j << 1); break;\n" +
+        "        case 1: acc += ((i & 7) + (null ?? 4)); break;\n" +
+        "        default: acc += ((i > 2 && j > 1) || false) ? 2 : 1;\n" +
+        "      }\n" +
+        "    }\n" +
+        "  }\n" +
+        "  return acc + (true && (0 || 11));\n" +
+        "}\n" +
+        "const fib = function f(k) { return k <= 1 ? k : f(k - 1) + f(k - 2); };\n" +
+        "const r = compute(10) + ':' + fib(15) + ':' + ((~5) >>> 0);\n" +
+        "r;"
+    $vm1_bc := hjs.js_vm_new("https://m31.test/t1", &"", false)
+    r1_bc := hjs.js_to_str(&vm1_bc, &hjs.js_eval_script($&vm1_bc, &js1))
+    bc_cnt1 := vm1_bc.bc_exec_cnt
+    $vm1_ast := hjs.js_vm_new("https://m31.test/t1", &"", false)
+    vm1_ast.bc_enabled = false
+    r1_ast := hjs.js_to_str(&vm1_ast, &hjs.js_eval_script($&vm1_ast, &js1))
+    ok1 := r1_bc == r1_ast && vm1_ast.bc_exec_cnt == 0 && bc_cnt1 > 0 && r1_bc.len > 0 && vm1_bc.last_err.len == 0
+    if !ok1 { println("[DIAG m31.1] bc=" + r1_bc + " ast=" + r1_ast + " cnt=" + str(bc_cnt1) + " err=" + vm1_bc.last_err) }
+    t_check("m31.bc_arith_loops_recursion_parity", ok1, fails)
+    hjs.js_vm_release($&vm1_bc)
+    hjs.js_vm_release($&vm1_ast)
+
+    // 2. Lexical block shadowing, TDZ, const, nested try/catch across AST<->BC, regex fresh lastIndex, AST fallback
+    js2 := "function helperThrows(k) {\n" +
+        "  if (k === 1) throw new Error('boom-' + k);\n" +
+        "  return k * 2;\n" +
+        "}\n" +
+        "function astWrapper(cb, out) {\n" +
+        "  try { return cb(1); } finally { out.push('fin'); }\n" +
+        "}\n" +
+        "function reTest(s) { const re = /a./g; return re.exec(s)[0] + ':' + re.lastIndex; }\n" +
+        "function evalTryBlocks() {\n" +
+        "  let out = [];\n" +
+        "  let x = 'outer';\n" +
+        "  {\n" +
+        "    try { let tmp = x; out.push('no-tdz:' + tmp); } catch (e) { out.push('tdz:' + e.name); }\n" +
+        "    let x = 'inner';\n" +
+        "    out.push(x);\n" +
+        "  }\n" +
+        "  out.push(x);\n" +
+        "  for (let i = 0; i < 2; i++) {\n" +
+        "    try { let r = tdzLoop; out.push(r); } catch (e) { out.push('loop-tdz:' + i); }\n" +
+        "    let tdzLoop = i + 10;\n" +
+        "  }\n" +
+        "  const c = 42;\n" +
+        "  try { c = 99; out.push('bad'); } catch (e) { out.push('const:' + e.name); }\n" +
+        "  try { astWrapper(helperThrows, out); } catch (e) { out.push('caught:' + e.message); }\n" +
+        "  out.push(reTest('xaby')); out.push(reTest('xazy'));\n" +
+        "  out.push(typeof undeclaredM31Var);\n" +
+        "  return out.join('|');\n" +
+        "}\n" +
+        "function* genFn(a = 5, { v = 7 } = { v: 7 }) { const fn = () => a + v; yield fn(); }\n" +
+        "evalTryBlocks() + '|' + genFn().next().value;"
+    $vm2_bc := hjs.js_vm_new("https://m31.test/t2", &"", false)
+    r2_bc := hjs.js_to_str(&vm2_bc, &hjs.js_eval_script($&vm2_bc, &js2))
+    $vm2_ast := hjs.js_vm_new("https://m31.test/t2", &"", false)
+    vm2_ast.bc_enabled = false
+    r2_ast := hjs.js_to_str(&vm2_ast, &hjs.js_eval_script($&vm2_ast, &js2))
+    ok2 := r2_bc == r2_ast && vm2_bc.bc_exec_cnt > 0 && hcore.br_index_of(&r2_bc, "tdz:ReferenceError", 0) >= 0 &&
+        hcore.br_index_of(&r2_bc, "const:TypeError", 0) >= 0 && hcore.br_index_of(&r2_bc, "caught:boom-1|ab:3|az:3|undefined|12", 0) >= 0
+    if !ok2 { println("[DIAG m31.2] bc=" + r2_bc + " ast=" + r2_ast + " err=" + vm2_bc.last_err) }
+    t_check("m31.bc_scoping_tdz_const_try_catch", ok2, fails)
+    hjs.js_vm_release($&vm2_bc)
+    hjs.js_vm_release($&vm2_ast)
+
+    // 3. Monomorphic Shape IC hits, polymorphic switching, delete/defineProperty/freeze/proto invalidation
+    js3 := "function Point(x, y) { this.x = x; this.y = y; }\n" +
+        "Point.prototype.sum = function() { return this.x + this.y; };\n" +
+        "function stepPoint(p, dx) {\n" +
+        "  p.x = p.x + dx;\n" +
+        "  return p.x + p.y + p.sum();\n" +
+        "}\n" +
+        "function polyRead(o) { return o.a + o.b; }\n" +
+        "function writeFrz(o) { 'use strict'; o.k = 9; }\n" +
+        "function readM(o) { return o.m; }\n" +
+        "function runShapeChecks() {\n" +
+        "  const pts = [];\n" +
+        "  for (let i = 0; i < 300; i++) pts.push(new Point(i, i + 1));\n" +
+        "  let tot = 0;\n" +
+        "  for (let i = 0; i < 300; i++) tot += stepPoint(pts[i], 2);\n" +
+        "  const p1 = { a: 10, b: 20 };\n" +
+        "  const p2 = { b: 5, a: 7, c: 9 };\n" +
+        "  tot += polyRead(p1) + polyRead(p2);\n" +
+        "  delete p1.b;\n" +
+        "  tot += ('b' in p1) ? 1000 : 1;\n" +
+        "  Object.defineProperty(p2, 'a', { get() { return 100; } });\n" +
+        "  tot += polyRead(p2);\n" +
+        "  const frz = { k: 3 }; Object.freeze(frz);\n" +
+        "  let frzErr = 'none';\n" +
+        "  try { writeFrz(frz); } catch (e) { frzErr = e.name; }\n" +
+        "  Point.prototype.sum = function() { return (this.x - this.y) + 1; };\n" +
+        "  const afterProtoMut = stepPoint(pts[0], 1);\n" +
+        "  const prChild = Object.create({ m: 11 });\n" +
+        "  const mBefore = readM(prChild);\n" +
+        "  Object.setPrototypeOf(prChild, { m: 88 });\n" +
+        "  const mAfter = readM(prChild);\n" +
+        "  return tot + ':' + frzErr + ':' + afterProtoMut + ':' + mBefore + ':' + mAfter;\n" +
+        "}\n" +
+        "runShapeChecks();"
+    $vm3_bc := hjs.js_vm_new("https://m31.test/t3", &"", false)
+    r3_bc := hjs.js_to_str(&vm3_bc, &hjs.js_eval_script($&vm3_bc, &js3))
+    ic_hits3 := vm3_bc.bc_ic_hits
+    $vm3_ast := hjs.js_vm_new("https://m31.test/t3", &"", false)
+    vm3_ast.bc_enabled = false
+    r3_ast := hjs.js_to_str(&vm3_ast, &hjs.js_eval_script($&vm3_ast, &js3))
+    ok3 := r3_bc == r3_ast && ic_hits3 > 500 && vm3_bc.last_err.len == 0
+    if !ok3 { println("[DIAG m31.3] bc=" + r3_bc + " ast=" + r3_ast + " ic_hits=" + str(ic_hits3) + " err=" + vm3_bc.last_err) }
+    t_check("m31.bc_shape_ic_and_invalidation", ok3, fails)
+    hjs.js_vm_release($&vm3_bc)
+    hjs.js_vm_release($&vm3_ast)
+
+    // 4. Dense arrays, TypedArrays, GC rooting inside bytecode frames, recursion RangeError & budget
+    js4 := "function arrLoop() {\n" +
+        "  const a = [1, 2, 3, 4];\n" +
+        "  const fa = new Float64Array(8);\n" +
+        "  const ia = new Int32Array(8);\n" +
+        "  let s = 0;\n" +
+        "  for (let i = 0; i < 8; i++) {\n" +
+        "    fa[i] = i * 1.5;\n" +
+        "    ia[i] = i * 3;\n" +
+        "    a[i % 4] = a[i % 4] + 1;\n" +
+        "    s += fa[i] + ia[i] + a[i % 4];\n" +
+        "  }\n" +
+        "  const liveObj = { tag: 'alive-42' };\n" +
+        "  for (let i = 0; i < 60; i++) { const g = { n: i, arr: [i, i + 1] }; }\n" +
+        "  return s + ':' + liveObj.tag;\n" +
+        "}\n" +
+        "function infRec(n) { return infRec(n + 1); }\n" +
+        "let ovf = 'none';\n" +
+        "try { infRec(0); } catch (e) { ovf = e.name; }\n" +
+        "arrLoop() + ':' + ovf;"
+    $vm4_bc := hjs.js_vm_new("https://m31.test/t4", &"", false)
+    r4_bc := hjs.js_to_str(&vm4_bc, &hjs.js_eval_script($&vm4_bc, &js4))
+    // Explicitly invoke GC from another bytecode helper via deep allocation + direct collection
+    _ := hjs.js_gc_collect($&vm4_bc)
+    r4_after_gc := hjs.js_to_str(&vm4_bc, &hjs.js_eval_script($&vm4_bc, &"arrLoop();"))
+    $vm4_ast := hjs.js_vm_new("https://m31.test/t4", &"", false)
+    vm4_ast.bc_enabled = false
+    r4_ast := hjs.js_to_str(&vm4_ast, &hjs.js_eval_script($&vm4_ast, &js4))
+    // Budget termination test on bytecode infinite loop
+    $vm4_bgt := hjs.js_vm_new("https://m31.test/t4b", &"", false)
+    _ := hjs.js_eval_script($&vm4_bgt, &"function spin() { let k = 0; while (true) { k++; } return k; } spin();")
+    bgt_ok := vm4_bgt.steps >= 10000000
+    ok4 := r4_bc == r4_ast && hcore.br_index_of(&r4_bc, ":alive-42:RangeError", 0) >= 0 &&
+        hcore.br_index_of(&r4_after_gc, ":alive-42", 0) >= 0 && bgt_ok
+    if !ok4 { println("[DIAG m31.4] bc=" + r4_bc + " ast=" + r4_ast + " steps=" + str(vm4_bgt.steps)) }
+    t_check("m31.bc_arrays_typedarrays_gc_and_budget", ok4, fails)
+    hjs.js_vm_release($&vm4_bc)
+    hjs.js_vm_release($&vm4_ast)
+    hjs.js_vm_release($&vm4_bgt)
+
+    // 5. Speedup benchmark: bytecode VM vs AST interpreter
+    bench_js := "function stepPt(o, d) { o.x = o.x + d; o.y = o.y + 1; return o.x + o.y + o.z; }\n" +
+        "function fib(n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }\n" +
+        "function benchWork() {\n" +
+        "  let sum = 0;\n" +
+        "  for (let i = 0; i < 40000; i++) { sum += (i * 3) - (i >> 1); }\n" +
+        "  const pt = { x: 1, y: 2, z: 3 };\n" +
+        "  for (let i = 0; i < 8000; i++) { sum += stepPt(pt, 1); }\n" +
+        "  return sum + fib(20);\n" +
+        "}\n" +
+        "benchWork();"
+    $vm_b_ast := hjs.js_vm_new("https://m31.test/bench_ast", &"", false)
+    vm_b_ast.bc_enabled = false
+    t0_ast := time.now()
+    res_ast := hjs.js_to_str(&vm_b_ast, &hjs.js_eval_script($&vm_b_ast, &bench_js))
+    t1_ast := time.now()
+    $ast_us := (t1_ast - t0_ast) / 1000
+    if ast_us < 1 { ast_us = 1 }
+
+    $vm_b_bc := hjs.js_vm_new("https://m31.test/bench_bc", &"", false)
+    t0_bc := time.now()
+    res_bc := hjs.js_to_str(&vm_b_bc, &hjs.js_eval_script($&vm_b_bc, &bench_js))
+    t1_bc := time.now()
+    $bc_us := (t1_bc - t0_bc) / 1000
+    if bc_us < 1 { bc_us = 1 }
+
+    speedup_x10 := (ast_us * 10) / bc_us
+    println("[BENCH] m31.bc_vs_ast: ast=" + str(ast_us / 1000) + "." + str((ast_us % 1000) / 100) + "ms bc=" + str(bc_us / 1000) + "." + str((bc_us % 1000) / 100) + "ms speedup=" + str(speedup_x10 / 10) + "." + str(speedup_x10 % 10) + "x (bc_exec=" + str(vm_b_bc.bc_exec_cnt) + " ic_hits=" + str(vm_b_bc.bc_ic_hits) + ")")
+    ok5 := res_bc == res_ast && res_bc.len > 0 && bc_us < ast_us && vm_b_bc.bc_ic_hits > 10000
+    if !ok5 { println("[DIAG m31.5] bc=" + res_bc + " ast=" + res_ast + " ast_us=" + str(ast_us) + " bc_us=" + str(bc_us)) }
+    t_check("m31.bc_perf_speedup_vs_ast", ok5, fails)
+    hjs.js_vm_release($&vm_b_ast)
+    hjs.js_vm_release($&vm_b_bc)
+}

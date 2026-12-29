@@ -203,14 +203,6 @@ fn br_parse_css_len_atom_f64(tok &string, base_px f64, vw int, vh int, ok_out $&
     << br_parse_css_len_atom_f64_rem(tok, base_px, 16.0, vw, vh, ok_out)
 }
 
-fn br_parse_css_len_atom_ex(tok &string, base_px f64, def_v int, vw int, vh int) int {
-    $ok := false
-    v := br_parse_css_len_atom_f64(tok, base_px, vw, vh, $&ok)
-    if !ok { << def_v }
-    if v >= 0.0 { << int(v + 0.5) }
-    << int(v - 0.5)
-}
-
 pub fn (p $&BrCalcParser) skip_ws() {
     while p.pos < p.s.len {
         c := p.s[p.pos] & 255
@@ -831,6 +823,30 @@ fn br_parse_signed_px(raw &string, def_v int) int {
     << br_parse_css_len_ex(raw, 14.0, def_v, 1024, 720)
 }
 
+pub fn br_css_anchor_empty() BrCssAnchor {
+    << BrCssAnchor{
+        anchor_name: "", position_anchor: "",
+        anchor_top: "", anchor_bottom: "", anchor_left: "", anchor_right: "", anchor_w: "", anchor_h: ""
+    }
+}
+
+pub fn br_css_timeline_empty() BrCssTimeline {
+    << BrCssTimeline{
+        anim_timeline: "", has_anim_timeline: false,
+        scroll_tl_name: "", scroll_tl_axis: "",
+        view_tl_name: "", view_tl_axis: "",
+        anim_range_start: "", anim_range_end: "", has_anim_range: false
+    }
+}
+
+pub fn br_css_3d_transform_empty() BrCss3dTransform {
+    << BrCss3dTransform{
+        persp_px: 0.0, has_persp: false, tx_persp_px: 0.0,
+        rot_x_deg: 0.0, rot_y_deg: 0.0,
+        has_transform_style: false, backface_hidden: false, has_backface: false
+    }
+}
+
 pub fn br_empty_rule(sel string) AqCssRule {
     << AqCssRule{
         sel: sel,
@@ -899,16 +915,12 @@ pub fn br_empty_rule(sel string) AqCssRule {
         scroll_snap_type: 0, scroll_snap_align: 0, scroll_pad_t: 0, scroll_pad_l: 0, scroll_margin_t: 0, scroll_margin_l: 0,
         col_count: 0, col_width_px: 0, col_rule_w: 0, col_rule_rgb: 0, has_col_rule: false, col_span_all: false,
         writing_mode: 0, has_writing_mode: false,
-        anchor_name: "", position_anchor: "",
-        anchor_top: "", anchor_bottom: "", anchor_left: "", anchor_right: "", anchor_w: "", anchor_h: "",
-        anim_timeline: "", has_anim_timeline: false,
-        scroll_tl_name: "", scroll_tl_axis: "",
-        view_tl_name: "", view_tl_axis: "",
-        anim_range_start: "", anim_range_end: "", has_anim_range: false,
+        anchor: br_css_anchor_empty(),
+        timeline: br_css_timeline_empty(),
         view_transition_name: "", field_sizing_content: false, interpolate_size_allow: false,
-        persp_px: 0.0, has_persp: false, tx_persp_px: 0.0,
-        rot_x_deg: 0.0, rot_y_deg: 0.0, tx_dz: 0.0, scale_z: 1.0, has_3d_tx: false,
-        preserve_3d: false, has_transform_style: false, backface_hidden: false, has_backface: false,
+        xform3d: br_css_3d_transform_empty(),
+        tx_dz: 0.0, scale_z: 1.0, has_3d_tx: false,
+        preserve_3d: false,
         dir_mode: 0, has_dir: false,
         content_vis: 0, intrinsic_w: 0, intrinsic_h: 0, text_wrap_balance: false,
         has_appearance: false, appearance_none: false
@@ -1600,10 +1612,6 @@ fn br_parse_box_4_lens_ex_rem(raw &string, rem_px f64, vw int, vh int, out_t $&i
     $ta := false
     $ba := false
     << br_parse_box_4_lens_full_rem(raw, rem_px, vw, vh, out_t, out_r, out_b, out_l, $&ta, $&ba, out_l_auto, out_r_auto)
-}
-
-fn br_parse_box_4_lens_ex(raw &string, vw int, vh int, out_t $&int, out_r $&int, out_b $&int, out_l $&int, out_l_auto $&bool, out_r_auto $&bool) bool {
-    << br_parse_box_4_lens_ex_rem(raw, 16.0, vw, vh, out_t, out_r, out_b, out_l, out_l_auto, out_r_auto)
 }
 
 fn br_css_extract_border_w(vl_chk &string, vw int, vh int) int {

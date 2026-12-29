@@ -71,11 +71,7 @@ fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, 
         is_source: false, is_reader: false, pinned: false, is_private: is_private, is_muted: false, page_dark: pdark, page_bg_rgb: pbg_rgb, theme_inited: true,
         scroll_y: init_sc, content_h: ch, layout_w: vw, layout_h: vh, layout_dark: hcore.aq_sel_i(pdark, 1, 0), layout_zoom: 100,
         lines: dom, boxes: boxes, imgs: imgs, bars: bars,
-        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
-        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
-        anchor_ids: a_ids, anchor_ys: a_ys, has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0, has_non_hdr_sticky: false, has_elevated: false,
-        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
-        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        anchor_ids: a_ids, anchor_ys: a_ys, has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0, has_non_hdr_sticky: false,
         display_list: hengine.eng_display_list_empty(), dl_valid: false,
         hist: hist, hist_scrolls: hscrolls, hist_pos: 0,
         keyframes: kfs, motions: mots, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: init_snaps,
@@ -85,16 +81,13 @@ fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, 
         health: hengine.engine_health_new(),
         last_active_seq: 0, is_suspended: false, suspended_count: 0,
         favicon_cidx: fav_cidx,
-        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
-        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
-        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
-        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        iframes: []AqTabIframe{},
         active_iframe: -1
     }
     tab_new.js_vm.dom.dirty = false
     br_sync_layout_rects_to_vm($&tab_new, &tab_css.dom, use_live)
     hstyle.br_swap_css_cache($&tab_new.css_cache, $&tab_css)
-    br_compute_tab_cull_bounds($&tab_new)
+    br_build_tab_display_list($&tab_new)
     << tab_new
 }
 
@@ -271,12 +264,8 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         is_source: false, is_reader: false, pinned: false, is_private: false, is_muted: false, page_dark: true, page_bg_rgb: -1, theme_inited: false,
         scroll_y: 0, content_h: 400, layout_w: hplat.aq_fb_w() - 48, layout_h: hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720), layout_dark: 1, layout_zoom: 100,
         lines: []hstyle.AqDomLine{}, boxes: []hstyle.AqDomBox{}, imgs: []hstyle.AqDomImg{}, bars: []hstyle.AqDomBar{},
-        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
-        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
         anchor_ids: []string{}, anchor_ys: []int{}, has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0,
-        has_non_hdr_sticky: false, has_elevated: false,
-        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
-        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        has_non_hdr_sticky: false,
         display_list: hengine.eng_display_list_empty(), dl_valid: false,
         hist: hist, hist_scrolls: hscrolls, hist_pos: 0,
         keyframes: []hstyle.BrKeyframeRule{}, motions: []hstyle.BrMotionNode{}, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: []hstyle.BrNodeStyleSnap{},
@@ -286,10 +275,7 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         health: hengine.engine_health_new(),
         last_active_seq: 1, is_suspended: false, suspended_count: 0,
         favicon_cidx: -1,
-        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
-        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
-        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
-        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        iframes: []AqTabIframe{},
         active_iframe: -1
     })
     << aq_browser_state_init_base(tabs, init_url, cache, css_c, cookies, net_log)
@@ -348,26 +334,8 @@ fn br_release_tab_resources(tab $&AqBrowserTab) {
     tab.boxes = []hstyle.AqDomBox{}
     tab.imgs = []hstyle.AqDomImg{}
     tab.bars = []hstyle.AqDomBar{}
-    tab.boxes_pmax = []int{}
-    tab.boxes_smin = []int{}
-    tab.bars_pmax = []int{}
-    tab.bars_smin = []int{}
-    tab.imgs_pmax = []int{}
-    tab.imgs_smin = []int{}
-    tab.lines_pmax = []int{}
-    tab.lines_smin = []int{}
     tab.anchor_ids = []string{}
     tab.anchor_ys = []int{}
-    tab.elev_layers = []int{}
-    tab.elev_box_ids = []int{}
-    tab.elev_bar_ids = []int{}
-    tab.elev_img_ids = []int{}
-    tab.elev_line_ids = []int{}
-    tab.elev_neg_count = 0
-    tab.elev_box_off = []int{}
-    tab.elev_bar_off = []int{}
-    tab.elev_img_off = []int{}
-    tab.elev_line_off = []int{}
     tab.display_list = hengine.eng_display_list_empty()
     tab.dl_valid = false
     tab.keyframes = []hstyle.BrKeyframeRule{}
@@ -547,12 +515,8 @@ fn br_empty_tab() AqBrowserTab {
         is_source: false, is_reader: false, pinned: false, is_private: false, is_muted: false, page_dark: false, page_bg_rgb: -1, theme_inited: false,
         scroll_y: 0, content_h: 0, layout_w: 0, layout_h: 0, layout_dark: 0, layout_zoom: 100,
         lines: []hstyle.AqDomLine{}, boxes: []hstyle.AqDomBox{}, imgs: []hstyle.AqDomImg{}, bars: []hstyle.AqDomBar{},
-        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
-        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
         anchor_ids: []string{}, anchor_ys: []int{},
-        has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0, has_non_hdr_sticky: false, has_elevated: false,
-        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
-        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        has_sticky: false, sticky_hdr_h: 0, sticky_hdr_min_sc: 0, has_non_hdr_sticky: false,
         display_list: hengine.eng_display_list_empty(), dl_valid: false,
         hist: []string{}, hist_scrolls: []int{}, hist_pos: 0,
         keyframes: []hstyle.BrKeyframeRule{}, motions: []hstyle.BrMotionNode{}, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: []hstyle.BrNodeStyleSnap{},
@@ -562,10 +526,7 @@ fn br_empty_tab() AqBrowserTab {
         health: hengine.engine_health_new(),
         last_active_seq: 0, is_suspended: false, suspended_count: 0,
         favicon_cidx: -1,
-        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
-        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
-        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
-        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        iframes: []AqTabIframe{},
         active_iframe: -1
     }
 }
@@ -649,11 +610,7 @@ fn br_clone_tab(src &AqBrowserTab) AqBrowserTab {
         page_dark: src.page_dark, page_bg_rgb: src.page_bg_rgb, theme_inited: src.theme_inited,
         scroll_y: src.scroll_y, content_h: src.content_h, layout_w: src.layout_w, layout_h: src.layout_h,
         layout_dark: src.layout_dark, layout_zoom: src.layout_zoom, lines: lns, boxes: bxs, imgs: ims, bars: brs,
-        boxes_pmax: []int{}, boxes_smin: []int{}, bars_pmax: []int{}, bars_smin: []int{},
-        imgs_pmax: []int{}, imgs_smin: []int{}, lines_pmax: []int{}, lines_smin: []int{},
-        anchor_ids: aids, anchor_ys: ays, has_sticky: src.has_sticky, sticky_hdr_h: src.sticky_hdr_h, sticky_hdr_min_sc: src.sticky_hdr_min_sc, has_non_hdr_sticky: src.has_non_hdr_sticky, has_elevated: src.has_elevated,
-        elev_layers: []int{}, elev_box_ids: []int{}, elev_bar_ids: []int{}, elev_img_ids: []int{}, elev_line_ids: []int{},
-        elev_neg_count: 0, elev_box_off: []int{}, elev_bar_off: []int{}, elev_img_off: []int{}, elev_line_off: []int{},
+        anchor_ids: aids, anchor_ys: ays, has_sticky: src.has_sticky, sticky_hdr_h: src.sticky_hdr_h, sticky_hdr_min_sc: src.sticky_hdr_min_sc, has_non_hdr_sticky: src.has_non_hdr_sticky,
         display_list: hengine.eng_display_list_empty(), dl_valid: false,
         hist: hs, hist_scrolls: hsc, hist_pos: src.hist_pos,
         keyframes: hstyle.br_clone_keyframes(&src.keyframes), motions: []hstyle.BrMotionNode{}, motion_frames: []hstyle.BrAnimFrameState{}, node_snaps: []hstyle.BrNodeStyleSnap{},
@@ -664,13 +621,10 @@ fn br_clone_tab(src &AqBrowserTab) AqBrowserTab {
         health: hengine.engine_health_new(),
         last_active_seq: src.last_active_seq, is_suspended: src.is_suspended, suspended_count: src.suspended_count,
         favicon_cidx: src.favicon_cidx,
-        iframes: []hengine.WebView{}, iframe_nids: []int{}, iframe_urls: []string{},
-        iframe_x: []int{}, iframe_y: []int{}, iframe_w: []int{}, iframe_h: []int{},
-        iframe_fixed: []bool{}, iframe_has_clip: []bool{},
-        iframe_cx0: []int{}, iframe_cy0: []int{}, iframe_cx1: []int{}, iframe_cy1: []int{},
+        iframes: []AqTabIframe{},
         active_iframe: -1
     }
-    br_compute_tab_cull_bounds($&tab_c)
+    br_build_tab_display_list($&tab_c)
     << tab_c
 }
 

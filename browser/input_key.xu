@@ -171,7 +171,8 @@ fn br_next_word_pos(s &string, cur int) int {
     << p
 }
 
-pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
+fn (d $&AqDesktop) br_key_overlays(key int, mods int, has_cmd bool, handled $&bool) bool {
+    *handled = true
     if d.br.alert_open {
         if key == 27 || key == 13 || key == 10 || key == 32 {
             d.br.alert_open = false
@@ -306,6 +307,12 @@ pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
         d.br.select_open = false
         d.invalidate_win_content(5)
     }
+    *handled = false
+    << false
+}
+
+fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, handled $&bool) bool {
+    *handled = true
     if d.br.devtools_open && !d.br.find_open && !d.br.url_focused && key == 27 {
         d.br.devtools_open = false
         d.invalidate_win_content(5)
@@ -639,7 +646,12 @@ pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
             << true
         }
     }
+    *handled = false
+    << false
+}
 
+fn (d $&AqDesktop) br_key_chrome_inputs(key int, mods int, has_cmd bool, handled $&bool) bool {
+    *handled = true
     if d.br.devtools_open && d.br.devtools_focused {
         if key == 27 {
             d.br.devtools_focused = false
@@ -937,14 +949,18 @@ pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
         }
         << true
     }
+    *handled = false
+    << false
+}
 
+fn (d $&AqDesktop) br_key_viewport_dom(key int, mods int, has_cmd bool) bool {
     ti_if_k := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
     if d.br.tabs.len > 0 && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 && key != 27 {
         ai_k := d.br.tabs[ti_if_k].active_iframe
         if ai_k >= 0 && ai_k < d.br.tabs[ti_if_k].iframes.len {
             kn_if := br_dom_key_name(key)
             if kn_if.len > 0 {
-                if d.br.tabs[ti_if_k].iframes[ai_k].send_key(kn_if, mods) {
+                if d.br.tabs[ti_if_k].iframes[ai_k].wv.send_key(kn_if, mods) {
                     br_drain_iframe_open_url(d, ti_if_k, ai_k)
                     d.invalidate_win_content(5)
                     << true
@@ -1313,6 +1329,17 @@ pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
     << false
 }
 
+pub fn (d $&AqDesktop) browser_on_key(key int, mods int, has_cmd bool) bool {
+    $h := false
+    $ok := d.br_key_overlays(key, mods, has_cmd, $&h)
+    if h { << ok }
+    ok = d.br_key_global_shortcuts(key, mods, has_cmd, $&h)
+    if h { << ok }
+    ok = d.br_key_chrome_inputs(key, mods, has_cmd, $&h)
+    if h { << ok }
+    << d.br_key_viewport_dom(key, mods, has_cmd)
+}
+
 fn br_dom_key_name(key int) string {
     if key == 27 { << "Escape" }
     if key == hcore.AQ_KEY_LEFT { << "ArrowLeft" }
@@ -1342,7 +1369,7 @@ pub fn (d $&AqDesktop) browser_on_key_up(key int, mods int) bool {
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
     ai_ku := d.br.tabs[ti].active_iframe
     if ai_ku >= 0 && ai_ku < d.br.tabs[ti].iframes.len && key != 27 {
-        _ := d.br.tabs[ti].iframes[ai_ku].send_key_up(kname, mods)
+        _ := d.br.tabs[ti].iframes[ai_ku].wv.send_key_up(kname, mods)
         d.invalidate_win_content(5)
         << true
     }

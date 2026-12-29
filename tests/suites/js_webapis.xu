@@ -1,0 +1,1439 @@
+@"github.com/xu-language/horizon/tests/suites"
+
+hcore #"github.com/xu-language/horizon/core"
+hdom #"github.com/xu-language/horizon/dom"
+hnet #"github.com/xu-language/horizon/net"
+hjs #"github.com/xu-language/horizon/js"
+hengine #"github.com/xu-language/horizon/engine"
+hbrowser #"github.com/xu-language/horizon/browser"
+#encoding/base64
+#strings
+
+pub fn suite_js_web_platform_and_crypto(fails $&int) {
+    $vm := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    web_js := "var et = new EventTarget(); var hits = 0;" +
+        "function fnA() { hits += 1; } function fnOnce() { hits += 10; }" +
+        "et.addEventListener('ping', fnA); et.addEventListener('ping', fnOnce, { once: true });" +
+        "et.dispatchEvent(new Event('ping')); et.dispatchEvent(new Event('ping'));" +
+        "et.removeEventListener('ping', fnA); et.dispatchEvent(new Event('ping'));" +
+        "var ac = new AbortController(); var sigLog = [];" +
+        "ac.signal.onabort = function() { sigLog.push('onabort'); };" +
+        "ac.signal.addEventListener('abort', function() { sigLog.push('ev'); });" +
+        "ac.abort('cancelled');" +
+        "var threwAbort = false; try { ac.signal.throwIfAborted(); } catch (e) { threwAbort = (e === 'cancelled'); }" +
+        "var anySig = AbortSignal.any([new AbortController().signal, AbortSignal.abort('anyWhy')]);" +
+        "var msgGot = ''; window.addEventListener('message', function(e) { if (e.source === window) msgGot = e.origin + ':' + e.data; });" +
+        "window.postMessage('hello', 'https://example.com');" +
+        "function XCard() {} customElements.define('x-card', XCard);" +
+        "var ceBad = false; try { customElements.define('badtag', XCard); } catch (e) { ceBad = e instanceof SyntaxError; }" +
+        "hits === 12 && ac.signal.aborted && ac.signal.reason === 'cancelled' && sigLog.join(',') === 'onabort,ev' && " +
+        "threwAbort && anySig.aborted && anySig.reason === 'anyWhy' && " +
+        "msgGot === '' && customElements.get('x-card') === XCard && ceBad;"
+    r_web := hjs.js_eval_script($&vm, &web_js)
+    r_web_msg := hjs.js_eval_script($&vm, &"msgGot === 'https://example.com:hello'")
+    t_check("js.event_target_abort_window_ce", r_web.b && r_web_msg.b, fails)
+
+    cry_js := "var cyc = { name: 'root', m: new Map([['k', 9]]), s: new Set([1, 2]), buf: new Uint8Array([3, 4]).buffer, err: new TypeError('te') };" +
+        "cyc.self = cyc;" +
+        "var cl = structuredClone(cyc); cl.m.set('k', 99);" +
+        "var scOk = cl !== cyc && cl.self === cl && cl.name === 'root' && cl.m.get('k') === 99 && cyc.m.get('k') === 9 && " +
+        "cl.s.has(2) && new Uint8Array(cl.buf)[1] === 4 && cl.err.name === 'TypeError' && cl.err.message === 'te';" +
+        "var shaHex = '';" +
+        "crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc')).then(function(buf) {" +
+        "  shaHex = new Uint8Array(buf).toHex();" +
+        "});"
+    _ := hjs.js_eval_script($&vm, &cry_js)
+    hjs.js_drain_timers($&vm, 8)
+    r_cry := hjs.js_eval_script($&vm, &"scOk && shaHex === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';")
+    t_check("js.structured_clone_full_and_sha256", r_cry.b, fails)
+
+    std2_js := "var d1 = ''; var d3 = ''; var d5 = '';" +
+        "var msg = new TextEncoder().encode('abc');" +
+        "crypto.subtle.digest('SHA-1', msg).then(function(b) { d1 = new Uint8Array(b).toHex(); });" +
+        "crypto.subtle.digest('SHA-384', msg).then(function(b) { d3 = new Uint8Array(b).toHex(); });" +
+        "crypto.subtle.digest('SHA-512', msg).then(function(b) { d5 = new Uint8Array(b).toHex(); });" +
+        "var id1 = crypto.randomUUID(); var id2 = crypto.randomUUID();" +
+        "var uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;" +
+        "var uuidOk = uuidRe.test(id1) && id1.length === 36 && id1 !== id2;" +
+        "var uUrl = new Uint8Array([251, 255]).toBase64({ alphabet: 'base64url', omitPadding: true });" +
+        "var uUrlBack = Uint8Array.fromBase64(uUrl, { alphabet: 'base64url' });" +
+        "var normNfc = String.fromCodePoint(0x65, 0x0301).normalize('NFC') === String.fromCodePoint(0x00e9);" +
+        "var normNfd = String.fromCodePoint(0x00e9).normalize('NFD') === String.fromCodePoint(0x65, 0x0301);" +
+        "var normNfkc = String.fromCodePoint(0xFB01).normalize('NFKC') === 'fi';" +
+        "var normBad = false; try { 'a'.normalize('BAD'); } catch (e) { normBad = e instanceof RangeError; }"
+    _ := hjs.js_eval_script($&vm, &std2_js)
+    hjs.js_drain_timers($&vm, 8)
+    r_std2 := hjs.js_eval_script($&vm, &"d1 === 'a9993e364706816aba3e25717850c26c9cd0d89d' && d3.startsWith('cb00753f45a35e8bb5a03d699ac65007') && d5.startsWith('ddaf35a193617abacc417349ae204131') && uuidOk && uUrl === '-_8' && uUrlBack.length === 2 && uUrlBack[0] === 251 && uUrlBack[1] === 255 && normNfc && normNfd && normNfkc && normBad;")
+    t_check("js.stdlib_crypto_norm_b64url", r_std2.b, fails)
+
+    $vm3 := hjs.js_vm_new("https://example.com/", &"<html><body><canvas id='cv' width='4' height='4'></canvas></body></html>", true)
+    std3_js := "var u = new URL('https://u:p@example.com:8443/a/b?k=hello+world&k=2#sec');" +
+        "var uOk = u.protocol === 'https:' && u.username === 'u' && u.password === 'p' && " +
+        "u.hostname === 'example.com' && u.port === '8443' && u.host === 'example.com:8443' && " +
+        "u.pathname === '/a/b' && u.search === '?k=hello+world&k=2' && u.hash === '#sec' && " +
+        "u.searchParams.get('k') === 'hello world' && u.searchParams.getAll('k').join(',') === 'hello world,2';" +
+        "var sp = new URLSearchParams('?a=1&b=hello+world'); sp.append('a', '2'); sp.set('c', 'x y'); sp.delete('b');" +
+        "var spOk = sp.getAll('a').join(',') === '1,2' && !sp.has('b') && sp.toString() === 'a=1&a=2&c=x+y';" +
+        "var caseOk = String.fromCodePoint(0x0391, 0x0392, 0x00C9).toLowerCase() === String.fromCodePoint(0x03B1, 0x03B2, 0x00E9) && " +
+        "String.fromCodePoint(0x03B1, 0x03B2, 0x00E9).toUpperCase() === String.fromCodePoint(0x0391, 0x0392, 0x00C9);" +
+        "var dtOk = Date.now() > 1700000000000 && new Date().getTime() > 1700000000000;" +
+        "var cv = document.getElementById('cv'); var ctx = cv.getContext('2d'); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 4, 4);" +
+        "var du = cv.toDataURL('image/png');" +
+        "var duB = Uint8Array.fromBase64(du.split(',')[1]);" +
+        "var pngOk = du.startsWith('data:image/png;base64,') && duB[0] === 137 && duB[1] === 80 && duB[2] === 78 && duB[3] === 71;" +
+        "uOk && spOk && caseOk && dtOk && pngOk;"
+    r_std3 := hjs.js_eval_script($&vm3, &std3_js)
+    t_check("js.stdlib_url_case_utf8_date_png", r_std3.b, fails)
+}
+
+pub fn suite_js_webapi_completeness(fails $&int) {
+    // 1. Milestone 3.1: Parser, Number, Math, Date
+    html1 := "<!DOCTYPE html><html><body><div id=\"root\"></div></body></html>"
+    $vm1 := hjs.js_vm_new("https://example.com/", &html1, false)
+    dlr := "$"
+    js1 := "var bigOk = (1e50 > 1e49) && (1e-50 > 0) && (1e-50 < 1e-49);\n" +
+           "var hexOk = ('\\x41\\xE9' === 'A\\u00E9');\n" +
+           "var rxOk = false; if (1) /abc/.test('zzzabczzz') ? (rxOk = true) : 0;\n" +
+           "var tplOk = `" + dlr + "{/* } */ 40 + 2}` === '42';\n" +
+           "var dA = 0; ({a: dA = 7} = {}); var k = 'x'; var dK = 0; ({[k]: dK} = {x: 9});\n" +
+           "var numOk = isNaN(Math.sqrt(-1)) && Math.min() === Infinity && Math.max() === -Infinity && String(-0) === '0' && String(1e21).indexOf('e+') > 0 && String(1e-7).indexOf('e-') > 0;\n" +
+           "var dt1 = Date.parse('2025/03/15'); var dt2 = Date.parse('Sat, 15 Mar 2025 00:00:00 GMT');\n" +
+           "var dateOk = !isNaN(dt1) && !isNaN(dt2) && new Date(dt2).getUTCFullYear() === 2025;\n" +
+           "window.__ok31 = bigOk && hexOk && rxOk && tplOk && dA === 7 && dK === 9 && numOk && dateOk;\n"
+    _ := hjs.js_eval_script($&vm1, &js1)
+    t_check("js_completeness.m31_parser_num_math_date", hjs.js_obj_get(&vm1, vm1.window_obj, &"__ok31").b, fails)
+
+    // 2. Milestone 3.2: Objects, UTF-16 Strings, RegExp, Subclasses, HOFs
+    $vm2 := hjs.js_vm_new("https://example.com/", &html1, false)
+    js2 := "var protoBase = {px: 55}; var subO = {__proto__: protoBase, __foo: 1};\n" +
+           "var objOk = subO.px === 55 && Object.keys(subO).join(',') === '__foo' && Object.values('ab').join(',') === 'a,b';\n" +
+           "var feMap = new Map([['a', 1], ['b', 2]]); var feObj = Object.fromEntries(feMap);\n" +
+           "var fromEntOk = feObj.a === 1 && feObj.b === 2;\n" +
+           "var sU = '😀a'; var utf16Ok = sU.length === 3 && sU.charCodeAt(0) === 0xD83D && sU.codePointAt(0) === 0x1F600 && sU.slice(0, 2) === '😀' && sU.indexOf('a') === 2 && sU.split('').length === 3;\n" +
+           "var reOk = !/\\w/.test('$') && 'ba'.replace(/a*/g, 'X') === 'XbXX' && 'ab'.split(/c*/).length >= 2 && 'ab'.replaceAll('', '-') === '-a-b-';\n" +
+           "class MyErr extends Error { constructor(m) { super(m); this.code = 'E_MY'; } }\n" +
+           "var me = new MyErr('boom');\n" +
+           "class MyArr extends Array {}\n" +
+           "var ma = new MyArr(); ma.push(10, 20);\n" +
+           "var subOk = (me instanceof MyErr) && (me instanceof Error) && me.message === 'boom' && me.code === 'E_MY' && (ma instanceof MyArr) && (ma instanceof Array) && ma.length === 2;\n" +
+           "function sum2(a, b) { return a + b; }\n" +
+           "var applyOk = sum2.apply(null, {length: 2, 0: 3, 1: 4}) === 7;\n" +
+           "var ctx = {mul: 3}; var hofOk = [2, 4].map(function(v) { return v * this.mul; }, ctx).join(',') === '6,12';\n" +
+           "window.__ok32 = objOk && fromEntOk && utf16Ok && reOk && subOk && applyOk && hofOk;\n"
+    _ := hjs.js_eval_script($&vm2, &js2)
+    t_check("js_completeness.m32_objects_utf16_regexp_subclasses", hjs.js_obj_get(&vm2, vm2.window_obj, &"__ok32").b, fails)
+
+    // 3. Milestone 3.3A+B: Events Capture/Target/Bubble, stopImmediatePropagation, once, passive, AbortSignal, handleEvent, MouseEvent, KeyboardEvent
+    html3 := "<!DOCTYPE html><html><body><div id=\"outer\"><button id=\"inner\">Go</button></div></body></html>"
+    $vm3 := hjs.js_vm_new("https://example.com/", &html3, false)
+    js3 := "var log = [];\n" +
+           "var outer = document.getElementById('outer'); var inner = document.getElementById('inner');\n" +
+           "outer.addEventListener('testev', function(e) { log.push('o-cap:' + e.eventPhase); }, {capture: true});\n" +
+           "inner.addEventListener('testev', function(e) { log.push('i-1:' + e.eventPhase); }, {once: true});\n" +
+           "inner.addEventListener('testev', function(e) { log.push('i-2'); });\n" +
+           "outer.addEventListener('testev', function(e) { log.push('o-bub:' + e.eventPhase); });\n" +
+           "var hObj = { handleEvent: function(e) { log.push('h:' + e.type); } };\n" +
+           "inner.addEventListener('testev', hObj);\n" +
+           "var d1 = inner.dispatchEvent(new Event('testev', {bubbles: true, cancelable: true}));\n" +
+           "var pasOk = true; inner.addEventListener('pev', function(e) { e.preventDefault(); }, {passive: true});\n" +
+           "pasOk = inner.dispatchEvent(new Event('pev', {cancelable: true})) === true;\n" +
+           "var immLog = [];\n" +
+           "inner.addEventListener('imm', function(e) { immLog.push('1'); e.stopImmediatePropagation(); });\n" +
+           "inner.addEventListener('imm', function(e) { immLog.push('2'); });\n" +
+           "outer.addEventListener('imm', function(e) { immLog.push('outer'); });\n" +
+           "inner.dispatchEvent(new Event('imm', {bubbles: true}));\n" +
+           "var ac = new AbortController(); var sigHits = 0;\n" +
+           "inner.addEventListener('sev', function() { sigHits++; }, {signal: ac.signal});\n" +
+           "inner.dispatchEvent(new Event('sev')); ac.abort(); inner.dispatchEvent(new Event('sev'));\n" +
+           "var me = new MouseEvent('click', {clientX: 12, clientY: 34, button: 2, ctrlKey: true, bubbles: true});\n" +
+           "var ke = new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true});\n" +
+           "inner.dispatchEvent(new Event('testev', {bubbles: true}));\n" +
+           "window.__ok33_ev = log.join(',') === 'o-cap:1,i-1:2,i-2,h:testev,o-bub:3,o-cap:1,i-2,h:testev,o-bub:3' && d1 === true && pasOk && immLog.join(',') === '1' && sigHits === 1 && me.clientX === 12 && me.ctrlKey === true && ke.key === 'Enter' && ke.keyCode === 13 && ke.shiftKey === true;\n"
+    _ := hjs.js_eval_script($&vm3, &js3)
+    t_check("js_completeness.m33_events_full", hjs.js_obj_get(&vm3, vm3.window_obj, &"__ok33_ev").b, fails)
+
+    // 4. Milestone 3.3C: DOM insertAdjacentHTML, cloneNode, comments, siblings, compareDocumentPosition, multi-class
+    html4 := "<!DOCTYPE html><html><body><div id=\"box\" class=\"alpha beta\"><p id=\"p1\">one</p><p id=\"p2\">two</p></div></body></html>"
+    $vm4 := hjs.js_vm_new("https://example.com/", &html4, false)
+    js4 := "var box = document.getElementById('box'); var p1 = document.getElementById('p1'); var p2 = document.getElementById('p2');\n" +
+           "var cm = document.createComment('hello'); box.appendChild(cm);\n" +
+           "var cmOk = cm.nodeType === 8 && cm.nodeValue === 'hello' && cm.textContent === 'hello' && box.children.length === 2 && box.textContent === 'onetwo';\n" +
+           "var sibOk = p1.nextSibling === p2 && p2.previousSibling === p1 && document.documentElement.parentElement === null && document.documentElement.parentNode === document;\n" +
+           "p1.insertAdjacentHTML('beforeend', '<span><strong>deep</strong></span>');\n" +
+           "p1.insertAdjacentHTML('beforebegin', '<em id=\"insB\">pre</em>');\n" +
+           "var insOk = p1.querySelector('strong').textContent === 'deep' && document.getElementById('insB').nextElementSibling === p1;\n" +
+           "var cdeep = p1.cloneNode(true); var cshal = p1.cloneNode(false); var ccm = cm.cloneNode(false);\n" +
+           "var cloneOk = cdeep.querySelector('strong').textContent === 'deep' && cdeep !== p1 && cshal.children.length === 0 && ccm.nodeType === 8 && ccm.nodeValue === 'hello';\n" +
+           "var cmpOk = (box.compareDocumentPosition(p1) & 20) === 20 && (p1.compareDocumentPosition(box) & 10) === 10 && (p1.compareDocumentPosition(p2) & 4) === 4 && (p2.compareDocumentPosition(p1) & 2) === 2;\n" +
+           "var mclsOk = document.getElementsByClassName('beta alpha').length === 1 && document.getElementsByClassName('alpha missing').length === 0;\n" +
+           "p2.outerHTML = '<div id=\"p2new\">replaced</div>';\n" +
+           "var outerOk = document.getElementById('p2') === null && document.getElementById('p2new').textContent === 'replaced';\n" +
+           "window.__ok33_dom = cmOk && sibOk && insOk && cloneOk && cmpOk && mclsOk && outerOk;\n"
+    _ := hjs.js_eval_script($&vm4, &js4)
+    t_check("js_completeness.m33_dom_trees_comments_cloning", hjs.js_obj_get(&vm4, vm4.window_obj, &"__ok33_dom").b, fails)
+
+    // 5. Milestone 3.3C: Forms, classList, Headers/Request/Response/FormData, matchMedia, Timers
+    html5 := "<!DOCTYPE html><html><body><form id=\"frm\"><input id=\"in1\" value=\"init\"><input id=\"chk\" type=\"checkbox\" checked><input id=\"r1\" type=\"radio\" name=\"rg\" checked><input id=\"r2\" type=\"radio\" name=\"rg\"><select id=\"sel\" name=\"pick\"><option value=\"a\">A</option><option value=\"b\" selected>B</option></select></form><div id=\"cl\" class=\"c1 c2\"></div></body></html>"
+    $vm5 := hjs.js_vm_new("https://example.com/", &html5, false)
+    js5 := "var frm = document.getElementById('frm'); var in1 = document.getElementById('in1');\n" +
+           "var chk = document.getElementById('chk'); var r1 = document.getElementById('r1'); var r2 = document.getElementById('r2');\n" +
+           "var sel = document.getElementById('sel');\n" +
+           "in1.value = 'changed'; chk.checked = false; chk.indeterminate = true; r2.checked = true; sel.selectedIndex = 0;\n" +
+           "var mutOk = in1.value === 'changed' && in1.defaultValue === 'init' && chk.checked === false && chk.defaultChecked === true && chk.indeterminate === true && r1.checked === false && r2.checked === true && sel.options.length === 2 && sel.value === 'a' && sel.selectedIndex === 0;\n" +
+           "var fdPre = new FormData(frm); var fdSelPre = fdPre.get('pick') === 'a' && [...fdPre].length >= 1;\n" +
+           "frm.reset();\n" +
+           "var rstOk = in1.value === 'init' && chk.checked === true && r1.checked === true && r2.checked === false && sel.selectedIndex === 1 && sel.value === 'b';\n" +
+           "var cl = document.getElementById('cl').classList;\n" +
+           "var clRep = cl.replace('c1', 'c9'); var clArr = []; cl.forEach(function(v) { clArr.push(v); }); var clSp = [...cl];\n" +
+           "var clOk = clRep && cl.length === 2 && cl[0] === 'c9' && cl.item(1) === 'c2' && cl.value === 'c9 c2' && clArr.join(',') === 'c9,c2' && clSp.join(',') === 'c9,c2';\n" +
+           "cl.value = 'x y'; clOk = clOk && cl.contains('x') && cl.contains('y');\n" +
+           "var h = new Headers({'X-Foo': '1'}); h.append('x-foo', '2'); h.set('Content-Type', 'text/plain');\n" +
+           "var hOk = h.get('X-FOO') === '1, 2' && h.has('content-type'); h.delete('x-foo'); hOk = hOk && !h.has('X-Foo');\n" +
+           "var rq = new Request('/api', {method: 'patch', headers: h, body: 'hi'});\n" +
+           "var rs = Response.json({ok: true}, {status: 201}); var rs2 = rs.clone();\n" +
+           "var reqResOk = rq.method === 'PATCH' && rq.headers.get('content-type') === 'text/plain' && rs.status === 201 && rs.ok === true && rs2.headers.get('content-type') === 'application/json';\n" +
+           "var mmOk = window.matchMedia('(min-width: 800px)').matches === true && window.matchMedia('(max-width: 600px)').matches === false && window.matchMedia('(min-width: 800px)').media === '(min-width: 800px)';\n" +
+           "var tRes = ''; setTimeout(function(a, b) { setTimeout(function(c) { tRes = a + ':' + b + ':' + c; }, 1, 'z'); }, 2, 'ok', 99);\n" +
+           "window.__ok33_pre = mutOk && fdSelPre && rstOk && clOk && hOk && reqResOk && mmOk;\n"
+    _ := hjs.js_eval_script($&vm5, &js5)
+    hjs.js_drain_timers($&vm5, 16)
+    t_ok_v := hjs.js_eval_script($&vm5, &"tRes === 'ok:99:z'")
+    t_check("js_completeness.m33_forms_cl_fetch_mm_timers",
+        hjs.js_obj_get(&vm5, vm5.window_obj, &"__ok33_pre").b && t_ok_v.b,
+        fails
+    )
+}
+
+pub fn suite_webrtc_full(fails $&int) {
+    // 1. ECDSA P-256 self-signed X.509 identity certificate & SHA-256 DTLS fingerprint
+    $cpriv := ""
+    $cder := ""
+    $cfp := ""
+    cert_ok := hjs.rtc_gen_identity_cert($&cpriv, $&cder, $&cfp)
+    t_check("webrtc.cert_ecdsa_p256_and_fingerprint",
+        cert_ok && cfp.len == 95 && cpriv.len > 0 && cder.len > 64 && t_webrtc_check_cert(&cder),
+        fails)
+
+    // 2. RFC 5389 STUN Binding request/response, XOR-MAPPED-ADDRESS & HMAC-SHA1 MESSAGE-INTEGRITY
+    $txid := ""
+    for ti in 0:12 { txid.push_byte((ti * 17 + 5) & 255) }
+    sreq := hjs.rtc_stun_build_binding_req(&txid, &"ru:lu", &"icepwd123", 1862270975, true, u64(99), true)
+    $sm1 := hjs.rtc_stun_empty()
+    pm1 := hjs.rtc_stun_parse(&sreq, $&sm1)
+    sresp := hjs.rtc_stun_build_binding_resp(&txid, &"198.51.100.7", 54321, &"icepwd123")
+    $sm2 := hjs.rtc_stun_empty()
+    pm2 := hjs.rtc_stun_parse(&sresp, $&sm2)
+    t_check("webrtc.stun_rfc5389_integrity_and_xor_mapped",
+        pm1 && sm1.msg_type == 0x0001 && sm1.txid == txid && sm1.username == "ru:lu" &&
+        sm1.use_candidate && sm1.has_ice_controlling && sm1.has_mi && sm1.fp_ok &&
+        hjs.rtc_stun_verify_integrity(&sreq, &sm1, &"icepwd123") &&
+        !hjs.rtc_stun_verify_integrity(&sreq, &sm1, &"wrongpwd") &&
+        pm2 && sm2.msg_type == 0x0101 && sm2.has_xor_mapped &&
+        sm2.mapped_ip == "198.51.100.7" && sm2.mapped_port == 54321 &&
+        hjs.rtc_stun_verify_integrity(&sresp, &sm2, &"icepwd123"),
+        fails)
+
+    // 3. Real DTLS 1.2 handshake (HVR cookie + ECDHE P-256/X25519 + ECDSA auth + EMS + AES-128-GCM + SRTP export)
+    $spriv := ""
+    $sder := ""
+    $sfp := ""
+    _ := hjs.rtc_gen_identity_cert($&spriv, $&sder, $&sfp)
+    $dcli := hjs.rtc_dtls_new(true, &cpriv, &cder, &cfp, &sfp)
+    $dsrv := hjs.rtc_dtls_new(false, &spriv, &sder, &sfp, &cfp)
+    $q_c2s := []string{}
+    $q_s2c := []string{}
+    hjs.rtc_dtls_start($&dcli, $&q_c2s)
+    for round in 0:16 {
+        _ := round
+        if dcli.state == hjs.RTC_DTLS_CONNECTED && dsrv.state == hjs.RTC_DTLS_CONNECTED { <- }
+        $next_s2c := []string{}
+        $s_app := []string{}
+        for qi in 0:q_c2s.len { hjs.rtc_dtls_feed_datagram($&dsrv, &q_c2s[qi], $&next_s2c, $&s_app) }
+        q_c2s = []string{}
+        for si in 0:next_s2c.len { q_s2c.push(next_s2c[si] + "") }
+        $next_c2s := []string{}
+        $c_app := []string{}
+        for qi in 0:q_s2c.len { hjs.rtc_dtls_feed_datagram($&dcli, &q_s2c[qi], $&next_c2s, $&c_app) }
+        q_s2c = []string{}
+        for ci in 0:next_c2s.len { q_c2s.push(next_c2s[ci] + "") }
+    }
+    $app_wire := []string{}
+    hjs.rtc_dtls_send_appdata($&dcli, &"dtls12-aead-ok", $&app_wire)
+    $app_rx := []string{}
+    $app_ack := []string{}
+    for ai in 0:app_wire.len { hjs.rtc_dtls_feed_datagram($&dsrv, &app_wire[ai], $&app_ack, $&app_rx) }
+    t_check("webrtc.dtls12_handshake_aead_and_srtp_export",
+        dcli.state == hjs.RTC_DTLS_CONNECTED && dsrv.state == hjs.RTC_DTLS_CONNECTED &&
+        dcli.peer_cert_verified && dsrv.peer_cert_verified &&
+        dcli.srtp_keys_ready && dsrv.srtp_keys_ready &&
+        dcli.srtp_c_key.len == 16 && dcli.srtp_c_key == dsrv.srtp_c_key &&
+        dcli.srtp_s_key == dsrv.srtp_s_key && dcli.srtp_c_salt == dsrv.srtp_c_salt &&
+        dcli.srtp_s_salt == dsrv.srtp_s_salt &&
+        app_rx.len == 1 && app_rx[0] == "dtls12-aead-ok",
+        fails)
+
+    // 4. SRTP / SRTCP (RFC 3711 AES-CM-HMAC-SHA1-80 and RFC 7714 AEAD-AES-128-GCM)
+    $mkey := ""
+    $msalt := ""
+    for ki in 0:16 { mkey.push_byte((ki * 13 + 7) & 255) }
+    for si in 0:14 { msalt.push_byte((si * 19 + 3) & 255) }
+    $cm_tx := hjs.rtc_srtp_dir_empty()
+    $cm_rx := hjs.rtc_srtp_dir_empty()
+    hjs.rtc_srtp_init_dir($&cm_tx, hjs.RTC_SRTP_AES128_CM_HMAC_SHA1_80, &mkey, &msalt)
+    hjs.rtc_srtp_init_dir($&cm_rx, hjs.RTC_SRTP_AES128_CM_HMAC_SHA1_80, &mkey, &msalt)
+    $gcm_tx := hjs.rtc_srtp_dir_empty()
+    $gcm_rx := hjs.rtc_srtp_dir_empty()
+    hjs.rtc_srtp_init_dir($&gcm_tx, hjs.RTC_SRTP_AEAD_AES_128_GCM, &mkey, &msalt)
+    hjs.rtc_srtp_init_dir($&gcm_rx, hjs.RTC_SRTP_AEAD_AES_128_GCM, &mkey, &msalt)
+    $rtp_pkt := ""
+    rtp_pkt.push_byte(0x80)
+    rtp_pkt.push_byte(96)
+    rtp_pkt.push_byte(0)
+    rtp_pkt.push_byte(42)
+    for ri in 0:8 { rtp_pkt.push_byte((ri + 1) & 255) }
+    rtp_pkt.push_str("RTP-BODY-DATA")
+    cm_sp := hjs.rtc_srtp_protect($&cm_tx, &rtp_pkt)
+    cm_up := hjs.rtc_srtp_unprotect($&cm_rx, &cm_sp)
+    $cm_bad := cm_sp[0 : cm_sp.len - 1]
+    cm_bad.push_byte(((cm_sp[cm_sp.len - 1] & 255) ^ 1) & 255)
+    cm_bad_up := hjs.rtc_srtp_unprotect($&cm_rx, &cm_bad)
+    gcm_sp := hjs.rtc_srtp_protect($&gcm_tx, &rtp_pkt)
+    gcm_up := hjs.rtc_srtp_unprotect($&gcm_rx, &gcm_sp)
+    $rtcp_pkt := ""
+    rtcp_pkt.push_byte(0x80)
+    rtcp_pkt.push_byte(200)
+    rtcp_pkt.push_byte(0)
+    rtcp_pkt.push_byte(1)
+    for ci in 0:4 { rtcp_pkt.push_byte((ci + 10) & 255) }
+    cm_cp := hjs.rtc_srtcp_protect($&cm_tx, &rtcp_pkt)
+    cm_ucp := hjs.rtc_srtcp_unprotect(&cm_rx, &cm_cp)
+    gcm_cp := hjs.rtc_srtcp_protect($&gcm_tx, &rtcp_pkt)
+    gcm_ucp := hjs.rtc_srtcp_unprotect(&gcm_rx, &gcm_cp)
+    t_check("webrtc.srtp_srtcp_aes_cm_and_gcm",
+        cm_up == rtp_pkt && cm_bad_up.len == 0 &&
+        gcm_up == rtp_pkt && cm_ucp == rtcp_pkt && gcm_ucp == rtcp_pkt,
+        fails)
+
+    // 5. SCTP CRC-32C, chunk fragmentation/reassembly, and DCEP Open/Ack
+    $sc1 := hjs.rtc_sctp_new()
+    $sc2 := hjs.rtc_sctp_new()
+    $sq12 := []string{}
+    $sq21 := []string{}
+    hjs.rtc_sctp_start($&sc1, $&sq12)
+    $init_crc_ok := sq12.len > 0 && hjs.rtc_sctp_verify_crc32c(&sq12[0])
+    if sq12.len > 0 {
+        $bad_sctp := sq12[0][0 : sq12[0].len - 1]
+        bad_sctp.push_byte(((sq12[0][sq12[0].len - 1] & 255) ^ 1) & 255)
+        if hjs.rtc_sctp_verify_crc32c(&bad_sctp) { init_crc_ok = false }
+    }
+    for sround in 0:8 {
+        _ := sround
+        if sc1.state == hjs.RTC_SCTP_ESTABLISHED && sc2.state == hjs.RTC_SCTP_ESTABLISHED { <- }
+        $ns21 := []string{}
+        $os1 := []int{}
+        $op1 := []int{}
+        $om1 := []string{}
+        for i in 0:sq12.len { hjs.rtc_sctp_feed_packet($&sc2, &sq12[i], $&ns21, $&os1, $&op1, $&om1) }
+        sq12 = []string{}
+        for i in 0:ns21.len { sq21.push(ns21[i] + "") }
+        $ns12 := []string{}
+        $os2 := []int{}
+        $op2 := []int{}
+        $om2 := []string{}
+        for i in 0:sq21.len { hjs.rtc_sctp_feed_packet($&sc1, &sq21[i], $&ns12, $&os2, $&op2, $&om2) }
+        sq21 = []string{}
+        for i in 0:ns12.len { sq12.push(ns12[i] + "") }
+    }
+    $big_msg := ""
+    for bi in 0:250 { big_msg.push_str("0123456789") }
+    $frag_pkts := []string{}
+    hjs.rtc_sctp_send_data($&sc1, 2, hjs.RTC_PPID_STRING, false, &big_msg, $&frag_pkts)
+    $rx_pkts := []string{}
+    $rx_sids := []int{}
+    $rx_ppids := []int{}
+    $rx_msgs := []string{}
+    for fi in 0:frag_pkts.len { hjs.rtc_sctp_feed_packet($&sc2, &frag_pkts[fi], $&rx_pkts, $&rx_sids, $&rx_ppids, $&rx_msgs) }
+    dopen := hjs.rtc_dcep_build_open(&"chat", &"json", false, 3, -1)
+    dack := hjs.rtc_dcep_build_ack()
+    $dlbl := ""
+    $dpro := ""
+    $dord := true
+    $dmr := -1
+    $dml := -1
+    dok := hjs.rtc_dcep_parse_open(&dopen, $&dlbl, $&dpro, $&dord, $&dmr, $&dml)
+    t_check("webrtc.sctp_crc32c_fragment_and_dcep",
+        init_crc_ok && sc1.state == hjs.RTC_SCTP_ESTABLISHED && sc2.state == hjs.RTC_SCTP_ESTABLISHED &&
+        frag_pkts.len >= 3 && rx_msgs.len == 1 && rx_msgs[0] == big_msg &&
+        rx_sids[0] == 2 && rx_ppids[0] == hjs.RTC_PPID_STRING &&
+        dok && dlbl == "chat" && dpro == "json" && !dord && dmr == 3 &&
+        dack.len == 1 && (dack[0] & 255) == 2,
+        fails)
+
+    // 6. E2E JS RTCPeerConnection + RTCDataChannel (string + ArrayBuffer/Uint8Array) over real UDP
+    dc_html := "<!doctype html><html><body></body></html>"
+    $vm_dc := hjs.js_vm_new("https://example.com/rtc_dc.html", &dc_html, false)
+    dc_js := "var pc1 = new RTCPeerConnection({iceServers:[]});\n" +
+        "var pc2 = new RTCPeerConnection({iceServers:[]});\n" +
+        "pc1.onicecandidate = function(e){ if(e.candidate) pc2.addIceCandidate(e.candidate); };\n" +
+        "pc2.onicecandidate = function(e){ if(e.candidate) pc1.addIceCandidate(e.candidate); };\n" +
+        "var dc1 = pc1.createDataChannel('dc');\n" +
+        "var gotText = ''; var gotBin = '';\n" +
+        "dc1.onopen = function(){ dc1.send('hi-from-js'); dc1.send(new Uint8Array([9,8,7,6])); };\n" +
+        "pc2.ondatachannel = function(e){\n" +
+        "  e.channel.onmessage = function(ev){\n" +
+        "    if (typeof ev.data === 'string') gotText = ev.data;\n" +
+        "    else { var u = new Uint8Array(ev.data); gotBin = [u[0],u[1],u[2],u[3]].join(','); }\n" +
+        "  };\n" +
+        "};\n" +
+        "pc1.createOffer().then(function(o){ return pc1.setLocalDescription(o).then(function(){ return pc2.setRemoteDescription(o); }); })\n" +
+        "  .then(function(){ return pc2.createAnswer(); })\n" +
+        "  .then(function(a){ return pc2.setLocalDescription(a).then(function(){ return pc1.setRemoteDescription(a); }); });\n" +
+        "window._checkDc = function(){ return pc1.iceConnectionState + '|' + pc1.connectionState + '|' + pc2.connectionState + '|' + gotText + '|' + gotBin; };\n" +
+        "window._closeDc = function(){ pc1.close(); pc2.close(); };\n"
+    _ := hjs.js_eval_script($&vm_dc, &dc_js)
+    for ti in 0:50 {
+        _ := ti
+        hjs.js_drain_timers($&vm_dc, 25)
+        _ := hjs.js_rtc_tick($&vm_dc, 25)
+    }
+    dc_res := hjs.js_to_str(&vm_dc, &hjs.js_eval_script($&vm_dc, &"window._checkDc()"))
+    _ := hjs.js_eval_script($&vm_dc, &"window._closeDc()")
+    hjs.js_rtc_close_all($&vm_dc)
+    t_check("webrtc.e2e_udp_peerconnection_datachannel",
+        dc_res == "connected|connected|connected|hi-from-js|9,8,7,6",
+        fails)
+
+    // 7. E2E JS Canvas.captureStream -> RTCPeerConnection.addTrack -> SRTP/JPEG over UDP -> remote <video>.srcObject
+    av_html := "<!doctype html><html><body><canvas id='cv' width='64' height='48'></canvas><video id='rv' width='64' height='48' autoplay></video></body></html>"
+    $vm_av := hjs.js_vm_new("https://example.com/rtc_av.html", &av_html, false)
+    av_js := "var cv = document.getElementById('cv'); var ctx = cv.getContext('2d');\n" +
+        "ctx.fillStyle = '#00FF88'; ctx.fillRect(0, 0, 64, 48);\n" +
+        "var st = cv.captureStream(15);\n" +
+        "var pc1 = new RTCPeerConnection({iceServers:[]});\n" +
+        "var pc2 = new RTCPeerConnection({iceServers:[]});\n" +
+        "var rxTrackCount = 0; var rxDec = 0; var rxPkts = 0;\n" +
+        "pc1.onicecandidate = function(e){ if(e.candidate) pc2.addIceCandidate(e.candidate); };\n" +
+        "pc2.onicecandidate = function(e){ if(e.candidate) pc1.addIceCandidate(e.candidate); };\n" +
+        "pc2.ontrack = function(e){ rxTrackCount++; document.getElementById('rv').srcObject = e.streams[0]; };\n" +
+        "st.getTracks().forEach(function(t){ pc1.addTrack(t, st); });\n" +
+        "pc1.createOffer().then(function(o){ return pc1.setLocalDescription(o).then(function(){ return pc2.setRemoteDescription(o); }); })\n" +
+        "  .then(function(){ return pc2.createAnswer(); })\n" +
+        "  .then(function(a){ return pc2.setLocalDescription(a).then(function(){ return pc1.setRemoteDescription(a); }); });\n" +
+        "window._pullStats = function(){ pc2.getStats().then(function(m){ var s = m.get('inbound-rtp-0'); if (s) { rxDec = s.framesDecoded; rxPkts = s.packetsReceived; } }); };\n" +
+        "window._closeAv = function(){ pc1.close(); pc2.close(); };\n"
+    _ := hjs.js_eval_script($&vm_av, &av_js)
+    for ti in 0:50 {
+        _ := ti
+        hjs.js_drain_timers($&vm_av, 30)
+        _ := hjs.js_rtc_tick($&vm_av, 30)
+    }
+    _ := hjs.js_eval_script($&vm_av, &"window._pullStats()")
+    hjs.js_drain_timers($&vm_av, 10)
+    av_stat := hjs.js_to_str(&vm_av, &hjs.js_eval_script($&vm_av, &"rxTrackCount + '|' + (rxDec > 0) + '|' + (rxPkts > 0)"))
+    rv_nid := hdom.js_dom_query_one(&vm_av.dom, 0, &"#rv")
+    rv_mid := hjs.js_media_find(&vm_av, rv_nid)
+    $rv_has_px := false
+    if rv_mid >= 0 && vm_av.media_players[rv_mid].cur_frame_pixels.len >= 64 * 48 {
+        $nz := 0
+        for pi in 0:vm_av.media_players[rv_mid].cur_frame_pixels.len {
+            if (vm_av.media_players[rv_mid].cur_frame_pixels[pi] & u32(0x00FFFFFF)) != u32(0) { nz += 1 }
+        }
+        if nz > 100 { rv_has_px = true }
+    }
+    _ := hjs.js_eval_script($&vm_av, &"window._closeAv()")
+    hjs.js_rtc_close_all($&vm_av)
+    t_check("webrtc.e2e_udp_media_canvas_capture_to_video_srcobject",
+        av_stat == "1|true|true" && rv_mid >= 0 &&
+        vm_av.media_players[rv_mid].is_live_stream &&
+        vm_av.media_players[rv_mid].cur_frame_w == 64 && vm_av.media_players[rv_mid].cur_frame_h == 48 &&
+        rv_has_px,
+        fails)
+
+    // 8. RTP depacketizers for VP8 (RFC 7741) and H.264 Single-NAL / STAP-A / FU-A (RFC 6184)
+    $vp8_p := ""
+    vp8_p.push_byte(0x90)
+    vp8_p.push_byte(0xE0)
+    vp8_p.push_byte(0x80)
+    vp8_p.push_byte(0x05)
+    vp8_p.push_byte(0x11)
+    vp8_p.push_byte(0x22)
+    vp8_p.push_str("VP8F")
+    $vp8_out := ""
+    vp8_ok := hjs.rtc_rtp_depacketize_vp8(&vp8_p, $&vp8_out)
+    $h_single := ""
+    h_single.push_byte(0x65)
+    h_single.push_byte(0xAA)
+    h_single.push_byte(0xBB)
+    $hs_out := ""
+    hs_ok := hjs.rtc_rtp_depacketize_h264(&h_single, $&hs_out)
+    $h_stapa := ""
+    h_stapa.push_byte(0x78) // F=0, NRI=3, Type=24 STAP-A
+    h_stapa.push_byte(0)
+    h_stapa.push_byte(2)
+    h_stapa.push_byte(0x67)
+    h_stapa.push_byte(0x42)
+    h_stapa.push_byte(0)
+    h_stapa.push_byte(2)
+    h_stapa.push_byte(0x68)
+    h_stapa.push_byte(0xCE)
+    $hst_out := ""
+    hst_ok := hjs.rtc_rtp_depacketize_h264(&h_stapa, $&hst_out)
+    $h_fu1 := ""
+    h_fu1.push_byte(0x7C) // NRI=3, Type=28 FU-A
+    h_fu1.push_byte(0x85) // S=1, Type=5
+    h_fu1.push_byte(0x11)
+    $h_fu2 := ""
+    h_fu2.push_byte(0x7C)
+    h_fu2.push_byte(0x45) // E=1, Type=5
+    h_fu2.push_byte(0x22)
+    $hfu1_out := ""
+    $hfu2_out := ""
+    hfu_ok := hjs.rtc_rtp_depacketize_h264(&h_fu1, $&hfu1_out) && hjs.rtc_rtp_depacketize_h264(&h_fu2, $&hfu2_out)
+    hfu_all := hfu1_out + hfu2_out
+    t_check("webrtc.rtp_depacketizers_vp8_and_h264",
+        vp8_ok && vp8_out == "VP8F" &&
+        hs_ok && hs_out.len == 7 && (hs_out[4] & 255) == 0x65 &&
+        hst_ok && hst_out.len == 12 && (hst_out[4] & 255) == 0x67 && (hst_out[10] & 255) == 0x68 &&
+        hfu_ok && hfu_all.len == 7 && (hfu_all[4] & 255) == 0x65 && (hfu_all[5] & 255) == 0x11 && (hfu_all[6] & 255) == 0x22,
+        fails)
+}
+
+pub fn suite_m22_storage_cache_perf_workers(fails $&int) {
+    // 1. Real Cache API (CacheStorage + Cache put/match/matchAll/add/delete/keys + ignoreSearch + independent clones)
+    $vm_c := hjs.js_vm_new("https://m22.example.com/app", &"", false)
+    vm_c.mod_route_urls.push("https://m22.example.com/hello.txt")
+    vm_c.mod_route_bodies.push("route-hello")
+    c_js := "window.__cRes = null;\n" +
+        "caches.open('v1').then(async function(cache) {\n" +
+        "  var r1 = new Response(JSON.stringify({ msg: 'ok', n: 7 }), { status: 200, headers: { 'Content-Type': 'application/json' } });\n" +
+        "  await cache.put('/api/data?v=1', r1);\n" +
+        "  await cache.add('/hello.txt');\n" +
+        "  var m1 = await cache.match('/api/data?v=1');\n" +
+        "  var m2 = await cache.match('/api/data?v=2', { ignoreSearch: true });\n" +
+        "  var d1 = await m1.json();\n" +
+        "  var d2 = await m2.json();\n" +
+        "  var added = await caches.match('/hello.txt');\n" +
+        "  var addedTxt = await added.text();\n" +
+        "  var all = await cache.matchAll('/api/data', { ignoreSearch: true });\n" +
+        "  var ks = await cache.keys();\n" +
+        "  var has1 = await caches.has('v1');\n" +
+        "  var cnames = await caches.keys();\n" +
+        "  var delEntry = await cache.delete('/hello.txt');\n" +
+        "  var mAfter = await caches.match('/hello.txt');\n" +
+        "  var delBucket = await caches.delete('v1');\n" +
+        "  var hasAfter = await caches.has('v1');\n" +
+        "  window.__cRes = { d1: d1.n, d2: d2.msg, added: addedTxt, all: all.length, ks: ks.length, has1: has1, cn: cnames[0], de: delEntry, ma: mAfter === undefined, db: delBucket, ha: hasAfter };\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm_c, &c_js)
+    hjs.js_drain_microtasks($&vm_c)
+    c_out := hjs.js_to_str(&vm_c, &hjs.js_eval_script($&vm_c, &"(window.__cRes && window.__cRes.d1 === 7 && window.__cRes.d2 === 'ok' && window.__cRes.added === 'route-hello' && window.__cRes.all === 1 && window.__cRes.ks === 2 && window.__cRes.has1 === true && window.__cRes.cn === 'v1' && window.__cRes.de === true && window.__cRes.ma === true && window.__cRes.db === true && window.__cRes.ha === false) ? 'OK' : JSON.stringify(window.__cRes)"))
+    if c_out != "OK" {
+        println("[DIAG m22.cache] c_out=" + c_out + " err=" + vm_c.last_err)
+    }
+    hjs.js_vm_release($&vm_c)
+    t_check("m22.cache_api_storage_and_isolation", c_out == "OK", fails)
+
+    // 2. Real Asynchronous Origin-Scoped IndexedDB (open/upgrade/CRUD/index/cursor/readonly/constraint/persistence + cross-origin isolation)
+    orig_idb1 := "https://idb.m22.example"
+    orig_idb2 := "https://other.m22.example"
+    hnet.br_idb_clear_origin(&orig_idb1)
+    hnet.br_idb_clear_origin(&orig_idb2)
+
+    $vm_idb1 := hjs.js_vm_new("https://idb.m22.example/app", &"", false)
+    idb_js1 := "window.__idb1 = null;\n" +
+        "var req = indexedDB.open('appdb', 1);\n" +
+        "req.onupgradeneeded = function(ev) {\n" +
+        "  var db = ev.target.result;\n" +
+        "  var st = db.createObjectStore('items', { keyPath: 'id' });\n" +
+        "  st.createIndex('by_tag', 'tag', { unique: false });\n" +
+        "};\n" +
+        "req.onsuccess = function(ev) {\n" +
+        "  var db = ev.target.result;\n" +
+        "  var tx = db.transaction('items', 'readwrite');\n" +
+        "  var st = tx.objectStore('items');\n" +
+        "  st.put({ id: 1, tag: 'a', val: 'alpha' });\n" +
+        "  st.put({ id: 2, tag: 'b', val: 'beta' });\n" +
+        "  st.add({ id: 3, tag: 'a', val: 'gamma' });\n" +
+        "  var dupErr = false;\n" +
+        "  var dreq = st.add({ id: 1, tag: 'x', val: 'dup' });\n" +
+        "  dreq.onerror = function(e) { dupErr = e.target.error && e.target.error.name === 'ConstraintError'; };\n" +
+        "  tx.oncomplete = function() {\n" +
+        "    var rtx = db.transaction(['items'], 'readonly');\n" +
+        "    var rst = rtx.objectStore('items');\n" +
+        "    var roErr = false;\n" +
+        "    try { rst.put({ id: 9, tag: 'z', val: 'no' }); } catch (e) { roErr = e.name === 'ReadOnlyError'; }\n" +
+        "    var got1 = null; rst.get(2).onsuccess = function(e) { got1 = e.target.result; };\n" +
+        "    var idxHit = null; rst.index('by_tag').get('a').onsuccess = function(e) { idxHit = e.target.result; };\n" +
+        "    var curLog = [];\n" +
+        "    rst.openCursor().onsuccess = function(e) {\n" +
+        "      var c = e.target.result;\n" +
+        "      if (c) { curLog.push(c.key + ':' + c.value.val); c.continue(); }\n" +
+        "    };\n" +
+        "    rtx.oncomplete = function() {\n" +
+        "      window.__idb1 = { hasStore: db.objectStoreNames.contains('items'), dupErr: dupErr, roErr: roErr, g2: got1 && got1.val, idx: idxHit && idxHit.id, cur: curLog.join('|') };\n" +
+        "    };\n" +
+        "  };\n" +
+        "};"
+    _ := hjs.js_eval_script($&vm_idb1, &idb_js1)
+    hjs.js_drain_microtasks($&vm_idb1)
+    idb1_out := hjs.js_to_str(&vm_idb1, &hjs.js_eval_script($&vm_idb1, &"(window.__idb1 && window.__idb1.hasStore && window.__idb1.dupErr && window.__idb1.roErr && window.__idb1.g2 === 'beta' && window.__idb1.idx === 1 && window.__idb1.cur === '1:alpha|2:beta|3:gamma') ? 'OK' : JSON.stringify(window.__idb1)"))
+    if idb1_out != "OK" {
+        println("[DIAG m22.idb1] out=" + idb1_out + " err=" + vm_idb1.last_err)
+    }
+    hjs.js_vm_release($&vm_idb1)
+
+    // Reopen in fresh same-origin VM to prove disk persistence, and check cross-origin isolation
+    $vm_idb2 := hjs.js_vm_new("https://idb.m22.example/next", &"", false)
+    idb_js2 := "window.__idb2 = null;\n" +
+        "indexedDB.databases().then(function(dbs) {\n" +
+        "  var r2 = indexedDB.open('appdb');\n" +
+        "  r2.onsuccess = function(ev) {\n" +
+        "    var db = ev.target.result;\n" +
+        "    var tx = db.transaction('items', 'readonly');\n" +
+        "    tx.objectStore('items').get(3).onsuccess = function(ge) {\n" +
+        "      var v3 = ge.target.result;\n" +
+        "      window.__idb2 = { nDbs: dbs.length, d0: dbs[0] && dbs[0].name, v3: v3 && v3.val };\n" +
+        "    };\n" +
+        "  };\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm_idb2, &idb_js2)
+    hjs.js_drain_microtasks($&vm_idb2)
+    idb2_out := hjs.js_to_str(&vm_idb2, &hjs.js_eval_script($&vm_idb2, &"(window.__idb2 && window.__idb2.nDbs === 1 && window.__idb2.d0 === 'appdb' && window.__idb2.v3 === 'gamma') ? 'OK' : JSON.stringify(window.__idb2)"))
+    if idb2_out != "OK" {
+        println("[DIAG m22.idb2] out=" + idb2_out + " err=" + vm_idb2.last_err)
+    }
+    _ := hjs.js_eval_script($&vm_idb2, &"indexedDB.deleteDatabase('appdb');")
+    hjs.js_drain_microtasks($&vm_idb2)
+    hjs.js_vm_release($&vm_idb2)
+
+    $vm_idb3 := hjs.js_vm_new("https://other.m22.example/app", &"", false)
+    _ := hjs.js_eval_script($&vm_idb3, &"window.__cnt3 = -1; indexedDB.databases().then(function(dbs){ window.__cnt3 = dbs.length; });")
+    hjs.js_drain_microtasks($&vm_idb3)
+    idb3_out := hjs.js_to_str(&vm_idb3, &hjs.js_eval_script($&vm_idb3, &"window.__cnt3 === 0 ? 'OK' : String(window.__cnt3)"))
+    hjs.js_vm_release($&vm_idb3)
+    hnet.br_idb_clear_origin(&orig_idb1)
+    hnet.br_idb_clear_origin(&orig_idb2)
+    t_check("m22.indexeddb_async_events_crud_cursor_index_persist", idb1_out == "OK" && idb2_out == "OK" && idb3_out == "OK", fails)
+
+    // 3. Performance Timeline (mark/measure/getEntries*) & PerformanceObserver
+    $vm_p := hjs.js_vm_new("https://perf.m22.example/", &"", false)
+    p_js := "window.__obsLog = []; window.__bufLog = [];\n" +
+        "var po = new PerformanceObserver(function(list, obs) {\n" +
+        "  var es = list.getEntries();\n" +
+        "  for (var i = 0; i < es.length; i++) window.__obsLog.push(es[i].entryType + ':' + es[i].name);\n" +
+        "});\n" +
+        "po.observe({ entryTypes: ['mark', 'measure'] });\n" +
+        "performance.mark('m1', { detail: { step: 1 } });\n" +
+        "performance.mark('m2');\n" +
+        "var ms = performance.measure('work', 'm1', 'm2');\n" +
+        "var poBuf = new PerformanceObserver(function(list) {\n" +
+        "  var es = list.getEntriesByType('mark');\n" +
+        "  for (var i = 0; i < es.length; i++) window.__bufLog.push(es[i].name);\n" +
+        "});\n" +
+        "poBuf.observe({ type: 'mark', buffered: true });\n"
+    _ := hjs.js_eval_script($&vm_p, &p_js)
+    hjs.js_drain_microtasks($&vm_p)
+    p_chk := hjs.js_to_str(&vm_p, &hjs.js_eval_script($&vm_p, &"(Array.isArray(PerformanceObserver.supportedEntryTypes) && PerformanceObserver.supportedEntryTypes.indexOf('mark') >= 0 && window.__obsLog.join('|') === 'mark:m1|mark:m2|measure:work' && window.__bufLog.join(',') === 'm1,m2' && performance.getEntriesByName('work', 'measure').length === 1 && performance.getEntriesByType('mark')[0].detail.step === 1) ? 'OK' : JSON.stringify({sup:PerformanceObserver.supportedEntryTypes,obs:window.__obsLog,buf:window.__bufLog})"))
+    if p_chk != "OK" {
+        println("[DIAG m22.perf] p_chk=" + p_chk + " err=" + vm_p.last_err)
+    }
+    hjs.js_vm_release($&vm_p)
+    t_check("m22.performance_timeline_and_observer", p_chk == "OK", fails)
+
+    // 4. Real JS Worker (isolated scope, postMessage structured clone, importScripts, onerror, terminate)
+    $vm_w := hjs.js_vm_new("https://worker.m22.example/app", &"", false)
+    helper_js := "function workerMul(x) { return x * 3; }"
+    helper_uri := "data:application/javascript;base64," + base64.encode_to_string(helper_js + "")
+    worker_js := "importScripts('" + helper_uri + "');\n" +
+        "self.onmessage = function(ev) {\n" +
+        "  if (ev.data && ev.data.boom) throw new Error('boom-in-worker');\n" +
+        "  var iso = (typeof window === 'undefined') && (typeof document === 'undefined') && (typeof localStorage === 'undefined') && (typeof __hostSecret === 'undefined');\n" +
+        "  var arr = ev.data.arr; arr.push(99);\n" +
+        "  self.postMessage({ out: workerMul(ev.data.n), iso: iso, lenInWorker: arr.length });\n" +
+        "};"
+    worker_uri := "data:application/javascript;base64," + base64.encode_to_string(worker_js + "")
+    host_w_js := "window.__hostSecret = 'secret-42'; window.__wMsgs = []; window.__wErr = '';\n" +
+        "var srcArr = [1, 2];\n" +
+        "var w = new Worker('" + worker_uri + "');\n" +
+        "w.onmessage = function(ev) { window.__wMsgs.push(ev.data); };\n" +
+        "w.onerror = function(ev) { window.__wErr = ev.message; };\n" +
+        "w.postMessage({ n: 7, arr: srcArr });\n"
+    _ := hjs.js_eval_script($&vm_w, &host_w_js)
+    hjs.js_drain_microtasks($&vm_w)
+    _ := hjs.js_eval_script($&vm_w, &"w.postMessage({ boom: true });")
+    hjs.js_drain_microtasks($&vm_w)
+    _ := hjs.js_eval_script($&vm_w, &"w.terminate(); w.postMessage({ n: 100, arr: [5] });")
+    hjs.js_drain_microtasks($&vm_w)
+    w_chk := hjs.js_to_str(&vm_w, &hjs.js_eval_script($&vm_w, &"(window.__wMsgs.length === 1 && window.__wMsgs[0].out === 21 && window.__wMsgs[0].iso === true && window.__wMsgs[0].lenInWorker === 3 && srcArr.length === 2 && window.__wErr.indexOf('boom-in-worker') >= 0) ? 'OK' : JSON.stringify({msgs:window.__wMsgs,srcLen:srcArr.length,werr:window.__wErr})"))
+    if w_chk != "OK" {
+        println("[DIAG m22.worker] w_chk=" + w_chk + " err=" + vm_w.last_err)
+    }
+    hjs.js_vm_release($&vm_w)
+    t_check("m22.js_worker_isolation_clone_importscripts_errors", w_chk == "OK", fails)
+
+    // 5. Real BroadcastChannel (multicast excluding sender, close(), cross-origin isolation)
+    $vm_bc1 := hjs.js_vm_new("https://bc.m22.example/p1", &"", false)
+    bc_js1 := "window.__bcA = []; window.__bcB = []; window.__bcC = [];\n" +
+        "var a = new BroadcastChannel('room1');\n" +
+        "var b = new BroadcastChannel('room1');\n" +
+        "var c = new BroadcastChannel('room1');\n" +
+        "var otherRoom = new BroadcastChannel('room2'); window.__otherRoomHit = false;\n" +
+        "a.onmessage = function(e) { window.__bcA.push(e.data.k); };\n" +
+        "b.addEventListener('message', function(e) { window.__bcB.push(e.data.k); });\n" +
+        "c.onmessage = function(e) { window.__bcC.push(e.data.k); };\n" +
+        "otherRoom.onmessage = function() { window.__otherRoomHit = true; };\n" +
+        "a.postMessage({ k: 'm1' });\n"
+    _ := hjs.js_eval_script($&vm_bc1, &bc_js1)
+    hjs.js_drain_microtasks($&vm_bc1)
+    _ := hjs.js_eval_script($&vm_bc1, &"c.close(); var closedErr = false; try { c.postMessage({ k: 'x' }); } catch (e) { closedErr = e.name === 'InvalidStateError'; } a.postMessage({ k: 'm2' }); window.__closedErr = closedErr;")
+    hjs.js_drain_microtasks($&vm_bc1)
+    bc_chk := hjs.js_to_str(&vm_bc1, &hjs.js_eval_script($&vm_bc1, &"(window.__bcA.length === 0 && window.__bcB.join(',') === 'm1,m2' && window.__bcC.join(',') === 'm1' && !window.__otherRoomHit && window.__closedErr === true) ? 'OK' : JSON.stringify({a:window.__bcA,b:window.__bcB,c:window.__bcC,o:window.__otherRoomHit,ce:window.__closedErr})"))
+    if bc_chk != "OK" {
+        println("[DIAG m22.bc] bc_chk=" + bc_chk + " err=" + vm_bc1.last_err)
+    }
+    hjs.js_vm_release($&vm_bc1)
+    t_check("m22.broadcast_channel_multicast_and_close", bc_chk == "OK", fails)
+}
+
+pub fn suite_m29_webgl_webaudio_and_audit(fails $&int) {
+    // 1. WebGL 1.0: clearColor + GLSL ES 1.00 varying shader + CCW triangle rasterizer + readPixels
+    html1 := "<html><body><canvas id='glc' width='32' height='32'></canvas></body></html>"
+    $vm1 := hjs.js_vm_new("https://example.com/gl1", &html1, true)
+    js1 := "var c = document.getElementById('glc');\n" +
+        "var gl = c.getContext('webgl');\n" +
+        "var vsSrc = 'attribute vec3 aPos; attribute vec3 aCol; varying vec3 vCol; void main() { gl_Position = vec4(aPos, 1.0); vCol = aCol; }';\n" +
+        "var fsSrc = 'precision mediump float; varying vec3 vCol; void main() { gl_FragColor = vec4(vCol, 1.0); }';\n" +
+        "function mk(tp, src) { var s = gl.createShader(tp); gl.shaderSource(s, src); gl.compileShader(s); return s; }\n" +
+        "var p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vsSrc)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc)); gl.linkProgram(p);\n" +
+        "var linked = gl.getProgramParameter(p, gl.LINK_STATUS);\n" +
+        "gl.useProgram(p);\n" +
+        "var vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);\n" +
+        "gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.9,-0.9,0, 1,0,0,  0.9,-0.9,0, 0,1,0,  0.0,0.9,0, 0,0,1]), gl.STATIC_DRAW);\n" +
+        "var lp = gl.getAttribLocation(p, 'aPos'); var lc = gl.getAttribLocation(p, 'aCol');\n" +
+        "gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 24, 0);\n" +
+        "gl.enableVertexAttribArray(lc); gl.vertexAttribPointer(lc, 3, gl.FLOAT, false, 24, 12);\n" +
+        "gl.viewport(0, 0, 32, 32); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);\n" +
+        "gl.drawArrays(gl.TRIANGLES, 0, 3);\n" +
+        "var bg = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, bg);\n" +
+        "var mid = new Uint8Array(4); gl.readPixels(16, 12, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, mid);\n" +
+        "JSON.stringify({linked:linked, bgB:bg[2], bgA:bg[3], mr:mid[0], mg:mid[1], ma:mid[3], ver:gl.getParameter(gl.VERSION)});"
+    r1 := hjs.js_eval_script($&vm1, &js1)
+    ok1 := hcore.br_index_of(&r1.s, "\"linked\":true", 0) >= 0 &&
+        hcore.br_index_of(&r1.s, "\"bgB\":255", 0) >= 0 &&
+        hcore.br_index_of(&r1.s, "\"bgA\":255", 0) >= 0 &&
+        hcore.br_index_of(&r1.s, "\"ma\":255", 0) >= 0 &&
+        hcore.br_index_of(&r1.s, "WebGL 1.0", 0) >= 0 &&
+        hcore.br_index_of(&r1.s, "\"mr\":0,", 0) < 0 &&
+        hcore.br_index_of(&r1.s, "\"mg\":0,", 0) < 0
+    if !ok1 { println("  [m29.gl1] r=" + r1.s + " err=" + vm1.last_err) }
+    t_check("m29.webgl1_clear_shader_triangle_pixels", ok1, fails)
+    hjs.js_vm_release($&vm1)
+
+    // 2. WebGL 1.0: depth test + uniformMatrix4fv transform + face culling
+    $vm2 := hjs.js_vm_new("https://example.com/gl2", &html1, true)
+    js2 := "var gl = document.getElementById('glc').getContext('webgl');\n" +
+        "var p = gl.createProgram();\n" +
+        "var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, 'attribute vec3 aP; uniform mat4 uM; void main(){ gl_Position = uM * vec4(aP, 1.0); }'); gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, 'uniform vec4 uC; void main(){ gl_FragColor = uC; }'); gl.compileShader(fs);\n" +
+        "gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); gl.useProgram(p);\n" +
+        "var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);\n" +
+        "gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.8,-0.8,0,  0.8,-0.8,0,  0.0,0.8,0]), gl.STATIC_DRAW);\n" +
+        "var lp = gl.getAttribLocation(p, 'aP'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 0, 0);\n" +
+        "var um = gl.getUniformLocation(p, 'uM'); var uc = gl.getUniformLocation(p, 'uC');\n" +
+        "gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);\n" +
+        "gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);\n" +
+        "gl.uniformMatrix4fv(um, false, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,-0.5,1]); gl.uniform4f(uc, 1, 0, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3);\n" +
+        "gl.uniformMatrix4fv(um, false, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0.5,1]); gl.uniform4f(uc, 0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3);\n" +
+        "var dp = new Uint8Array(4); gl.readPixels(16, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dp);\n" +
+        "gl.disable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT);\n" +
+        "gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.uniformMatrix4fv(um, false, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);\n" +
+        "gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.8,-0.8,0,  0.0,0.8,0,  0.8,-0.8,0]), gl.STATIC_DRAW);\n" +
+        "gl.uniform4f(uc, 0, 1, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3);\n" +
+        "var cp = new Uint8Array(4); gl.readPixels(16, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, cp);\n" +
+        "dp[0] === 255 && dp[2] === 0 && cp[0] === 0 && cp[1] === 0 && cp[2] === 0;"
+    r2 := hjs.js_eval_script($&vm2, &js2)
+    if !(r2.kind == hjs.JS_BOOL && r2.b) { println("  [m29.gl2] err=" + vm2.last_err) }
+    t_check("m29.webgl1_depth_cull_transform_uniforms", r2.kind == hjs.JS_BOOL && r2.b, fails)
+    hjs.js_vm_release($&vm2)
+
+    // 3. WebGL 1.0: texture2D sampling + FBO render-to-texture
+    $vm3 := hjs.js_vm_new("https://example.com/gl3", &html1, true)
+    js3 := "var gl = document.getElementById('glc').getContext('webgl');\n" +
+        "var p = gl.createProgram();\n" +
+        "var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, 'attribute vec2 aP; attribute vec2 aUv; varying vec2 vUv; void main(){ gl_Position = vec4(aP, 0.0, 1.0); vUv = aUv; }'); gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, 'precision mediump float; varying vec2 vUv; uniform sampler2D uT; void main(){ gl_FragColor = texture2D(uT, vUv); }'); gl.compileShader(fs);\n" +
+        "gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); gl.useProgram(p);\n" +
+        "var vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);\n" +
+        "gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,0,0,  1,-1,1,0,  1,1,1,1,  -1,-1,0,0,  1,1,1,1,  -1,1,0,1]), gl.STATIC_DRAW);\n" +
+        "var lp = gl.getAttribLocation(p, 'aP'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 16, 0);\n" +
+        "var lt = gl.getAttribLocation(p, 'aUv'); gl.enableVertexAttribArray(lt); gl.vertexAttribPointer(lt, 2, gl.FLOAT, false, 16, 8);\n" +
+        "var t1 = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t1);\n" +
+        "gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);\n" +
+        "gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,0,255]));\n" +
+        "gl.uniform1i(gl.getUniformLocation(p, 'uT'), 0); gl.drawArrays(gl.TRIANGLES, 0, 6);\n" +
+        "var tx0 = new Uint8Array(4); gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, tx0);\n" +
+        "var ft = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, ft); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 16, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);\n" +
+        "var fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);\n" +
+        "gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ft, 0);\n" +
+        "gl.clearColor(1, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);\n" +
+        "gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, ft);\n" +
+        "gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 6);\n" +
+        "var fp = new Uint8Array(4); gl.readPixels(16, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, fp);\n" +
+        "tx0[0] === 255 && tx0[1] === 0 && fp[0] === 255 && fp[1] === 0 && fp[2] === 255 && fp[3] === 255;"
+    r3 := hjs.js_eval_script($&vm3, &js3)
+    if !(r3.kind == hjs.JS_BOOL && r3.b) { println("  [m29.gl3] err=" + vm3.last_err) }
+    t_check("m29.webgl1_texture_and_fbo_render_to_texture", r3.kind == hjs.JS_BOOL && r3.b, fails)
+    hjs.js_vm_release($&vm3)
+
+    // 4. WebAudio DSP: OfflineAudioContext + Oscillator + Gain linearRamp + BiquadFilter lowpass attenuation
+    $vm4 := hjs.js_vm_new("https://example.com/wa1", &"<html><body></body></html>", true)
+    js4 := "var waDone = false; var waOk = false;\n" +
+        "var rms = function(a, s, e) { var acc = 0; for (var i = s; i < e; i++) acc += a[i] * a[i]; return Math.sqrt(acc / Math.max(1, e - s)); };\n" +
+        "var c1 = new OfflineAudioContext(1, 512, 8000);\n" +
+        "var o1 = c1.createOscillator(); o1.frequency.value = 400;\n" +
+        "var g1 = c1.createGain(); g1.gain.setValueAtTime(0.05, 0.0); g1.gain.linearRampToValueAtTime(1.0, 0.064);\n" +
+        "o1.connect(g1); g1.connect(c1.destination); o1.start(0);\n" +
+        "var c2 = new OfflineAudioContext(1, 512, 8000);\n" +
+        "var o2 = c2.createOscillator(); o2.frequency.value = 3000;\n" +
+        "o2.connect(c2.destination); o2.start(0);\n" +
+        "var c3 = new OfflineAudioContext(1, 512, 8000);\n" +
+        "var o3 = c3.createOscillator(); o3.frequency.value = 3000;\n" +
+        "var bq = c3.createBiquadFilter(); bq.type = 'lowpass'; bq.frequency.value = 300; bq.Q.value = 0.707;\n" +
+        "o3.connect(bq); bq.connect(c3.destination); o3.start(0);\n" +
+        "Promise.all([c1.startRendering(), c2.startRendering(), c3.startRendering()]).then(function(rs) {\n" +
+        "  var d1 = rs[0].getChannelData(0); var rEarly = rms(d1, 0, 128); var rLate = rms(d1, 384, 512);\n" +
+        "  var rRaw = rms(rs[1].getChannelData(0), 128, 512);\n" +
+        "  var rFilt = rms(rs[2].getChannelData(0), 128, 512);\n" +
+        "  waOk = (rLate > rEarly * 2.5) && (rRaw > 0.4) && (rFilt < rRaw * 0.35);\n" +
+        "  waDone = true;\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm4, &js4)
+    hjs.js_drain_microtasks($&vm4)
+    r4 := hjs.js_eval_script($&vm4, &"waDone && waOk;")
+    if !(r4.kind == hjs.JS_BOOL && r4.b) { println("  [m29.wa1] err=" + vm4.last_err) }
+    t_check("m29.webaudio_offline_osc_gain_biquad_dsp", r4.kind == hjs.JS_BOOL && r4.b, fails)
+    hjs.js_vm_release($&vm4)
+
+    // 5. WebAudio DSP: AudioBufferSource + DelayNode + StereoPannerNode + AnalyserNode FFT
+    $vm5 := hjs.js_vm_new("https://example.com/wa2", &"<html><body></body></html>", true)
+    js5 := "var wa2Done = false; var wa2Ok = false; var wa2Diag = '';\n" +
+        "var cD = new OfflineAudioContext(1, 256, 8000);\n" +
+        "var ib = cD.createBuffer(1, 256, 8000); ib.getChannelData(0)[0] = 1.0;\n" +
+        "var bs = cD.createBufferSource(); bs.buffer = ib;\n" +
+        "var dl = cD.createDelay(1.0); dl.delayTime.value = 0.01;\n" +
+        "bs.connect(dl); dl.connect(cD.destination); bs.start(0);\n" +
+        "var cP = new OfflineAudioContext(2, 128, 8000);\n" +
+        "var op = cP.createOscillator(); op.frequency.value = 500;\n" +
+        "var pn = cP.createStereoPanner(); pn.pan.value = -1.0;\n" +
+        "op.connect(pn); pn.connect(cP.destination); op.start(0);\n" +
+        "var cF = new OfflineAudioContext(1, 256, 8000);\n" +
+        "var oF = cF.createOscillator(); oF.frequency.value = 1000;\n" +
+        "var an = cF.createAnalyser(); an.fftSize = 256;\n" +
+        "oF.connect(an); an.connect(cF.destination); oF.start(0);\n" +
+        "Promise.all([cD.startRendering(), cP.startRendering(), cF.startRendering()]).then(function(rs) {\n" +
+        "  var dd = rs[0].getChannelData(0); var delOk = Math.abs(dd[0]) < 0.01 && dd[80] > 0.9;\n" +
+        "  var pL = rs[1].getChannelData(0); var pR = rs[1].getChannelData(1);\n" +
+        "  var accL = 0; var accR = 0; for (var i = 0; i < 128; i++) { accL += pL[i] * pL[i]; accR += pR[i] * pR[i]; }\n" +
+        "  var panOk = accL > 20.0 && accR < 0.001;\n" +
+        "  var bins = new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(bins);\n" +
+        "  var bbins = new Uint8Array(an.frequencyBinCount); an.getByteFrequencyData(bbins);\n" +
+        "  var pkIdx = 0; var pkDb = -999; for (var k = 0; k < bins.length; k++) { if (bins[k] > pkDb) { pkDb = bins[k]; pkIdx = k; } }\n" +
+        "  var fftOk = an.frequencyBinCount === 128 && pkIdx >= 31 && pkIdx <= 33 && pkDb > -25 && bbins[pkIdx] > 180;\n" +
+        "  wa2Ok = delOk && panOk && fftOk;\n" +
+        "  wa2Diag = JSON.stringify({delOk:delOk, d0:dd[0], d80:dd[80], panOk:panOk, accL:accL, accR:accR, fftOk:fftOk, pkIdx:pkIdx, pkDb:pkDb});\n" +
+        "  wa2Done = true;\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm5, &js5)
+    hjs.js_drain_microtasks($&vm5)
+    r5 := hjs.js_eval_script($&vm5, &"wa2Done && wa2Ok;")
+    if !(r5.kind == hjs.JS_BOOL && r5.b) {
+        d5 := hjs.js_eval_script($&vm5, &"wa2Diag;")
+        println("  [m29.wa2] diag=" + d5.s + " err=" + vm5.last_err)
+    }
+    t_check("m29.webaudio_buffer_source_delay_panner_analyser_fft", r5.kind == hjs.JS_BOOL && r5.b, fails)
+    hjs.js_vm_release($&vm5)
+
+    // 6. horizon://html5test: 42 / 42 verified real engine capabilities
+    h5 := hbrowser.aq_default_html5test_html()
+    $vm6 := hjs.js_vm_new("horizon://html5test", &h5, true)
+    sc_s := hcore.br_index_of(&h5, "<scr" + "ipt>", 0)
+    sc_e := hcore.br_index_of(&h5, "</scr" + "ipt>", 0)
+    $ok6 := false
+    if sc_s >= 0 && sc_e > sc_s {
+        body := h5[sc_s + 8 : sc_e]
+        _ := hjs.js_eval_script($&vm6, &body)
+        hjs.js_fire_dom_ready($&vm6)
+        hjs.js_drain_microtasks($&vm6)
+        rep := hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-report"))
+        sc := hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-score"))
+        ok6 = hcore.br_index_of(&sc, "Real Engine: 66 / 66 verified", 0) >= 0 &&
+            hcore.br_index_of(&sc, "Compatibility Shims: 1 / 1", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[FAIL]", 0) < 0 &&
+            hcore.br_index_of(&rep, "[PASS] [WebGL 1.0]", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[PASS] [WebGL 2.0]", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[PASS] [WebGPU]", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[PASS] [WebAudio DSP]", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[PASS] [CSS Scroll & View Transitions]", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[PASS] [Modern Web Platform]", 0) >= 0 &&
+            hcore.br_index_of(&rep, "[SHIM] [MediaSource]", 0) >= 0
+    }
+    t_check("m29.html5test_audit_and_honest_negatives", ok6, fails)
+    hjs.js_vm_release($&vm6)
+}
+
+pub fn suite_m33_webgl2_glsl300(fails $&int) {
+    // 1. WebGL 2.0 context, OffscreenCanvas webgl2, static constants, illegal ctor, VAO switching, instancing, buffer copy/readback
+    html := "<html><body><canvas id='c' width='16' height='8'></canvas></body></html>"
+    $vm1 := hjs.js_vm_new("https://example.com/", &html, true)
+    js1 := "var c = document.getElementById('c');\n" +
+        "var gl = c.getContext('webgl2');\n" +
+        "var oc = new OffscreenCanvas(8, 8); var glOc = oc.getContext('webgl2');\n" +
+        "var ctorThrew = false; try { new WebGL2RenderingContext(); } catch (e) { ctorThrew = (e instanceof TypeError); }\n" +
+        "var vs = gl.createShader(WebGL2RenderingContext.VERTEX_SHADER);\n" +
+        "gl.shaderSource(vs, '#version 300 es\\n#define SHIFT_X 0.5\\n#define UNUSED_M 1\\n#undef UNUSED_M\\n#ifndef UNUSED_M\\nlayout(location=0) in vec2 aPos;\\nlayout(location=1) in vec3 aCol;\\nlayout(location=2) in vec2 aOff;\\n#endif\\nflat out ivec2 vMeta;\\nout vec3 vCol;\\nvoid main() {\\n  vMeta = ivec2(gl_InstanceID, gl_VertexID);\\n  vCol = aCol;\\n  gl_Position = vec4(aPos.x * 0.4 + aOff.x, aPos.y, 0.0, 1.0);\\n}');\n" +
+        "gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER);\n" +
+        "gl.shaderSource(fs, '#version 300 es\\nprecision mediump float;\\nflat in ivec2 vMeta;\\nin vec3 vCol;\\nlayout(location=0) out vec4 fragColor;\\nvoid main() {\\n  if (vMeta.x == 1) fragColor = vec4(0.0, 1.0, 0.0, 1.0);\\n  else fragColor = vec4(vCol, 1.0);\\n}');\n" +
+        "gl.compileShader(fs);\n" +
+        "var prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);\n" +
+        "var quad = new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]);\n" +
+        "var vboPos = gl.createBuffer(); gl.bindBuffer(gl.COPY_READ_BUFFER, vboPos); gl.bufferData(gl.COPY_READ_BUFFER, quad, gl.STATIC_DRAW);\n" +
+        "var vboCopy = gl.createBuffer(); gl.bindBuffer(gl.COPY_WRITE_BUFFER, vboCopy); gl.bufferData(gl.COPY_WRITE_BUFFER, 48, gl.STATIC_DRAW);\n" +
+        "gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, 48);\n" +
+        "var rbArr = new Float32Array(2); gl.getBufferSubData(gl.COPY_WRITE_BUFFER, 8, rbArr, 0, 2);\n" +
+        "var vboCol = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vboCol); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1,0,0, 0,0,1]), gl.STATIC_DRAW);\n" +
+        "var vboOff = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vboOff); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5,0, 0.5,0]), gl.STATIC_DRAW);\n" +
+        "var vao1 = gl.createVertexArray(); gl.bindVertexArray(vao1);\n" +
+        "gl.bindBuffer(gl.ARRAY_BUFFER, vboCopy); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);\n" +
+        "gl.bindBuffer(gl.ARRAY_BUFFER, vboCol); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(1, 1);\n" +
+        "gl.bindBuffer(gl.ARRAY_BUFFER, vboOff); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1);\n" +
+        "var vao2 = gl.createVertexArray(); gl.bindVertexArray(vao2); gl.bindVertexArray(vao1);\n" +
+        "gl.viewport(0, 0, 16, 8); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);\n" +
+        "gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 2);\n" +
+        "var pxL = new Uint8Array(4); gl.readPixels(4, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxL);\n" +
+        "var pxR = new Uint8Array(4); gl.readPixels(12, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxR);\n" +
+        "JSON.stringify({isGl2: gl instanceof WebGL2RenderingContext, ocGl2: glOc instanceof WebGL2RenderingContext, ctorThrew: ctorThrew, glslVer: gl.getParameter(gl.SHADING_LANGUAGE_VERSION), cStat: gl.getShaderParameter(vs, gl.COMPILE_STATUS) && gl.getShaderParameter(fs, gl.COMPILE_STATUS), lStat: gl.getProgramParameter(prog, gl.LINK_STATUS), vaoInst: vao1 instanceof WebGLVertexArrayObject, staticEq: WebGL2RenderingContext.UNIFORM_BUFFER === 35345 && WebGLRenderingContext.FLOAT === 5126, rb0: rbArr[0], rb1: rbArr[1], pxL: [pxL[0],pxL[1],pxL[2],pxL[3]], pxR: [pxR[0],pxR[1],pxR[2],pxR[3]]});"
+    r1 := hjs.js_eval_script($&vm1, &js1)
+    if !(r1.kind == hjs.JS_STR && strings.contains(&r1.s, "\"isGl2\":true") && strings.contains(&r1.s, "\"pxL\":[255,0,0,255]") && strings.contains(&r1.s, "\"pxR\":[0,255,0,255]")) {
+        println("  [m33.1 dbg] r=" + r1.s + " err=" + vm1.last_err)
+    }
+    t_check("m33.webgl2_context_glsl300_vao_instancing",
+        r1.kind == hjs.JS_STR &&
+        strings.contains(&r1.s, "\"isGl2\":true") &&
+        strings.contains(&r1.s, "\"ocGl2\":true") &&
+        strings.contains(&r1.s, "\"ctorThrew\":true") &&
+        strings.contains(&r1.s, "ES 3.00") &&
+        strings.contains(&r1.s, "\"cStat\":true") &&
+        strings.contains(&r1.s, "\"lStat\":true") &&
+        strings.contains(&r1.s, "\"vaoInst\":true") &&
+        strings.contains(&r1.s, "\"staticEq\":true") &&
+        strings.contains(&r1.s, "\"rb0\":1,\"rb1\":-1") &&
+        strings.contains(&r1.s, "\"pxL\":[255,0,0,255]") &&
+        strings.contains(&r1.s, "\"pxR\":[0,255,0,255]"),
+        fails
+    )
+    hjs.js_vm_release($&vm1)
+
+    // 2. UBO (std140), GLSL ES 3.00 bitwise/modulo/while/break/continue, mat2 inverse/transpose, gl_FrontFacing/gl_FragDepth
+    $vm2 := hjs.js_vm_new("https://example.com/", &"<html><body><canvas id='c' width='8' height='8'></canvas></body></html>", true)
+    js2 := "var gl = document.getElementById('c').getContext('webgl2');\n" +
+        "var vs = gl.createShader(gl.VERTEX_SHADER);\n" +
+        "gl.shaderSource(vs, '#version 300 es\\nlayout(location=0) in vec2 aP;\\nuniform Xform { mat2 m; vec2 shift; } uX;\\nvoid main(){ vec2 p = inverse(transpose(uX.m)) * aP + uX.shift; gl_Position = vec4(p, 0.0, 1.0); }');\n" +
+        "gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER);\n" +
+        "gl.shaderSource(fs, '#version 300 es\\nprecision mediump float;\\nuniform Colors { vec4 baseCol; int bits; float scale; };\\nout vec4 outC;\\nvoid main(){\\n  int v = ((bits & 0x0F) | (1 << 4)) % 19;\\n  int acc = 0; int i = 0;\\n  while (i < 10) { i++; if (i == 2) continue; acc += i; if (i >= 4) break; }\\n  if (gl_FrontFacing && v == 0 && acc == 8) {\\n    gl_FragDepth = 0.25;\\n    outC = baseCol * scale;\\n  } else {\\n    outC = vec4(0.0, 0.0, 0.0, 1.0);\\n  }\\n}');\n" +
+        "gl.compileShader(fs);\n" +
+        "var prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);\n" +
+        "var biX = gl.getUniformBlockIndex(prog, 'Xform'); var biC = gl.getUniformBlockIndex(prog, 'Colors');\n" +
+        "gl.uniformBlockBinding(prog, biX, 1); gl.uniformBlockBinding(prog, biC, 2);\n" +
+        "var xBytes = new ArrayBuffer(48); var xF = new Float32Array(xBytes);\n" +
+        "xF[0] = 1; xF[1] = 0; xF[4] = 0; xF[5] = 1; xF[8] = 0; xF[9] = 0;\n" +
+        "var uboX = gl.createBuffer(); gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, uboX); gl.bufferData(gl.UNIFORM_BUFFER, xBytes, gl.STATIC_DRAW);\n" +
+        "var cBytes = new ArrayBuffer(32); var cF = new Float32Array(cBytes); var cI = new Int32Array(cBytes);\n" +
+        "cF[0] = 0; cF[1] = 0.5; cF[2] = 1; cF[3] = 1; cI[4] = 3; cF[5] = 1.0;\n" +
+        "var uboC = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, uboC); gl.bufferData(gl.UNIFORM_BUFFER, cBytes, gl.STATIC_DRAW);\n" +
+        "gl.bindBufferRange(gl.UNIFORM_BUFFER, 2, uboC, 0, 32);\n" +
+        "var q = new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]);\n" +
+        "var vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q, gl.STATIC_DRAW);\n" +
+        "gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);\n" +
+        "gl.enable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);\n" +
+        "gl.drawArrays(gl.TRIANGLES, 0, 6);\n" +
+        "var px = new Uint8Array(4); gl.readPixels(4, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);\n" +
+        "var blkSz = gl.getActiveUniformBlockParameter(prog, biC, gl.UNIFORM_BLOCK_DATA_SIZE);\n" +
+        "JSON.stringify({okLink: gl.getProgramParameter(prog, gl.LINK_STATUS), blkSz: blkSz, px: [px[0], px[1], px[2], px[3]]});"
+    r2 := hjs.js_eval_script($&vm2, &js2)
+    if !(r2.kind == hjs.JS_STR && strings.contains(&r2.s, "\"px\":[0,128,255,255]")) {
+        println("  [m33.2 dbg] r=" + r2.s + " err=" + vm2.last_err)
+    }
+    t_check("m33.webgl2_ubo_std140_matrix_bitwise",
+        r2.kind == hjs.JS_STR &&
+        strings.contains(&r2.s, "\"okLink\":true") &&
+        strings.contains(&r2.s, "\"blkSz\":32") &&
+        strings.contains(&r2.s, "\"px\":[0,128,255,255]"),
+        fails
+    )
+    hjs.js_vm_release($&vm2)
+
+    // 3. MRT (drawBuffers COLOR_ATTACHMENT0/1), clearBufferfv, WebGLRenderbuffer, readBuffer, blitFramebuffer
+    $vm3 := hjs.js_vm_new("https://example.com/", &"<html><body><canvas id='c' width='4' height='4'></canvas></body></html>", true)
+    js3 := "var gl = document.getElementById('c').getContext('webgl2');\n" +
+        "var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, '#version 300 es\\nlayout(location=0) in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'); gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, '#version 300 es\\nprecision mediump float; layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; void main(){ o0 = vec4(1.0, 0.0, 0.0, 1.0); o1 = vec4(0.0, 0.0, 1.0, 1.0); }'); gl.compileShader(fs);\n" +
+        "var prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);\n" +
+        "var t0 = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t0); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 4, 4);\n" +
+        "var t1 = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t1); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 4, 4);\n" +
+        "var drb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, drb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, 4, 4);\n" +
+        "var fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);\n" +
+        "gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t0, 0);\n" +
+        "gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, t1, 0);\n" +
+        "gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, drb);\n" +
+        "gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);\n" +
+        "gl.clearBufferfv(gl.COLOR, 1, new Float32Array([0, 1, 0, 1]));\n" +
+        "var vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]), gl.STATIC_DRAW);\n" +
+        "gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);\n" +
+        "gl.viewport(0, 0, 4, 4); gl.drawArrays(gl.TRIANGLES, 0, 6);\n" +
+        "gl.readBuffer(gl.COLOR_ATTACHMENT0); var p0 = new Uint8Array(4); gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p0);\n" +
+        "gl.readBuffer(gl.COLOR_ATTACHMENT1); var p1 = new Uint8Array(4); gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p1);\n" +
+        "gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo); gl.readBuffer(gl.COLOR_ATTACHMENT1);\n" +
+        "gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null); gl.blitFramebuffer(0, 0, 4, 4, 0, 0, 4, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);\n" +
+        "gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); var pc = new Uint8Array(4); gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pc);\n" +
+        "JSON.stringify({fboOk: gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE, rboInst: drb instanceof WebGLRenderbuffer, loc1: gl.getFragDataLocation(prog, 'o1'), p0: [p0[0],p0[1],p0[2],p0[3]], p1: [p1[0],p1[1],p1[2],p1[3]], pc: [pc[0],pc[1],pc[2],pc[3]]});"
+    r3 := hjs.js_eval_script($&vm3, &js3)
+    if !(r3.kind == hjs.JS_STR && strings.contains(&r3.s, "\"p0\":[255,0,0,255]") && strings.contains(&r3.s, "\"pc\":[0,0,255,255]")) {
+        println("  [m33.3 dbg] r=" + r3.s + " err=" + vm3.last_err)
+    }
+    t_check("m33.webgl2_mrt_fbo_rbo_clearbuffer_blit",
+        r3.kind == hjs.JS_STR &&
+        strings.contains(&r3.s, "\"fboOk\":true") &&
+        strings.contains(&r3.s, "\"rboInst\":true") &&
+        strings.contains(&r3.s, "\"loc1\":1") &&
+        strings.contains(&r3.s, "\"p0\":[255,0,0,255]") &&
+        strings.contains(&r3.s, "\"p1\":[0,0,255,255]") &&
+        strings.contains(&r3.s, "\"pc\":[0,0,255,255]"),
+        fails
+    )
+    hjs.js_vm_release($&vm3)
+
+    // 4. 3D texture, 2D array texture, WebGLSampler, texelFetch, textureSize, vertexAttribIPointer + usampler2D
+    $vm4 := hjs.js_vm_new("https://example.com/", &"<html><body><canvas id='c' width='4' height='4'></canvas></body></html>", true)
+    js4 := "var gl = document.getElementById('c').getContext('webgl2');\n" +
+        "var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, '#version 300 es\\nlayout(location=0) in vec2 p; layout(location=1) in ivec2 aLayer; flat out int vLay; void main(){ vLay = aLayer.x; gl_Position = vec4(p, 0.0, 1.0); }'); gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, '#version 300 es\\nprecision mediump float;\\nprecision mediump sampler2DArray;\\nprecision mediump sampler3D;\\nflat in int vLay;\\nuniform sampler3D uTex3;\\nuniform sampler2DArray uTexArr;\\nout vec4 oC;\\nvoid main(){\\n  vec4 a = texture(uTex3, vec3(0.5, 0.5, 0.75));\\n  vec4 b = texelFetch(uTexArr, ivec3(0, 0, vLay), 0);\\n  ivec3 sz = textureSize(uTexArr, 0);\\n  if (sz.z == 2) oC = vec4(a.r, b.g, 0.0, 1.0); else oC = vec4(0.0);\\n}'); gl.compileShader(fs);\n" +
+        "var prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);\n" +
+        "var t3 = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, t3);\n" +
+        "gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, 1, 1, 2);\n" +
+        "gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, 1, 1, 2, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0,0,0,255, 255,0,0,255]));\n" +
+        "var smp = gl.createSampler(); gl.samplerParameteri(smp, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.bindSampler(0, smp);\n" +
+        "var ta = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, ta);\n" +
+        "gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0,0,0,255, 0,255,0,255]));\n" +
+        "gl.uniform1i(gl.getUniformLocation(prog, 'uTex3'), 0); gl.uniform1i(gl.getUniformLocation(prog, 'uTexArr'), 1);\n" +
+        "var vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]), gl.STATIC_DRAW);\n" +
+        "gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);\n" +
+        "var ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, new Int32Array([1,0, 1,0, 1,0, 1,0, 1,0, 1,0]), gl.STATIC_DRAW);\n" +
+        "gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 2, gl.INT, 0, 0);\n" +
+        "gl.viewport(0, 0, 4, 4); gl.drawArrays(gl.TRIANGLES, 0, 6);\n" +
+        "var px = new Uint8Array(4); gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);\n" +
+        "JSON.stringify({smpInst: smp instanceof WebGLSampler, px: [px[0], px[1], px[2], px[3]]});"
+    r4 := hjs.js_eval_script($&vm4, &js4)
+    if !(r4.kind == hjs.JS_STR && strings.contains(&r4.s, "\"px\":[255,255,0,255]")) {
+        println("  [m33.4 dbg] r=" + r4.s + " err=" + vm4.last_err)
+    }
+    t_check("m33.webgl2_tex3d_tex2darray_sampler_integer",
+        r4.kind == hjs.JS_STR &&
+        strings.contains(&r4.s, "\"smpInst\":true") &&
+        strings.contains(&r4.s, "\"px\":[255,255,0,255]"),
+        fails
+    )
+    hjs.js_vm_release($&vm4)
+
+    // 5. Sync, Query (ANY_SAMPLES_PASSED), and horizon://html5test 25/25 verified
+    $vm5 := hjs.js_vm_new("https://example.com/", &"<html><body><canvas id='c' width='4' height='4'></canvas></body></html>", true)
+    js5 := "var gl = document.getElementById('c').getContext('webgl2');\n" +
+        "var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, '#version 300 es\\nlayout(location=0) in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'); gl.compileShader(vs);\n" +
+        "var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, '#version 300 es\\nprecision mediump float; out vec4 o; void main(){ o = vec4(1.0); }'); gl.compileShader(fs);\n" +
+        "var prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);\n" +
+        "var vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]), gl.STATIC_DRAW);\n" +
+        "gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);\n" +
+        "var q = gl.createQuery(); gl.beginQuery(gl.ANY_SAMPLES_PASSED, q);\n" +
+        "gl.viewport(0, 0, 4, 4); gl.drawArrays(gl.TRIANGLES, 0, 6);\n" +
+        "gl.endQuery(gl.ANY_SAMPLES_PASSED);\n" +
+        "var sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);\n" +
+        "JSON.stringify({qInst: q instanceof WebGLQuery, qAvail: gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE), qPos: gl.getQueryParameter(q, gl.QUERY_RESULT) >= 16, qRes: gl.getQueryParameter(q, gl.QUERY_RESULT), sInst: sync instanceof WebGLSync, sWait: gl.clientWaitSync(sync, 0, 0) === gl.ALREADY_SIGNALED, sStat: gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.SIGNALED});"
+    r5 := hjs.js_eval_script($&vm5, &js5)
+    hjs.js_vm_release($&vm5)
+    h6 := hbrowser.aq_default_html5test_html()
+    $vm6 := hjs.js_vm_new("horizon://html5test", &h6, true)
+    sc6_s := hcore.br_index_of(&h6, "<scr" + "ipt>", 0)
+    sc6_e := hcore.br_index_of(&h6, "</scr" + "ipt>", 0)
+    $rep6 := ""
+    $sc6 := ""
+    if sc6_s >= 0 && sc6_e > sc6_s {
+        body6 := h6[sc6_s + 8 : sc6_e]
+        _ := hjs.js_eval_script($&vm6, &body6)
+        hjs.js_fire_dom_ready($&vm6)
+        hjs.js_drain_microtasks($&vm6)
+        rep6 = hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-report"))
+        sc6 = hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-score"))
+    }
+    hjs.js_vm_release($&vm6)
+    ok5 := r5.kind == hjs.JS_STR &&
+        strings.contains(&r5.s, "\"qInst\":true") &&
+        strings.contains(&r5.s, "\"qAvail\":true") &&
+        strings.contains(&r5.s, "\"qPos\":true") &&
+        strings.contains(&r5.s, "\"sInst\":true") &&
+        strings.contains(&r5.s, "\"sWait\":true") &&
+        strings.contains(&r5.s, "\"sStat\":true") &&
+        strings.contains(&rep6, "[PASS] [WebGL 2.0]") &&
+        strings.contains(&rep6, "[PASS] [WebGPU]") &&
+        strings.contains(&sc6, "Real Engine: 66 / 66 verified  |  Compatibility Shims: 1 / 1")
+    if !ok5 { println("  [m33.5 dbg] r5=" + r5.s + " sc6=" + sc6) }
+    t_check("m33.webgl2_sync_query_html5test_25", ok5, fails)
+}
+
+pub fn suite_m34_webgpu_wgsl(fails $&int) {
+    // 1. Adapter, Device, Queue, Usage Flags, Illegal Ctor, mappedAtCreation, writeBuffer, copyBufferToBuffer, clearBuffer, mapAsync
+    $vm1 := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    js1 := "var out1 = '';\n" +
+        "var ctorErr = false; try { new GPUDevice(); } catch (e) { ctorErr = (e instanceof TypeError); }\n" +
+        "var flagsOk = GPUBufferUsage.STORAGE === 128 && GPUMapMode.READ === 1 && GPUTextureUsage.RENDER_ATTACHMENT === 16 && GPUShaderStage.COMPUTE === 4 && GPUColorWrite.ALL === 15;\n" +
+        "navigator.gpu.requestAdapter().then(function(ad) {\n" +
+        "  return ad.requestDevice().then(function(dev) {\n" +
+        "    var b1 = dev.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.MAP_WRITE, mappedAtCreation: true });\n" +
+        "    var m1 = b1.getMappedRange();\n" +
+        "    new Float32Array(m1).set([10, 20, 30, 40]);\n" +
+        "    b1.unmap();\n" +
+        "    var b2 = dev.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });\n" +
+        "    dev.queue.writeBuffer(b2, 0, new Float32Array([1, 2, 3, 4]));\n" +
+        "    var bRead = dev.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });\n" +
+        "    var enc = dev.createCommandEncoder();\n" +
+        "    enc.copyBufferToBuffer(b1, 0, bRead, 0, 8);\n" +
+        "    enc.copyBufferToBuffer(b2, 8, bRead, 8, 8);\n" +
+        "    enc.clearBuffer(bRead, 4, 4);\n" +
+        "    dev.queue.submit([enc.finish()]);\n" +
+        "    return bRead.mapAsync(GPUMapMode.READ).then(function() {\n" +
+        "      var f = new Float32Array(bRead.getMappedRange());\n" +
+        "      out1 = JSON.stringify({ isGpu: navigator.gpu instanceof GPU, adInst: ad instanceof GPUAdapter, devInst: dev instanceof GPUDevice, vendor: ad.info.vendor, fmt: navigator.gpu.getPreferredCanvasFormat(), ctorErr: ctorErr, flagsOk: flagsOk, det: m1.detached, vals: [f[0], f[1], f[2], f[3]] });\n" +
+        "      bRead.unmap();\n" +
+        "    });\n" +
+        "  });\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm1, &js1)
+    hjs.js_drain_microtasks($&vm1)
+    r1 := hjs.js_eval_script($&vm1, &"out1;")
+    if !(r1.kind == hjs.JS_STR && strings.contains(&r1.s, "\"vals\":[10,0,3,4]")) {
+        println("  [m34.1 dbg] r1=" + r1.s + " err=" + vm1.last_err)
+    }
+    t_check("m34.webgpu_adapter_device_buffers_and_constants",
+        r1.kind == hjs.JS_STR &&
+        strings.contains(&r1.s, "\"isGpu\":true") &&
+        strings.contains(&r1.s, "\"adInst\":true") &&
+        strings.contains(&r1.s, "\"devInst\":true") &&
+        strings.contains(&r1.s, "\"vendor\":\"Horizon\"") &&
+        strings.contains(&r1.s, "\"fmt\":\"rgba8unorm\"") &&
+        strings.contains(&r1.s, "\"ctorErr\":true") &&
+        strings.contains(&r1.s, "\"flagsOk\":true") &&
+        strings.contains(&r1.s, "\"det\":true") &&
+        strings.contains(&r1.s, "\"vals\":[10,0,3,4]"),
+        fails
+    )
+    hjs.js_vm_release($&vm1)
+
+    // 2. Compute Shader: var<uniform>, storage read/read_write, arrayLength, atomicAdd
+    $vm2 := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    js2 := "var out2 = '';\n" +
+        "var wgsl2 = 'struct Params { mul: f32, add: f32 };\\n@group(0) @binding(0) var<uniform> p: Params;\\n@group(0) @binding(1) var<storage, read> src: array<f32>;\\n@group(0) @binding(2) var<storage, read_write> dst: array<f32>;\\n@group(0) @binding(3) var<storage, read_write> cnt: array<atomic<u32>>;\\n@compute @workgroup_size(4)\\nfn main(@builtin(global_invocation_id) gid: vec3u) {\\n  let i = gid.x;\\n  if (i < arrayLength(&src)) {\\n    dst[i] = src[i] * p.mul + p.add;\\n    atomicAdd(&cnt[0], 1u);\\n  }\\n}';\n" +
+        "navigator.gpu.requestAdapter().then(function(ad) { return ad.requestDevice(); }).then(function(dev) {\n" +
+        "  var mod = dev.createShaderModule({ code: wgsl2 });\n" +
+        "  var pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });\n" +
+        "  var uBuf = dev.createBuffer({ size: 8, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });\n" +
+        "  dev.queue.writeBuffer(uBuf, 0, new Float32Array([2.5, 1.0]));\n" +
+        "  var sBuf = dev.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });\n" +
+        "  dev.queue.writeBuffer(sBuf, 0, new Float32Array([2, 4, 6, 8]));\n" +
+        "  var dBuf = dev.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });\n" +
+        "  var aBuf = dev.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });\n" +
+        "  var rdD = dev.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });\n" +
+        "  var rdA = dev.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });\n" +
+        "  var bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uBuf } }, { binding: 1, resource: { buffer: sBuf } }, { binding: 2, resource: { buffer: dBuf } }, { binding: 3, resource: { buffer: aBuf } }] });\n" +
+        "  var enc = dev.createCommandEncoder();\n" +
+        "  var cp = enc.beginComputePass(); cp.setPipeline(pipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(1); cp.end();\n" +
+        "  enc.copyBufferToBuffer(dBuf, 0, rdD, 0, 16); enc.copyBufferToBuffer(aBuf, 0, rdA, 0, 4);\n" +
+        "  dev.queue.submit([enc.finish()]);\n" +
+        "  return Promise.all([rdD.mapAsync(GPUMapMode.READ), rdA.mapAsync(GPUMapMode.READ)]).then(function() {\n" +
+        "    var df = new Float32Array(rdD.getMappedRange()); var au = new Uint32Array(rdA.getMappedRange());\n" +
+        "    out2 = JSON.stringify({ vals: [df[0], df[1], df[2], df[3]], cnt: au[0] });\n" +
+        "    rdD.unmap(); rdA.unmap();\n" +
+        "  });\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm2, &js2)
+    hjs.js_drain_microtasks($&vm2)
+    r2 := hjs.js_eval_script($&vm2, &"out2;")
+    if !(r2.kind == hjs.JS_STR && strings.contains(&r2.s, "\"vals\":[6,11,16,21]")) {
+        println("  [m34.2 dbg] r2=" + r2.s + " err=" + vm2.last_err)
+    }
+    t_check("m34.webgpu_compute_shader_storage_uniform_and_atomics",
+        r2.kind == hjs.JS_STR &&
+        strings.contains(&r2.s, "\"vals\":[6,11,16,21]") &&
+        strings.contains(&r2.s, "\"cnt\":4"),
+        fails
+    )
+    hjs.js_vm_release($&vm2)
+
+    // 3. Workgroup shared memory + workgroupBarrier parallel reduction
+    $vm3 := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    js3 := "var out3 = '';\n" +
+        "var wgsl3 = 'var<workgroup> sh: array<f32, 4>;\\n@group(0) @binding(0) var<storage, read> src: array<f32>;\\n@group(0) @binding(1) var<storage, read_write> outB: array<f32>;\\n@compute @workgroup_size(4)\\nfn main(@builtin(local_invocation_id) lid: vec3u) {\\n  let i = lid.x;\\n  sh[i] = src[i];\\n  workgroupBarrier();\\n  if (i == 0u) { outB[0] = sh[0] + sh[1] + sh[2] + sh[3]; }\\n}';\n" +
+        "navigator.gpu.requestAdapter().then(function(ad) { return ad.requestDevice(); }).then(function(dev) {\n" +
+        "  var pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: wgsl3 }), entryPoint: 'main' } });\n" +
+        "  var sB = dev.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });\n" +
+        "  dev.queue.writeBuffer(sB, 0, new Float32Array([5, 10, 15, 20]));\n" +
+        "  var oB = dev.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });\n" +
+        "  var rB = dev.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });\n" +
+        "  var bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sB } }, { binding: 1, resource: { buffer: oB } }] });\n" +
+        "  var enc = dev.createCommandEncoder();\n" +
+        "  var cp = enc.beginComputePass(); cp.setPipeline(pipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(1); cp.end();\n" +
+        "  enc.copyBufferToBuffer(oB, 0, rB, 0, 4);\n" +
+        "  dev.queue.submit([enc.finish()]);\n" +
+        "  return rB.mapAsync(GPUMapMode.READ).then(function() {\n" +
+        "    out3 = JSON.stringify({ sum: new Float32Array(rB.getMappedRange())[0] });\n" +
+        "    rB.unmap();\n" +
+        "  });\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm3, &js3)
+    hjs.js_drain_microtasks($&vm3)
+    r3 := hjs.js_eval_script($&vm3, &"out3;")
+    if !(r3.kind == hjs.JS_STR && strings.contains(&r3.s, "\"sum\":50")) {
+        println("  [m34.3 dbg] r3=" + r3.s + " err=" + vm3.last_err)
+    }
+    t_check("m34.webgpu_compute_workgroup_shared_memory_barrier",
+        r3.kind == hjs.JS_STR && strings.contains(&r3.s, "\"sum\":50"),
+        fails
+    )
+    hjs.js_vm_release($&vm3)
+
+    // 4. Render Pipeline + Vertex/Index Buffers + GPUTexture/GPUSampler + Depth Test + GPUCanvasContext & OffscreenCanvas
+    $vm4 := hjs.js_vm_new("https://example.com/", &"<html><body><canvas id='c' width='4' height='4'></canvas></body></html>", true)
+    js4 := "var out4 = '';\n" +
+        "var wgsl4 = 'struct VIn { @location(0) p: vec2f, @location(1) uv: vec2f };\\nstruct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };\\n@group(0) @binding(0) var myTex: texture_2d<f32>;\\n@group(0) @binding(1) var mySmp: sampler;\\n@vertex fn vs(inp: VIn) -> VOut { var o: VOut; o.pos = vec4f(inp.p, 0.25, 1.0); o.uv = inp.uv; return o; }\\n@fragment fn fs(inp: VOut) -> @location(0) vec4f { let d = textureDimensions(myTex); if (d.x == 2u) { return textureSample(myTex, mySmp, inp.uv); } return vec4f(0.0); }';\n" +
+        "navigator.gpu.requestAdapter().then(function(ad) { return ad.requestDevice(); }).then(function(dev) {\n" +
+        "  var mod = dev.createShaderModule({ code: wgsl4 });\n" +
+        "  var oc = new OffscreenCanvas(4, 4); var gCtx = oc.getContext('webgpu'); gCtx.configure({ device: dev, format: 'rgba8unorm' });\n" +
+        "  var pipe = dev.createRenderPipeline({ layout: 'auto', vertex: { module: mod, entryPoint: 'vs', buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }, { shaderLocation: 1, offset: 8, format: 'float32x2' }] }] }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } });\n" +
+        "  var vb = dev.createBuffer({ size: 64, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });\n" +
+        "  dev.queue.writeBuffer(vb, 0, new Float32Array([-1,-1,0.75,0.75, 1,-1,0.75,0.75, 1,1,0.75,0.75, -1,1,0.75,0.75]));\n" +
+        "  var ib = dev.createBuffer({ size: 12, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });\n" +
+        "  dev.queue.writeBuffer(ib, 0, new Uint16Array([0,1,2, 0,2,3]));\n" +
+        "  var tex = dev.createTexture({ size: [2, 2, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });\n" +
+        "  dev.queue.writeTexture({ texture: tex }, new Uint8Array([0,0,0,255, 0,0,0,255, 0,0,0,255, 0,255,0,255]), { bytesPerRow: 8 }, [2, 2]);\n" +
+        "  var dTex = dev.createTexture({ size: [4, 4, 1], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });\n" +
+        "  var smp = dev.createSampler({ magFilter: 'nearest', minFilter: 'nearest' });\n" +
+        "  var bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: smp }] });\n" +
+        "  var rTex = gCtx.getCurrentTexture(); var pxB = dev.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });\n" +
+        "  var enc = dev.createCommandEncoder();\n" +
+        "  var rp = enc.beginRenderPass({ colorAttachments: [{ view: rTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });\n" +
+        "  rp.setPipeline(pipe); rp.setBindGroup(0, bg); rp.setVertexBuffer(0, vb); rp.setIndexBuffer(ib, 'uint16'); rp.drawIndexed(6); rp.end();\n" +
+        "  enc.copyTextureToBuffer({ texture: rTex }, { buffer: pxB, bytesPerRow: 16 }, [4, 4]);\n" +
+        "  dev.queue.submit([enc.finish()]);\n" +
+        "  var bm = oc.transferToImageBitmap();\n" +
+        "  return pxB.mapAsync(GPUMapMode.READ).then(function() {\n" +
+        "    var px = new Uint8Array(pxB.getMappedRange());\n" +
+        "    out4 = JSON.stringify({ ctxInst: gCtx instanceof GPUCanvasContext, bmW: bm.width, px: [px[0], px[1], px[2], px[3]] });\n" +
+        "    pxB.unmap();\n" +
+        "  });\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm4, &js4)
+    hjs.js_drain_microtasks($&vm4)
+    r4 := hjs.js_eval_script($&vm4, &"out4;")
+    if !(r4.kind == hjs.JS_STR && strings.contains(&r4.s, "\"px\":[0,255,0,255]")) {
+        println("  [m34.4 dbg] r4=" + r4.s + " err=" + vm4.last_err)
+    }
+    t_check("m34.webgpu_render_pipeline_vertex_fragment_depth_texture_canvas",
+        r4.kind == hjs.JS_STR &&
+        strings.contains(&r4.s, "\"ctxInst\":true") &&
+        strings.contains(&r4.s, "\"bmW\":4") &&
+        strings.contains(&r4.s, "\"px\":[0,255,0,255]"),
+        fails
+    )
+    hjs.js_vm_release($&vm4)
+
+    // 5. MRT, pushErrorScope/popErrorScope, getCompilationInfo, and horizon://html5test 26/26
+    $vm5 := hjs.js_vm_new("https://example.com/", &"<html><body></body></html>", true)
+    js5 := "var out5 = '';\n" +
+        "var wgsl5 = 'struct FOut { @location(0) a: vec4f, @location(1) b: vec4f };\\n@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f { var pts = array<vec2f, 3>(vec2f(-1.0,-1.0), vec2f(3.0,-1.0), vec2f(-1.0,3.0)); return vec4f(pts[vi], 0.0, 1.0); }\\n@fragment fn fs() -> FOut { var o: FOut; o.a = vec4f(1.0, 0.0, 0.0, 1.0); o.b = vec4f(0.0, 0.0, 1.0, 1.0); return o; }';\n" +
+        "navigator.gpu.requestAdapter().then(function(ad) { return ad.requestDevice(); }).then(function(dev) {\n" +
+        "  dev.pushErrorScope('validation');\n" +
+        "  var badMod = dev.createShaderModule({ code: '@@@bad' });\n" +
+        "  return Promise.all([dev.popErrorScope(), badMod.getCompilationInfo()]).then(function(res) {\n" +
+        "    var mMod = dev.createShaderModule({ code: wgsl5 });\n" +
+        "    var pipe = dev.createRenderPipeline({ layout: 'auto', vertex: { module: mMod, entryPoint: 'vs' }, fragment: { module: mMod, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }, { format: 'rgba8unorm' }] } });\n" +
+        "    var t0 = dev.createTexture({ size: [2, 2, 1], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });\n" +
+        "    var t1 = dev.createTexture({ size: [2, 2, 1], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });\n" +
+        "    var b0 = dev.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });\n" +
+        "    var b1 = dev.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });\n" +
+        "    var enc = dev.createCommandEncoder();\n" +
+        "    var rp = enc.beginRenderPass({ colorAttachments: [{ view: t0.createView(), loadOp: 'clear', storeOp: 'store' }, { view: t1.createView(), loadOp: 'clear', storeOp: 'store' }] });\n" +
+        "    rp.setPipeline(pipe); rp.draw(3); rp.end();\n" +
+        "    enc.copyTextureToBuffer({ texture: t0 }, { buffer: b0, bytesPerRow: 8 }, [2, 2]);\n" +
+        "    enc.copyTextureToBuffer({ texture: t1 }, { buffer: b1, bytesPerRow: 8 }, [2, 2]);\n" +
+        "    dev.queue.submit([enc.finish()]);\n" +
+        "    return Promise.all([b0.mapAsync(GPUMapMode.READ), b1.mapAsync(GPUMapMode.READ)]).then(function() {\n" +
+        "      var p0 = new Uint8Array(b0.getMappedRange()); var p1 = new Uint8Array(b1.getMappedRange());\n" +
+        "      out5 = JSON.stringify({ errMsg: !!(res[0] && res[0].message.length > 0), ciLen: res[1].messages.length, p0: [p0[0], p0[1], p0[2], p0[3]], p1: [p1[0], p1[1], p1[2], p1[3]] });\n" +
+        "      b0.unmap(); b1.unmap();\n" +
+        "    });\n" +
+        "  });\n" +
+        "});"
+    _ := hjs.js_eval_script($&vm5, &js5)
+    hjs.js_drain_microtasks($&vm5)
+    r5 := hjs.js_eval_script($&vm5, &"out5;")
+    hjs.js_vm_release($&vm5)
+
+    h6 := hbrowser.aq_default_html5test_html()
+    $vm6 := hjs.js_vm_new("horizon://html5test", &h6, true)
+    sc6_s := hcore.br_index_of(&h6, "<scr" + "ipt>", 0)
+    sc6_e := hcore.br_index_of(&h6, "</scr" + "ipt>", 0)
+    $rep6 := ""
+    $sc6 := ""
+    if sc6_s >= 0 && sc6_e > sc6_s {
+        body6 := h6[sc6_s + 8 : sc6_e]
+        _ := hjs.js_eval_script($&vm6, &body6)
+        hjs.js_fire_dom_ready($&vm6)
+        hjs.js_drain_microtasks($&vm6)
+        rep6 = hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-report"))
+        sc6 = hdom.js_dom_get_text(&vm6.dom, hdom.js_dom_get_by_id(&vm6.dom, &"h5-score"))
+    }
+    hjs.js_vm_release($&vm6)
+    ok5 := r5.kind == hjs.JS_STR &&
+        strings.contains(&r5.s, "\"errMsg\":true") &&
+        strings.contains(&r5.s, "\"ciLen\":1") &&
+        strings.contains(&r5.s, "\"p0\":[255,0,0,255]") &&
+        strings.contains(&r5.s, "\"p1\":[0,0,255,255]") &&
+        strings.contains(&rep6, "[PASS] [WebGPU]") &&
+        strings.contains(&rep6, "[SHIM] [MediaSource]") &&
+        strings.contains(&sc6, "Real Engine: 66 / 66 verified  |  Compatibility Shims: 1 / 1")
+    if !ok5 { println("  [m34.5 dbg] r5=" + r5.s + " sc6=" + sc6) }
+    t_check("m34.webgpu_mrt_error_scopes_and_html5test_26", ok5, fails)
+}
+
+pub fn suite_m36_browser_coverage_completion(fails $&int) {
+    println("=== Suite M36: Browser Coverage Completion (v0.3.0) ===")
+    $fonts := hengine.engine_fonts_load(false) >>> (err) {
+        _ := err
+        t_check("m36.fonts_load", false, fails)
+        <<
+    }
+    hengine.engine_fonts_bind_svg($&fonts)
+    m36_test_1_iframe(fails, $&fonts)
+    m36_test_2_css3d(fails, $&fonts)
+    m36_test_3_path2d(fails)
+    m36_test_4_bidi_ime(fails)
+    m36_test_5_contenteditable(fails)
+    m36_test_6_esm_sri_sw(fails)
+    m36_test_7_cdp_bidi_rpc(fails)
+    hengine.engine_fonts_unbind_svg()
+}
+
+pub fn suite_m37_browser_coverage_v040(fails $&int) {
+    println("=== Suite M37: Browser Coverage Completion (v0.4.0) ===")
+    $fonts := hengine.engine_fonts_load(false) >>> (err) {
+        _ := err
+        t_check("m37.fonts_load", false, fails)
+        <<
+    }
+    hengine.engine_fonts_bind_svg($&fonts)
+    m37_test_1_dnd_files(fails)
+    m37_test_2_clipboard_item(fails)
+    m37_test_3_aria_aom(fails)
+    m37_test_4_mathml(fails, $&fonts)
+    m37_test_5_waapi(fails)
+    m37_test_6_intl_streams_ckstore(fails)
+    m37_test_7_ax_cdp_rpc(fails)
+    hengine.engine_fonts_unbind_svg()
+}
+
+pub fn suite_m38_browser_coverage_v050(fails $&int) {
+    println("=== Suite M38: Browser Coverage Completion (v0.5.0) ===")
+    m38_test_1_opfs_async_and_estimate(fails)
+    m38_test_2_opfs_worker_sync_access_handle(fails)
+    m38_test_3_web_locks_and_url_parse(fails)
+    m38_test_4_navigation_api_spa_intercept(fails)
+    m38_test_5_css_typed_om_and_highlights(fails)
+    m38_test_6_houdini_paint_worklet_raster(fails)
+    m38_test_7_mediarecorder_webcodecs_and_permissions(fails)
+}
+
+pub fn suite_m39_browser_coverage_v060(fails $&int) {
+    println("=== Suite M39: Browser Coverage Completion (v0.6.0) ===")
+    m39_test_1_sanitizer_sethtml_parsehtml(fails)
+    m39_test_2_trusted_types_csp_reporting(fails)
+    m39_test_3_webcrypto_asymmetric(fails)
+    m39_test_4_webauthn_passkeys(fails)
+    m39_test_5_picture_closewatcher_pip(fails)
+    m39_test_6_css5_cv_and_balance(fails)
+    m39_test_7_speech_gamepad_notif_battery_geo_h5(fails)
+}
+
+pub fn suite_m41_browser_coverage_v070(fails $&int) {
+    println("=== Suite M41: Browser Coverage Completion (v0.7.0) ===")
+    m41_test_1_scheduler_and_idle(fails)
+    m41_test_2_webcrypto_kdf_aes_jwk(fails)
+    m41_test_3_live_cssom_mutation(fails)
+    m41_test_4_visual_viewport_and_vitals(fails)
+    m41_test_5_blob_revoke_fetch_xhr(fails)
+    m41_test_6_push_sync_payment_sensors_share_badge(fails)
+    m41_test_7_css_anchor_textbox_and_html5test_46(fails)
+}
+
+pub fn suite_m42_browser_coverage_v080(fails $&int) {
+    println("=== Suite M42: Browser Coverage Completion (v0.8.0) ===")
+    m42_test_1_rsa_and_streams_qs(fails)
+    m42_test_2_dom_xpath(fails)
+    m42_test_3_live_fonts(fails)
+    m42_test_4_fullscreen_and_mql(fails)
+    m42_test_5_cssom_view(fails)
+    m42_test_6_media_session_vis_eyedropper_kb(fails)
+    m42_test_7_css_and_html5test_50(fails)
+}
+
+pub fn suite_m43_browser_coverage_v090(fails $&int) {
+    println("=== Suite M43: Browser Coverage Completion (v0.9.0) ===")
+    m43_test_1_geometry(fails)
+    m43_test_2_intl(fails)
+    m43_test_3_speech_rec(fails)
+    m43_test_4_client_hints_netinfo(fails)
+    m43_test_5_standard_events(fails)
+    m43_test_6_timelines_try_vkb_wco_dpip(fails)
+    m43_test_7_html5test_54(fails)
+}
+
+pub fn suite_m44_browser_coverage_v100(fails $&int) {
+    println("=== Suite M44: Browser Coverage Completion (v0.10.0) ===")
+    m44_test_1_x25519_x448(fails)
+    m44_test_2_media_cap_img_dec_vcs(fails)
+    m44_test_3_compute_pressure(fails)
+    m44_test_4_idle_and_screen_details(fails)
+    m44_test_5_edit_context(fails)
+    m44_test_6_view_transition_wss_perf(fails)
+    m44_test_7_html5test_58(fails)
+}
+
+pub fn suite_m45_browser_coverage_v110(fails $&int) {
+    println("=== Suite M45: Browser Coverage Completion (v0.11.0) ===")
+    m45_test_1_modern_webcrypto(fails)
+    m45_test_2_fsa_pickers(fails)
+    m45_test_3_typed_om_transforms_math(fails)
+    m45_test_4_core_events(fails)
+    m45_test_5_pointer_lock_static_range(fails)
+    m45_test_6_webtransport_and_sw_ext(fails)
+    m45_test_7_html5test_62(fails)
+}
+
+pub fn suite_m46_browser_coverage_v012(fails $&int) {
+    println("=== Suite M46: Browser Coverage Completion (v0.12.0) ===")
+    m46_test_1_ml_kem(fails)
+    m46_test_2_mldsa_kmac_shake(fails)
+    m46_test_3_speculation_prerender_dom(fails)
+    m46_test_4_webaudio_worklet(fails)
+    m46_test_5_creds_presentation(fails)
+    m46_test_6_contacts(fails)
+    m46_test_7_html5test_66(fails)
+}

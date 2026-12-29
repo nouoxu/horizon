@@ -289,7 +289,7 @@ fn headless_drain_async_net(d $&hbrowser.AqDesktop, ti int) {
         $any_net := hjs.js_has_pending_async_net(&d.br.tabs[ti].js_vm)
         if !any_net {
             for ifi in 0:d.br.tabs[ti].iframes.len {
-                if hjs.js_has_pending_async_net(&d.br.tabs[ti].iframes[ifi].js_vm) {
+                if hjs.js_has_pending_async_net(&d.br.tabs[ti].iframes[ifi].wv.js_vm) {
                     any_net = true
                     <-
                 }
@@ -306,7 +306,7 @@ fn headless_drain_async_net(d $&hbrowser.AqDesktop, ti int) {
         _ := hjs.js_observers_tick($&d.br.tabs[ti].js_vm)
         hjs.js_tick_raf($&d.br.tabs[ti].js_vm, 1)
         for ifi in 0:d.br.tabs[ti].iframes.len {
-            _ := d.br.tabs[ti].iframes[ifi].tick(16)
+            _ := d.br.tabs[ti].iframes[ifi].wv.tick(16)
         }
         _ := d.br_tab_record_js_health(ti)
         iter += 1
@@ -348,7 +348,7 @@ fn run_browser_headless(
             br_ref_s := $&d.br
             _ := br_ref_s.tick_tab_media(ti0, 30)
             for ifi in 0:d.br.tabs[ti0].iframes.len {
-                _ := d.br.tabs[ti0].iframes[ifi].tick(16)
+                _ := d.br.tabs[ti0].iframes[ifi].wv.tick(16)
             }
         }
         headless_drain_async_net(d, ti0)
@@ -371,7 +371,7 @@ fn run_browser_headless(
             _ := hjs.js_observers_tick($&d.br.tabs[ti0].js_vm)
             hjs.js_tick_raf($&d.br.tabs[ti0].js_vm, 1)
             for ifi in 0:d.br.tabs[ti0].iframes.len {
-                _ := d.br.tabs[ti0].iframes[ifi].tick(16)
+                _ := d.br.tabs[ti0].iframes[ifi].wv.tick(16)
             }
             headless_drain_async_net(d, ti0)
             if d.br.tabs[ti0].js_vm.url.len > 0 && d.br.tabs[ti0].js_vm.url != d.br.tabs[ti0].url {
@@ -412,7 +412,7 @@ fn run_browser_headless(
             if_ticks := hcore.aq_clamp_i(cli.shot_ticks, 2, 120)
             for _ in 0:if_ticks {
                 for ifi in 0:d.br.tabs[ti_if_s].iframes.len {
-                    _ := d.br.tabs[ti_if_s].iframes[ifi].tick(33)
+                    _ := d.br.tabs[ti_if_s].iframes[ifi].wv.tick(33)
                 }
                 if if_ticks >= 30 {
                     time.sleep(20 * time.millisecond())
@@ -422,7 +422,7 @@ fn run_browser_headless(
             while extra_if_net < 40 {
                 $any_ifn := false
                 for ifi in 0:d.br.tabs[ti_if_s].iframes.len {
-                    if hjs.js_has_pending_async_net(&d.br.tabs[ti_if_s].iframes[ifi].js_vm) {
+                    if hjs.js_has_pending_async_net(&d.br.tabs[ti_if_s].iframes[ifi].wv.js_vm) {
                         any_ifn = true
                         <-
                     }
@@ -430,12 +430,12 @@ fn run_browser_headless(
                 if !any_ifn { <- }
                 time.sleep(8 * time.millisecond())
                 for ifi in 0:d.br.tabs[ti_if_s].iframes.len {
-                    _ := d.br.tabs[ti_if_s].iframes[ifi].tick(16)
+                    _ := d.br.tabs[ti_if_s].iframes[ifi].wv.tick(16)
                 }
                 extra_if_net += 1
             }
             for ifi in 0:d.br.tabs[ti_if_s].iframes.len {
-                d.br.tabs[ti_if_s].iframes[ifi].sync_canvases()
+                d.br.tabs[ti_if_s].iframes[ifi].wv.sync_canvases()
             }
         }
     }

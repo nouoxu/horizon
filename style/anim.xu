@@ -657,14 +657,14 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
     rule.tx_dx_pct = 0.0
     rule.tx_dy_pct = 0.0
     rule.tx_dz = 0.0
-    rule.tx_persp_px = 0.0
+    rule.xform3d.tx_persp_px = 0.0
     rule.scale_x = 1.0
     rule.scale_y = 1.0
     rule.scale_z = 1.0
     rule.has_scale = false
     rule.rotate_deg = 0.0
-    rule.rot_x_deg = 0.0
-    rule.rot_y_deg = 0.0
+    rule.xform3d.rot_x_deg = 0.0
+    rule.xform3d.rot_y_deg = 0.0
     rule.has_rotate = false
     rule.has_3d_tx = false
     rule.has_transform = false
@@ -797,7 +797,7 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
         } else if fn_nm == "rotatex" {
             $deg := 0.0
             if br_parse_css_angle_deg(&inner, $&deg) {
-                rule.rot_x_deg += deg
+                rule.xform3d.rot_x_deg += deg
                 rule.has_rotate = true
                 rule.has_3d_tx = true
                 rule.has_transform = true
@@ -805,7 +805,7 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
         } else if fn_nm == "rotatey" {
             $deg := 0.0
             if br_parse_css_angle_deg(&inner, $&deg) {
-                rule.rot_y_deg += deg
+                rule.xform3d.rot_y_deg += deg
                 rule.has_rotate = true
                 rule.has_3d_tx = true
                 rule.has_transform = true
@@ -823,8 +823,8 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
                 if br_parse_css_angle_deg(&rargs[3], $&deg) {
                     nlen := math.sqrt(nx * nx + ny * ny + nz * nz)
                     if nlen > 0.0001 {
-                        rule.rot_x_deg += deg * (nx / nlen)
-                        rule.rot_y_deg += deg * (ny / nlen)
+                        rule.xform3d.rot_x_deg += deg * (nx / nlen)
+                        rule.xform3d.rot_y_deg += deg * (ny / nlen)
                         rule.rotate_deg += deg * (nz / nlen)
                         rule.has_rotate = true
                         rule.has_3d_tx = true
@@ -836,7 +836,7 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
             $ppx := 0
             $ppc := 0.0
             if br_parse_signed_pos(&inner, vw, vh, $&ppx, $&ppc) && ppx > 0 {
-                rule.tx_persp_px = f64(ppx)
+                rule.xform3d.tx_persp_px = f64(ppx)
                 rule.has_3d_tx = true
                 rule.has_transform = true
             }
@@ -855,7 +855,7 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
                 if rule.scale_x > 0.0001 { rule.has_scale = true }
                 if math.abs(m[11]) > 0.00001 {
                     pd := -1.0 / m[11]
-                    if pd > 0.0 { rule.tx_persp_px = pd }
+                    if pd > 0.0 { rule.xform3d.tx_persp_px = pd }
                 }
                 rule.tx_dx += int(math.round(m[12]))
                 rule.tx_dy += int(math.round(m[13]))
@@ -863,10 +863,10 @@ pub fn br_parse_css_transform(val &string, vw int, vh int, rule $&AqCssRule) {
                 if math.abs(m[10]) > 0.0001 && math.abs(m[10]) <= 1.0 {
                     // Extract approximate rotY/rotX for backface & foreshortening projection
                     sy_val := math.max(-1.0, math.min(1.0, -m[2] / math.max(0.0001, rule.scale_x)))
-                    rule.rot_y_deg += math.asin(sy_val) * 180.0 / 3.141592653589793
+                    rule.xform3d.rot_y_deg += math.asin(sy_val) * 180.0 / 3.141592653589793
                     if m[10] < 0.0 {
-                        if rule.rot_y_deg >= 0.0 { rule.rot_y_deg = 180.0 - rule.rot_y_deg }
-                        else { rule.rot_y_deg = -180.0 - rule.rot_y_deg }
+                        if rule.xform3d.rot_y_deg >= 0.0 { rule.xform3d.rot_y_deg = 180.0 - rule.xform3d.rot_y_deg }
+                        else { rule.xform3d.rot_y_deg = -180.0 - rule.xform3d.rot_y_deg }
                     }
                 }
                 rule.has_3d_tx = true

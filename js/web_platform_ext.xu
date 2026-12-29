@@ -39,12 +39,6 @@ fn js_v060_rej_type(vm $&JsVm, msg string) JsVal {
     << js_v050_rejected_type_err(vm, msg)
 }
 
-fn js_v060_throw_dom(vm $&JsVm, name string, code int, msg string) JsVal {
-    vm.sig = JS_SIG_THROW
-    vm.sig_val = js_v060_dom_exc(vm, name, code, msg)
-    << jv_undef()
-}
-
 fn js_v060_b64url_enc(raw &string) string {
     << base64.encode_raw_url(*raw + "")
 }
@@ -120,14 +114,6 @@ fn js_v060_ecdsa_sign_raw(priv &string, digest &string, ok $&bool) string {
     }
 }
 
-fn js_v060_ecdsa_sign_asn1(priv &string, digest &string, ok $&bool) string {
-    *ok = true
-    << ecdsa.sign_asn1(priv, digest) >>> (err) {
-        *ok = false
-        << ""
-    }
-}
-
 fn js_v060_ecdsa_ecdh(priv &string, peer_pub &string, ok $&bool) string {
     *ok = true
     << ecdsa.ecdh(priv, peer_pub) >>> (err) {
@@ -192,14 +178,6 @@ fn js_v060_ed_pub(priv &string, ok $&bool) string {
     }
 }
 
-fn js_v060_ed_seed(priv &string, ok $&bool) string {
-    *ok = true
-    << ed25519.seed(priv) >>> (err) {
-        *ok = false
-        << ""
-    }
-}
-
 fn js_v060_ed_sign(priv &string, msg &string, ok $&bool) string {
     *ok = true
     << ed25519.sign(priv, msg) >>> (err) {
@@ -215,34 +193,10 @@ fn js_v060_u8_slice_contains_str(arr &[]string, s &string) bool {
     << false
 }
 
-fn js_v060_arr_strs(vm &JsVm, v &JsVal) []string {
-    $out := []string{}
-    if v.kind == JS_ARR && v.id >= 0 && v.id < vm.arrs.len {
-        aid := v.id
-        for i in 0:vm.arrs[aid].items.len {
-            if vm.arrs[aid].items[i].kind == JS_STR {
-                out.push(vm.arrs[aid].items[i].s + "")
-            }
-        }
-    }
-    << out
-}
-
 fn js_v060_make_str_arr(vm $&JsVm, items &[]string) JsVal {
     $vals := []JsVal{}
     for i in 0:items.len { vals.push(jv_str(items[i] + "")) }
     << jv_arr(js_new_arr(vm, vals))
-}
-
-fn js_v060_hex_bytes(raw &string) string {
-    hexd := "0123456789abcdef"
-    $out := ""
-    for i in 0:raw.len {
-        b := (*raw)[i] & 255
-        out.push_byte(hexd[(b >> 4) & 15] & 255)
-        out.push_byte(hexd[b & 15] & 255)
-    }
-    << out
 }
 
 fn js_v060_extract_bytes(vm &JsVm, v &JsVal) string {
@@ -351,7 +305,7 @@ fn js_v060_init_globals(vm $&JsVm, win int, genv int, nav int, geo int, subtle i
     js_obj_set(vm, tt, "isScriptURL", jv_native("v6n.tt.isScriptURL", 0))
     js_obj_set(vm, tt, "getAttributeType", jv_native("v6n.tt.getAttributeType", 0))
     js_obj_set(vm, tt, "getPropertyType", jv_native("v6n.tt.getPropertyType", 0))
-    vm.trusted_types_oid = tt
+    vm.plat.trusted_types_oid = tt
     js_bind_global(vm, win, genv, "trustedTypes", jv_obj(tt))
     js_bind_global(vm, win, genv, "TrustedTypePolicyFactory", jv_native("TrustedTypePolicyFactory", 0))
     js_bind_global(vm, win, genv, "TrustedTypePolicy", jv_native("TrustedTypePolicy", 0))
@@ -424,18 +378,18 @@ fn js_v060_init_globals(vm $&JsVm, win int, genv int, nav int, geo int, subtle i
 
 fn js_v060_emit_report(vm $&JsVm, rtype string, body_oid int) {
     u := vm.url + ""
-    if vm.report_entries.len >= 128 {
-        vm.report_entries[0] = JsReportEntry{rtype: rtype + "", url: u + "", body_oid: body_oid}
+    if vm.plat.report_entries.len >= 128 {
+        vm.plat.report_entries[0] = JsReportEntry{rtype: rtype + "", url: u + "", body_oid: body_oid}
     } else {
-        vm.report_entries.push(JsReportEntry{rtype: rtype + "", url: u + "", body_oid: body_oid})
+        vm.plat.report_entries.push(JsReportEntry{rtype: rtype + "", url: u + "", body_oid: body_oid})
     }
     rep := js_new_obj(vm, -1)
     js_obj_set(vm, rep, "type", jv_str(rtype + ""))
     js_obj_set(vm, rep, "url", jv_str(u + ""))
     js_obj_set(vm, rep, "body", jv_obj(body_oid))
     js_obj_set(vm, rep, "toJSON", jv_native("v6o.rep.toJSON", rep))
-    for i in 0:vm.report_obs_oids.len {
-        obs_oid := vm.report_obs_oids[i]
+    for i in 0:vm.plat.report_obs_oids.len {
+        obs_oid := vm.plat.report_obs_oids[i]
         if obs_oid < 0 || obs_oid >= vm.objs.len { -> }
         if !js_obj_get(vm, obs_oid, &"__v6_obs_active").b { -> }
         types_v := js_obj_get(vm, obs_oid, &"__v6_obs_types")
@@ -523,15 +477,15 @@ fn js_tt_enforce_sink(vm $&JsVm, sink_type string, sink_name string, val &JsVal,
         *out_str = raw_s
         << true
     }
-    if vm.tt_default_oid >= 0 && vm.tt_default_oid < vm.objs.len {
+    if vm.plat.tt_default_oid >= 0 && vm.plat.tt_default_oid < vm.objs.len {
         $meth := "createHTML"
         if sink_type == "TrustedScript" { meth = "createScript" }
         else if sink_type == "TrustedScriptURL" { meth = "createScriptURL" }
         cb_key := "__v6_tt_" + meth
-        cb := js_obj_get(vm, vm.tt_default_oid, &cb_key)
+        cb := js_obj_get(vm, vm.plat.tt_default_oid, &cb_key)
         if cb.kind == JS_FUNC || cb.kind == JS_NATIVE {
             cargs := [jv_str(raw_s + ""), jv_str(sink_type + ""), jv_str(sink_name + "")]
-            res := js_call_val(vm, jv_clone(&cb), jv_obj(vm.tt_default_oid), &cargs)
+            res := js_call_val(vm, jv_clone(&cb), jv_obj(vm.plat.tt_default_oid), &cargs)
             if vm.sig == JS_SIG_NONE && res.kind != JS_NULL && res.kind != JS_UNDEF {
                 *out_str = js_to_str(vm, &res)
                 << true
@@ -774,7 +728,7 @@ fn js_v060_make_client_data_json(vm &JsVm, ctype string, challenge_raw &string) 
 
 
 fn js_v060_webauthn_create(vm $&JsVm, args &[]JsVal) JsVal {
-    if !vm.webauthn_enabled {
+    if !vm.plat.webauthn_enabled {
         << js_v060_rej_dom(vm, "NotAllowedError", 0, "Virtual WebAuthn authenticator disabled")
     }
     if args.len < 1 || args[0].kind != JS_OBJ {
@@ -800,8 +754,8 @@ fn js_v060_webauthn_create(vm $&JsVm, args &[]JsVal) JsVal {
             it := jv_clone(&vm.arrs[eaid].items[ei])
             if it.kind == JS_OBJ {
                 eid := js_v060_extract_bytes(vm, &js_get_prop(vm, jv_clone(&it), &"id"))
-                for ci in 0:vm.webauthn_creds.len {
-                    if vm.webauthn_creds[ci].rp_id == rp_id && vm.webauthn_creds[ci].id == eid {
+                for ci in 0:vm.plat.webauthn_creds.len {
+                    if vm.plat.webauthn_creds[ci].rp_id == rp_id && vm.plat.webauthn_creds[ci].id == eid {
                         << js_v060_rej_dom(vm, "InvalidStateError", 11, "Credential already registered")
                     }
                 }
@@ -860,7 +814,7 @@ fn js_v060_webauthn_create(vm $&JsVm, args &[]JsVal) JsVal {
         rk := js_get_prop(vm, jv_clone(&asel), &"requireResidentKey")
         if rk.kind == JS_BOOL { is_res = rk.b }
     }
-    vm.webauthn_creds.push(JsWebAuthnCred{
+    vm.plat.webauthn_creds.push(JsWebAuthnCred{
         id: cred_id + "",
         rp_id: rp_id + "",
         user_id: user_id + "",
@@ -911,7 +865,7 @@ fn js_v060_webauthn_create(vm $&JsVm, args &[]JsVal) JsVal {
 }
 
 fn js_v060_webauthn_get(vm $&JsVm, args &[]JsVal) JsVal {
-    if !vm.webauthn_enabled {
+    if !vm.plat.webauthn_enabled {
         << js_v060_rej_dom(vm, "NotAllowedError", 0, "Virtual WebAuthn authenticator disabled")
     }
     if args.len < 1 || args[0].kind != JS_OBJ {
@@ -941,11 +895,11 @@ fn js_v060_webauthn_get(vm $&JsVm, args &[]JsVal) JsVal {
         }
     }
     $hit := -1
-    for ci in 0:vm.webauthn_creds.len {
-        if vm.webauthn_creds[ci].rp_id != rp_id { -> }
+    for ci in 0:vm.plat.webauthn_creds.len {
+        if vm.plat.webauthn_creds[ci].rp_id != rp_id { -> }
         if has_allow {
             for ai in 0:allow_ids.len {
-                if allow_ids[ai] == vm.webauthn_creds[ci].id {
+                if allow_ids[ai] == vm.plat.webauthn_creds[ci].id {
                     hit = ci
                     <-
                 }
@@ -959,12 +913,12 @@ fn js_v060_webauthn_get(vm $&JsVm, args &[]JsVal) JsVal {
     if hit < 0 {
         << js_v060_rej_dom(vm, "NotAllowedError", 0, "No matching passkey credential found")
     }
-    vm.webauthn_creds[hit].sign_count += 1
-    sc := vm.webauthn_creds[hit].sign_count
-    cid := vm.webauthn_creds[hit].id + ""
-    uid := vm.webauthn_creds[hit].user_id + ""
-    alg := vm.webauthn_creds[hit].alg
-    priv := vm.webauthn_creds[hit].priv_key + ""
+    vm.plat.webauthn_creds[hit].sign_count += 1
+    sc := vm.plat.webauthn_creds[hit].sign_count
+    cid := vm.plat.webauthn_creds[hit].id + ""
+    uid := vm.plat.webauthn_creds[hit].user_id + ""
+    alg := vm.plat.webauthn_creds[hit].alg
+    priv := vm.plat.webauthn_creds[hit].priv_key + ""
     chal_raw := js_v060_extract_bytes(vm, &js_get_prop(vm, jv_clone(&pk), &"challenge"))
     cdj := js_v060_make_client_data_json(vm, "webauthn.get", &chal_raw)
     cdj_hash := sha256.sum256_bytes(cdj + "")
@@ -1063,10 +1017,10 @@ fn js_v060_cw_emit(vm $&JsVm, oid int, ev_name string, cancelable bool) bool {
 
 fn js_v060_cw_remove(vm $&JsVm, oid int) {
     $nw := []int{}
-    for i in 0:vm.close_watchers.len {
-        if vm.close_watchers[i] != oid { nw.push(vm.close_watchers[i]) }
+    for i in 0:vm.plat.close_watchers.len {
+        if vm.plat.close_watchers[i] != oid { nw.push(vm.plat.close_watchers[i]) }
     }
-    vm.close_watchers = nw
+    vm.plat.close_watchers = nw
 }
 
 fn js_v060_cw_request_close(vm $&JsVm, oid int) bool {
@@ -1083,8 +1037,8 @@ fn js_v060_cw_request_close(vm $&JsVm, oid int) bool {
 }
 
 fn js_v060_close_watcher_request_esc(vm $&JsVm) bool {
-    if vm.close_watchers.len == 0 { << false }
-    top_oid := vm.close_watchers[vm.close_watchers.len - 1]
+    if vm.plat.close_watchers.len == 0 { << false }
+    top_oid := vm.plat.close_watchers[vm.plat.close_watchers.len - 1]
     _ := js_v060_cw_request_close(vm, top_oid)
     << true
 }
@@ -1094,16 +1048,16 @@ fn js_v060_close_watcher_request_esc(vm $&JsVm) bool {
 // ============================================================
 
 fn js_v060_make_gamepad_obj(vm $&JsVm, idx int) JsVal {
-    if idx < 0 || idx >= vm.gamepads.len || !vm.gamepads[idx].connected { << jv_null() }
-    gp_id := vm.gamepads[idx].id + ""
-    gp_idx := vm.gamepads[idx].index
-    gp_conn := vm.gamepads[idx].connected
-    gp_map := vm.gamepads[idx].mapping + ""
-    gp_ts := vm.gamepads[idx].timestamp
+    if idx < 0 || idx >= vm.plat.gamepads.len || !vm.plat.gamepads[idx].connected { << jv_null() }
+    gp_id := vm.plat.gamepads[idx].id + ""
+    gp_idx := vm.plat.gamepads[idx].index
+    gp_conn := vm.plat.gamepads[idx].connected
+    gp_map := vm.plat.gamepads[idx].mapping + ""
+    gp_ts := vm.plat.gamepads[idx].timestamp
     $ax_cp := []f64{}
-    for ai in 0:vm.gamepads[idx].axes.len { ax_cp.push(vm.gamepads[idx].axes[ai]) }
+    for ai in 0:vm.plat.gamepads[idx].axes.len { ax_cp.push(vm.plat.gamepads[idx].axes[ai]) }
     $bt_cp := []f64{}
-    for bi in 0:vm.gamepads[idx].buttons.len { bt_cp.push(vm.gamepads[idx].buttons[bi]) }
+    for bi in 0:vm.plat.gamepads[idx].buttons.len { bt_cp.push(vm.plat.gamepads[idx].buttons[bi]) }
     go := js_new_obj(vm, -1)
     js_obj_set(vm, go, "__ctor", jv_str("Gamepad"))
     js_obj_set(vm, go, "id", jv_str(gp_id))
@@ -1135,29 +1089,29 @@ pub fn js_v060_connect_gamepad(vm $&JsVm, id string, index int, axes &[]f64, but
     for i in 0:buttons.len { bt_c.push(buttons[i]) }
     ts := vm.timer_now_ms
     $found := -1
-    for i in 0:vm.gamepads.len {
-        if vm.gamepads[i].index == index {
+    for i in 0:vm.plat.gamepads.len {
+        if vm.plat.gamepads[i].index == index {
             found = i
             <-
         }
     }
     if found >= 0 {
-        vm.gamepads[found].id = id + ""
-        vm.gamepads[found].connected = true
-        vm.gamepads[found].mapping = "standard"
-        vm.gamepads[found].axes = []f64{}
-        for ai in 0:axes.len { vm.gamepads[found].axes.push(axes[ai]) }
-        vm.gamepads[found].buttons = []f64{}
-        for bi in 0:buttons.len { vm.gamepads[found].buttons.push(buttons[bi]) }
-        vm.gamepads[found].timestamp = ts
+        vm.plat.gamepads[found].id = id + ""
+        vm.plat.gamepads[found].connected = true
+        vm.plat.gamepads[found].mapping = "standard"
+        vm.plat.gamepads[found].axes = []f64{}
+        for ai in 0:axes.len { vm.plat.gamepads[found].axes.push(axes[ai]) }
+        vm.plat.gamepads[found].buttons = []f64{}
+        for bi in 0:buttons.len { vm.plat.gamepads[found].buttons.push(buttons[bi]) }
+        vm.plat.gamepads[found].timestamp = ts
     } else {
         $ax2 := []f64{}
         for ai in 0:axes.len { ax2.push(axes[ai]) }
         $bt2 := []f64{}
         for bi in 0:buttons.len { bt2.push(buttons[bi]) }
-        vm.gamepads.push(JsGamepadState{id: id + "", index: index, connected: true, mapping: "standard", axes: ax2, buttons: bt2, timestamp: ts})
+        vm.plat.gamepads.push(JsGamepadState{id: id + "", index: index, connected: true, mapping: "standard", axes: ax2, buttons: bt2, timestamp: ts})
     }
-    idx_use := hcore.aq_sel_i(found >= 0, found, vm.gamepads.len - 1)
+    idx_use := hcore.aq_sel_i(found >= 0, found, vm.plat.gamepads.len - 1)
     gp_v := js_v060_make_gamepad_obj(vm, idx_use)
     ev := js_make_ev_obj(vm, "gamepadconnected", false, false)
     js_obj_set(vm, ev, "__ctor", jv_str("GamepadEvent"))
@@ -1167,15 +1121,15 @@ pub fn js_v060_connect_gamepad(vm $&JsVm, id string, index int, axes &[]f64, but
 
 pub fn js_v060_disconnect_gamepad(vm $&JsVm, index int) {
     $found := -1
-    for i in 0:vm.gamepads.len {
-        if vm.gamepads[i].index == index {
+    for i in 0:vm.plat.gamepads.len {
+        if vm.plat.gamepads[i].index == index {
             found = i
             <-
         }
     }
     if found < 0 { << }
     gp_v := js_v060_make_gamepad_obj(vm, found)
-    vm.gamepads[found].connected = false
+    vm.plat.gamepads[found].connected = false
     ev := js_make_ev_obj(vm, "gamepaddisconnected", false, false)
     js_obj_set(vm, ev, "__ctor", jv_str("GamepadEvent"))
     js_obj_set(vm, ev, "gamepad", gp_v)
@@ -1183,11 +1137,11 @@ pub fn js_v060_disconnect_gamepad(vm $&JsVm, index int) {
 }
 
 pub fn js_v060_set_geo_override(vm $&JsVm, lat f64, lon f64, acc f64, err_code int) {
-    vm.geo_has_override = true
-    vm.geo_lat = lat
-    vm.geo_lon = lon
-    vm.geo_acc = hcore.aq_sel_f(acc > 0.0, acc, 10.0)
-    vm.geo_err_code = err_code
+    vm.plat.geo_has_override = true
+    vm.plat.geo_lat = lat
+    vm.plat.geo_lon = lon
+    vm.plat.geo_acc = hcore.aq_sel_f(acc > 0.0, acc, 10.0)
+    vm.plat.geo_err_code = err_code
 }
 
 pub fn js_v060_webauthn_add_cred_raw(vm $&JsVm, rp_id string, cred_id_b64 string, user_name string, alg int) bool {
@@ -1204,7 +1158,7 @@ pub fn js_v060_webauthn_add_cred_raw(vm $&JsVm, rp_id string, cred_id_b64 string
         if ok { pub_k = js_v060_ecdsa_pub(&priv, $&ok) }
     }
     if !ok { << false }
-    vm.webauthn_creds.push(JsWebAuthnCred{
+    vm.plat.webauthn_creds.push(JsWebAuthnCred{
         id: cid, rp_id: rp_id + "", user_id: user_name + "", user_name: user_name + "",
         display_name: user_name + "", alg: alg, priv_key: priv, pub_key: pub_k,
         sign_count: 1, is_resident: true, transports: "internal"
@@ -1214,8 +1168,8 @@ pub fn js_v060_webauthn_add_cred_raw(vm $&JsVm, rp_id string, cred_id_b64 string
 
 pub fn js_v060_webauthn_creds_json(vm &JsVm, rp_id &string) string {
     $parts := []string{}
-    for i in 0:vm.webauthn_creds.len {
-        c := &vm.webauthn_creds[i]
+    for i in 0:vm.plat.webauthn_creds.len {
+        c := &vm.plat.webauthn_creds[i]
         if rp_id.len > 0 && c.rp_id != *rp_id { -> }
         cid_b64 := js_v060_b64url_enc(&c.id)
         uh_b64 := js_v060_b64url_enc(&c.user_id)
@@ -1229,16 +1183,16 @@ pub fn js_v060_webauthn_creds_json(vm &JsVm, rp_id &string) string {
 
 pub fn js_v060_webauthn_clear(vm $&JsVm, rp_id &string) {
     if rp_id.len == 0 {
-        vm.webauthn_creds = []JsWebAuthnCred{}
+        vm.plat.webauthn_creds = []JsWebAuthnCred{}
         <<
     }
     $keep := []JsWebAuthnCred{}
-    for i in 0:vm.webauthn_creds.len {
-        if vm.webauthn_creds[i].rp_id != *rp_id {
-            keep.push(vm.webauthn_creds[i])
+    for i in 0:vm.plat.webauthn_creds.len {
+        if vm.plat.webauthn_creds[i].rp_id != *rp_id {
+            keep.push(vm.plat.webauthn_creds[i])
         }
     }
-    vm.webauthn_creds = keep
+    vm.plat.webauthn_creds = keep
 }
 
 // ============================================================
@@ -1300,10 +1254,10 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
             js_v060_emit_report(vm, "csp-violation", body)
             << js_throw_error(vm, "TypeError", "TrustedType policy '" + pname + "' violates CSP")
         }
-        if !js_v060_csp_allows_tt_dup(vm) && js_v060_u8_slice_contains_str(&vm.tt_policy_names, &pname) {
+        if !js_v060_csp_allows_tt_dup(vm) && js_v060_u8_slice_contains_str(&vm.plat.tt_policy_names, &pname) {
             << js_throw_error(vm, "TypeError", "Policy with name '" + pname + "' already exists")
         }
-        vm.tt_policy_names.push(pname + "")
+        vm.plat.tt_policy_names.push(pname + "")
         pol := js_new_obj(vm, -1)
         js_obj_set(vm, pol, "__ctor", jv_str("TrustedTypePolicy"))
         js_obj_set(vm, pol, "name", jv_str(pname + ""))
@@ -1317,9 +1271,9 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         js_obj_set(vm, pol, "createScript", jv_native("v6o.tt.policyScript", pol))
         js_obj_set(vm, pol, "createScriptURL", jv_native("v6o.tt.policyScriptURL", pol))
         if pname == "default" {
-            vm.tt_default_oid = pol
-            if vm.trusted_types_oid >= 0 {
-                js_obj_set(vm, vm.trusted_types_oid, "defaultPolicy", jv_obj(pol))
+            vm.plat.tt_default_oid = pol
+            if vm.plat.trusted_types_oid >= 0 {
+                js_obj_set(vm, vm.plat.trusted_types_oid, "defaultPolicy", jv_obj(pol))
             }
         }
         << jv_obj(pol)
@@ -1433,7 +1387,7 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         js_obj_set(vm, oo, "observe", jv_native("v6o.ro.observe", oo))
         js_obj_set(vm, oo, "disconnect", jv_native("v6o.ro.disconnect", oo))
         js_obj_set(vm, oo, "takeRecords", jv_native("v6o.ro.takeRecords", oo))
-        vm.report_obs_oids.push(oo)
+        vm.plat.report_obs_oids.push(oo)
         << jv_obj(oo)
     }
     if *nm == "v6o.ro.observe" {
@@ -1443,10 +1397,10 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
                 js_obj_set(vm, aux, "__v6_obs_buffered", jv_bool(false))
                 tv := js_obj_get(vm, aux, &"__v6_obs_types")
                 qv := js_obj_get(vm, aux, &"__v6_obs_queue")
-                for ri in 0:vm.report_entries.len {
-                    ent_type := vm.report_entries[ri].rtype + ""
-                    ent_url := vm.report_entries[ri].url + ""
-                    ent_body := vm.report_entries[ri].body_oid
+                for ri in 0:vm.plat.report_entries.len {
+                    ent_type := vm.plat.report_entries[ri].rtype + ""
+                    ent_url := vm.plat.report_entries[ri].url + ""
+                    ent_body := vm.plat.report_entries[ri].body_oid
                     $matched := true
                     if tv.kind == JS_ARR && tv.id >= 0 && tv.id < vm.arrs.len && vm.arrs[tv.id].items.len > 0 {
                         matched = false
@@ -1582,7 +1536,7 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         js_obj_set(vm, cw, "requestClose", jv_native("v6o.cw.requestClose", cw))
         js_obj_set(vm, cw, "close", jv_native("v6o.cw.close", cw))
         js_obj_set(vm, cw, "destroy", jv_native("v6o.cw.destroy", cw))
-        vm.close_watchers.push(cw)
+        vm.plat.close_watchers.push(cw)
         << jv_obj(cw)
     }
     if *nm == "v6o.cw.requestClose" {
@@ -1619,7 +1573,7 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         if hdom.js_dom_has_attr(&vm.dom, vid, "disablepictureinpicture") {
             << js_v060_rej_dom(vm, "InvalidStateError", 11, "Picture-in-Picture disabled for this video")
         }
-        vm.pip_elem_nid = vid
+        vm.plat.pip_elem_nid = vid
         pw := js_new_obj(vm, -1)
         js_obj_set(vm, pw, "__ctor", jv_str("PictureInPictureWindow"))
         js_obj_set(vm, pw, "width", jv_num(480.0))
@@ -1627,19 +1581,19 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         js_obj_set(vm, pw, "addEventListener", jv_native("et.add", pw))
         js_obj_set(vm, pw, "removeEventListener", jv_native("et.remove", pw))
         js_obj_set(vm, pw, "dispatchEvent", jv_native("et.dispatch", pw))
-        vm.pip_win_oid = pw
+        vm.plat.pip_win_oid = pw
         ev := js_make_ev_obj(vm, "enterpictureinpicture", true, false)
         js_obj_set(vm, ev, "pictureInPictureWindow", jv_obj(pw))
         _ := js_dispatch_dom_ev_obj(vm, vid, ev, "enterpictureinpicture", true)
         << js_v060_res_prom(vm, jv_obj(pw))
     }
     if *nm == "v6n.doc.exitPiP" {
-        if vm.pip_elem_nid < 0 {
+        if vm.plat.pip_elem_nid < 0 {
             << js_v060_rej_dom(vm, "InvalidStateError", 11, "No Picture-in-Picture element")
         }
-        vid := vm.pip_elem_nid
-        vm.pip_elem_nid = -1
-        vm.pip_win_oid = -1
+        vid := vm.plat.pip_elem_nid
+        vm.plat.pip_elem_nid = -1
+        vm.plat.pip_win_oid = -1
         if vid >= 0 && vid < vm.dom.nodes.len {
             ev := js_make_ev_obj(vm, "leavepictureinpicture", true, false)
             _ := js_dispatch_dom_ev_obj(vm, vid, ev, "leavepictureinpicture", true)
@@ -1696,8 +1650,8 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
     if *nm == "v6n.speech.speak" {
         if args.len >= 1 && args[0].kind == JS_OBJ {
             uoid := args[0].id
-            vm.speech_queue.push(uoid)
-            vm.speech_speaking = true
+            vm.plat.speech_queue.push(uoid)
+            vm.plat.speech_speaking = true
             sp_v := js_obj_get(vm, vm.window_obj, &"speechSynthesis")
             if sp_v.kind == JS_OBJ {
                 js_obj_set(vm, sp_v.id, "speaking", jv_bool(true))
@@ -1724,9 +1678,9 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
                 cargs := [jv_obj(ev_e)]
                 _ := js_call_val(vm, jv_clone(&one), jv_obj(uoid), &cargs)
             }
-            vm.speech_queue = []int{}
-            vm.speech_speaking = false
-            vm.speech_paused = false
+            vm.plat.speech_queue = []int{}
+            vm.plat.speech_speaking = false
+            vm.plat.speech_paused = false
             if sp_v.kind == JS_OBJ {
                 js_obj_set(vm, sp_v.id, "speaking", jv_bool(false))
                 js_obj_set(vm, sp_v.id, "paused", jv_bool(false))
@@ -1735,9 +1689,9 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         << jv_undef()
     }
     if *nm == "v6n.speech.cancel" {
-        vm.speech_queue = []int{}
-        vm.speech_speaking = false
-        vm.speech_paused = false
+        vm.plat.speech_queue = []int{}
+        vm.plat.speech_speaking = false
+        vm.plat.speech_paused = false
         sp_v := js_obj_get(vm, vm.window_obj, &"speechSynthesis")
         if sp_v.kind == JS_OBJ {
             js_obj_set(vm, sp_v.id, "speaking", jv_bool(false))
@@ -1747,13 +1701,13 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         << jv_undef()
     }
     if *nm == "v6n.speech.pause" {
-        vm.speech_paused = true
+        vm.plat.speech_paused = true
         sp_v := js_obj_get(vm, vm.window_obj, &"speechSynthesis")
         if sp_v.kind == JS_OBJ { js_obj_set(vm, sp_v.id, "paused", jv_bool(true)) }
         << jv_undef()
     }
     if *nm == "v6n.speech.resume" {
-        vm.speech_paused = false
+        vm.plat.speech_paused = false
         sp_v := js_obj_get(vm, vm.window_obj, &"speechSynthesis")
         if sp_v.kind == JS_OBJ { js_obj_set(vm, sp_v.id, "paused", jv_bool(false)) }
         << jv_undef()
@@ -1775,9 +1729,9 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
     }
     if *nm == "v6n.nav.getGamepads" {
         $items := [jv_null(), jv_null(), jv_null(), jv_null()]
-        for i in 0:vm.gamepads.len {
-            idx := vm.gamepads[i].index
-            if idx >= 0 && idx < 4 && vm.gamepads[i].connected {
+        for i in 0:vm.plat.gamepads.len {
+            idx := vm.plat.gamepads[i].index
+            if idx >= 0 && idx < 4 && vm.plat.gamepads[i].connected {
                 items[idx] = js_v060_make_gamepad_obj(vm, i)
             }
         }
@@ -1860,14 +1814,14 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
     }
     if *nm == "v6n.geo.getCurrentPosition" || *nm == "v6n.geo.watchPosition" {
         is_watch := *nm == "v6n.geo.watchPosition"
-        wid := vm.next_geo_watch_id
-        if is_watch { vm.next_geo_watch_id += 1 }
+        wid := vm.plat.next_geo_watch_id
+        if is_watch { vm.plat.next_geo_watch_id += 1 }
         if args.len >= 1 && (args[0].kind == JS_FUNC || args[0].kind == JS_NATIVE) {
-            if vm.geo_has_override && vm.geo_err_code == 0 {
+            if vm.plat.geo_has_override && vm.plat.geo_err_code == 0 {
                 coords := js_new_obj(vm, -1)
-                js_obj_set(vm, coords, "latitude", jv_num(vm.geo_lat))
-                js_obj_set(vm, coords, "longitude", jv_num(vm.geo_lon))
-                js_obj_set(vm, coords, "accuracy", jv_num(vm.geo_acc))
+                js_obj_set(vm, coords, "latitude", jv_num(vm.plat.geo_lat))
+                js_obj_set(vm, coords, "longitude", jv_num(vm.plat.geo_lon))
+                js_obj_set(vm, coords, "accuracy", jv_num(vm.plat.geo_acc))
                 js_obj_set(vm, coords, "altitude", jv_null())
                 js_obj_set(vm, coords, "heading", jv_null())
                 js_obj_set(vm, coords, "speed", jv_null())
@@ -1878,7 +1832,7 @@ pub fn js_v060_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
                 _ := js_call_val(vm, jv_clone(&args[0]), jv_undef(), &cargs)
             } else if args.len >= 2 && (args[1].kind == JS_FUNC || args[1].kind == JS_NATIVE) {
                 err_o := js_new_obj(vm, -1)
-                code := hcore.aq_sel_i(vm.geo_has_override && vm.geo_err_code > 0, vm.geo_err_code, 2)
+                code := hcore.aq_sel_i(vm.plat.geo_has_override && vm.plat.geo_err_code > 0, vm.plat.geo_err_code, 2)
                 js_obj_set(vm, err_o, "code", jv_num(f64(code)))
                 js_obj_set(vm, err_o, "message", jv_str("Geolocation position unavailable"))
                 eargs := [jv_obj(err_o)]
@@ -2103,7 +2057,7 @@ fn js_v070_init_globals(vm $&JsVm, win int, genv int, nav int, subtle int) {
     js_obj_set(vm, vvp, "addEventListener", jv_native("et.add", vvp))
     js_obj_set(vm, vvp, "removeEventListener", jv_native("et.remove", vvp))
     js_obj_set(vm, vvp, "dispatchEvent", jv_native("et.dispatch", vvp))
-    vm.visual_vp_oid = vvp
+    vm.plat.visual_vp_oid = vvp
     js_bind_global(vm, win, genv, "visualViewport", jv_obj(vvp))
     js_bind_global(vm, win, genv, "VisualViewport", jv_native("VisualViewport", 0))
 
@@ -2132,7 +2086,7 @@ fn js_v070_init_globals(vm $&JsVm, win int, genv int, nav int, subtle int) {
 // ============================================================
 
 pub fn js_v070_sync_visual_viewport_size(vm $&JsVm, vw int, vh int) {
-    oid := vm.visual_vp_oid
+    oid := vm.plat.visual_vp_oid
     if oid < 0 || oid >= vm.objs.len { << }
     w_v := f64(hcore.aq_max_i(320, vw))
     h_v := f64(hcore.aq_max_i(80, vh))
@@ -2152,7 +2106,7 @@ pub fn js_v070_sync_visual_viewport_size(vm $&JsVm, vw int, vh int) {
 }
 
 pub fn js_v070_sync_visual_viewport_scroll(vm $&JsVm, sx int, sy int) {
-    oid := vm.visual_vp_oid
+    oid := vm.plat.visual_vp_oid
     if oid < 0 || oid >= vm.objs.len { << }
     x_v := f64(hcore.aq_max_i(0, sx))
     y_v := f64(hcore.aq_max_i(0, sy))
@@ -2172,8 +2126,8 @@ pub fn js_v070_sync_visual_viewport_scroll(vm $&JsVm, sx int, sy int) {
 }
 
 pub fn js_v070_is_blob_revoked(vm &JsVm, bid int) bool {
-    for i in 0:vm.revoked_blob_ids.len {
-        if vm.revoked_blob_ids[i] == bid { << true }
+    for i in 0:vm.plat.revoked_blob_ids.len {
+        if vm.plat.revoked_blob_ids[i] == bid { << true }
     }
     << false
 }
@@ -2194,16 +2148,16 @@ fn js_v070_record_initial_vitals(vm $&JsVm) {
 }
 
 fn js_v070_drain_tasks(vm $&JsVm) {
-    if vm.sched_tasks.len == 0 { << }
+    if vm.plat.sched_tasks.len == 0 { << }
     for _ in 0:64 {
         $best := -1
         $best_prio := 99
         $best_due := 1e30
-        for i in 0:vm.sched_tasks.len {
-            if vm.sched_tasks[i].done { -> }
-            if vm.sched_tasks[i].due_ms > vm.timer_now_ms { -> }
-            pr := vm.sched_tasks[i].priority
-            dm := vm.sched_tasks[i].due_ms
+        for i in 0:vm.plat.sched_tasks.len {
+            if vm.plat.sched_tasks[i].done { -> }
+            if vm.plat.sched_tasks[i].due_ms > vm.timer_now_ms { -> }
+            pr := vm.plat.sched_tasks[i].priority
+            dm := vm.plat.sched_tasks[i].due_ms
             if pr < best_prio || (pr == best_prio && dm < best_due) {
                 best = i
                 best_prio = pr
@@ -2211,10 +2165,10 @@ fn js_v070_drain_tasks(vm $&JsVm) {
             }
         }
         if best < 0 { <- }
-        vm.sched_tasks[best].done = true
-        cb := jv_clone(&vm.sched_tasks[best].cb)
-        prom_oid := vm.sched_tasks[best].prom_oid
-        sig_oid := vm.sched_tasks[best].sig_oid
+        vm.plat.sched_tasks[best].done = true
+        cb := jv_clone(&vm.plat.sched_tasks[best].cb)
+        prom_oid := vm.plat.sched_tasks[best].prom_oid
+        sig_oid := vm.plat.sched_tasks[best].sig_oid
         if sig_oid >= 0 && sig_oid < vm.objs.len && js_obj_get(vm, sig_oid, &"aborted").b {
             rsn := js_obj_get(vm, sig_oid, &"reason")
             eff_r := hcore.aq_sel_i(rsn.kind != JS_UNDEF, 1, 0)
@@ -2245,34 +2199,34 @@ fn js_v070_drain_tasks(vm $&JsVm) {
         js_drain_microtasks(vm)
     }
     $keep := []JsSchedTask{}
-    for i in 0:vm.sched_tasks.len {
-        if !vm.sched_tasks[i].done {
+    for i in 0:vm.plat.sched_tasks.len {
+        if !vm.plat.sched_tasks[i].done {
             keep.push(JsSchedTask{
-                id: vm.sched_tasks[i].id,
-                priority: vm.sched_tasks[i].priority,
-                cb: jv_clone(&vm.sched_tasks[i].cb),
-                prom_oid: vm.sched_tasks[i].prom_oid,
-                sig_oid: vm.sched_tasks[i].sig_oid,
-                due_ms: vm.sched_tasks[i].due_ms,
+                id: vm.plat.sched_tasks[i].id,
+                priority: vm.plat.sched_tasks[i].priority,
+                cb: jv_clone(&vm.plat.sched_tasks[i].cb),
+                prom_oid: vm.plat.sched_tasks[i].prom_oid,
+                sig_oid: vm.plat.sched_tasks[i].sig_oid,
+                due_ms: vm.plat.sched_tasks[i].due_ms,
                 done: false
             })
         }
     }
-    vm.sched_tasks = keep
+    vm.plat.sched_tasks = keep
 }
 
 fn js_v070_drain_idle(vm $&JsVm) {
-    if vm.idle_cbs.len == 0 { << }
+    if vm.plat.idle_cbs.len == 0 { << }
     $run_list := []JsVal{}
     $run_to := []bool{}
-    for i in 0:vm.idle_cbs.len {
-        if !vm.idle_cbs[i].canceled {
-            vm.idle_cbs[i].canceled = true
-            run_list.push(jv_clone(&vm.idle_cbs[i].cb))
-            run_to.push(vm.idle_cbs[i].timeout_ms > 0.0 && vm.timer_now_ms >= vm.idle_cbs[i].timeout_ms)
+    for i in 0:vm.plat.idle_cbs.len {
+        if !vm.plat.idle_cbs[i].canceled {
+            vm.plat.idle_cbs[i].canceled = true
+            run_list.push(jv_clone(&vm.plat.idle_cbs[i].cb))
+            run_to.push(vm.plat.idle_cbs[i].timeout_ms > 0.0 && vm.timer_now_ms >= vm.plat.idle_cbs[i].timeout_ms)
         }
     }
-    vm.idle_cbs = []JsIdleCb{}
+    vm.plat.idle_cbs = []JsIdleCb{}
     for i in 0:run_list.len {
         dl := js_new_obj(vm, -1)
         js_obj_set(vm, dl, "__ctor", jv_str("IdleDeadline"))
@@ -2679,9 +2633,9 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
             }
         }
         prom := js_make_promise(vm)
-        tid := vm.next_sched_id
-        vm.next_sched_id += 1
-        vm.sched_tasks.push(JsSchedTask{
+        tid := vm.plat.next_sched_id
+        vm.plat.next_sched_id += 1
+        vm.plat.sched_tasks.push(JsSchedTask{
             id: tid,
             priority: js_v070_priority_rank(&prio),
             cb: jv_clone(&args[0]),
@@ -2694,9 +2648,9 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
     }
     if *nm == "v7n.sched.yield" {
         prom := js_make_promise(vm)
-        tid := vm.next_sched_id
-        vm.next_sched_id += 1
-        vm.sched_tasks.push(JsSchedTask{
+        tid := vm.plat.next_sched_id
+        vm.plat.next_sched_id += 1
+        vm.plat.sched_tasks.push(JsSchedTask{
             id: tid,
             priority: 1,
             cb: jv_undef(),
@@ -2718,16 +2672,16 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
             tv := js_obj_get(vm, args[1].id, &"timeout")
             if tv.kind == JS_NUM && tv.n > 0.0 { to = vm.timer_now_ms + tv.n }
         }
-        iid := vm.next_idle_id
-        vm.next_idle_id += 1
-        vm.idle_cbs.push(JsIdleCb{id: iid, cb: jv_clone(&args[0]), timeout_ms: to, canceled: false})
+        iid := vm.plat.next_idle_id
+        vm.plat.next_idle_id += 1
+        vm.plat.idle_cbs.push(JsIdleCb{id: iid, cb: jv_clone(&args[0]), timeout_ms: to, canceled: false})
         << jv_num(f64(iid))
     }
     if *nm == "cancelIdleCallback" {
         cid := js_arg_int(args, 0, -1)
-        for i in 0:vm.idle_cbs.len {
-            if vm.idle_cbs[i].id == cid {
-                vm.idle_cbs[i].canceled = true
+        for i in 0:vm.plat.idle_cbs.len {
+            if vm.plat.idle_cbs[i].id == cid {
+                vm.plat.idle_cbs[i].canceled = true
                 <-
             }
         }
@@ -2854,7 +2808,7 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
             bid := hcore.br_parse_px_int(&bid_s, -1)
             if bid >= 0 {
                 if !js_v070_is_blob_revoked(vm, bid) {
-                    vm.revoked_blob_ids.push(bid)
+                    vm.plat.revoked_blob_ids.push(bid)
                 }
                 if bid < vm.blobs.len {
                     vm.blobs[bid] = ""
@@ -2869,8 +2823,8 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         << js_v060_res_prom(vm, jv_str("granted"))
     }
     if *nm == "v7o.push.getSubscription" {
-        if vm.push_sub_oid >= 0 && vm.push_sub_oid < vm.objs.len {
-            << js_v060_res_prom(vm, jv_obj(vm.push_sub_oid))
+        if vm.plat.push_sub_oid >= 0 && vm.plat.push_sub_oid < vm.objs.len {
+            << js_v060_res_prom(vm, jv_obj(vm.plat.push_sub_oid))
         }
         << js_v060_res_prom(vm, jv_null())
     }
@@ -2892,7 +2846,7 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         js_obj_set(vm, sub, "getKey", jv_native("v7o.pushsub.getKey", sub))
         js_obj_set(vm, sub, "toJSON", jv_native("v7o.pushsub.toJSON", sub))
         js_obj_set(vm, sub, "unsubscribe", jv_native("v7o.pushsub.unsubscribe", sub))
-        vm.push_sub_oid = sub
+        vm.plat.push_sub_oid = sub
         << js_v060_res_prom(vm, jv_obj(sub))
     }
     if *nm == "v7o.pushsub.getKey" {
@@ -2924,20 +2878,20 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
         << jv_obj(jo)
     }
     if *nm == "v7o.pushsub.unsubscribe" {
-        if vm.push_sub_oid == aux { vm.push_sub_oid = -1 }
+        if vm.plat.push_sub_oid == aux { vm.plat.push_sub_oid = -1 }
         << js_v060_res_prom(vm, jv_bool(true))
     }
     if *nm == "v7n.sync.register" {
         tag := js_arg_str(vm, args, 0, "")
         if tag.len == 0 { << js_v060_rej_type(vm, "sync.register requires a tag") }
-        if !js_v060_u8_slice_contains_str(&vm.sync_tags, &tag) {
-            vm.sync_tags.push(tag + "")
+        if !js_v060_u8_slice_contains_str(&vm.plat.sync_tags, &tag) {
+            vm.plat.sync_tags.push(tag + "")
         }
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v7n.sync.getTags" {
         $tags := []string{}
-        for i in 0:vm.sync_tags.len { tags.push(vm.sync_tags[i] + "") }
+        for i in 0:vm.plat.sync_tags.len { tags.push(vm.plat.sync_tags[i] + "") }
         << js_v060_res_prom(vm, js_v060_make_str_arr(vm, &tags))
     }
 
@@ -3034,13 +2988,13 @@ pub fn js_v070_handle_native(vm $&JsVm, nm &string, aux int, this_v &JsVal, args
     if *nm == "v7n.nav.setAppBadge" {
         $cnt := 0
         if args.len >= 1 && args[0].kind == JS_NUM { cnt = int(args[0].n) }
-        vm.app_badge_count = hcore.aq_max_i(0, cnt)
-        vm.app_badge_set = true
+        vm.plat.app_badge_count = hcore.aq_max_i(0, cnt)
+        vm.plat.app_badge_set = true
         << js_v060_res_prom(vm, jv_undef())
     }
     if *nm == "v7n.nav.clearAppBadge" {
-        vm.app_badge_count = 0
-        vm.app_badge_set = false
+        vm.plat.app_badge_count = 0
+        vm.plat.app_badge_set = false
         << js_v060_res_prom(vm, jv_undef())
     }
 

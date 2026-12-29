@@ -1,0 +1,622 @@
+@"github.com/xu-language/horizon/engine"
+
+hcore #"github.com/xu-language/horizon/core"
+hdom #"github.com/xu-language/horizon/dom"
+himg #"github.com/xu-language/horizon/img"
+hnet #"github.com/xu-language/horizon/net"
+hjs #"github.com/xu-language/horizon/js"
+#strings
+#time
+
+pub fn (v &WebView) current_url() string {
+    << v.url + ""
+}
+
+pub fn (v &WebView) page_title() string {
+    << v.title + ""
+}
+
+pub fn (v &WebView) html() string {
+    if v.dom_html_dirty && v.js_vm.dom.nodes.len > 0 {
+        << hdom.js_dom_serialize(&v.js_vm.dom)
+    }
+    if v.dom_html.len > 0 { << v.dom_html + "" }
+    << v.raw_html + ""
+}
+
+pub fn (v &WebView) text_content() string {
+    if v.js_vm.dom.nodes.len == 0 { << "" }
+    nid := hcore.aq_sel_i(v.js_vm.dom.body_id >= 0, v.js_vm.dom.body_id, 0)
+    << hdom.js_dom_get_text(&v.js_vm.dom, nid)
+}
+
+pub fn (v &WebView) diagnostics() EngineDiagSnapshot {
+    soft_errs := v.health_st.soft_errors + hcore.aq_sel_i(v.css_cache.soft_truncated, 1, 0)
+    soft_tr := v.health_st.soft_truncated || v.js_vm.dom.soft_truncated || v.css_cache.soft_truncated
+    disp_cnt := hcore.aq_sel_i(v.display_list.items.len > 0, v.display_list.items.len, v.boxes.len + v.bars.len + v.imgs.len + v.lines.len)
+    << EngineDiagSnapshot{
+        url: v.url + "",
+        title: v.title + "",
+        status_code: v.status_code,
+        remote_ip: v.remote_ip + "",
+        tls_verified: v.tls_verified,
+        dom_nodes: v.js_vm.dom.nodes.len,
+        scripts_ran: v.js_vm.scripts_ran,
+        boxes: v.boxes.len,
+        lines: v.lines.len,
+        imgs: v.imgs.len,
+        content_h: v.content_h,
+        last_err: v.last_err + "",
+        console_count: v.js_vm.console_logs.len,
+        media_count: v.js_vm.media_players.len,
+        webrtc_count: v.js_vm.rtc_peers.len,
+        img_cache_bytes: himg.br_cache_total_bytes(&v.img_cache),
+        soft_errors: soft_errs,
+        soft_truncated: soft_tr,
+        preloaded_assets: v.preloaded_assets,
+        bridge_batched_ops: v.js_vm.bridge_batched_ops,
+        display_items: disp_cnt,
+        dirty_tiles_painted: v.dirty_tiles_painted,
+        batch2d_draws: v.batch2d_draws
+    }
+}
+
+pub fn (v &WebView) diagnostics_json() string {
+    d := v.diagnostics()
+    u_q := eng_json_escape(&d.url)
+    t_q := eng_json_escape(&d.title)
+    ip_q := eng_json_escape(&d.remote_ip)
+    err_q := eng_json_escape(&d.last_err)
+    h_name := engine_health_name(v.health_st.status)
+    tv_s := hcore.aq_sel_s(d.tls_verified, "true", "false")
+    ff_s := engine_form_factor_name(v.cfg.form_factor)
+    tc_s := hcore.aq_sel_s(v.cfg.touch_enabled, "true", "false")
+    soft_tr := hcore.aq_sel_s(d.soft_truncated, "true", "false")
+    << "{\"url\":\"" + u_q + "\"," +
+        "\"title\":\"" + t_q + "\"," +
+        "\"status_code\":" + str(d.status_code) + "," +
+        "\"remote_ip\":\"" + ip_q + "\"," +
+        "\"tls_verified\":" + tv_s + "," +
+        "\"form_factor\":\"" + ff_s + "\"," +
+        "\"touch_enabled\":" + tc_s + "," +
+        "\"dom_nodes\":" + str(d.dom_nodes) + "," +
+        "\"scripts_ran\":" + str(d.scripts_ran) + "," +
+        "\"boxes\":" + str(d.boxes) + "," +
+        "\"lines\":" + str(d.lines) + "," +
+        "\"imgs\":" + str(d.imgs) + "," +
+        "\"content_h\":" + str(d.content_h) + "," +
+        "\"health\":\"" + h_name + "\"," +
+        "\"consecutive_errors\":" + str(v.health_st.consecutive_errors) + "," +
+        "\"total_errors\":" + str(v.health_st.total_errors) + "," +
+        "\"trip_count\":" + str(v.health_st.trip_count) + "," +
+        "\"soft_errors\":" + str(d.soft_errors) + "," +
+        "\"soft_truncated\":" + soft_tr + "," +
+        "\"preloaded_assets\":" + str(d.preloaded_assets) + "," +
+        "\"bridge_batched_ops\":" + str(d.bridge_batched_ops) + "," +
+        "\"display_items\":" + str(d.display_items) + "," +
+        "\"dirty_tiles_painted\":" + str(d.dirty_tiles_painted) + "," +
+        "\"batch2d_draws\":" + str(d.batch2d_draws) + "," +
+        "\"cache_hits\":" + str(v.http_cache.hits) + "," +
+        "\"cache_misses\":" + str(v.http_cache.misses) + "," +
+        "\"cache_revals\":" + str(v.http_cache.revals) + "," +
+        "\"cache_entries\":" + str(v.http_cache.entries.len) + "," +
+        "\"last_err\":\"" + err_q + "\"}"
+}
+
+fn eng_dom_root_id(v &WebView) int {
+    if v.js_vm.dom.nodes.len == 0 { << -1 }
+    if v.js_vm.dom.doc_id >= 0 { << v.js_vm.dom.doc_id }
+    if v.js_vm.dom.html_id >= 0 { << v.js_vm.dom.html_id }
+    << 0
+}
+
+pub fn (v &WebView) query_selector_nid(sel &string) int {
+    if sel.len == 0 { << -1 }
+    root_id := eng_dom_root_id(v)
+    if root_id < 0 { << -1 }
+    << hdom.js_dom_query_one(&v.js_vm.dom, root_id, sel)
+}
+
+pub fn (v &WebView) query_selector_exists(sel &string) bool {
+    << v.query_selector_nid(sel) >= 0
+}
+
+pub fn (v &WebView) query_selector_text(sel &string) string {
+    nid := v.query_selector_nid(sel)
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len { << "" }
+    << hdom.js_dom_get_text(&v.js_vm.dom, nid)
+}
+
+pub fn (v &WebView) query_selector_attr(sel &string, attr &string) string {
+    nid := v.query_selector_nid(sel)
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len || attr.len == 0 { << "" }
+    << hdom.js_dom_get_attr(&v.js_vm.dom, nid, *attr + "")
+}
+
+pub fn (v &WebView) query_selector_count(sel &string) int {
+    if sel.len == 0 { << 0 }
+    root_id := eng_dom_root_id(v)
+    if root_id < 0 { << 0 }
+    hits := hdom.js_dom_query_all(&v.js_vm.dom, root_id, sel)
+    << hits.len
+}
+
+pub fn (v $&WebView) wait_for_selector(sel &string, max_ticks int, step_ms int) bool {
+    if v.query_selector_exists(sel) { << true }
+    $limit := max_ticks
+    if limit <= 0 { limit = 1 }
+    if limit > 500 { limit = 500 }
+    $dt := step_ms
+    if dt <= 0 { dt = 16 }
+    for _ in 0:limit {
+        if hjs.js_has_pending_async_net(&v.js_vm) {
+            time.sleep(6 * time.millisecond())
+        }
+        _ := v.tick(dt)
+        if v.query_selector_exists(sel) { << true }
+    }
+    << false
+}
+
+pub fn eng_format_har_json(net_log &[]hcore.AqNetLogEntry) string {
+    $entries := ""
+    for i in 0:net_log.len {
+        e := &net_log[i]
+        if i > 0 { entries.push_str(",") }
+        entries = entries + "{\"request\":{\"method\":\"" + eng_json_escape(&e.method) + "\"," +
+            "\"url\":\"" + eng_json_escape(&e.url) + "\"}," +
+            "\"response\":{\"status\":" + str(e.status) + "," +
+            "\"bodySize\":" + str(e.bytes) + "}," +
+            "\"serverIPAddress\":\"" + eng_json_escape(&e.remote_ip) + "\"," +
+            "\"_hops\":" + str(e.hops) + "," +
+            "\"_setCookieCount\":" + str(e.set_ck_cnt) + "," +
+            "\"_tlsVerified\":" + hcore.aq_sel_s(e.tls_verified, "true", "false") + "}"
+    }
+    << "{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"Horizon\",\"version\":\"0.20.0\"},\"entries\":[" + entries + "]}}"
+}
+
+pub fn (v &WebView) export_har_json() string {
+    << eng_format_har_json(&v.net_log)
+}
+
+pub fn (v $&WebView) click_selector(sel &string) bool {
+    raw_nid := v.query_selector_nid(sel)
+    if raw_nid < 0 || raw_nid >= v.js_vm.dom.nodes.len { << false }
+    nid := eng_resolve_label_target(v, raw_nid)
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len { << false }
+    tag_l := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[nid].tag)
+    if !v.cfg.enable_js && tag_l == "input" {
+        type_raw := hdom.js_dom_get_attr(&v.js_vm.dom, nid, "type")
+        type_l := hcore.br_to_lower_ascii(&type_raw)
+        if type_l == "checkbox" {
+            is_chk := !hdom.js_dom_is_checked(&v.js_vm.dom, nid)
+            hdom.js_dom_set_checked($&v.js_vm.dom, nid, is_chk)
+            v.js_vm.dom.dirty = true
+        }
+    }
+    $href := ""
+    $cur_id := nid
+    for _ in 0:6 {
+        if cur_id < 0 || cur_id >= v.js_vm.dom.nodes.len { <- }
+        ct_l := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[cur_id].tag)
+        if ct_l == "a" && hdom.js_dom_has_attr(&v.js_vm.dom, cur_id, "href") {
+            href = hdom.js_dom_get_attr(&v.js_vm.dom, cur_id, "href")
+            <-
+        }
+        cur_id = v.js_vm.dom.nodes[cur_id].parent
+    }
+    $prevented := false
+    if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED {
+        v.last_err = ""
+        prevented = hjs.js_dispatch_click($&v.js_vm, nid)
+        if tag_l == "input" && hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&v.js_vm.dom, nid, "type")) == "checkbox" {
+            if hdom.js_dom_is_checked(&v.js_vm.dom, nid) {
+                hdom.js_dom_set_attr($&v.js_vm.dom, nid, "checked", "checked")
+            } else {
+                hdom.js_dom_remove_attr($&v.js_vm.dom, nid, "checked")
+            }
+        }
+        eng_collect_host_messages(v)
+        v.last_err = v.js_vm.last_err + ""
+        if v.last_err.len > 0 {
+            _ := eng_health_record_error($&v.health_st, &v.last_err, v.cfg.max_consecutive_errors)
+        } else if v.js_vm.dom.nodes.len > v.cfg.max_dom_nodes {
+            v.last_err = "dom_node_budget_exceeded"
+            _ := eng_health_record_error($&v.health_st, &v.last_err, v.cfg.max_consecutive_errors)
+        } else {
+            eng_health_record_ok($&v.health_st)
+        }
+        if v.js_vm.dom.dirty {
+            v.dom_html_dirty = true
+            v.js_vm.dom.dirty = false
+            v.layout_dirty = true
+            eng_sync_title(v)
+        }
+        if v.js_vm.has_pending_scroll {
+            psy_t := v.js_vm.pending_scroll_y
+            psx_t := v.js_vm.pending_scroll_x
+            v.js_vm.has_pending_scroll = false
+            v.scroll_to(psy_t)
+            hjs.js_set_scroll_pos($&v.js_vm, psx_t, v.scroll_y)
+        }
+        if v.js_vm.pending_nav.len > 0 {
+            pnav := v.js_vm.pending_nav + ""
+            v.js_vm.pending_nav = ""
+            res_p := hcore.br_resolve_url(&v.url, &pnav)
+            if res_p.len > 0 && hcore.br_is_allowed_target_url(&v.url, &res_p) {
+                << eng_navigate_internal(v, res_p, true, true)
+            }
+        }
+        if eng_drain_pending_form_sub(v) {
+            << true
+        }
+    } else if v.js_vm.dom.dirty {
+        v.dom_html_dirty = true
+        v.js_vm.dom.dirty = false
+        v.layout_dirty = true
+    }
+    if !prevented && href.len > 0 && !hcore.aq_starts_with(&href, "xjs-") {
+        if hcore.aq_starts_with(&href, "#") {
+            if v.js_vm.url.len > 0 && v.js_vm.url != v.url {
+                v.url = v.js_vm.url + ""
+            }
+            if !hcore.aq_ends_with(&v.url, href) {
+                _ := hjs.js_activate_hash_change($&v.js_vm, &href)
+                if v.js_vm.url.len > 0 { v.url = v.js_vm.url + "" }
+            }
+            if v.js_vm.dom.dirty {
+                v.dom_html_dirty = true
+                v.js_vm.dom.dirty = false
+                v.layout_dirty = true
+                eng_sync_title(v)
+            }
+            v.layout()
+            target_id := href[1:href.len]
+            for ai in 0:v.anchor_ids.len {
+                if v.anchor_ids[ai] == target_id {
+                    v.scroll_to(v.anchor_ys[ai])
+                    << true
+                }
+            }
+            << true
+        }
+        if eng_match_route(&v.routes, &href) >= 0 {
+            << eng_navigate_internal(v, href, true, true)
+        }
+        resolved := hcore.br_resolve_url(&v.url, &href)
+        if resolved.len > 0 {
+            << eng_navigate_internal(v, resolved, true, true)
+        }
+    }
+    << true
+}
+
+pub fn (v $&WebView) fill_selector(sel &string, val &string) bool {
+    nid := v.query_selector_nid(sel)
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len { << false }
+    tag_l := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[nid].tag)
+    editable := tag_l == "input" || tag_l == "textarea" || tag_l == "select" || hdom.js_dom_is_editable(&v.js_vm.dom, nid)
+    if !editable { << false }
+    is_ce := tag_l != "input" && tag_l != "textarea" && tag_l != "select"
+    if is_ce {
+        hdom.js_dom_set_text($&v.js_vm.dom, nid, *val + "")
+    } else {
+        hdom.js_dom_set_attr($&v.js_vm.dom, nid, "value", *val + "")
+    }
+    if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED {
+        v.last_err = ""
+        if is_ce {
+            _ := hjs.js_dispatch_event($&v.js_vm, nid, "input", "")
+        } else {
+            hjs.js_dispatch_input($&v.js_vm, nid, *val + "")
+        }
+        _ := hjs.js_dispatch_event($&v.js_vm, nid, "change", "")
+        eng_collect_host_messages(v)
+        v.last_err = v.js_vm.last_err + ""
+        if v.last_err.len > 0 {
+            _ := eng_health_record_error($&v.health_st, &v.last_err, v.cfg.max_consecutive_errors)
+        } else if v.js_vm.dom.nodes.len > v.cfg.max_dom_nodes {
+            v.last_err = "dom_node_budget_exceeded"
+            _ := eng_health_record_error($&v.health_st, &v.last_err, v.cfg.max_consecutive_errors)
+        } else {
+            eng_health_record_ok($&v.health_st)
+        }
+    }
+    v.dom_html_dirty = true
+    v.js_vm.dom.dirty = false
+    v.layout_dirty = true
+    eng_sync_title(v)
+    << true
+}
+
+pub fn (v &WebView) query_selector_all_json(sel &string, limit int) string {
+    if sel.len == 0 { << "[]" }
+    root_id := eng_dom_root_id(v)
+    if root_id < 0 { << "[]" }
+    hits := hdom.js_dom_query_all(&v.js_vm.dom, root_id, sel)
+    cap := hcore.aq_clamp_i(hcore.aq_sel_i(limit <= 0, 50, limit), 1, 200)
+    n := hcore.aq_min_i(hits.len, cap)
+    $arr := ""
+    for i in 0:n {
+        nid := hits[i]
+        if nid < 0 || nid >= v.js_vm.dom.nodes.len { -> }
+        if arr.len > 0 { arr.push_str(",") }
+        tag_s := v.js_vm.dom.nodes[nid].tag + ""
+        id_s := hdom.js_dom_get_attr(&v.js_vm.dom, nid, "id")
+        cls_s := hdom.js_dom_get_attr(&v.js_vm.dom, nid, "class")
+        txt_s := hdom.js_dom_get_text(&v.js_vm.dom, nid)
+        href_s := hdom.js_dom_get_attr(&v.js_vm.dom, nid, "href")
+        val_s := hdom.js_dom_get_attr(&v.js_vm.dom, nid, "value")
+        arr = arr + "{\"tag\":\"" + eng_json_escape(&tag_s) + "\"," +
+            "\"id\":\"" + eng_json_escape(&id_s) + "\"," +
+            "\"class\":\"" + eng_json_escape(&cls_s) + "\"," +
+            "\"text\":\"" + eng_json_escape(&txt_s) + "\"," +
+            "\"href\":\"" + eng_json_escape(&href_s) + "\"," +
+            "\"value\":\"" + eng_json_escape(&val_s) + "\"}"
+    }
+    << "[" + arr + "]"
+}
+
+pub fn (v &WebView) console_logs_json(limit int) string {
+    cap := hcore.aq_clamp_i(hcore.aq_sel_i(limit <= 0, 100, limit), 1, 500)
+    $filtered := []string{}
+    for i in 0:v.js_vm.console_logs.len {
+        ln := &v.js_vm.console_logs[i]
+        if hcore.aq_starts_with(ln, "__HORIZON_HOST__:") || hcore.aq_starts_with(ln, "__HORIZON_BRIDGE__:") { -> }
+        filtered.push(*ln + "")
+    }
+    start := hcore.aq_max_i(0, filtered.len - cap)
+    $arr := ""
+    for i in start:filtered.len {
+        if arr.len > 0 { arr.push_str(",") }
+        s := filtered[i] + ""
+        arr = arr + "\"" + eng_json_escape(&s) + "\""
+    }
+    << "[" + arr + "]"
+}
+
+pub fn (v $&WebView) clear_console_logs() {
+    v.js_vm.console_logs = []string{}
+    v.host_log_cursor = 0
+}
+
+pub fn (v &WebView) cookies_json() string {
+    $arr := ""
+    for i in 0:v.cookies.len {
+        c := &v.cookies[i]
+        if c.domain.len == 0 || c.name.len == 0 { -> }
+        if arr.len > 0 { arr.push_str(",") }
+        arr = arr + "{\"domain\":\"" + eng_json_escape(&c.domain) + "\"," +
+            "\"path\":\"" + eng_json_escape(&c.path) + "\"," +
+            "\"name\":\"" + eng_json_escape(&c.name) + "\"," +
+            "\"value\":\"" + eng_json_escape(&c.val) + "\"," +
+            "\"secure\":" + hcore.aq_sel_s(c.secure, "true", "false") + "," +
+            "\"http_only\":" + hcore.aq_sel_s(c.http_only, "true", "false") + "," +
+            "\"host_only\":" + hcore.aq_sel_s(c.host_only, "true", "false") + "}"
+    }
+    << "[" + arr + "]"
+}
+
+pub fn (v &WebView) local_storage_json() string {
+    n := hcore.aq_min_i(v.js_vm.ls_keys.len, v.js_vm.ls_vals.len)
+    $arr := ""
+    for i in 0:n {
+        if v.js_vm.ls_keys[i].len == 0 { -> }
+        if arr.len > 0 { arr.push_str(",") }
+        k := v.js_vm.ls_keys[i] + ""
+        val := v.js_vm.ls_vals[i] + ""
+        arr = arr + "{\"key\":\"" + eng_json_escape(&k) + "\",\"value\":\"" + eng_json_escape(&val) + "\"}"
+    }
+    << "[" + arr + "]"
+}
+
+pub fn (v $&WebView) set_local_storage(key string, val string) bool {
+    if key.len == 0 { << false }
+    $found := false
+    for i in 0:v.js_vm.ls_keys.len {
+        if v.js_vm.ls_keys[i] == key {
+            v.js_vm.ls_vals[i] = val + ""
+            found = true
+            <-
+        }
+    }
+    if !found {
+        if v.js_vm.ls_keys.len >= 256 { << false }
+        v.js_vm.ls_keys.push(key + "")
+        v.js_vm.ls_vals.push(val + "")
+    }
+    v.js_vm.ls_dirty = true
+    if !v.cfg.is_private {
+        ls_orig := hcore.br_host_from_url(&v.url)
+        if ls_orig.len > 0 {
+            hnet.br_ls_save_origin(&ls_orig, &v.js_vm.ls_keys, &v.js_vm.ls_vals)
+        }
+    }
+    << true
+}
+
+pub fn (v $&WebView) clear_local_storage() {
+    v.js_vm.ls_keys = []string{}
+    v.js_vm.ls_vals = []string{}
+    v.js_vm.ls_dirty = true
+    if !v.cfg.is_private {
+        ls_orig := hcore.br_host_from_url(&v.url)
+        if ls_orig.len > 0 {
+            hnet.br_ls_save_origin(&ls_orig, &v.js_vm.ls_keys, &v.js_vm.ls_vals)
+        }
+    }
+}
+
+pub fn (v $&WebView) wait_for_js(expr &string, max_ticks int, step_ms int) bool {
+    if !v.cfg.enable_js || expr.len == 0 || v.health_st.status == ENG_HEALTH_TRIPPED {
+        << false
+    }
+    rv0 := v.eval_js_val(expr)
+    if v.last_err.len == 0 && hjs.js_to_bool(&rv0) {
+        << true
+    }
+    limit := hcore.aq_clamp_i(max_ticks, 1, 500)
+    dt := hcore.aq_sel_i(step_ms <= 0, 16, step_ms)
+    for _ in 0:limit {
+        if v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+        _ := v.tick(dt)
+        rv := v.eval_js_val(expr)
+        if v.last_err.len == 0 && hjs.js_to_bool(&rv) {
+            << true
+        }
+    }
+    << false
+}
+
+pub fn (v $&WebView) set_input_files(selector string, names &[]string, mimes &[]string, datas &[]string) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    nid := hdom.js_dom_query_one(&v.js_vm.dom, 0, &selector)
+    if nid < 0 { << false }
+    << v.set_input_files_nid(nid, names, mimes, datas)
+}
+
+pub fn (v $&WebView) set_input_files_nid(nid int, names &[]string, mimes &[]string, datas &[]string) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    ok := hjs.js_set_file_input_files($&v.js_vm, nid, names, mimes, datas)
+    hjs.js_drain_microtasks($&v.js_vm)
+    if v.js_vm.dom.dirty {
+        v.dom_html_dirty = true
+        v.js_vm.dom.dirty = false
+        v.layout_dirty = true
+        eng_sync_title(v)
+    }
+    << ok
+}
+
+pub fn (v $&WebView) drag_and_drop(src_sel string, dst_sel string) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    src_nid := hdom.js_dom_query_one(&v.js_vm.dom, 0, &src_sel)
+    dst_nid := hdom.js_dom_query_one(&v.js_vm.dom, 0, &dst_sel)
+    if dst_nid < 0 { << false }
+    en := []string{}
+    em := []string{}
+    ed := []string{}
+    ok := hjs.js_perform_drag_drop($&v.js_vm, src_nid, dst_nid, 0, 0, &en, &em, &ed)
+    hjs.js_drain_microtasks($&v.js_vm)
+    if v.js_vm.dom.dirty {
+        v.dom_html_dirty = true
+        v.js_vm.dom.dirty = false
+        v.layout_dirty = true
+        eng_sync_title(v)
+    }
+    << ok
+}
+
+pub fn (v $&WebView) drop_files(dst_sel string, names &[]string, mimes &[]string, datas &[]string) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    dst_nid := hdom.js_dom_query_one(&v.js_vm.dom, 0, &dst_sel)
+    if dst_nid < 0 { << false }
+    ok := hjs.js_perform_drag_drop($&v.js_vm, -1, dst_nid, 0, 0, names, mimes, datas)
+    hjs.js_drain_microtasks($&v.js_vm)
+    if v.js_vm.dom.dirty {
+        v.dom_html_dirty = true
+        v.js_vm.dom.dirty = false
+        v.layout_dirty = true
+        eng_sync_title(v)
+    }
+    << ok
+}
+
+fn eng_ax_node_json(doc &hdom.JsDomDoc, nid int, focused_nid int) string {
+    ignored := hdom.js_dom_is_ax_ignored(doc, nid)
+    role := hdom.js_dom_computed_role(doc, nid)
+    name := hdom.js_dom_computed_name(doc, nid)
+    desc := hdom.js_dom_computed_description(doc, nid)
+    $props := ""
+    lv := hdom.js_dom_heading_level(doc, nid)
+    if lv > 0 {
+        props = props + "{\"name\":\"level\",\"value\":{\"type\":\"integer\",\"value\":" + str(lv) + "}}"
+    }
+    if nid >= 0 && nid < doc.nodes.len && !doc.nodes[nid].is_text {
+        ac := hdom.js_dom_get_attr(doc, nid, "aria-checked")
+        if ac.len > 0 {
+            if props.len > 0 { props = props + "," }
+            props = props + "{\"name\":\"checked\",\"value\":{\"type\":\"tristate\",\"value\":\"" + eng_json_escape(&ac) + "\"}}"
+        }
+        ad := hdom.js_dom_get_attr(doc, nid, "aria-disabled")
+        if ad == "true" || hdom.js_dom_has_attr(doc, nid, "disabled") {
+            if props.len > 0 { props = props + "," }
+            props = props + "{\"name\":\"disabled\",\"value\":{\"type\":\"boolean\",\"value\":true}}"
+        }
+        ae := hdom.js_dom_get_attr(doc, nid, "aria-expanded")
+        if ae == "true" || ae == "false" {
+            if props.len > 0 { props = props + "," }
+            props = props + "{\"name\":\"expanded\",\"value\":{\"type\":\"boolean\",\"value\":" + ae + "}}"
+        }
+        if nid == focused_nid {
+            if props.len > 0 { props = props + "," }
+            props = props + "{\"name\":\"focused\",\"value\":{\"type\":\"boolean\",\"value\":true}}"
+        }
+        am := hdom.js_dom_get_attr(doc, nid, "aria-modal")
+        if am == "true" {
+            if props.len > 0 { props = props + "," }
+            props = props + "{\"name\":\"modal\",\"value\":{\"type\":\"boolean\",\"value\":true}}"
+        }
+        avt := hdom.js_dom_get_attr(doc, nid, "aria-valuetext")
+        if avt.len > 0 {
+            if props.len > 0 { props = props + "," }
+            props = props + "{\"name\":\"valuetext\",\"value\":{\"type\":\"string\",\"value\":\"" + eng_json_escape(&avt) + "\"}}"
+        }
+    }
+    $cids := ""
+    if nid >= 0 && nid < doc.nodes.len {
+        for ci in 0:doc.nodes[nid].children.len {
+            if ci > 0 { cids = cids + "," }
+            cids = cids + "\"" + str(doc.nodes[nid].children[ci] + 1) + "\""
+        }
+    }
+    ign_s := hcore.aq_sel_s(ignored, "true", "false")
+    << "{\"nodeId\":\"" + str(nid + 1) +
+        "\",\"ignored\":" + ign_s +
+        ",\"role\":{\"type\":\"role\",\"value\":\"" + eng_json_escape(&role) + "\"}" +
+        ",\"name\":{\"type\":\"computedString\",\"value\":\"" + eng_json_escape(&name) + "\"}" +
+        ",\"description\":{\"type\":\"computedString\",\"value\":\"" + eng_json_escape(&desc) + "\"}" +
+        ",\"properties\":[" + props + "]" +
+        ",\"backendDOMNodeId\":" + str(nid + 1) +
+        ",\"childIds\":[" + cids + "]}"
+}
+
+pub fn (v &WebView) accessibility_tree_json() string {
+    doc := &v.js_vm.dom
+    $out := ""
+    $first := true
+    for i in 0:doc.nodes.len {
+        if i > 0 && hdom.js_dom_is_ax_ignored(doc, i) { -> }
+        if !first { out = out + "," }
+        first = false
+        out = out + eng_ax_node_json(doc, i, v.focused_nid)
+    }
+    << "[" + out + "]"
+}
+
+fn eng_ax_collect_subtree_rec(doc &hdom.JsDomDoc, nid int, focused_nid int, role_f &string, name_f &string, out $&string, first $&bool, depth int) {
+    if nid < 0 || nid >= doc.nodes.len || depth > 32 { << }
+    if !hdom.js_dom_is_ax_ignored(doc, nid) {
+        r := hdom.js_dom_computed_role(doc, nid)
+        nm := hdom.js_dom_computed_name(doc, nid)
+        r_ok := role_f.len == 0 || hcore.br_to_lower_ascii(&r) == hcore.br_to_lower_ascii(role_f)
+        n_ok := name_f.len == 0 || nm == *name_f
+        if r_ok && n_ok {
+            if !*first { *out = *out + "," }
+            *first = false
+            *out = *out + eng_ax_node_json(doc, nid, focused_nid)
+        }
+    }
+    for ci in 0:doc.nodes[nid].children.len {
+        eng_ax_collect_subtree_rec(doc, doc.nodes[nid].children[ci], focused_nid, role_f, name_f, out, first, depth + 1)
+    }
+}
+
+pub fn (v &WebView) query_ax_tree_json(root_nid int, role_filter &string, name_filter &string) string {
+    $rn := root_nid
+    if rn < 0 || rn >= v.js_vm.dom.nodes.len { rn = 0 }
+    $out := ""
+    $first := true
+    eng_ax_collect_subtree_rec(&v.js_vm.dom, rn, v.focused_nid, role_filter, name_filter, $&out, $&first, 0)
+    << "[" + out + "]"
+}

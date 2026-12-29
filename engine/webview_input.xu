@@ -1,0 +1,606 @@
+@"github.com/xu-language/horizon/engine"
+
+hcore #"github.com/xu-language/horizon/core"
+hdom #"github.com/xu-language/horizon/dom"
+hstyle #"github.com/xu-language/horizon/style"
+hjs #"github.com/xu-language/horizon/js"
+#strings
+
+pub fn (v $&WebView) inject_css(css string) bool {
+    if css.len == 0 { << false }
+    v.add_user_style("*", css + "")
+    $parent := v.js_vm.dom.head_id
+    if parent < 0 { parent = v.js_vm.dom.body_id }
+    if parent < 0 { parent = v.js_vm.dom.html_id }
+    if parent >= 0 {
+        st_id := hdom.js_dom_create_elem($&v.js_vm.dom, "style")
+        tx_id := hdom.js_dom_create_text($&v.js_vm.dom, css + "")
+        _ := hdom.js_dom_append_child($&v.js_vm.dom, st_id, tx_id)
+        _ := hdom.js_dom_append_child($&v.js_vm.dom, parent, st_id)
+        v.js_vm.dom.dirty = true
+        v.layout_dirty = true
+        v.layout()
+    }
+    << true
+}
+
+pub fn (v $&WebView) hit_test(vx int, vy int) EngHitResult {
+    v.layout()
+    if vx < 0 || vy < 0 || vx >= v.cfg.viewport_w || vy >= v.cfg.viewport_h {
+        << EngHitResult{hit: false, kind: 0, idx: -1, dom_nid: -1, href: "", cursor_kind: 0, eff_x: vx, eff_y: vy + v.scroll_y}
+    }
+    << eng_hit_test_compiled_display_list(&v.display_list, &v.boxes, &v.bars, &v.imgs, &v.lines, &v.motion_frames, v.scroll_y, vx, vy + v.scroll_y, false)
+}
+
+pub fn (v $&WebView) resize(w int, h int, dpr int) {
+    nw := hcore.aq_max_i(64, w)
+    nh := hcore.aq_max_i(64, h)
+    ndpr := hcore.aq_clamp_i(dpr, 1, 2)
+    if nw == v.cfg.viewport_w && nh == v.cfg.viewport_h && ndpr == v.cfg.dpr { << }
+    v.cfg.viewport_w = nw
+    v.cfg.viewport_h = nh
+    v.cfg.dpr = ndpr
+    hjs.js_set_viewport_size($&v.js_vm, nw, nh)
+    hjs.js_set_dpr($&v.js_vm, f64(ndpr))
+    v.layout_dirty = true
+}
+
+pub fn (v $&WebView) set_dark_mode(dark bool) {
+    v.cfg.dark_mode = dark
+    v.page_dark = dark
+    hjs.js_set_page_dark($&v.js_vm, dark)
+    v.layout_dirty = true
+}
+
+pub fn (v $&WebView) set_zoom(pct int) {
+    v.cfg.zoom_pct = hcore.aq_clamp_i(pct, 50, 200)
+    v.layout_dirty = true
+}
+
+pub fn (v $&WebView) send_wheel(vx int, vy int, dx int, dy int) bool {
+    _ := dx
+    v.layout()
+    if vx >= 0 && vy >= 0 && vx < v.cfg.viewport_w && vy < v.cfg.viewport_h && dy != 0 {
+        res := eng_hit_test_compiled_display_list(&v.display_list, &v.boxes, &v.bars, &v.imgs, &v.lines, &v.motion_frames, v.scroll_y, vx, vy + v.scroll_y, false)
+        $cur_nid := res.dom_nid
+        for _ in 0:64 {
+            if cur_nid < 0 || cur_nid >= v.js_vm.dom.nodes.len { <- }
+            $best_bi := -1
+            $best_key := -2147483647
+            for bi in 0:v.boxes.len {
+                bx := &v.boxes[bi]
+                if bx.dom_nid == cur_nid && (bx.scroll_y_able || bx.overscroll_contain) {
+                    pk := hstyle.br_paint_key(bx.paint_layer, bx.paint_sub)
+                    if best_bi < 0 || pk >= best_key {
+                        best_bi = bi
+                        best_key = pk
+                    }
+                }
+            }
+            if best_bi >= 0 {
+                if v.boxes[best_bi].scroll_y_able && v.boxes[best_bi].scroll_max_y > 0 {
+                    old_st := v.boxes[best_bi].scroll_top
+                    new_st := hcore.aq_clamp_i(old_st + dy, 0, v.boxes[best_bi].scroll_max_y)
+                    if new_st != old_st {
+                        scrolled_box := eng_scroll_container_inplace($&v.boxes, best_bi, new_st)
+                        v.js_vm.dom.nodes[cur_nid].scroll_top = v.boxes[best_bi].scroll_top
+                        if scrolled_box || v.boxes[best_bi].scroll_snap_type >= 3 { << true }
+                    }
+                }
+                if v.boxes[best_bi].overscroll_contain { << true }
+            }
+            cur_nid = v.js_vm.dom.nodes[cur_nid].parent
+        }
+    }
+    prev_y := v.scroll_y
+    v.scroll_by(dy)
+    << v.scroll_y != prev_y
+}
+
+pub fn (v $&WebView) send_mouse(kind int, vx int, vy int, btn int, mods int) bool {
+    v.layout()
+    nid := v.hit_test_nid(vx, vy)
+    prev_hov := v.js_vm.dom.hover_nid
+    prev_act := v.active_nid
+    prev_foc := v.focused_nid
+    v.js_vm.dom.hover_nid = nid
+    px := f64(vx + v.scroll_x)
+    py := f64(vy + v.scroll_y)
+    dom_btn := hcore.aq_sel_i(btn == 4, 1, hcore.aq_sel_i(btn == 2, 2, hcore.aq_sel_i(btn <= 0, 0, btn - 1)))
+    if kind == ENG_MOUSE_DOWN {
+        v.active_nid = nid
+        v.js_vm.dom.active_nid = nid
+        v.focused_nid = nid
+        v.js_vm.dom.focus_nid = nid
+        v.js_vm.dom.focus_visible = false
+        btns_dn := hcore.aq_sel_i(btn > 0, btn, 1)
+        if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED && nid >= 0 {
+            _ := hjs.js_dispatch_pointer_event_vp($&v.js_vm, nid, "pointerdown", f64(vx), f64(vy), px, py, dom_btn, btns_dn, mods, 1)
+            _ := hjs.js_dispatch_pointer_event_vp($&v.js_vm, nid, "mousedown", f64(vx), f64(vy), px, py, dom_btn, btns_dn, mods, 1)
+            _ := hjs.js_drain_timers_budget($&v.js_vm, 16.0, 16)
+            hjs.js_tick_raf($&v.js_vm, 2)
+            if eng_sync_vm_canvases_changed($&v.js_vm, $&v.img_cache) { v.canvas_gen += 1 }
+            if v.js_vm.dom.dirty {
+                v.dom_html_dirty = true
+                v.js_vm.dom.dirty = false
+                v.layout_dirty = true
+            }
+        }
+        if v.js_vm.dom.hover_nid != prev_hov || v.active_nid != prev_act || v.focused_nid != prev_foc {
+            v.layout_dirty = true
+        }
+        << nid >= 0
+    }
+    if kind == ENG_MOUSE_MOVE {
+        mv_nid := hcore.aq_sel_i(v.active_nid >= 0, v.active_nid, nid)
+        btns_mv := hcore.aq_sel_i(v.active_nid >= 0, hcore.aq_sel_i(btn > 0, btn, 1), 0)
+        if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED && mv_nid >= 0 {
+            _ := hjs.js_dispatch_pointer_event_vp($&v.js_vm, mv_nid, "pointermove", f64(vx), f64(vy), px, py, -1, btns_mv, mods, 0)
+            _ := hjs.js_dispatch_pointer_event_vp($&v.js_vm, mv_nid, "mousemove", f64(vx), f64(vy), px, py, -1, btns_mv, mods, 0)
+            _ := hjs.js_drain_timers_budget($&v.js_vm, 16.0, 8)
+            hjs.js_tick_raf($&v.js_vm, 1)
+            if eng_sync_vm_canvases_changed($&v.js_vm, $&v.img_cache) { v.canvas_gen += 1 }
+            if v.js_vm.dom.dirty {
+                v.dom_html_dirty = true
+                v.js_vm.dom.dirty = false
+                v.layout_dirty = true
+            }
+        }
+        if v.js_vm.dom.hover_nid != prev_hov {
+            v.layout_dirty = true
+        }
+        << mv_nid >= 0
+    }
+    if kind == ENG_MOUSE_UP {
+        up_nid := hcore.aq_sel_i(v.active_nid >= 0, v.active_nid, nid)
+        v.active_nid = -1
+        v.js_vm.dom.active_nid = -1
+        if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED && up_nid >= 0 {
+            _ := hjs.js_dispatch_pointer_event_vp($&v.js_vm, up_nid, "pointerup", f64(vx), f64(vy), px, py, dom_btn, 0, mods, 1)
+            _ := hjs.js_dispatch_pointer_event_vp($&v.js_vm, up_nid, "mouseup", f64(vx), f64(vy), px, py, dom_btn, 0, mods, 1)
+            _ := hjs.js_drain_timers_budget($&v.js_vm, 16.0, 16)
+            hjs.js_tick_raf($&v.js_vm, 2)
+            if eng_sync_vm_canvases_changed($&v.js_vm, $&v.img_cache) { v.canvas_gen += 1 }
+            if v.js_vm.dom.dirty {
+                v.dom_html_dirty = true
+                v.js_vm.dom.dirty = false
+                v.layout_dirty = true
+            }
+        }
+        if v.js_vm.dom.hover_nid != prev_hov || v.active_nid != prev_act {
+            v.layout_dirty = true
+        }
+        if btn == 1 {
+            << v.click(vx, vy)
+        }
+    }
+    << nid >= 0
+}
+
+pub fn (v $&WebView) send_touch(phase int, touch_id int, vx int, vy int) bool {
+    if phase == ENG_TOUCH_START {
+        v.touch_st.active = true
+        v.touch_st.touch_id = touch_id
+        v.touch_st.start_x = vx
+        v.touch_st.start_y = vy
+        v.touch_st.last_x = vx
+        v.touch_st.last_y = vy
+        v.touch_st.moved = false
+        << true
+    }
+    if phase == ENG_TOUCH_CANCEL {
+        v.touch_st.active = false
+        << true
+    }
+    if !v.touch_st.active || v.touch_st.touch_id != touch_id {
+        << false
+    }
+    if phase == ENG_TOUCH_MOVE {
+        dy := v.touch_st.last_y - vy
+        dx_tot := vx - v.touch_st.start_x
+        dy_tot := vy - v.touch_st.start_y
+        if dx_tot > 8 || dx_tot < -8 || dy_tot > 8 || dy_tot < -8 {
+            v.touch_st.moved = true
+        }
+        v.touch_st.last_x = vx
+        v.touch_st.last_y = vy
+        v.layout()
+        v.scroll_by(dy)
+        << true
+    }
+    if phase == ENG_TOUCH_END {
+        was_moved := v.touch_st.moved
+        v.touch_st.active = false
+        if !was_moved {
+            << v.click(vx, vy)
+        }
+        << true
+    }
+    << false
+}
+
+pub fn (v $&WebView) send_key(key string, mods int) bool {
+    $prev := false
+    $dom_changed := false
+    $navigated := false
+    if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED {
+        $target_nid := v.focused_nid
+        if target_nid < 0 || target_nid >= v.js_vm.dom.nodes.len {
+            target_nid = v.js_vm.dom.body_id
+        }
+        if target_nid < 0 && v.js_vm.dom.nodes.len > 0 {
+            target_nid = 0
+        }
+        prev = hjs.js_dispatch_keydown_ex(
+            $&v.js_vm,
+            target_nid,
+            key + "",
+            (mods & hcore.AQ_MOD_CTRL) != 0,
+            (mods & hcore.AQ_MOD_SHIFT) != 0,
+            (mods & hcore.AQ_MOD_ALT) != 0,
+            (mods & hcore.AQ_MOD_CMD) != 0
+        )
+        eng_collect_host_messages(v)
+        if v.js_vm.last_err.len > 0 {
+            v.last_err = v.js_vm.last_err + ""
+            _ := eng_health_record_error($&v.health_st, &v.last_err, v.cfg.max_consecutive_errors)
+        }
+        if v.js_vm.dom.dirty {
+            v.dom_html_dirty = true
+            v.js_vm.dom.dirty = false
+            v.layout_dirty = true
+            eng_sync_title(v)
+            dom_changed = true
+        }
+        if v.js_vm.has_pending_scroll {
+            psy_t := v.js_vm.pending_scroll_y
+            psx_t := v.js_vm.pending_scroll_x
+            v.js_vm.has_pending_scroll = false
+            v.scroll_to(psy_t)
+            hjs.js_set_scroll_pos($&v.js_vm, psx_t, v.scroll_y)
+        }
+        if v.js_vm.pending_nav.len > 0 {
+            pnav := v.js_vm.pending_nav + ""
+            v.js_vm.pending_nav = ""
+            res_p := hcore.br_resolve_url(&v.url, &pnav)
+            if res_p.len > 0 && hcore.br_is_allowed_target_url(&v.url, &res_p) {
+                navigated = eng_navigate_internal(v, res_p, true, true)
+            }
+        }
+        if !navigated && eng_drain_pending_form_sub(v) {
+            navigated = true
+        }
+    }
+    $scrolled := false
+    if !prev && !navigated && v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED &&
+       v.focused_nid >= 0 && v.focused_nid < v.js_vm.dom.nodes.len &&
+       hdom.js_dom_is_editable(&v.js_vm.dom, v.focused_nid) &&
+       (mods & (hcore.AQ_MOD_CTRL | hcore.AQ_MOD_CMD | hcore.AQ_MOD_ALT)) == 0 {
+        if hjs.js_edit_contenteditable_key_mod($&v.js_vm, v.focused_nid, key + "", (mods & hcore.AQ_MOD_SHIFT) != 0) {
+            if v.js_vm.dom.dirty {
+                v.dom_html_dirty = true
+                v.js_vm.dom.dirty = false
+                v.layout_dirty = true
+                eng_sync_title(v)
+                dom_changed = true
+            }
+            scrolled = true
+        }
+    }
+    if !prev && !navigated && !scrolled {
+        v.layout()
+        prev_y := v.scroll_y
+        page_step := hcore.aq_max_i(80, (v.cfg.viewport_h * 8) / 10)
+        if key == "PageDown" || key == " " {
+            v.scroll_by(page_step)
+        } else if key == "PageUp" {
+            v.scroll_by(-page_step)
+        } else if key == "ArrowDown" {
+            v.scroll_by(48)
+        } else if key == "ArrowUp" {
+            v.scroll_by(-48)
+        } else if key == "Home" {
+            v.scroll_to(0)
+        } else if key == "End" {
+            v.scroll_to(v.content_h)
+        }
+        scrolled = v.scroll_y != prev_y
+        if !scrolled && key == "Enter" && v.focused_nid >= 0 && v.focused_nid < v.js_vm.dom.nodes.len {
+            fnid := v.focused_nid
+            ftag := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[fnid].tag)
+            if ftag == "a" || ftag == "button" || ftag == "summary" || ftag == "input" {
+                $sel_f := ""
+                if ftag == "a" && hdom.js_dom_has_attr(&v.js_vm.dom, v.focused_nid, "href") {
+                    sel_f = "a"
+                }
+                $kprev := false
+                if v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED {
+                    kprev = hjs.js_dispatch_click($&v.js_vm, v.focused_nid)
+                    if v.js_vm.dom.dirty {
+                        v.dom_html_dirty = true
+                        v.js_vm.dom.dirty = false
+                        v.layout_dirty = true
+                        eng_sync_title(v)
+                        dom_changed = true
+                    }
+                    if v.js_vm.pending_nav.len > 0 {
+                        pnav2 := v.js_vm.pending_nav + ""
+                        v.js_vm.pending_nav = ""
+                        res_p2 := hcore.br_resolve_url(&v.url, &pnav2)
+                        if res_p2.len > 0 && hcore.br_is_allowed_target_url(&v.url, &res_p2) {
+                            navigated = eng_navigate_internal(v, res_p2, true, true)
+                        }
+                    }
+                    if !navigated && eng_drain_pending_form_sub(v) {
+                        navigated = true
+                    }
+                }
+                if !kprev && !navigated && sel_f.len > 0 {
+                    href_k := hdom.js_dom_get_attr(&v.js_vm.dom, v.focused_nid, "href")
+                    res_k := hcore.br_resolve_url(&v.url, &href_k)
+                    if res_k.len > 0 { navigated = eng_navigate_internal(v, res_k, true, true) }
+                }
+                scrolled = true
+            }
+        } else if !scrolled && !dom_changed && key == "Escape" && (v.focused_nid >= 0 || v.active_nid >= 0) {
+            v.focused_nid = -1
+            v.active_nid = -1
+            v.js_vm.dom.focus_nid = -1
+            v.js_vm.dom.active_nid = -1
+            v.layout_dirty = true
+            dom_changed = true
+        }
+    }
+    << prev || dom_changed || navigated || scrolled
+}
+
+pub fn (v $&WebView) scroll_to(y int) {
+    prev_y := v.scroll_y
+    max_sc := hcore.aq_max_i(0, v.content_h - v.cfg.viewport_h)
+    $new_y := hcore.aq_clamp_i(y, 0, max_sc)
+    for bi in 0:v.boxes.len {
+        if !v.boxes[bi].scroll_y_able && v.boxes[bi].scroll_snap_type >= 3 && v.boxes[bi].scroll_snap_points.len > 0 {
+            new_y = eng_snap_scroll_target(v.boxes[bi].scroll_snap_type, v.cfg.viewport_h, max_sc, &v.boxes[bi].scroll_snap_points, new_y)
+            <-
+        }
+    }
+    v.scroll_y = new_y
+    sc_x := v.js_vm.scroll_x
+    hjs.js_set_scroll_pos($&v.js_vm, sc_x, new_y)
+    if new_y != prev_y && v.cfg.enable_js && v.health_st.status != ENG_HEALTH_TRIPPED {
+        hjs.js_dispatch_scroll_event($&v.js_vm)
+        _ := hjs.js_observers_tick($&v.js_vm)
+    }
+}
+
+pub fn (v $&WebView) scroll_by(dy int) {
+    v.scroll_to(v.scroll_y + dy)
+}
+
+pub fn (v $&WebView) send_key_up(key string, mods int) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    $nid := v.js_vm.active_nid
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len {
+        nid = eng_dom_root_id(v)
+        if nid < 0 { nid = 0 }
+    }
+    res := hjs.js_dispatch_keyup_ex($&v.js_vm, nid, key, (mods & hcore.AQ_MOD_CTRL) != 0, (mods & hcore.AQ_MOD_SHIFT) != 0, (mods & hcore.AQ_MOD_ALT) != 0, (mods & hcore.AQ_MOD_CMD) != 0)
+    eng_collect_host_messages(v)
+    if v.js_vm.dom.dirty {
+        v.dom_html_dirty = true
+        v.js_vm.dom.dirty = false
+        v.layout_dirty = true
+        eng_sync_title(v)
+    }
+    if v.js_vm.dom.focus_nid >= 0 && v.js_vm.dom.focus_nid < v.js_vm.dom.nodes.len {
+        v.focused_nid = v.js_vm.dom.focus_nid
+    }
+    << res
+}
+
+fn eng_ime_finish(v $&WebView, ok bool) bool {
+    hjs.js_drain_microtasks($&v.js_vm)
+    eng_collect_host_messages(v)
+    if ok {
+        v.dom_html_dirty = true
+        v.layout_dirty = true
+    }
+    << ok
+}
+
+pub fn (v $&WebView) ime_start() bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
+    << eng_ime_finish(v, hjs.js_ime_start($&v.js_vm))
+}
+
+pub fn (v $&WebView) ime_update(text string) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
+    << eng_ime_finish(v, hjs.js_ime_update($&v.js_vm, text))
+}
+
+pub fn (v $&WebView) ime_commit(text string) bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    if v.focused_nid >= 0 { v.js_vm.dom.focus_nid = v.focused_nid }
+    << eng_ime_finish(v, hjs.js_ime_commit($&v.js_vm, text))
+}
+
+pub fn (v $&WebView) ime_cancel() bool {
+    if !v.cfg.enable_js || v.health_st.status == ENG_HEALTH_TRIPPED { << false }
+    << eng_ime_finish(v, hjs.js_ime_cancel($&v.js_vm))
+}
+
+pub fn (v &WebView) hit_test_href(vx int, vy int) string {
+    if vx < 0 || vy < 0 || vx >= v.cfg.viewport_w || vy >= v.cfg.viewport_h { << "" }
+    res := eng_hit_test_compiled_display_list(&v.display_list, &v.boxes, &v.bars, &v.imgs, &v.lines, &v.motion_frames, v.scroll_y, vx, vy + v.scroll_y, false)
+    << res.href
+}
+
+pub fn (v $&WebView) hit_test_nid(vx int, vy int) int {
+    << v.hit_test(vx, vy).dom_nid
+}
+
+fn eng_resolve_label_target(v $&WebView, raw_nid int) int {
+    $nid := raw_nid
+    if nid >= 0 && nid < v.js_vm.dom.nodes.len {
+        $lbl_cur := nid
+        for _ in 0:4 {
+            if lbl_cur < 0 || lbl_cur >= v.js_vm.dom.nodes.len { <- }
+            c_idx := lbl_cur
+            if hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[c_idx].tag) == "label" {
+                for_id := strings.trim_space(&hdom.js_dom_get_attr(&v.js_vm.dom, c_idx, "for"))
+                if for_id.len > 0 {
+                    tid := v.query_selector_nid(&("#" + for_id))
+                    if tid >= 0 {
+                        nid = tid
+                        v.focused_nid = tid
+                        v.js_vm.dom.focus_nid = tid
+                        v.js_vm.dom.focus_visible = false
+                    }
+                }
+                <-
+            }
+            lbl_cur = v.js_vm.dom.nodes[c_idx].parent
+        }
+    }
+    << nid
+}
+
+fn eng_toggle_builtin_elem(v $&WebView, nid int, mark_js_dirty bool) {
+    if nid < 0 || nid >= v.js_vm.dom.nodes.len { << }
+    ctag := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[nid].tag)
+    if ctag == "summary" || ctag == "details" {
+        $det_id := nid
+        if ctag == "summary" { det_id = v.js_vm.dom.nodes[nid].parent }
+        if det_id >= 0 && det_id < v.js_vm.dom.nodes.len && hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[det_id].tag) == "details" {
+            if hdom.js_dom_has_attr(&v.js_vm.dom, det_id, "open") {
+                hdom.js_dom_remove_attr($&v.js_vm.dom, det_id, "open")
+            } else {
+                hdom.js_dom_set_attr($&v.js_vm.dom, det_id, "open", "")
+            }
+            if mark_js_dirty { v.js_vm.dom.dirty = true } else { v.layout_dirty = true }
+        }
+    } else if ctag == "video" || ctag == "audio" {
+        for mi in 0:v.js_vm.media_players.len {
+            if v.js_vm.media_players[mi].nid == nid {
+                if v.js_vm.media_players[mi].paused {
+                    v.js_vm.media_players[mi].paused = false
+                    v.js_vm.media_players[mi].ended = false
+                } else {
+                    v.js_vm.media_players[mi].paused = true
+                }
+                v.js_vm.media_players[mi].dirty = true
+                _ := eng_sync_vm_media($&v.js_vm, $&v.img_cache, false, !v.cfg.enable_net, v.anim_ms, &v.net_rules, &v.routes)
+                v.layout_dirty = true
+                <-
+            }
+        }
+    }
+}
+
+pub fn (v $&WebView) click(vx int, vy int) bool {
+    hr := v.hit_test(vx, vy)
+    raw_nid := hr.dom_nid
+    href := hr.href + ""
+    $nid := eng_resolve_label_target(v, raw_nid)
+    if v.cfg.enable_js && nid >= 0 && nid < v.js_vm.dom.nodes.len && hdom.js_dom_is_editable(&v.js_vm.dom, nid) {
+        v.focused_nid = nid
+        v.js_vm.dom.focus_nid = nid
+        v.js_vm.dom.focus_visible = false
+        v.layout_dirty = true
+    }
+    $prevented := false
+    if v.cfg.enable_js && nid >= 0 {
+        prevented = hjs.js_dispatch_click_at_page($&v.js_vm, nid, f64(vx), f64(vy), f64(vx + v.scroll_x), f64(vy + v.scroll_y), 0, 1)
+        if !prevented {
+            eng_toggle_builtin_elem(v, nid, true)
+        }
+        if v.js_vm.dom.dirty {
+            v.dom_html_dirty = true
+            v.js_vm.dom.dirty = false
+            v.layout_dirty = true
+            eng_sync_title(v)
+        }
+        if v.js_vm.has_pending_scroll {
+            psy_t := v.js_vm.pending_scroll_y
+            psx_t := v.js_vm.pending_scroll_x
+            v.js_vm.has_pending_scroll = false
+            v.scroll_to(psy_t)
+            hjs.js_set_scroll_pos($&v.js_vm, psx_t, v.scroll_y)
+        }
+        if v.js_vm.pending_nav.len > 0 {
+            pnav := v.js_vm.pending_nav + ""
+            v.js_vm.pending_nav = ""
+            res_p := hcore.br_resolve_url(&v.url, &pnav)
+            if res_p.len > 0 && hcore.br_is_allowed_target_url(&v.url, &res_p) {
+                << eng_navigate_internal(v, res_p, true, true)
+            }
+        }
+        if eng_drain_pending_form_sub(v) {
+            << true
+        }
+    } else if nid >= 0 && nid < v.js_vm.dom.nodes.len {
+        ctag := hcore.br_to_lower_ascii(&v.js_vm.dom.nodes[nid].tag)
+        if ctag == "input" {
+            t_low := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(&v.js_vm.dom, nid, "type"))
+            if t_low == "checkbox" {
+                is_chk := !hdom.js_dom_is_checked(&v.js_vm.dom, nid)
+                hdom.js_dom_set_checked($&v.js_vm.dom, nid, is_chk)
+                v.layout_dirty = true
+            }
+        } else {
+            eng_toggle_builtin_elem(v, nid, false)
+        }
+    }
+    if !prevented && href.len > 0 && !hcore.aq_starts_with(&href, "xjs-") {
+        if hcore.aq_starts_with(&href, "#") {
+            if v.js_vm.url.len > 0 && v.js_vm.url != v.url {
+                v.url = v.js_vm.url + ""
+            }
+            if !hcore.aq_ends_with(&v.url, href) {
+                _ := hjs.js_activate_hash_change($&v.js_vm, &href)
+                if v.js_vm.url.len > 0 { v.url = v.js_vm.url + "" }
+            }
+            if v.js_vm.dom.dirty {
+                v.dom_html_dirty = true
+                v.js_vm.dom.dirty = false
+                v.layout_dirty = true
+                eng_sync_title(v)
+            }
+            target_id := href[1:href.len]
+            for ai in 0:v.anchor_ids.len {
+                if v.anchor_ids[ai] == target_id {
+                    v.scroll_to(v.anchor_ys[ai])
+                    << true
+                }
+            }
+            << true
+        }
+        ri := eng_match_route(&v.routes, &href)
+        if ri >= 0 {
+            << eng_navigate_internal(v, href, true, true)
+        }
+        resolved := hcore.br_resolve_url(&v.url, &href)
+        if resolved.len > 0 {
+            << eng_navigate_internal(v, resolved, true, true)
+        }
+    }
+    << nid >= 0
+}
+
+pub fn (v $&WebView) set_form_factor(preset &string) bool {
+    p_trim := strings.trim_space(preset)
+    p_low := hcore.br_to_lower_ascii(&p_trim)
+    $ff := -1
+    if p_low == "desktop" { ff = ENG_FORM_DESKTOP }
+    else if p_low == "mobile" { ff = ENG_FORM_MOBILE }
+    else if p_low == "tablet" { ff = ENG_FORM_TABLET }
+    else if p_low == "headless" || p_low == "embedded" { ff = ENG_FORM_EMBEDDED }
+    if ff < 0 { << false }
+    fc := engine_config_for_form_factor(ff)
+    v.cfg.form_factor = fc.form_factor
+    v.cfg.touch_enabled = fc.touch_enabled
+    v.resize(fc.viewport_w, fc.viewport_h, fc.dpr)
+    << true
+}

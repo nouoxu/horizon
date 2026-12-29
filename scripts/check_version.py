@@ -64,6 +64,30 @@ def main() -> int:
         if "../xuos" in text or "..\\xuos" in text:
             errors.append(f"{p.relative_to(ROOT)}: forbidden external ../xuos reference found")
 
+    # Enforce strict acyclic package layering boundaries
+    forbidden_imports = {
+        "core": None,  # must not import any horizon/* package
+        "net": {"img", "dom", "style", "js", "engine", "browser"},
+        "img": {"net", "dom", "style", "js", "engine", "browser"},
+        "engine": {"browser"},
+    }
+    imp_re = re.compile(r'#"github\.com/xu-language/horizon/([^"]+)"')
+    for p in sorted(scan_paths):
+        if p.suffix != ".xu":
+            continue
+        rel = p.relative_to(ROOT)
+        if len(rel.parts) < 2:
+            continue
+        pkg = rel.parts[0]
+        if pkg not in forbidden_imports:
+            continue
+        banned = forbidden_imports[pkg]
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        for m in imp_re.finditer(text):
+            target = m.group(1)
+            if banned is None or target in banned:
+                errors.append(f"{rel}: forbidden layering import horizon/{target} from {pkg}/")
+
     if errors:
         for e in errors:
             print(f"ERROR: {e}", file=sys.stderr)

@@ -88,61 +88,49 @@ pub fn (d $&AqDesktop) sync_webfonts(fstack $&font.FontStack) {
     _ := hengine.eng_webfonts_sync($&d.br.webfonts, fstack, &d.br.img_cache)
 }
 
-pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas, active bool, mx int, my int, fast_drag bool, cache_mode int) {
-    hstyle.br_calibrate_font_metrics(fstack, atl, mfstack, matl)
-    d.browser_ensure_layout()
-    lay := d.br_chrome_layout()
-    wx := lay.wx
-    wy := lay.wy
-    ww := lay.ww
-    wh := lay.wh
+struct BrRenderCtx {
+    lay ChromeLayout
+    th HorizonTheme
+    has_tab bool
+    active_priv bool
+    page_dark bool
+    page_bg int
+    page_fg int
+    page_link int
+    page_bdr int
+    vp_h int
+    is_partial bool
+    need_chrome bool
+    need_vp bool
+    need_status bool
+    is_fullwin bool
+    hss string
+    active bool
+    mx int
+    my int
+    fast_drag bool
+    cache_mode int
+}
 
-    has_tab := d.br.tabs.len > 0
-    $page_dark := d.dark_mode
-    $active_priv := false
-    if has_tab {
-        vti0 := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-        page_dark = d.br.tabs[vti0].page_dark
-        active_priv = d.br.tabs[vti0].is_private
-    }
-
-    th := br_theme_resolve(d.dark_mode, active_priv)
-    bg := th.bg_surface
-    strip_bg := th.bg_frame
-    hdr_bg := th.bg_surface
-    bar_bg := th.bg_surface
-    bm_bg := th.bg_surface
-    fg := th.ink_primary
-    sub := th.ink_secondary
-    line_c := th.border_hairline
-    hov_pill := th.bg_hover
-    tab_hov_pill := th.bg_hover
-    tab_hi := th.border_strong
-    bm_hov := th.bg_hover
-
-    $page_bg := hcore.aq_sel_i(page_dark, 0x0B0A0F, 0xFAF9F6)
-    if has_tab {
-        vti_bg := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-        if !d.br.tabs[vti_bg].is_source && d.br.tabs[vti_bg].page_bg_rgb >= 0 {
-            page_bg = d.br.tabs[vti_bg].page_bg_rgb
-            p_lum := ((page_bg >> 16) & 255) * 299 + ((page_bg >> 8) & 255) * 587 + (page_bg & 255) * 114
-            page_dark = p_lum < 128000
-        }
-    }
-    page_fg := hcore.aq_sel_i(page_dark, 0xF4F3F8, 0x14121B)
-    page_link := hcore.aq_sel_i(page_dark, th.sem_info, 0x0284C7)
-    page_bdr := hcore.aq_sel_i(page_dark, 0x2A2738, 0xE3DFD7)
-
-    vp_top := lay.vp_top
-    vp_bot := lay.vp_bot
-    vp_h := vp_bot - vp_top
-    is_partial := cache_mode == 2 && d.win_glass_valid[5] && d.dirty_y0 < d.dirty_y1
-    need_chrome := !is_partial || d.dirty_y0 < vp_top
-    need_vp := !is_partial || (d.dirty_y0 < vp_bot && d.dirty_y1 > vp_top)
-    need_status := !is_partial || d.dirty_y1 > vp_bot
-    hss := hcore.br_https_scheme()
-
-    is_fullwin := wx <= 0 && wy <= 0 && wx + ww >= hplat.aq_fb_w() && wy + wh >= hplat.aq_fb_h()
+fn (d $&AqDesktop) br_draw_window_backdrop(ctx &BrRenderCtx, base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    lay := ctx.lay
+    wx := ctx.lay.wx
+    wy := ctx.lay.wy
+    ww := ctx.lay.ww
+    wh := ctx.lay.wh
+    th := ctx.th
+    bg := ctx.th.bg_surface
+    strip_bg := ctx.th.bg_frame
+    hdr_bg := ctx.th.bg_surface
+    has_tab := ctx.has_tab
+    vp_top := ctx.lay.vp_top
+    vp_bot := ctx.lay.vp_bot
+    vp_h := ctx.vp_h
+    is_partial := ctx.is_partial
+    need_chrome := ctx.need_chrome
+    is_fullwin := ctx.is_fullwin
+    fast_drag := ctx.fast_drag
+    cache_mode := ctx.cache_mode
     if is_partial {
         if need_chrome {
             d.restore_win_glass(base, 5, wx, wy, ww, hcore.aq_min_i(wh, vp_top - wy + 2))
@@ -188,410 +176,470 @@ pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, 
             d.save_win_glass(base, 5, wx, wy, ww, wh)
         }
     }
+}
 
-    if need_chrome {
-        if br_has_window_controls() {
-            hgfx.aq_draw_traffic_lights(base, wx, wy, 19, active, mx, my)
-        } else {
-            min_x := wx + ww - 102
-            max_x := wx + ww - 70
-            cls_x := wx + ww - 38
-            ctl_y := wy + 7
-            hov_min := mx >= min_x && mx <= min_x + 30 && my >= wy + 6 && my <= wy + 34
-            hov_max := mx >= max_x && mx <= max_x + 30 && my >= wy + 6 && my <= wy + 34
-            hov_cls := mx >= cls_x && mx <= cls_x + 30 && my >= wy + 6 && my <= wy + 34
-            if hov_min { hgfx.aq_fill_rrect(base, f64(min_x), f64(ctl_y), 28.0, 24.0, 6.0, hov_pill, 220) }
-            if hov_max { hgfx.aq_fill_rrect(base, f64(max_x), f64(ctl_y), 28.0, 24.0, 6.0, hov_pill, 220) }
-            if hov_cls { hgfx.aq_fill_rrect(base, f64(cls_x), f64(ctl_y), 28.0, 24.0, 6.0, th.accent_brand, 225) }
-            hgfx.aq_fill_rrect(base, f64(min_x + 9), f64(ctl_y + 12), 10.0, 1.5, 0.5, hcore.aq_sel_i(hov_min, fg, sub), 240)
-            hgfx.aq_stroke_rrect(base, f64(max_x + 9), f64(ctl_y + 7), 10.0, 10.0, 1.5, 1.5, hcore.aq_sel_i(hov_max, fg, sub), 240)
-            cls_lbl := hcore.br_encode_utf8(0xEA22)
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(cls_x + 8), f64(ctl_y + 5), 13.0, hcore.aq_sel_i(hov_cls, 0xFFFFFF, sub), 245, false, &cls_lbl, cls_x, ctl_y, cls_x + 28, ctl_y + 24)
-        }
-
-        for ti in 0:d.br.tabs.len {
-            if ti == d.br.active_tab { -> }
-            $tx := 0
-            $tw := 0
-            br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
-            ty := wy + 6
-            hov_t := mx >= tx && mx <= tx + tw && my >= ty && my <= ty + 30
-            if hov_t {
-                hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 28.0, 7.0, tab_hov_pill, 215)
-            } else if ti + 1 != d.br.active_tab && ti + 1 < d.br.tabs.len {
-                hgfx.aq_fill_rrect(base, f64(tx + tw + 1), f64(wy + 13), 1.0, 14.0, 0.0, line_c, 160)
-            }
-            tu := d.br.tabs[ti].url + ""
-            $tic := 0xE97E
-            $tic_c := th.ink_secondary
-            br_internal_icon_for_url(&tu, d.br.tabs[ti].is_private, d.br.tabs[ti].is_source, d.br.tabs[ti].is_reader, d.dark_mode, $&tic, $&tic_c)
-            if d.br.tabs[ti].status_code >= 400 {
-                tic = 0xE9AE
-                tic_c = th.sem_warn
-            }
-            if d.br.tabs[ti].is_private {
-                ui_draw_horizon_line(base, tx + 8, ty, hcore.aq_max_i(8, tw - 16), 2.0, th.sem_private, 185)
-            }
-            tic_s := hcore.br_encode_utf8(tic)
-            fav_idx := d.br.tabs[ti].favicon_cidx
-            has_fav := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx >= 0 && fav_idx < d.br.img_cache.len && d.br.img_cache[fav_idx].ok && d.br.img_cache[fav_idx].w > 0 && d.br.img_cache[fav_idx].h > 0 && d.br.img_cache[fav_idx].pixels.len >= d.br.img_cache[fav_idx].w * d.br.img_cache[fav_idx].h
-            if d.br.tabs[ti].pinned {
-                if has_fav {
-                    fe := &d.br.img_cache[fav_idx]
-                    himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, tx + 4, ty, tx + tw - 4, ty + 30, 3)
-                } else {
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 235, false, &tic_s, tx + 4, ty, tx + tw - 4, ty + 30)
-                }
-                hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 220)
-            } else {
-                if has_fav {
-                    fe := &d.br.img_cache[fav_idx]
-                    himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 7, 14, 14, tx + 6, ty, tx + 23, ty + 30, 2)
-                } else {
-                    inact_ic_c := hcore.aq_sel_i(d.br.tabs[ti].status_code >= 400 || d.br.tabs[ti].is_private, tic_c, sub)
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, inact_ic_c, 235, false, &tic_s, tx + 6, ty, tx + 24, ty + 30)
-                }
-                is_susp_t := d.br.tabs[ti].is_suspended
-                t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 62, 48))
-                t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, hcore.aq_sel_i(hov_t, fg, sub), hcore.aq_sel_i(is_susp_t && !hov_t, 135, 245), false, &t_lbl, tx + 22, ty, tx + tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 38, 26), ty + 30)
-                if d.br.tabs[ti].is_muted {
-                    mx_m := tx + tw - 35
-                    hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 54)
-                    m_g := "M"
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 250, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
-                }
-                hov_x := mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= wy + 8 && my <= wy + 32
-                if hov_x {
-                    hgfx.aq_fill_rrect(base, f64(tx + tw - 21), f64(ty + 7), 14.0, 14.0, 4.0, th.bg_hover, 240)
-                }
-                if hov_t || hov_x {
-                    x_s := hcore.br_encode_utf8(0xEA22)
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + tw - 19), f64(ty + 8), 11.5, hcore.aq_sel_i(hov_x, fg, sub), 235, false, &x_s, tx, ty, tx + tw, ty + 30)
-                }
-            }
-        }
-        if d.br.tabs.len < hcore.BR_MAX_TABS {
-            px := br_tab_strip_end_x(&d.br.tabs, wx, ww) + 2
-            hov_p := mx >= px && mx <= px + 26 && my >= wy + 8 && my <= wy + 32
-            if hov_p {
-                hgfx.aq_fill_rrect(base, f64(px), f64(wy + 8), 24.0, 24.0, 6.0, hov_pill, 220)
-            }
-            plus_s := hcore.br_encode_utf8(0xEA63)
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 5), f64(wy + 13), 13.5, hcore.aq_sel_i(hov_p, fg, sub), 245, false, &plus_s, px, wy, px + 26, wy + 36)
-        }
-
-        hgfx.aq_fill_rrect(base, f64(wx + 1), f64(lay.nav_y), f64(ww - 2), f64(lay.nav_h), 0.0, bar_bg, 255)
-        hgfx.aq_fill_rrect(base, f64(wx), f64(lay.nav_y), f64(ww), 1.0, 0.0, line_c, 195)
-
-        if has_tab {
-            ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-            $tx := 0
-            $tw := 0
-            br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
-            ty := wy + 6
-            hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 33.0, 8.0, bar_bg, 255)
-            hgfx.aq_fill_rrect(base, f64(tx), f64(wy + 31), f64(tw), 8.0, 0.0, bar_bg, 255)
-            hgfx.aq_stroke_rrect_clipped(base, f64(tx), f64(ty), f64(tw), 34.0, 8.0, 1.0, line_c, 225, tx, ty, tx + tw, wy + 38)
-            ui_draw_horizon_line(base, tx + 10, ty, hcore.aq_max_i(8, tw - 20), 2.0, th.accent_brand, 240)
-            tu := d.br.tabs[ti].url + ""
-            $tic := 0xE97E
-            $tic_c := th.accent_brand
-            br_internal_icon_for_url(&tu, d.br.tabs[ti].is_private, d.br.tabs[ti].is_source, d.br.tabs[ti].is_reader, d.dark_mode, $&tic, $&tic_c)
-            if d.br.tabs[ti].status_code >= 400 {
-                tic = 0xE9AE
-                tic_c = th.sem_warn
-            }
-            tic_s := hcore.br_encode_utf8(tic)
-            fav_idx_a := d.br.tabs[ti].favicon_cidx
-            has_fav_a := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx_a >= 0 && fav_idx_a < d.br.img_cache.len && d.br.img_cache[fav_idx_a].ok && d.br.img_cache[fav_idx_a].w > 0 && d.br.img_cache[fav_idx_a].h > 0 && d.br.img_cache[fav_idx_a].pixels.len >= d.br.img_cache[fav_idx_a].w * d.br.img_cache[fav_idx_a].h
-            if d.br.tabs[ti].pinned {
-                if has_fav_a {
-                    fe := &d.br.img_cache[fav_idx_a]
-                    himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, tx + 4, ty, tx + tw - 4, ty + 30, 3)
-                } else {
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 255, false, &tic_s, tx + 4, ty, tx + tw - 4, ty + 30)
-                }
-                hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 240)
-            } else {
-                if has_fav_a {
-                    fe := &d.br.img_cache[fav_idx_a]
-                    himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 7, 14, 14, tx + 6, ty, tx + 23, ty + 30, 2)
-                } else {
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, tic_c, 255, false, &tic_s, tx + 6, ty, tx + 24, ty + 30)
-                }
-                t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 62, 48))
-                t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, fg, 255, true, &t_lbl, tx + 22, ty, tx + tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 38, 26), ty + 30)
-                if d.br.tabs[ti].is_muted {
-                    mx_m := tx + tw - 35
-                    hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 62)
-                    m_g := "M"
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 255, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
-                }
-                hov_x := mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= wy + 8 && my <= wy + 32
-                if hov_x {
-                    hgfx.aq_fill_rrect(base, f64(tx + tw - 21), f64(ty + 7), 14.0, 14.0, 4.0, th.bg_hover, 240)
-                }
-                x_s := hcore.br_encode_utf8(0xEA22)
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + tw - 19), f64(ty + 8), 11.5, hcore.aq_sel_i(hov_x, fg, sub), 245, false, &x_s, tx, ty, tx + tw, ty + 30)
-            }
-        }
-
-        $can_b := false
-        $can_f := false
-        $is_src := false
-        $is_rdr := false
-        $is_tls_ok := false
-        if has_tab {
-            cti0 := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-            ct := &d.br.tabs[cti0]
-            can_b = ct.hist_pos > 0
-            can_f = ct.hist_pos + 1 < ct.hist.len
-            is_src = ct.is_source
-            is_rdr = ct.is_reader
-            is_tls_ok = ct.tls_verified
-        }
-
-        nav_cps := [0xEA16, 0xEA17, 0xE960, 0xEA03]
-        nav_en := [can_b, can_f, true, true]
-        nav_dis_c := hcore.aq_sel_i(th.dark, 0x524C66, 0xB8B1A3)
-        for ni in 0:4 {
-            nx := lay.nav_btn_x0 + ni * lay.nav_btn_step
-            ny := lay.nav_btn_y
-            hov_n := mx >= nx && mx <= nx + lay.nav_btn_w && my >= ny && my <= ny + lay.nav_btn_h
-            ic_n := hcore.aq_sel_i(nav_en[ni], hcore.aq_sel_i(hov_n, fg, sub), nav_dis_c)
-            ui_draw_icon_btn(base, fstack, atl, nx, ny, lay.nav_btn_w, lay.nav_btn_h, 6.0, nav_cps[ni], 13.5, ic_n, hov_pill, hov_n && nav_en[ni], false, th.accent_brand)
-        }
-
-        ub_x := lay.ub_x
-        ub_w := lay.ub_w
-        ub_y := lay.ub_y
-        omni_bg := hcore.aq_sel_i(d.br.url_focused, th.bg_omni_focus, th.bg_omni)
-        hgfx.aq_fill_rrect(base, f64(ub_x), f64(ub_y), f64(ub_w), f64(lay.ub_h), 8.0, omni_bg, 255)
-        if d.br.url_focused {
-            hgfx.aq_stroke_rrect(base, f64(ub_x - 1), f64(ub_y - 1), f64(ub_w + 2), f64(lay.ub_h + 2), 9.0, 1.0, th.accent_brand, 55)
-            hgfx.aq_stroke_rrect(base, f64(ub_x), f64(ub_y), f64(ub_w), f64(lay.ub_h), 8.0, 1.4, th.accent_brand, 235)
-        } else {
-            hgfx.aq_stroke_rrect(base, f64(ub_x), f64(ub_y), f64(ub_w), f64(lay.ub_h), 8.0, 1.0, line_c, hcore.aq_sel_i(th.dark, 225, 240))
-        }
-
-        $is_trip := false
-        $cur_u_cap := d.br.url_buf + ""
-        if has_tab {
-            cti_cap := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-            is_trip = d.br.tabs[cti_cap].health.status == hengine.ENG_HEALTH_TRIPPED
-            if d.br.tabs[cti_cap].url.len > 0 { cur_u_cap = d.br.tabs[cti_cap].url + "" }
-        }
-        $ext_en_cap := 0
-        for ei in 0:d.br.extensions.len {
-            if d.br.extensions[ei].enabled { ext_en_cap += 1 }
-        }
-        $cap_lbl := ""
-        $cap_bw := 24
-        $cap_kind := 0
-        br_capsule_state(d.br.offline_mode, is_trip, active_priv, ext_en_cap, &cur_u_cap, $&cap_lbl, $&cap_bw, $&cap_kind)
-
-        has_auth := br_url_has_auth(&d.br.url_buf, &d.br.net_log)
-        $badge_s := hcore.aq_sel_s(has_auth, hcore.br_encode_utf8(0xE9A9), hcore.br_encode_utf8(0xE9AD))
-        $badge_c := th.sem_warn
-        if cap_kind == 1 {
-            badge_s = hcore.br_encode_utf8(0xE986)
-            badge_c = th.sem_warn
-        } else if cap_kind == 2 {
-            badge_s = hcore.br_encode_utf8(0xE9AE)
-            badge_c = th.sem_danger
-        } else if cap_kind == 3 {
-            badge_s = hcore.br_encode_utf8(0xE9B6)
-            badge_c = th.sem_private
-        } else if cap_kind == 4 {
-            badge_s = hcore.br_encode_utf8(0xE9F0)
-            badge_c = th.sem_info
-        } else if is_rdr {
-            badge_s = hcore.br_encode_utf8(0xE9BC)
-            badge_c = th.sem_ok
-        } else if hcore.aq_starts_with(&d.br.url_buf, "horizon://") {
-            badge_s = hcore.br_encode_utf8(0xEA6C)
-            badge_c = th.accent_brand
-        } else if hcore.aq_starts_with(&d.br.url_buf, "file://") {
-            badge_s = hcore.br_encode_utf8(0xE9BC)
-            badge_c = th.ink_secondary
-        } else if hcore.aq_starts_with(&d.br.url_buf, hss + "") {
-            if has_auth {
-                badge_s = hcore.br_encode_utf8(0xE9A9)
-                badge_c = th.sem_warn
-            } else if is_tls_ok {
-                badge_s = hcore.br_encode_utf8(0xE971)
-                badge_c = th.sem_ok
-            } else {
-                badge_s = hcore.br_encode_utf8(0xE9A9)
-                badge_c = th.sem_warn
-            }
-        }
-        hov_bdg := mx >= lay.badge_x0 && mx <= lay.badge_x1 && my >= ub_y && my <= ub_y + lay.ub_h
-        cap_bg_a := hcore.aq_sel_i(cap_kind != 0, hcore.aq_sel_i(hov_bdg, 68, 36), hcore.aq_sel_i(hov_bdg, 28, 0))
-        if cap_bg_a > 0 {
-            hgfx.aq_fill_rrect(base, f64(lay.badge_x0), f64(ub_y + 4), f64(lay.badge_w), 18.0, 6.0, badge_c, cap_bg_a)
-        }
-        if hov_bdg {
-            hgfx.aq_stroke_rrect(base, f64(lay.badge_x0), f64(ub_y + 4), f64(lay.badge_w), 18.0, 6.0, 1.0, badge_c, 160)
-        }
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.badge_x0 + 6), f64(ub_y + 5), 12.5, badge_c, 245, false, &badge_s, lay.badge_x0, ub_y, lay.badge_x1, ub_y + lay.ub_h)
-        if cap_lbl.len > 0 && lay.badge_w > 26 {
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.badge_x0 + 21), f64(ub_y + 6), 10.5, badge_c, 250, true, &cap_lbl, lay.badge_x0 + 20, ub_y, lay.badge_x1 - 4, ub_y + lay.ub_h)
-        }
-
-        star_x := lay.star_x
-        zm_x := lay.zoom_x
-        url_clip_r := lay.url_clip_r
-        url_disp := d.br.url_buf + ""
-        if d.br.url_glyph_str != url_disp {
-            $gpos := []int{}
-            $gxs := []int{}
-            $gp := 0
-            gpos.push(0)
-            gxs.push(0)
-            for _ in 0:1024 {
-                if gp >= url_disp.len { <- }
-                gp = hstyle.br_utf8_next_idx(&url_disp, gp)
-                sub_g := url_disp[0:gp]
-                gw := int(hgfx.aq_text_width(fstack, atl, 12.0, &sub_g) + 0.5)
-                gpos.push(gp)
-                gxs.push(gw)
-            }
-            d.br.url_glyph_pos = gpos
-            d.br.url_glyph_xs = gxs
-            d.br.url_glyph_str = url_disp + ""
-        }
-        vis_url_w := hcore.aq_max_i(20, url_clip_r - lay.text_x0)
-        c_pos_u := hstyle.br_utf8_safe_cut(&url_disp, hcore.aq_clamp_i(d.br.url_cur, 0, url_disp.len))
-        pre_cu := url_disp[0:c_pos_u]
-        cw_u := int(hgfx.aq_text_width(fstack, atl, 12.0, &pre_cu) + 0.5)
-        tot_url_w := hcore.aq_sel_i(d.br.url_glyph_xs.len > 0, d.br.url_glyph_xs[d.br.url_glyph_xs.len - 1], cw_u)
-        if !d.br.url_focused {
-            d.br.url_scroll_x = 0
-        } else {
-            max_usx := hcore.aq_max_i(0, tot_url_w - vis_url_w + 8)
-            $usx := hcore.aq_clamp_i(d.br.url_scroll_x, 0, max_usx)
-            if cw_u < usx + 2 { usx = hcore.aq_max_i(0, cw_u - 8) }
-            else if cw_u > usx + vis_url_w - 6 { usx = hcore.aq_min_i(max_usx, cw_u - vis_url_w + 10) }
-            d.br.url_scroll_x = usx
-        }
-        $us0_r := 0
-        $us1_r := 0
-        has_url_sel := d.br.url_focused && br_url_has_sel(d, $&us0_r, $&us1_r)
-        if has_url_sel {
-            pre_s0 := url_disp[0:us0_r]
-            pre_s1 := url_disp[0:us1_r]
-            sx0_u := lay.text_x0 + int(hgfx.aq_text_width(fstack, atl, 12.0, &pre_s0)) - d.br.url_scroll_x
-            sx1_u := lay.text_x0 + int(hgfx.aq_text_width(fstack, atl, 12.0, &pre_s1)) - d.br.url_scroll_x
-            hx0_u := hcore.aq_clamp_i(sx0_u, lay.text_x0 - 2, url_clip_r)
-            hx1_u := hcore.aq_clamp_i(sx1_u, lay.text_x0 - 2, url_clip_r)
-            if hx1_u > hx0_u {
-                hgfx.aq_fill_rrect(base, f64(hx0_u), f64(ub_y + 4), f64(hx1_u - hx0_u), 18.0, 3.0, th.accent_brand, hcore.aq_sel_i(d.dark_mode, 115, 78))
-            }
-        }
-        sch_idx := hcore.br_index_of(&url_disp, "://", 0)
-        if !d.br.url_focused && sch_idx > 0 {
-            sch_s := url_disp[0 : sch_idx + 3]
-            rest_u := url_disp[sch_idx + 3 : url_disp.len]
-            $path_i := rest_u.len
-            sl_i := hcore.br_index_of(&rest_u, "/", 0)
-            q_i := hcore.br_index_of(&rest_u, "?", 0)
-            h_i := hcore.br_index_of(&rest_u, "#", 0)
-            if sl_i >= 0 && sl_i < path_i { path_i = sl_i }
-            if q_i >= 0 && q_i < path_i { path_i = q_i }
-            if h_i >= 0 && h_i < path_i { path_i = h_i }
-            host_u := rest_u[0:path_i]
-            path_u := rest_u[path_i:rest_u.len]
-            $ux_f := f64(lay.text_x0 - d.br.url_scroll_x)
-            ux_f = hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, th.ink_muted, 230, false, &sch_s, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
-            ux_f = hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, fg, 255, false, &host_u, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
-            if path_u.len > 0 && int(ux_f) < url_clip_r {
-                _ := hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, sub, 230, false, &path_u, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
-            }
-        } else {
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.text_x0 - d.br.url_scroll_x), f64(ub_y + 5), 12.0, fg, 255, false, &url_disp, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
-        }
-        if d.br.url_focused && active && !has_url_sel {
-            cx_u := hcore.aq_clamp_i(lay.text_x0 + cw_u - d.br.url_scroll_x, lay.text_x0, url_clip_r)
-            hgfx.aq_fill_rrect(base, f64(cx_u), f64(ub_y + 5), 1.6, 16.0, 0.5, th.accent_brand, 255)
-        }
-        if d.br.zoom_pct != 100 && ub_w >= 210 {
-            hov_zm := mx >= zm_x && mx < star_x - 2 && my >= ub_y && my <= ub_y + lay.ub_h
-            hgfx.aq_fill_rrect(base, f64(zm_x), f64(ub_y + 4), 40.0, 18.0, 6.0, hcore.aq_sel_i(hov_zm, hov_pill, th.bg_subtle), hcore.aq_sel_i(hov_zm, 225, 195))
-            zm_s := str(d.br.zoom_pct) + "%"
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(zm_x + 6), f64(ub_y + 5), 10.5, hcore.aq_sel_i(hov_zm, fg, th.sem_info), 250, true, &zm_s, zm_x, ub_y, star_x - 2, ub_y + lay.ub_h)
-        }
-        $cur_starred := false
-        if has_tab {
-            cur_u_bm := d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].url + ""
-            cur_starred = d.br_is_bookmarked(&cur_u_bm)
-        }
-        hov_star := mx >= star_x && mx <= ub_x + ub_w && my >= ub_y && my <= ub_y + lay.ub_h
-        if hov_star {
-            hgfx.aq_fill_rrect(base, f64(star_x), f64(ub_y + 3), 22.0, 20.0, 6.0, hov_pill, 220)
-        } else if cur_starred {
-            hgfx.aq_fill_rrect(base, f64(star_x), f64(ub_y + 3), 22.0, 20.0, 6.0, th.sem_warn, 44)
-        }
-        star_s := hcore.br_encode_utf8(0xE9FB)
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(star_x + 4), f64(ub_y + 6), 14.0, hcore.aq_sel_i(cur_starred, th.sem_warn, hcore.aq_sel_i(hov_star, fg, sub)), 245, false, &star_s, star_x, ub_y, ub_x + ub_w, ub_y + lay.ub_h)
-
-        raw_ui_loc := hplat.locale_native_get()
-        ui_loc := hi18n.br_i18n_normalize_locale(&raw_ui_loc)
-        btn_y := lay.btn_y
-        b_src_x := lay.b_aux_x
-        b_dot_x := lay.b_menu_x
-        hov_src := mx >= b_src_x && mx <= b_src_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
-        hov_dot := mx >= b_dot_x && mx <= b_dot_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
-        ui_draw_icon_btn(base, fstack, atl, b_src_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xEA34, 14.0, hcore.aq_sel_i(d.br.cmd_palette_open && hov_src, 0xFFFFFF, hcore.aq_sel_i(d.br.cmd_palette_open, th.accent_brand, hcore.aq_sel_i(hov_src, fg, sub))), hov_pill, hov_src, d.br.cmd_palette_open, th.accent_brand)
-        ui_draw_icon_btn(base, fstack, atl, b_dot_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xEA06, 14.0, hcore.aq_sel_i(d.br.chrome_menu_open && hov_dot, 0xFFFFFF, hcore.aq_sel_i(hov_dot || d.br.chrome_menu_open, fg, sub)), hov_pill, hov_dot, d.br.chrome_menu_open, th.accent_brand)
-
-        if lay.bm_visible {
-            hgfx.aq_fill_rrect(base, f64(wx + 1), f64(lay.bm_y), f64(ww - 2), f64(lay.bm_h), 0.0, bm_bg, 255)
-            hgfx.aq_fill_rrect(base, f64(wx), f64(lay.bm_y), f64(ww), 1.0, 0.0, line_c, 120)
-            hgfx.aq_fill_rrect(base, f64(wx), f64(vp_top - 1), f64(ww), 1.0, 0.0, line_c, 195)
-
-            $bm_xs := []int{}
-            $bm_ws := []int{}
-            $mgr_x := 0
-            $mgr_w := 0
-            br_bm_bar_layout(wx, ww, &d.br.user_bms, &ui_loc, $&bm_xs, $&bm_ws, $&mgr_x, $&mgr_w)
-            if d.br.user_bms.len == 0 {
-                sc_d := hplat.platform_shortcut("D")
-                hint_bm := hi18n.br_i18n_tr(&ui_loc, "bm.press_pfx") + sc_d + hi18n.br_i18n_tr(&ui_loc, "bm.empty_hint")
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(wx + 12), f64(lay.bm_y + 5), 11.0, sub, 220, false, &hint_bm, wx + 10, lay.bm_y + 1, mgr_x - 8, vp_top - 1)
-            } else {
-                for bi in 0:bm_xs.len {
-                    ubm := d.br.user_bms[bi] + ""
-                    bx := bm_xs[bi]
-                    bw := bm_ws[bi]
-                    by := lay.bm_y + 2
-                    $ic_b := 0
-                    $ic_c := th.sem_warn
-                    bn := br_bm_label_and_icon(&ubm, &ui_loc, $&ic_b, $&ic_c)
-                    hov_b := mx >= bx && mx <= bx + bw && my >= by && my <= by + 20
-                    if hov_b {
-                        hgfx.aq_fill_rrect(base, f64(bx), f64(by), f64(bw), 20.0, 6.0, bm_hov, 215)
-                    }
-                    ic_s := hcore.br_encode_utf8(ic_b)
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(bx + 6), f64(by + 4), 11.5, hcore.aq_sel_i(hov_b, fg, ic_c), 235, false, &ic_s, bx + 4, by, bx + 20, by + 20)
-                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(bx + 21), f64(by + 4), 11.0, fg, hcore.aq_sel_i(hov_b, 255, 220), false, &bn, bx + 20, by, bx + bw - 5, by + 20)
-                }
-            }
-            hov_mgr := mx >= mgr_x && mx <= mgr_x + mgr_w && my >= lay.bm_y + 2 && my <= lay.bm_y + 22
-            if hov_mgr {
-                hgfx.aq_fill_rrect(base, f64(mgr_x), f64(lay.bm_y + 2), f64(mgr_w), 20.0, 6.0, bm_hov, 215)
-            }
-            mgr_ic := hcore.br_encode_utf8(0xEA02)
-            mgr_lbl := hi18n.br_i18n_tr(&ui_loc, "nav.bookmarks")
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mgr_x + 6), f64(lay.bm_y + 6), 11.5, hcore.aq_sel_i(hov_mgr, fg, th.sem_warn), 235, false, &mgr_ic, mgr_x + 4, lay.bm_y + 2, mgr_x + 20, lay.bm_y + 22)
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mgr_x + 21), f64(lay.bm_y + 6), 11.0, hcore.aq_sel_i(hov_mgr, fg, sub), 240, false, &mgr_lbl, mgr_x + 20, lay.bm_y + 2, mgr_x + mgr_w - 4, lay.bm_y + 22)
-        } else {
-            hgfx.aq_fill_rrect(base, f64(wx), f64(vp_top - 1), f64(ww), 1.0, 0.0, line_c, 195)
-        }
+fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    lay := ctx.lay
+    wx := ctx.lay.wx
+    wy := ctx.lay.wy
+    ww := ctx.lay.ww
+    th := ctx.th
+    bar_bg := ctx.th.bg_surface
+    fg := ctx.th.ink_primary
+    sub := ctx.th.ink_secondary
+    line_c := ctx.th.border_hairline
+    hov_pill := ctx.th.bg_hover
+    tab_hov_pill := ctx.th.bg_hover
+    has_tab := ctx.has_tab
+    active := ctx.active
+    mx := ctx.mx
+    my := ctx.my
+    if br_has_window_controls() {
+        hgfx.aq_draw_traffic_lights(base, wx, wy, 19, active, mx, my)
+    } else {
+        min_x := wx + ww - 102
+        max_x := wx + ww - 70
+        cls_x := wx + ww - 38
+        ctl_y := wy + 7
+        hov_min := mx >= min_x && mx <= min_x + 30 && my >= wy + 6 && my <= wy + 34
+        hov_max := mx >= max_x && mx <= max_x + 30 && my >= wy + 6 && my <= wy + 34
+        hov_cls := mx >= cls_x && mx <= cls_x + 30 && my >= wy + 6 && my <= wy + 34
+        if hov_min { hgfx.aq_fill_rrect(base, f64(min_x), f64(ctl_y), 28.0, 24.0, 6.0, hov_pill, 220) }
+        if hov_max { hgfx.aq_fill_rrect(base, f64(max_x), f64(ctl_y), 28.0, 24.0, 6.0, hov_pill, 220) }
+        if hov_cls { hgfx.aq_fill_rrect(base, f64(cls_x), f64(ctl_y), 28.0, 24.0, 6.0, th.accent_brand, 225) }
+        hgfx.aq_fill_rrect(base, f64(min_x + 9), f64(ctl_y + 12), 10.0, 1.5, 0.5, hcore.aq_sel_i(hov_min, fg, sub), 240)
+        hgfx.aq_stroke_rrect(base, f64(max_x + 9), f64(ctl_y + 7), 10.0, 10.0, 1.5, 1.5, hcore.aq_sel_i(hov_max, fg, sub), 240)
+        cls_lbl := hcore.br_encode_utf8(0xEA22)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(cls_x + 8), f64(ctl_y + 5), 13.0, hcore.aq_sel_i(hov_cls, 0xFFFFFF, sub), 245, false, &cls_lbl, cls_x, ctl_y, cls_x + 28, ctl_y + 24)
     }
 
+    for ti in 0:d.br.tabs.len {
+        if ti == d.br.active_tab { -> }
+        $tx := 0
+        $tw := 0
+        br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
+        ty := wy + 6
+        hov_t := mx >= tx && mx <= tx + tw && my >= ty && my <= ty + 30
+        if hov_t {
+            hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 28.0, 7.0, tab_hov_pill, 215)
+        } else if ti + 1 != d.br.active_tab && ti + 1 < d.br.tabs.len {
+            hgfx.aq_fill_rrect(base, f64(tx + tw + 1), f64(wy + 13), 1.0, 14.0, 0.0, line_c, 160)
+        }
+        tu := d.br.tabs[ti].url + ""
+        $tic := 0xE97E
+        $tic_c := th.ink_secondary
+        br_internal_icon_for_url(&tu, d.br.tabs[ti].is_private, d.br.tabs[ti].is_source, d.br.tabs[ti].is_reader, d.dark_mode, $&tic, $&tic_c)
+        if d.br.tabs[ti].status_code >= 400 {
+            tic = 0xE9AE
+            tic_c = th.sem_warn
+        }
+        if d.br.tabs[ti].is_private {
+            ui_draw_horizon_line(base, tx + 8, ty, hcore.aq_max_i(8, tw - 16), 2.0, th.sem_private, 185)
+        }
+        tic_s := hcore.br_encode_utf8(tic)
+        fav_idx := d.br.tabs[ti].favicon_cidx
+        has_fav := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx >= 0 && fav_idx < d.br.img_cache.len && d.br.img_cache[fav_idx].ok && d.br.img_cache[fav_idx].w > 0 && d.br.img_cache[fav_idx].h > 0 && d.br.img_cache[fav_idx].pixels.len >= d.br.img_cache[fav_idx].w * d.br.img_cache[fav_idx].h
+        if d.br.tabs[ti].pinned {
+            if has_fav {
+                fe := &d.br.img_cache[fav_idx]
+                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, tx + 4, ty, tx + tw - 4, ty + 30, 3)
+            } else {
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 235, false, &tic_s, tx + 4, ty, tx + tw - 4, ty + 30)
+            }
+            hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 220)
+        } else {
+            if has_fav {
+                fe := &d.br.img_cache[fav_idx]
+                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 7, 14, 14, tx + 6, ty, tx + 23, ty + 30, 2)
+            } else {
+                inact_ic_c := hcore.aq_sel_i(d.br.tabs[ti].status_code >= 400 || d.br.tabs[ti].is_private, tic_c, sub)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, inact_ic_c, 235, false, &tic_s, tx + 6, ty, tx + 24, ty + 30)
+            }
+            is_susp_t := d.br.tabs[ti].is_suspended
+            t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 62, 48))
+            t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, hcore.aq_sel_i(hov_t, fg, sub), hcore.aq_sel_i(is_susp_t && !hov_t, 135, 245), false, &t_lbl, tx + 22, ty, tx + tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 38, 26), ty + 30)
+            if d.br.tabs[ti].is_muted {
+                mx_m := tx + tw - 35
+                hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 54)
+                m_g := "M"
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 250, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
+            }
+            hov_x := mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= wy + 8 && my <= wy + 32
+            if hov_x {
+                hgfx.aq_fill_rrect(base, f64(tx + tw - 21), f64(ty + 7), 14.0, 14.0, 4.0, th.bg_hover, 240)
+            }
+            if hov_t || hov_x {
+                x_s := hcore.br_encode_utf8(0xEA22)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + tw - 19), f64(ty + 8), 11.5, hcore.aq_sel_i(hov_x, fg, sub), 235, false, &x_s, tx, ty, tx + tw, ty + 30)
+            }
+        }
+    }
+    if d.br.tabs.len < hcore.BR_MAX_TABS {
+        px := br_tab_strip_end_x(&d.br.tabs, wx, ww) + 2
+        hov_p := mx >= px && mx <= px + 26 && my >= wy + 8 && my <= wy + 32
+        if hov_p {
+            hgfx.aq_fill_rrect(base, f64(px), f64(wy + 8), 24.0, 24.0, 6.0, hov_pill, 220)
+        }
+        plus_s := hcore.br_encode_utf8(0xEA63)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 5), f64(wy + 13), 13.5, hcore.aq_sel_i(hov_p, fg, sub), 245, false, &plus_s, px, wy, px + 26, wy + 36)
+    }
+
+    hgfx.aq_fill_rrect(base, f64(wx + 1), f64(lay.nav_y), f64(ww - 2), f64(lay.nav_h), 0.0, bar_bg, 255)
+    hgfx.aq_fill_rrect(base, f64(wx), f64(lay.nav_y), f64(ww), 1.0, 0.0, line_c, 195)
+
+    if has_tab {
+        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        $tx := 0
+        $tw := 0
+        br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
+        ty := wy + 6
+        hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 33.0, 8.0, bar_bg, 255)
+        hgfx.aq_fill_rrect(base, f64(tx), f64(wy + 31), f64(tw), 8.0, 0.0, bar_bg, 255)
+        hgfx.aq_stroke_rrect_clipped(base, f64(tx), f64(ty), f64(tw), 34.0, 8.0, 1.0, line_c, 225, tx, ty, tx + tw, wy + 38)
+        ui_draw_horizon_line(base, tx + 10, ty, hcore.aq_max_i(8, tw - 20), 2.0, th.accent_brand, 240)
+        tu := d.br.tabs[ti].url + ""
+        $tic := 0xE97E
+        $tic_c := th.accent_brand
+        br_internal_icon_for_url(&tu, d.br.tabs[ti].is_private, d.br.tabs[ti].is_source, d.br.tabs[ti].is_reader, d.dark_mode, $&tic, $&tic_c)
+        if d.br.tabs[ti].status_code >= 400 {
+            tic = 0xE9AE
+            tic_c = th.sem_warn
+        }
+        tic_s := hcore.br_encode_utf8(tic)
+        fav_idx_a := d.br.tabs[ti].favicon_cidx
+        has_fav_a := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx_a >= 0 && fav_idx_a < d.br.img_cache.len && d.br.img_cache[fav_idx_a].ok && d.br.img_cache[fav_idx_a].w > 0 && d.br.img_cache[fav_idx_a].h > 0 && d.br.img_cache[fav_idx_a].pixels.len >= d.br.img_cache[fav_idx_a].w * d.br.img_cache[fav_idx_a].h
+        if d.br.tabs[ti].pinned {
+            if has_fav_a {
+                fe := &d.br.img_cache[fav_idx_a]
+                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, tx + 4, ty, tx + tw - 4, ty + 30, 3)
+            } else {
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 255, false, &tic_s, tx + 4, ty, tx + tw - 4, ty + 30)
+            }
+            hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 240)
+        } else {
+            if has_fav_a {
+                fe := &d.br.img_cache[fav_idx_a]
+                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 7, 14, 14, tx + 6, ty, tx + 23, ty + 30, 2)
+            } else {
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, tic_c, 255, false, &tic_s, tx + 6, ty, tx + 24, ty + 30)
+            }
+            t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 62, 48))
+            t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, fg, 255, true, &t_lbl, tx + 22, ty, tx + tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 38, 26), ty + 30)
+            if d.br.tabs[ti].is_muted {
+                mx_m := tx + tw - 35
+                hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 62)
+                m_g := "M"
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 255, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
+            }
+            hov_x := mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= wy + 8 && my <= wy + 32
+            if hov_x {
+                hgfx.aq_fill_rrect(base, f64(tx + tw - 21), f64(ty + 7), 14.0, 14.0, 4.0, th.bg_hover, 240)
+            }
+            x_s := hcore.br_encode_utf8(0xEA22)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + tw - 19), f64(ty + 8), 11.5, hcore.aq_sel_i(hov_x, fg, sub), 245, false, &x_s, tx, ty, tx + tw, ty + 30)
+        }
+    }
+}
+
+fn (d $&AqDesktop) br_draw_toolbar_omnibox(ctx &BrRenderCtx, base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    lay := ctx.lay
+    th := ctx.th
+    fg := ctx.th.ink_primary
+    sub := ctx.th.ink_secondary
+    line_c := ctx.th.border_hairline
+    hov_pill := ctx.th.bg_hover
+    has_tab := ctx.has_tab
+    hss := ctx.hss + ""
+    active := ctx.active
+    mx := ctx.mx
+    my := ctx.my
+    $can_b := false
+    $can_f := false
+    $is_src := false
+    $is_rdr := false
+    $is_tls_ok := false
+    if has_tab {
+        cti0 := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        ct := &d.br.tabs[cti0]
+        can_b = ct.hist_pos > 0
+        can_f = ct.hist_pos + 1 < ct.hist.len
+        is_src = ct.is_source
+        is_rdr = ct.is_reader
+        is_tls_ok = ct.tls_verified
+    }
+
+    nav_cps := [0xEA16, 0xEA17, 0xE960, 0xEA03]
+    nav_en := [can_b, can_f, true, true]
+    nav_dis_c := hcore.aq_sel_i(th.dark, 0x524C66, 0xB8B1A3)
+    for ni in 0:4 {
+        nx := lay.nav_btn_x0 + ni * lay.nav_btn_step
+        ny := lay.nav_btn_y
+        hov_n := mx >= nx && mx <= nx + lay.nav_btn_w && my >= ny && my <= ny + lay.nav_btn_h
+        ic_n := hcore.aq_sel_i(nav_en[ni], hcore.aq_sel_i(hov_n, fg, sub), nav_dis_c)
+        ui_draw_icon_btn(base, fstack, atl, nx, ny, lay.nav_btn_w, lay.nav_btn_h, 6.0, nav_cps[ni], 13.5, ic_n, hov_pill, hov_n && nav_en[ni], false, th.accent_brand)
+    }
+
+    ub_x := lay.ub_x
+    ub_w := lay.ub_w
+    ub_y := lay.ub_y
+    omni_bg := hcore.aq_sel_i(d.br.url_focused, th.bg_omni_focus, th.bg_omni)
+    hgfx.aq_fill_rrect(base, f64(ub_x), f64(ub_y), f64(ub_w), f64(lay.ub_h), 8.0, omni_bg, 255)
+    if d.br.url_focused {
+        hgfx.aq_stroke_rrect(base, f64(ub_x - 1), f64(ub_y - 1), f64(ub_w + 2), f64(lay.ub_h + 2), 9.0, 1.0, th.accent_brand, 55)
+        hgfx.aq_stroke_rrect(base, f64(ub_x), f64(ub_y), f64(ub_w), f64(lay.ub_h), 8.0, 1.4, th.accent_brand, 235)
+    } else {
+        hgfx.aq_stroke_rrect(base, f64(ub_x), f64(ub_y), f64(ub_w), f64(lay.ub_h), 8.0, 1.0, line_c, hcore.aq_sel_i(th.dark, 225, 240))
+    }
+
+    $is_trip := false
+    $cur_u_cap := d.br.url_buf + ""
+    if has_tab {
+        cti_cap := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        is_trip = d.br.tabs[cti_cap].health.status == hengine.ENG_HEALTH_TRIPPED
+        if d.br.tabs[cti_cap].url.len > 0 { cur_u_cap = d.br.tabs[cti_cap].url + "" }
+    }
+    $ext_en_cap := 0
+    for ei in 0:d.br.extensions.len {
+        if d.br.extensions[ei].enabled { ext_en_cap += 1 }
+    }
+    $cap_lbl := ""
+    $cap_bw := 24
+    $cap_kind := 0
+    br_capsule_state(d.br.offline_mode, is_trip, ctx.active_priv, ext_en_cap, &cur_u_cap, $&cap_lbl, $&cap_bw, $&cap_kind)
+
+    has_auth := br_url_has_auth(&d.br.url_buf, &d.br.net_log)
+    $badge_s := hcore.aq_sel_s(has_auth, hcore.br_encode_utf8(0xE9A9), hcore.br_encode_utf8(0xE9AD))
+    $badge_c := th.sem_warn
+    if cap_kind == 1 {
+        badge_s = hcore.br_encode_utf8(0xE986)
+        badge_c = th.sem_warn
+    } else if cap_kind == 2 {
+        badge_s = hcore.br_encode_utf8(0xE9AE)
+        badge_c = th.sem_danger
+    } else if cap_kind == 3 {
+        badge_s = hcore.br_encode_utf8(0xE9B6)
+        badge_c = th.sem_private
+    } else if cap_kind == 4 {
+        badge_s = hcore.br_encode_utf8(0xE9F0)
+        badge_c = th.sem_info
+    } else if is_rdr {
+        badge_s = hcore.br_encode_utf8(0xE9BC)
+        badge_c = th.sem_ok
+    } else if hcore.aq_starts_with(&d.br.url_buf, "horizon://") {
+        badge_s = hcore.br_encode_utf8(0xEA6C)
+        badge_c = th.accent_brand
+    } else if hcore.aq_starts_with(&d.br.url_buf, "file://") {
+        badge_s = hcore.br_encode_utf8(0xE9BC)
+        badge_c = th.ink_secondary
+    } else if hcore.aq_starts_with(&d.br.url_buf, hss + "") {
+        if has_auth {
+            badge_s = hcore.br_encode_utf8(0xE9A9)
+            badge_c = th.sem_warn
+        } else if is_tls_ok {
+            badge_s = hcore.br_encode_utf8(0xE971)
+            badge_c = th.sem_ok
+        } else {
+            badge_s = hcore.br_encode_utf8(0xE9A9)
+            badge_c = th.sem_warn
+        }
+    }
+    hov_bdg := mx >= lay.badge_x0 && mx <= lay.badge_x1 && my >= ub_y && my <= ub_y + lay.ub_h
+    cap_bg_a := hcore.aq_sel_i(cap_kind != 0, hcore.aq_sel_i(hov_bdg, 68, 36), hcore.aq_sel_i(hov_bdg, 28, 0))
+    if cap_bg_a > 0 {
+        hgfx.aq_fill_rrect(base, f64(lay.badge_x0), f64(ub_y + 4), f64(lay.badge_w), 18.0, 6.0, badge_c, cap_bg_a)
+    }
+    if hov_bdg {
+        hgfx.aq_stroke_rrect(base, f64(lay.badge_x0), f64(ub_y + 4), f64(lay.badge_w), 18.0, 6.0, 1.0, badge_c, 160)
+    }
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.badge_x0 + 6), f64(ub_y + 5), 12.5, badge_c, 245, false, &badge_s, lay.badge_x0, ub_y, lay.badge_x1, ub_y + lay.ub_h)
+    if cap_lbl.len > 0 && lay.badge_w > 26 {
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.badge_x0 + 21), f64(ub_y + 6), 10.5, badge_c, 250, true, &cap_lbl, lay.badge_x0 + 20, ub_y, lay.badge_x1 - 4, ub_y + lay.ub_h)
+    }
+
+    star_x := lay.star_x
+    zm_x := lay.zoom_x
+    url_clip_r := lay.url_clip_r
+    url_disp := d.br.url_buf + ""
+    if d.br.url_glyph_str != url_disp {
+        $gpos := []int{}
+        $gxs := []int{}
+        $gp := 0
+        gpos.push(0)
+        gxs.push(0)
+        for _ in 0:1024 {
+            if gp >= url_disp.len { <- }
+            gp = hstyle.br_utf8_next_idx(&url_disp, gp)
+            sub_g := url_disp[0:gp]
+            gw := int(hgfx.aq_text_width(fstack, atl, 12.0, &sub_g) + 0.5)
+            gpos.push(gp)
+            gxs.push(gw)
+        }
+        d.br.url_glyph_pos = gpos
+        d.br.url_glyph_xs = gxs
+        d.br.url_glyph_str = url_disp + ""
+    }
+    vis_url_w := hcore.aq_max_i(20, url_clip_r - lay.text_x0)
+    c_pos_u := hstyle.br_utf8_safe_cut(&url_disp, hcore.aq_clamp_i(d.br.url_cur, 0, url_disp.len))
+    pre_cu := url_disp[0:c_pos_u]
+    cw_u := int(hgfx.aq_text_width(fstack, atl, 12.0, &pre_cu) + 0.5)
+    tot_url_w := hcore.aq_sel_i(d.br.url_glyph_xs.len > 0, d.br.url_glyph_xs[d.br.url_glyph_xs.len - 1], cw_u)
+    if !d.br.url_focused {
+        d.br.url_scroll_x = 0
+    } else {
+        max_usx := hcore.aq_max_i(0, tot_url_w - vis_url_w + 8)
+        $usx := hcore.aq_clamp_i(d.br.url_scroll_x, 0, max_usx)
+        if cw_u < usx + 2 { usx = hcore.aq_max_i(0, cw_u - 8) }
+        else if cw_u > usx + vis_url_w - 6 { usx = hcore.aq_min_i(max_usx, cw_u - vis_url_w + 10) }
+        d.br.url_scroll_x = usx
+    }
+    $us0_r := 0
+    $us1_r := 0
+    has_url_sel := d.br.url_focused && br_url_has_sel(d, $&us0_r, $&us1_r)
+    if has_url_sel {
+        pre_s0 := url_disp[0:us0_r]
+        pre_s1 := url_disp[0:us1_r]
+        sx0_u := lay.text_x0 + int(hgfx.aq_text_width(fstack, atl, 12.0, &pre_s0)) - d.br.url_scroll_x
+        sx1_u := lay.text_x0 + int(hgfx.aq_text_width(fstack, atl, 12.0, &pre_s1)) - d.br.url_scroll_x
+        hx0_u := hcore.aq_clamp_i(sx0_u, lay.text_x0 - 2, url_clip_r)
+        hx1_u := hcore.aq_clamp_i(sx1_u, lay.text_x0 - 2, url_clip_r)
+        if hx1_u > hx0_u {
+            hgfx.aq_fill_rrect(base, f64(hx0_u), f64(ub_y + 4), f64(hx1_u - hx0_u), 18.0, 3.0, th.accent_brand, hcore.aq_sel_i(d.dark_mode, 115, 78))
+        }
+    }
+    sch_idx := hcore.br_index_of(&url_disp, "://", 0)
+    if !d.br.url_focused && sch_idx > 0 {
+        sch_s := url_disp[0 : sch_idx + 3]
+        rest_u := url_disp[sch_idx + 3 : url_disp.len]
+        $path_i := rest_u.len
+        sl_i := hcore.br_index_of(&rest_u, "/", 0)
+        q_i := hcore.br_index_of(&rest_u, "?", 0)
+        h_i := hcore.br_index_of(&rest_u, "#", 0)
+        if sl_i >= 0 && sl_i < path_i { path_i = sl_i }
+        if q_i >= 0 && q_i < path_i { path_i = q_i }
+        if h_i >= 0 && h_i < path_i { path_i = h_i }
+        host_u := rest_u[0:path_i]
+        path_u := rest_u[path_i:rest_u.len]
+        $ux_f := f64(lay.text_x0 - d.br.url_scroll_x)
+        ux_f = hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, th.ink_muted, 230, false, &sch_s, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+        ux_f = hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, fg, 255, false, &host_u, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+        if path_u.len > 0 && int(ux_f) < url_clip_r {
+            _ := hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, sub, 230, false, &path_u, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+        }
+    } else {
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.text_x0 - d.br.url_scroll_x), f64(ub_y + 5), 12.0, fg, 255, false, &url_disp, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+    }
+    if d.br.url_focused && active && !has_url_sel {
+        cx_u := hcore.aq_clamp_i(lay.text_x0 + cw_u - d.br.url_scroll_x, lay.text_x0, url_clip_r)
+        hgfx.aq_fill_rrect(base, f64(cx_u), f64(ub_y + 5), 1.6, 16.0, 0.5, th.accent_brand, 255)
+    }
+    if d.br.zoom_pct != 100 && ub_w >= 210 {
+        hov_zm := mx >= zm_x && mx < star_x - 2 && my >= ub_y && my <= ub_y + lay.ub_h
+        hgfx.aq_fill_rrect(base, f64(zm_x), f64(ub_y + 4), 40.0, 18.0, 6.0, hcore.aq_sel_i(hov_zm, hov_pill, th.bg_subtle), hcore.aq_sel_i(hov_zm, 225, 195))
+        zm_s := str(d.br.zoom_pct) + "%"
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(zm_x + 6), f64(ub_y + 5), 10.5, hcore.aq_sel_i(hov_zm, fg, th.sem_info), 250, true, &zm_s, zm_x, ub_y, star_x - 2, ub_y + lay.ub_h)
+    }
+    $cur_starred := false
+    if has_tab {
+        cur_u_bm := d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].url + ""
+        cur_starred = d.br_is_bookmarked(&cur_u_bm)
+    }
+    hov_star := mx >= star_x && mx <= ub_x + ub_w && my >= ub_y && my <= ub_y + lay.ub_h
+    if hov_star {
+        hgfx.aq_fill_rrect(base, f64(star_x), f64(ub_y + 3), 22.0, 20.0, 6.0, hov_pill, 220)
+    } else if cur_starred {
+        hgfx.aq_fill_rrect(base, f64(star_x), f64(ub_y + 3), 22.0, 20.0, 6.0, th.sem_warn, 44)
+    }
+    star_s := hcore.br_encode_utf8(0xE9FB)
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(star_x + 4), f64(ub_y + 6), 14.0, hcore.aq_sel_i(cur_starred, th.sem_warn, hcore.aq_sel_i(hov_star, fg, sub)), 245, false, &star_s, star_x, ub_y, ub_x + ub_w, ub_y + lay.ub_h)
+
+    btn_y := lay.btn_y
+    b_src_x := lay.b_aux_x
+    b_dot_x := lay.b_menu_x
+    hov_src := mx >= b_src_x && mx <= b_src_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
+    hov_dot := mx >= b_dot_x && mx <= b_dot_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
+    ui_draw_icon_btn(base, fstack, atl, b_src_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xEA34, 14.0, hcore.aq_sel_i(d.br.cmd_palette_open && hov_src, 0xFFFFFF, hcore.aq_sel_i(d.br.cmd_palette_open, th.accent_brand, hcore.aq_sel_i(hov_src, fg, sub))), hov_pill, hov_src, d.br.cmd_palette_open, th.accent_brand)
+    ui_draw_icon_btn(base, fstack, atl, b_dot_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xEA06, 14.0, hcore.aq_sel_i(d.br.chrome_menu_open && hov_dot, 0xFFFFFF, hcore.aq_sel_i(hov_dot || d.br.chrome_menu_open, fg, sub)), hov_pill, hov_dot, d.br.chrome_menu_open, th.accent_brand)
+
+}
+
+fn (d $&AqDesktop) br_draw_bookmarks_bar(ctx &BrRenderCtx, base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    lay := ctx.lay
+    wx := ctx.lay.wx
+    ww := ctx.lay.ww
+    th := ctx.th
+    bm_bg := ctx.th.bg_surface
+    fg := ctx.th.ink_primary
+    sub := ctx.th.ink_secondary
+    line_c := ctx.th.border_hairline
+    bm_hov := ctx.th.bg_hover
+    vp_top := ctx.lay.vp_top
+    mx := ctx.mx
+    my := ctx.my
+    raw_ui_loc := hplat.locale_native_get()
+    ui_loc := hi18n.br_i18n_normalize_locale(&raw_ui_loc)
+    if lay.bm_visible {
+        hgfx.aq_fill_rrect(base, f64(wx + 1), f64(lay.bm_y), f64(ww - 2), f64(lay.bm_h), 0.0, bm_bg, 255)
+        hgfx.aq_fill_rrect(base, f64(wx), f64(lay.bm_y), f64(ww), 1.0, 0.0, line_c, 120)
+        hgfx.aq_fill_rrect(base, f64(wx), f64(vp_top - 1), f64(ww), 1.0, 0.0, line_c, 195)
+
+        $bm_xs := []int{}
+        $bm_ws := []int{}
+        $mgr_x := 0
+        $mgr_w := 0
+        br_bm_bar_layout(wx, ww, &d.br.user_bms, &ui_loc, $&bm_xs, $&bm_ws, $&mgr_x, $&mgr_w)
+        if d.br.user_bms.len == 0 {
+            sc_d := hplat.platform_shortcut("D")
+            hint_bm := hi18n.br_i18n_tr(&ui_loc, "bm.press_pfx") + sc_d + hi18n.br_i18n_tr(&ui_loc, "bm.empty_hint")
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(wx + 12), f64(lay.bm_y + 5), 11.0, sub, 220, false, &hint_bm, wx + 10, lay.bm_y + 1, mgr_x - 8, vp_top - 1)
+        } else {
+            for bi in 0:bm_xs.len {
+                ubm := d.br.user_bms[bi] + ""
+                bx := bm_xs[bi]
+                bw := bm_ws[bi]
+                by := lay.bm_y + 2
+                $ic_b := 0
+                $ic_c := th.sem_warn
+                bn := br_bm_label_and_icon(&ubm, &ui_loc, $&ic_b, $&ic_c)
+                hov_b := mx >= bx && mx <= bx + bw && my >= by && my <= by + 20
+                if hov_b {
+                    hgfx.aq_fill_rrect(base, f64(bx), f64(by), f64(bw), 20.0, 6.0, bm_hov, 215)
+                }
+                ic_s := hcore.br_encode_utf8(ic_b)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(bx + 6), f64(by + 4), 11.5, hcore.aq_sel_i(hov_b, fg, ic_c), 235, false, &ic_s, bx + 4, by, bx + 20, by + 20)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(bx + 21), f64(by + 4), 11.0, fg, hcore.aq_sel_i(hov_b, 255, 220), false, &bn, bx + 20, by, bx + bw - 5, by + 20)
+            }
+        }
+        hov_mgr := mx >= mgr_x && mx <= mgr_x + mgr_w && my >= lay.bm_y + 2 && my <= lay.bm_y + 22
+        if hov_mgr {
+            hgfx.aq_fill_rrect(base, f64(mgr_x), f64(lay.bm_y + 2), f64(mgr_w), 20.0, 6.0, bm_hov, 215)
+        }
+        mgr_ic := hcore.br_encode_utf8(0xEA02)
+        mgr_lbl := hi18n.br_i18n_tr(&ui_loc, "nav.bookmarks")
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mgr_x + 6), f64(lay.bm_y + 6), 11.5, hcore.aq_sel_i(hov_mgr, fg, th.sem_warn), 235, false, &mgr_ic, mgr_x + 4, lay.bm_y + 2, mgr_x + 20, lay.bm_y + 22)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mgr_x + 21), f64(lay.bm_y + 6), 11.0, hcore.aq_sel_i(hov_mgr, fg, sub), 240, false, &mgr_lbl, mgr_x + 20, lay.bm_y + 2, mgr_x + mgr_w - 4, lay.bm_y + 22)
+    } else {
+        hgfx.aq_fill_rrect(base, f64(wx), f64(vp_top - 1), f64(ww), 1.0, 0.0, line_c, 195)
+    }
+}
+
+fn (d $&AqDesktop) br_draw_viewport_content(ctx &BrRenderCtx, base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    wx := ctx.lay.wx
+    ww := ctx.lay.ww
+    th := ctx.th
+    has_tab := ctx.has_tab
+    page_dark := ctx.page_dark
+    page_bg := ctx.page_bg
+    page_fg := ctx.page_fg
+    page_link := ctx.page_link
+    page_bdr := ctx.page_bdr
+    vp_top := ctx.lay.vp_top
+    vp_bot := ctx.lay.vp_bot
+    vp_h := ctx.vp_h
+    is_partial := ctx.is_partial
+    need_chrome := ctx.need_chrome
+    need_vp := ctx.need_vp
     if has_tab && need_chrome {
         st_ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
         st_c := d.br.tabs[st_ti].status_code
@@ -664,28 +712,28 @@ pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, 
                     $ic0_y := hcore.aq_max_i(vp_c0, if_y)
                     $ic1_x := hcore.aq_min_i(wx + ww - 10, if_x + if_w)
                     $ic1_y := hcore.aq_min_i(vp_c1, if_y + if_h)
-                    if d.br.tabs[vti].iframe_has_clip[ifi] {
-                        sc_if_c := hcore.aq_sel_i(d.br.tabs[vti].iframe_fixed[ifi], 0, scroll_now)
-                        ic0_x = hcore.aq_max_i(ic0_x, wx + 8 + d.br.tabs[vti].iframe_cx0[ifi])
-                        ic0_y = hcore.aq_max_i(ic0_y, vp_top + d.br.tabs[vti].iframe_cy0[ifi] - sc_if_c)
-                        ic1_x = hcore.aq_min_i(ic1_x, wx + 8 + d.br.tabs[vti].iframe_cx1[ifi])
-                        ic1_y = hcore.aq_min_i(ic1_y, vp_top + d.br.tabs[vti].iframe_cy1[ifi] - sc_if_c)
+                    if d.br.tabs[vti].iframes[ifi].has_clip {
+                        sc_if_c := hcore.aq_sel_i(d.br.tabs[vti].iframes[ifi].fixed, 0, scroll_now)
+                        ic0_x = hcore.aq_max_i(ic0_x, wx + 8 + d.br.tabs[vti].iframes[ifi].cx0)
+                        ic0_y = hcore.aq_max_i(ic0_y, vp_top + d.br.tabs[vti].iframes[ifi].cy0 - sc_if_c)
+                        ic1_x = hcore.aq_min_i(ic1_x, wx + 8 + d.br.tabs[vti].iframes[ifi].cx1)
+                        ic1_y = hcore.aq_min_i(ic1_y, vp_top + d.br.tabs[vti].iframes[ifi].cy1 - sc_if_c)
                     }
                     if ic1_x <= ic0_x || ic1_y <= ic0_y { -> }
-                    if d.br.tabs[vti].iframes[ifi].layout_dirty {
-                        d.br.tabs[vti].iframes[ifi].layout()
+                    if d.br.tabs[vti].iframes[ifi].wv.layout_dirty {
+                        d.br.tabs[vti].iframes[ifi].wv.layout()
                     } else {
-                        d.br.tabs[vti].iframes[ifi].sync_canvases()
+                        d.br.tabs[vti].iframes[ifi].wv.sync_canvases()
                     }
-                    if_dark := d.br.tabs[vti].iframes[ifi].page_dark
-                    if_bg := hcore.aq_sel_i(d.br.tabs[vti].iframes[ifi].page_bg_rgb >= 0, d.br.tabs[vti].iframes[ifi].page_bg_rgb, hcore.aq_sel_i(if_dark, 0x16151E, 0xFFFFFF))
+                    if_dark := d.br.tabs[vti].iframes[ifi].wv.page_dark
+                    if_bg := hcore.aq_sel_i(d.br.tabs[vti].iframes[ifi].wv.page_bg_rgb >= 0, d.br.tabs[vti].iframes[ifi].wv.page_bg_rgb, hcore.aq_sel_i(if_dark, 0x16151E, 0xFFFFFF))
                     if_fg := hcore.aq_sel_i(if_dark, 0xF0EDF7, 0x18171F)
                     if_bdr := hcore.aq_sel_i(if_dark, 0x333044, 0xD8D5E2)
                     if_link := hcore.aq_sel_i(if_dark, 0x8DB8FF, 0x2457D6)
                     if_opts := hengine.EngRenderOpts{
                         origin_x: if_x, origin_y: if_y,
                         clip_x0: ic0_x, clip_y0: ic0_y, clip_x1: ic1_x, clip_y1: ic1_y,
-                        scroll_y: d.br.tabs[vti].iframes[ifi].scroll_y,
+                        scroll_y: d.br.tabs[vti].iframes[ifi].wv.scroll_y,
                         page_dark: if_dark, page_bg: if_bg, page_fg: if_fg, page_bdr: if_bdr, page_link: if_link,
                         anim_ms: anim_ms_now,
                         find_active: false, find_idx: 0,
@@ -697,38 +745,38 @@ pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, 
                     $if_q := ""
                     $if_m := []int{}
                     $if_hov := ""
-                    unsafe { hcore.wasm_swap_desc((&if_lines) as *raw u64, (&d.br.tabs[vti].iframes[ifi].lines) as *raw u64) }
+                    unsafe { hcore.wasm_swap_desc((&if_lines) as *raw u64, (&d.br.tabs[vti].iframes[ifi].wv.lines) as *raw u64) }
                     $if_stats := hengine.EngRenderStats{vis_boxes: 0, vis_lines: 0, has_anim: false, ad_y0: hplat.aq_fb_h(), ad_y1: 0}
-                    if_dl_ok := d.br.tabs[vti].iframes[ifi].display_list.built_gen >= 0 &&
-                        d.br.tabs[vti].iframes[ifi].display_list.built_gen == d.br.tabs[vti].iframes[ifi].layout_gen &&
-                        d.br.tabs[vti].iframes[ifi].display_list.src_boxes == d.br.tabs[vti].iframes[ifi].boxes.len &&
-                        d.br.tabs[vti].iframes[ifi].display_list.src_bars == d.br.tabs[vti].iframes[ifi].bars.len &&
-                        d.br.tabs[vti].iframes[ifi].display_list.src_imgs == d.br.tabs[vti].iframes[ifi].imgs.len &&
-                        d.br.tabs[vti].iframes[ifi].display_list.src_lines == d.br.tabs[vti].iframes[ifi].lines.len
+                    if_dl_ok := d.br.tabs[vti].iframes[ifi].wv.display_list.built_gen >= 0 &&
+                        d.br.tabs[vti].iframes[ifi].wv.display_list.built_gen == d.br.tabs[vti].iframes[ifi].wv.layout_gen &&
+                        d.br.tabs[vti].iframes[ifi].wv.display_list.src_boxes == d.br.tabs[vti].iframes[ifi].wv.boxes.len &&
+                        d.br.tabs[vti].iframes[ifi].wv.display_list.src_bars == d.br.tabs[vti].iframes[ifi].wv.bars.len &&
+                        d.br.tabs[vti].iframes[ifi].wv.display_list.src_imgs == d.br.tabs[vti].iframes[ifi].wv.imgs.len &&
+                        d.br.tabs[vti].iframes[ifi].wv.display_list.src_lines == d.br.tabs[vti].iframes[ifi].wv.lines.len
                     if if_dl_ok {
                         if_stats = hengine.eng_render_compiled_display_list(
-                            &d.br.tabs[vti].iframes[ifi].display_list,
+                            &d.br.tabs[vti].iframes[ifi].wv.display_list,
                             base, fstack, atl, mfstack, matl,
-                            &d.br.tabs[vti].iframes[ifi].webfonts.fams, &d.br.tabs[vti].iframes[ifi].webfonts.stacks,
-                            &d.br.tabs[vti].iframes[ifi].boxes, &d.br.tabs[vti].iframes[ifi].bars,
-                            &d.br.tabs[vti].iframes[ifi].imgs, $&if_lines,
-                            &d.br.tabs[vti].iframes[ifi].img_cache, &d.br.tabs[vti].iframes[ifi].motions,
-                            &d.br.tabs[vti].iframes[ifi].motion_frames,
+                            &d.br.tabs[vti].iframes[ifi].wv.webfonts.fams, &d.br.tabs[vti].iframes[ifi].wv.webfonts.stacks,
+                            &d.br.tabs[vti].iframes[ifi].wv.boxes, &d.br.tabs[vti].iframes[ifi].wv.bars,
+                            &d.br.tabs[vti].iframes[ifi].wv.imgs, $&if_lines,
+                            &d.br.tabs[vti].iframes[ifi].wv.img_cache, &d.br.tabs[vti].iframes[ifi].wv.motions,
+                            &d.br.tabs[vti].iframes[ifi].wv.motion_frames,
                             &if_q, &if_m, &if_hov, &if_opts
                         )
                     } else {
                         if_stats = hengine.eng_render_display_list(
                             base, fstack, atl, mfstack, matl,
-                            &d.br.tabs[vti].iframes[ifi].webfonts.fams, &d.br.tabs[vti].iframes[ifi].webfonts.stacks,
-                            &d.br.tabs[vti].iframes[ifi].boxes, &d.br.tabs[vti].iframes[ifi].bars,
-                            &d.br.tabs[vti].iframes[ifi].imgs, $&if_lines,
-                            &d.br.tabs[vti].iframes[ifi].img_cache, &d.br.tabs[vti].iframes[ifi].motions,
-                            &d.br.tabs[vti].iframes[ifi].motion_frames,
+                            &d.br.tabs[vti].iframes[ifi].wv.webfonts.fams, &d.br.tabs[vti].iframes[ifi].wv.webfonts.stacks,
+                            &d.br.tabs[vti].iframes[ifi].wv.boxes, &d.br.tabs[vti].iframes[ifi].wv.bars,
+                            &d.br.tabs[vti].iframes[ifi].wv.imgs, $&if_lines,
+                            &d.br.tabs[vti].iframes[ifi].wv.img_cache, &d.br.tabs[vti].iframes[ifi].wv.motions,
+                            &d.br.tabs[vti].iframes[ifi].wv.motion_frames,
                             &if_q, &if_m, &if_hov, &if_opts
                         )
                     }
-                    unsafe { hcore.wasm_swap_desc((&d.br.tabs[vti].iframes[ifi].lines) as *raw u64, (&if_lines) as *raw u64) }
-                    if if_stats.has_anim || d.br.tabs[vti].iframes[ifi].js_vm.raf_fns.len > 0 || hjs.js_has_pending_async_net(&d.br.tabs[vti].iframes[ifi].js_vm) {
+                    unsafe { hcore.wasm_swap_desc((&d.br.tabs[vti].iframes[ifi].wv.lines) as *raw u64, (&if_lines) as *raw u64) }
+                    if if_stats.has_anim || d.br.tabs[vti].iframes[ifi].wv.js_vm.raf_fns.len > 0 || hjs.js_has_pending_async_net(&d.br.tabs[vti].iframes[ifi].wv.js_vm) {
                         page_has_anim = true
                     }
                 }
@@ -791,7 +839,29 @@ pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, 
             }
         }
     }
+}
 
+fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas) {
+    lay := ctx.lay
+    wx := ctx.lay.wx
+    wy := ctx.lay.wy
+    ww := ctx.lay.ww
+    wh := ctx.lay.wh
+    th := ctx.th
+    hdr_bg := ctx.th.bg_surface
+    fg := ctx.th.ink_primary
+    sub := ctx.th.ink_secondary
+    line_c := ctx.th.border_hairline
+    has_tab := ctx.has_tab
+    vp_top := ctx.lay.vp_top
+    vp_bot := ctx.lay.vp_bot
+    vp_h := ctx.vp_h
+    need_chrome := ctx.need_chrome
+    need_vp := ctx.need_vp
+    need_status := ctx.need_status
+    hss := ctx.hss + ""
+    mx := ctx.mx
+    my := ctx.my
     $hov_nav_url := ""
     if has_tab && d.br.hov_href.len > 0 {
         cti_h := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
@@ -1363,7 +1433,78 @@ pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, 
             }
         }
     }
+}
 
+pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas, mfstack &font.FontStack, matl $&font.GlyphAtlas, active bool, mx int, my int, fast_drag bool, cache_mode int) {
+    hstyle.br_calibrate_font_metrics(fstack, atl, mfstack, matl)
+    d.browser_ensure_layout()
+    lay := d.br_chrome_layout()
+    wx := lay.wx
+    wy := lay.wy
+    ww := lay.ww
+    wh := lay.wh
+
+    has_tab := d.br.tabs.len > 0
+    $page_dark := d.dark_mode
+    $active_priv := false
+    if has_tab {
+        vti0 := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        page_dark = d.br.tabs[vti0].page_dark
+        active_priv = d.br.tabs[vti0].is_private
+    }
+
+    th := br_theme_resolve(d.dark_mode, active_priv)
+    bg := th.bg_surface
+    strip_bg := th.bg_frame
+    hdr_bg := th.bg_surface
+    bar_bg := th.bg_surface
+    bm_bg := th.bg_surface
+    fg := th.ink_primary
+    sub := th.ink_secondary
+    line_c := th.border_hairline
+    hov_pill := th.bg_hover
+    tab_hov_pill := th.bg_hover
+    tab_hi := th.border_strong
+    bm_hov := th.bg_hover
+
+    $page_bg := hcore.aq_sel_i(page_dark, 0x0B0A0F, 0xFAF9F6)
+    if has_tab {
+        vti_bg := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        if !d.br.tabs[vti_bg].is_source && d.br.tabs[vti_bg].page_bg_rgb >= 0 {
+            page_bg = d.br.tabs[vti_bg].page_bg_rgb
+            p_lum := ((page_bg >> 16) & 255) * 299 + ((page_bg >> 8) & 255) * 587 + (page_bg & 255) * 114
+            page_dark = p_lum < 128000
+        }
+    }
+    page_fg := hcore.aq_sel_i(page_dark, 0xF4F3F8, 0x14121B)
+    page_link := hcore.aq_sel_i(page_dark, th.sem_info, 0x0284C7)
+    page_bdr := hcore.aq_sel_i(page_dark, 0x2A2738, 0xE3DFD7)
+
+    vp_top := lay.vp_top
+    vp_bot := lay.vp_bot
+    vp_h := vp_bot - vp_top
+    is_partial := cache_mode == 2 && d.win_glass_valid[5] && d.dirty_y0 < d.dirty_y1
+    need_chrome := !is_partial || d.dirty_y0 < vp_top
+    need_vp := !is_partial || (d.dirty_y0 < vp_bot && d.dirty_y1 > vp_top)
+    need_status := !is_partial || d.dirty_y1 > vp_bot
+    hss := hcore.br_https_scheme()
+
+    is_fullwin := wx <= 0 && wy <= 0 && wx + ww >= hplat.aq_fb_w() && wy + wh >= hplat.aq_fb_h()
+    ctx := BrRenderCtx{
+        lay: lay, th: th, has_tab: has_tab, active_priv: active_priv, page_dark: page_dark,
+        page_bg: page_bg, page_fg: page_fg, page_link: page_link, page_bdr: page_bdr,
+        vp_h: vp_h, is_partial: is_partial, need_chrome: need_chrome,
+        need_vp: need_vp, need_status: need_status, is_fullwin: is_fullwin,
+        hss: hss, active: active, mx: mx, my: my, fast_drag: fast_drag, cache_mode: cache_mode
+    }
+    d.br_draw_window_backdrop(&ctx, base, fstack, atl, mfstack, matl)
+    if need_chrome {
+        d.br_draw_tab_strip(&ctx, base, fstack, atl, mfstack, matl)
+        d.br_draw_toolbar_omnibox(&ctx, base, fstack, atl, mfstack, matl)
+        d.br_draw_bookmarks_bar(&ctx, base, fstack, atl, mfstack, matl)
+    }
+    d.br_draw_viewport_content(&ctx, base, fstack, atl, mfstack, matl)
+    d.br_draw_status_and_overlays(&ctx, base, fstack, atl, mfstack, matl)
     if !is_fullwin && (!is_partial || need_chrome || need_status) {
         hgfx.aq_stroke_rrect(base, f64(wx), f64(wy), f64(ww), f64(wh), 12.0, 1.0, hcore.aq_sel_i(active, th.border_strong, line_c), hcore.aq_sel_i(active, 210, 195))
     } else if is_fullwin && xu_target_os() != 6 && !is_partial {

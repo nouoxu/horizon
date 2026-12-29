@@ -1189,10 +1189,6 @@ fn js_re_build_match_arr_ex(vm $&JsVm, txt &string, m &JsReMatch, has_d bool) Js
     << jv_arr(aid)
 }
 
-fn js_re_build_match_arr(vm $&JsVm, txt &string, m &JsReMatch) JsVal {
-    << js_re_build_match_arr_ex(vm, txt, m, false)
-}
-
 fn js_re_format_repl(repl &string, txt &string, m &JsReMatch) string {
     $m0 := ""
     if m.start >= 0 && m.end >= m.start && m.end <= txt.len { m0 = (*txt)[m.start : m.end] }
@@ -1799,10 +1795,6 @@ fn js_json_parse_val_strict_pair(vm $&JsVm, s &string, pos $&int, depth int, tra
     << JsJsonPair{val: jv_num(js_parse_f64_str(&ns)), src: src_v}
 }
 
-fn js_json_revive(vm $&JsVm, holder_v JsVal, key string, reviver &JsVal, depth int) JsVal {
-    << js_json_revive_ex(vm, holder_v, key, jv_undef(), false, reviver, depth)
-}
-
 fn js_json_revive_ex(vm $&JsVm, holder_v JsVal, key string, src_holder JsVal, has_src bool, reviver &JsVal, depth int) JsVal {
     if depth > 48 { << jv_undef() }
     cur := js_get_prop(vm, jv_clone(&holder_v), &key)
@@ -2374,30 +2366,6 @@ fn js_utf8_next_pos(s &string, pos int) int {
     $wl := true
     _ := js_utf8_decode_at(s, pos, $&cl, $&wl)
     << hcore.aq_min_i(s.len, pos + cl)
-}
-
-fn js_utf16_decompose(s &string, out_u $&[]int, out_b0 $&[]int, out_b1 $&[]int) {
-    $i := 0
-    while i < s.len {
-        $cl := 1
-        $wl := true
-        cp := js_utf8_decode_at(s, i, $&cl, $&wl)
-        b1 := hcore.aq_min_i(s.len, i + cl)
-        if cp <= 0xFFFF {
-            out_u.push(cp)
-            out_b0.push(i)
-            out_b1.push(b1)
-        } else {
-            v := cp - 0x10000
-            out_u.push(0xD800 + ((v >> 10) & 0x3FF))
-            out_b0.push(i)
-            out_b1.push(b1)
-            out_u.push(0xDC00 + (v & 0x3FF))
-            out_b0.push(i)
-            out_b1.push(b1)
-        }
-        i = b1
-    }
 }
 
 fn js_utf16_len(s &string) int {

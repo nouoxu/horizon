@@ -76,16 +76,16 @@ pub fn js_register_importmap(vm $&JsVm, json_src &string, base_url &string) bool
             if vv.kind == JS_STR && vv.s.len > 0 {
                 res_v := js_imap_resolve_target(&vv.s, base_url)
                 $found := -1
-                for ei in 0:vm.imap_keys.len {
-                    if vm.imap_keys[ei] == k {
+                for ei in 0:vm.imap.keys.len {
+                    if vm.imap.keys[ei] == k {
                         found = ei
                         <-
                     }
                 }
-                if found >= 0 { vm.imap_vals[found] = res_v }
+                if found >= 0 { vm.imap.vals[found] = res_v }
                 else {
-                    vm.imap_keys.push(k)
-                    vm.imap_vals.push(res_v)
+                    vm.imap.keys.push(k)
+                    vm.imap.vals.push(res_v)
                 }
             }
         }
@@ -110,9 +110,9 @@ pub fn js_register_importmap(vm $&JsVm, json_src &string, base_url &string) bool
                     sv := js_obj_get(vm, smap_oid, &sk)
                     if sv.kind == JS_STR && sv.s.len > 0 {
                         res_sv := js_imap_resolve_target(&sv.s, base_url)
-                        vm.imap_scope_pfxs.push(res_pfx + "")
-                        vm.imap_scope_keys.push(sk)
-                        vm.imap_scope_vals.push(res_sv)
+                        vm.imap.scope_pfxs.push(res_pfx + "")
+                        vm.imap.scope_keys.push(sk)
+                        vm.imap.scope_vals.push(res_sv)
                     }
                 }
             }
@@ -132,11 +132,11 @@ fn js_mod_resolve_url(vm &JsVm, spec &string) string {
     $best_scope_len := -1
     $best_scope_hit := ""
     $best_key_len := -1
-    for si in 0:vm.imap_scope_pfxs.len {
-        pfx := &vm.imap_scope_pfxs[si]
+    for si in 0:vm.imap.scope_pfxs.len {
+        pfx := &vm.imap.scope_pfxs[si]
         if pfx.len > 0 && hcore.aq_starts_with(&base_u, *pfx + "") {
-            sk := &vm.imap_scope_keys[si]
-            sv := &vm.imap_scope_vals[si]
+            sk := &vm.imap.scope_keys[si]
+            sv := &vm.imap.scope_vals[si]
             if *sk == *spec {
                 if pfx.len > best_scope_len || (pfx.len == best_scope_len && sk.len > best_key_len) {
                     best_scope_len = pfx.len
@@ -154,18 +154,18 @@ fn js_mod_resolve_url(vm &JsVm, spec &string) string {
     }
     if best_scope_hit.len > 0 { << best_scope_hit }
     // 2. Check top-level imports (exact first, then longest trailing-'/' prefix)
-    for ki in 0:vm.imap_keys.len {
-        if vm.imap_keys[ki] == *spec {
-            << vm.imap_vals[ki] + ""
+    for ki in 0:vm.imap.keys.len {
+        if vm.imap.keys[ki] == *spec {
+            << vm.imap.vals[ki] + ""
         }
     }
     $best_pk_len := -1
     $best_pk_hit := ""
-    for ki in 0:vm.imap_keys.len {
-        mk := &vm.imap_keys[ki]
+    for ki in 0:vm.imap.keys.len {
+        mk := &vm.imap.keys[ki]
         if hcore.aq_ends_with(mk, "/") && hcore.aq_starts_with(spec, *mk + "") && mk.len > best_pk_len {
             best_pk_len = mk.len
-            best_pk_hit = vm.imap_vals[ki] + (*spec)[mk.len : spec.len]
+            best_pk_hit = vm.imap.vals[ki] + (*spec)[mk.len : spec.len]
         }
     }
     if best_pk_hit.len > 0 { << best_pk_hit }

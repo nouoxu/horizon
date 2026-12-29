@@ -329,7 +329,7 @@ fn js_v080_init_globals(vm $&JsVm, win int, genv int, nav int, subtle int) {
     js_obj_set(vm, ms, "playbackState", jv_str("none"))
     js_obj_set(vm, ms, "setActionHandler", jv_native("v8o.ms.setActionHandler", ms))
     js_obj_set(vm, ms, "setPositionState", jv_native("v8o.ms.setPositionState", ms))
-    vm.media_session_oid = ms
+    vm.plat.media_session_oid = ms
     js_obj_set(vm, nav, "mediaSession", jv_obj(ms))
 
     kb := js_new_obj(vm, -1)
@@ -342,19 +342,19 @@ fn js_v080_init_globals(vm $&JsVm, win int, genv int, nav int, subtle int) {
 
 pub fn js_v080_set_eyedropper_hex(vm $&JsVm, hex string) {
     if hex.len == 7 && (hex[0] & 255) == 35 {
-        vm.eyedropper_hex = hex + ""
+        vm.plat.eyedropper_hex = hex + ""
     }
 }
 
 pub fn js_v080_trigger_media_action(vm $&JsVm, action string) bool {
-    if vm.media_session_oid < 0 || vm.media_session_oid >= vm.objs.len { << false }
+    if vm.plat.media_session_oid < 0 || vm.plat.media_session_oid >= vm.objs.len { << false }
     key := "__v8_ms_act_" + action
-    fn_v := js_obj_get(vm, vm.media_session_oid, &key)
+    fn_v := js_obj_get(vm, vm.plat.media_session_oid, &key)
     if fn_v.kind != JS_FUNC && fn_v.kind != JS_NATIVE { << false }
     det := js_new_obj(vm, -1)
     js_obj_set(vm, det, "action", jv_str(action + ""))
     args := [jv_obj(det)]
-    _ := js_call_val(vm, fn_v, jv_obj(vm.media_session_oid), &args)
+    _ := js_call_val(vm, fn_v, jv_obj(vm.plat.media_session_oid), &args)
     if vm.sig != JS_SIG_NONE {
         vm.sig = JS_SIG_NONE
         vm.sig_val = jv_undef()
@@ -363,8 +363,8 @@ pub fn js_v080_trigger_media_action(vm $&JsVm, action string) bool {
 }
 
 pub fn js_set_visibility_hidden(vm $&JsVm, hidden bool) {
-    if vm.doc_hidden == hidden { << }
-    vm.doc_hidden = hidden
+    if vm.plat.doc_hidden == hidden { << }
+    vm.plat.doc_hidden = hidden
     if vm.dom.nodes.len > 0 {
         _ := js_dispatch_event(vm, 0, "visibilitychange", "")
     }
@@ -375,7 +375,7 @@ pub fn js_set_visibility_hidden(vm $&JsVm, hidden bool) {
 // ============================================================
 
 fn js_v080_notify_mql_changes(vm $&JsVm) {
-    if vm.mql_oids.len == 0 { << }
+    if vm.plat.mql_oids.len == 0 { << }
     $eff_vw := 1280
     $eff_vh := 720
     if vm.window_obj >= 0 && vm.window_obj < vm.objs.len {
@@ -385,7 +385,7 @@ fn js_v080_notify_mql_changes(vm $&JsVm) {
         if ih_v.kind == JS_NUM && ih_v.n > 0.0 { eff_vh = int(ih_v.n) }
     }
     $oids := []int{}
-    for i in 0:vm.mql_oids.len { oids.push(vm.mql_oids[i]) }
+    for i in 0:vm.plat.mql_oids.len { oids.push(vm.plat.mql_oids[i]) }
     for i in 0:oids.len {
         oid := oids[i]
         if oid < 0 || oid >= vm.objs.len { -> }
@@ -463,8 +463,8 @@ fn js_v080_is_system_font(fam_lo &string) bool {
 }
 
 fn js_v080_get_fonts_set(vm $&JsVm) JsVal {
-    if vm.fonts_set_oid >= 0 && vm.fonts_set_oid < vm.objs.len {
-        << jv_obj(vm.fonts_set_oid)
+    if vm.plat.fonts_set_oid >= 0 && vm.plat.fonts_set_oid < vm.objs.len {
+        << jv_obj(vm.plat.fonts_set_oid)
     }
     fo := js_new_obj(vm, -1)
     js_et_init(vm, fo)
@@ -491,7 +491,7 @@ fn js_v080_get_fonts_set(vm $&JsVm) JsVal {
     rp := js_make_promise(vm)
     js_promise_settle(vm, rp, false, jv_obj(fo))
     js_obj_set(vm, fo, "ready", jv_obj(rp))
-    vm.fonts_set_oid = fo
+    vm.plat.fonts_set_oid = fo
     << jv_obj(fo)
 }
 
@@ -1536,7 +1536,7 @@ fn js_v080_handle_native(
                 << js_v060_rej_dom(vm, "AbortError", 20, "EyeDropper aborted")
             }
         }
-        hex := hcore.aq_sel_s(vm.eyedropper_hex.len == 7, vm.eyedropper_hex + "", "#1e293b")
+        hex := hcore.aq_sel_s(vm.plat.eyedropper_hex.len == 7, vm.plat.eyedropper_hex + "", "#1e293b")
         res := js_new_obj(vm, -1)
         js_obj_set(vm, res, "sRGBHex", jv_str(hex))
         << js_v060_res_prom(vm, jv_obj(res))
@@ -1681,12 +1681,12 @@ fn js_v012_make_secret_ck(vm $&JsVm, alg_v &JsVal, raw string, ext bool, usages 
 // ============================================================
 
 pub fn js_v012_set_prerendering(vm $&JsVm, active bool) {
-    was := vm.doc_prerendering
-    vm.doc_prerendering = active
+    was := vm.plat.doc_prerendering
+    vm.plat.doc_prerendering = active
     if was && !active {
         $act := vm.timer_now_ms
         if act <= 0.0 { act = 1.0 }
-        vm.activation_start_ms = act
+        vm.plat.activation_start_ms = act
         if vm.dom.nodes.len > 0 {
             _ := js_dispatch_event(vm, 0, "prerenderingchange", "")
         }
@@ -1791,8 +1791,8 @@ fn js_v012_decode_data_js(url &string) string {
 }
 
 pub fn js_v012_set_contacts(vm $&JsVm, names []string, emails []string) {
-    vm.contact_names = names
-    vm.contact_emails = emails
+    vm.plat.contact_names = names
+    vm.plat.contact_emails = emails
 }
 
 // ============================================================
@@ -1900,16 +1900,16 @@ fn js_v012_handle_native(
         pname := js_arg_str(vm, args, 0, "")
         if pname.len > 0 && args.len >= 2 {
             $updated := false
-            for i in 0:vm.aw_proc_names.len {
-                if vm.aw_proc_names[i] == pname {
-                    vm.aw_proc_ctors[i] = jv_clone(&args[1])
+            for i in 0:vm.plat.aw_proc_names.len {
+                if vm.plat.aw_proc_names[i] == pname {
+                    vm.plat.aw_proc_ctors[i] = jv_clone(&args[1])
                     updated = true
                     <-
                 }
             }
             if !updated {
-                vm.aw_proc_names.push(pname)
-                vm.aw_proc_ctors.push(jv_clone(&args[1]))
+                vm.plat.aw_proc_names.push(pname)
+                vm.plat.aw_proc_ctors.push(jv_clone(&args[1]))
             }
         }
         << jv_undef()
@@ -1920,8 +1920,8 @@ fn js_v012_handle_native(
         }
         pname := js_arg_str(vm, args, 1, "")
         $found := false
-        for i in 0:vm.aw_proc_names.len {
-            if vm.aw_proc_names[i] == pname { found = true
+        for i in 0:vm.plat.aw_proc_names.len {
+            if vm.plat.aw_proc_names[i] == pname { found = true
                 <- }
         }
         if !found {
@@ -2099,12 +2099,12 @@ fn js_v012_handle_native(
     }
     if *nm == "v12n.contacts.select" {
         $out := []JsVal{}
-        if vm.contact_names.len > 0 {
-            for i in 0:vm.contact_names.len {
+        if vm.plat.contact_names.len > 0 {
+            for i in 0:vm.plat.contact_names.len {
                 co := js_new_obj(vm, -1)
-                js_obj_set(vm, co, "name", jv_arr(js_new_arr(vm, [jv_str(vm.contact_names[i] + "")])))
+                js_obj_set(vm, co, "name", jv_arr(js_new_arr(vm, [jv_str(vm.plat.contact_names[i] + "")])))
                 $em := ""
-                if i < vm.contact_emails.len { em = vm.contact_emails[i] + "" }
+                if i < vm.plat.contact_emails.len { em = vm.plat.contact_emails[i] + "" }
                 js_obj_set(vm, co, "email", jv_arr(js_new_arr(vm, [jv_str(em)])))
                 out.push(jv_obj(co))
             }

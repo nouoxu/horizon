@@ -5,6 +5,7 @@ hdom #"github.com/xu-language/horizon/dom"
 himg #"github.com/xu-language/horizon/img"
 hmedia #"github.com/xu-language/horizon/media"
 hnet #"github.com/xu-language/horizon/net"
+hplat #"github.com/xu-language/horizon/platform"
 hstyle #"github.com/xu-language/horizon/style"
 hjs #"github.com/xu-language/horizon/js"
 #strings
@@ -277,7 +278,7 @@ pub fn eng_sync_doc_stylesheets(
                     )
                 }
                 if !offline_mode && hcore.br_index_of_ci(&stxt, "@font-face", 0) >= 0 {
-                    hnet.br_extract_and_fetch_webfonts(&stxt, &eff_base, img_cache)
+                    hstyle.br_extract_and_fetch_webfonts(&stxt, &eff_base, img_cache)
                 }
             }
             ->
@@ -381,7 +382,7 @@ pub fn eng_sync_doc_stylesheets(
                     $&css_seen_u, $&css_fetched, css_max_sheets, $&css_bytes, css_max_bytes, t_css_us0, css_budget_us, 0
                 )
                 if !offline_mode && hcore.br_index_of_ci(&sheet, "@font-face", 0) >= 0 {
-                    hnet.br_extract_and_fetch_webfonts(&sheet, &sheet_base, img_cache)
+                    hstyle.br_extract_and_fetch_webfonts(&sheet, &sheet_base, img_cache)
                 }
                 eng_push_ext_css_vm(vm, &sheet)
             }
@@ -420,7 +421,7 @@ pub fn eng_copy_u32_from_ptr(dst $&[]u32, src_u usize, n int) {
 
 pub fn eng_sync_vm_canvases_changed(vm $&hjs.JsVm, img_cache $&[]himg.AqImgCacheEntry) bool {
     $changed := false
-    if vm.paint_ver != vm.paint_synced_ver {
+    if vm.plat.paint_ver != vm.plat.paint_synced_ver {
         hjs.js_sync_paint_worklets(vm)
         changed = true
     }
@@ -523,7 +524,7 @@ pub fn eng_sync_vm_media_ex(
             if !p_ok && eng_match_route(routes, &pres_u) >= 0 { p_ok = true }
             if p_ok {
                 empty_svg := ""
-                pidx := hnet.br_load_img_cached(img_cache, &base_u, &need_poster, &empty_svg, 320, 180, 0xFFFFFF)
+                pidx := hstyle.br_load_img_cached(img_cache, &base_u, &need_poster, &empty_svg, 320, 180, 0xFFFFFF)
                 if pidx >= 0 && img_cache[pidx].ok && img_cache[pidx].w > 0 && img_cache[pidx].h > 0 {
                     $ppx := []u32{}
                     ppx.reserve(img_cache[pidx].pixels.len)
@@ -827,6 +828,99 @@ pub fn eng_sync_layout_rects(
     if vm.dom.body_id >= 0 && !(vm.dom.body_id < vm.dom_rect_map.len && vm.dom_rect_map[vm.dom.body_id] > 0) {
         hjs.js_set_dom_rect(vm, vm.dom.body_id, 0, 0, max_doc_r, max_doc_b)
     }
+}
+
+pub fn eng_sync_doc_iframes(
+    vm &hjs.JsVm,
+    doc_url &string,
+    eff_base &string,
+    offline_mode bool,
+    is_private bool,
+    enable_net bool,
+    block_private_net bool,
+    allow_file_urls bool,
+    img_cache $&[]himg.AqImgCacheEntry,
+    net_log $&[]hcore.AqNetLogEntry,
+    net_rules &[]EngineNetPolicyRule,
+    routes &[]EngineRouteRule
+) {
+    for ni in 0:vm.dom.nodes.len {
+        if vm.dom.nodes[ni].tag != "iframe" || !hdom.js_dom_is_connected(&vm.dom, ni) { -> }
+        srcdoc_i := hdom.js_dom_get_attr(&vm.dom, ni, "srcdoc")
+        src_i := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, ni, "src"))
+        src_il := hcore.br_to_lower_ascii(&src_i)
+        if srcdoc_i.len > 0 || src_i.len == 0 || src_il == "about:blank" || hcore.aq_starts_with(&src_il, "data:") { -> }
+        $res_i := hcore.br_resolve_url(eff_base, &src_i)
+        if res_i.len == 0 && eng_match_route(routes, &src_i) >= 0 {
+            res_i = src_i + ""
+        }
+        if res_i.len == 0 || res_i == *doc_url { -> }
+        ri_i := eng_match_route(routes, &res_i)
+        if ri_i >= 0 {
+            himg.br_cache_store_raw(img_cache, "raw:" + res_i, routes[ri_i].body + "")
+        } else if !hcore.br_is_allowed_target_url_sandbox(doc_url, &res_i, block_private_net, allow_file_urls) {
+            himg.br_cache_store_raw(img_cache, "raw:" + res_i, "")
+            if !is_private {
+                hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                    method: "GET", url: hnet.br_strip_url_userinfo(&res_i),
+                    status: 403, remote_ip: "sandbox-blocked", bytes: 0,
+                    hops: 0, set_ck_cnt: 0, has_auth: false, tls_verified: false
+                })
+            }
+        } else {
+            $if_hdrs := ""
+            if !hjs.js_vm_csp_allows_url(vm, "frame-src", &res_i) || !eng_eval_net_policy(net_rules, &res_i, $&if_hdrs) {
+                himg.br_cache_store_raw(img_cache, "raw:" + res_i, "")
+                if !is_private {
+                    hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                        method: "GET", url: hnet.br_strip_url_userinfo(&res_i),
+                        status: 403, remote_ip: "policy-blocked", bytes: 0,
+                        hops: 0, set_ck_cnt: 0, has_auth: false, tls_verified: false
+                    })
+                }
+            } else if hcore.aq_starts_with(&hcore.br_to_lower_ascii(&res_i), "file://") {
+                if allow_file_urls {
+                    $fp_i := res_i[7 : res_i.len]
+                    qm_i := hcore.br_index_of(&fp_i, "?", 0)
+                    if qm_i >= 0 { fp_i = fp_i[0:qm_i] }
+                    if hcore.br_is_safe_file_url_path(&fp_i) {
+                        fb_i := hplat.try_read(fp_i + "", "")
+                        if fb_i.len > 0 { himg.br_cache_store_raw(img_cache, "raw:" + res_i, fb_i) }
+                    }
+                }
+            } else if enable_net && !offline_mode {
+                ck_i := "raw:" + res_i
+                if himg.br_cache_find(img_cache, &ck_i) < 0 {
+                    $st_i := 0
+                    $err_i := ""
+                    fb_i := hnet.br_fetch_binary_asset_for(doc_url, &res_i, $&st_i, $&err_i)
+                    if st_i >= 200 && st_i < 400 && fb_i.len > 0 {
+                        himg.br_cache_store_raw(img_cache, ck_i, fb_i)
+                    } else {
+                        himg.br_cache_store_raw(img_cache, ck_i, "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn eng_scan_uncached_preload_urls(
+    html &string,
+    base_url &string,
+    page_dark bool,
+    include_defer_only bool,
+    img_cache &[]himg.AqImgCacheEntry
+) []string {
+    cands := hnet.br_scan_preload_same_origin_urls(html, base_url, page_dark, include_defer_only)
+    $out := []string{}
+    for i in 0:cands.len {
+        rkey := "raw:" + cands[i]
+        if himg.br_cache_find(img_cache, &rkey) < 0 {
+            out.push(cands[i] + "")
+        }
+    }
+    << out
 }
 
 pub fn eng_extract_meta_refresh(html &string, base_url &string) string {

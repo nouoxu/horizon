@@ -1,0 +1,110 @@
+@"github.com/xu-language/horizon/net"
+
+#compress/zlib
+
+fn br_be_u16(s &string, off int) int {
+    if off < 0 || off + 2 > s.len { << 0 }
+    b0 := (*s)[off] & 255
+    b1 := (*s)[off + 1] & 255
+    << (b0 << 8) | b1
+}
+
+fn br_be_u32(s &string, off int) int {
+    if off < 0 || off + 4 > s.len { << 0 }
+    b0 := (*s)[off] & 255
+    b1 := (*s)[off + 1] & 255
+    b2 := (*s)[off + 2] & 255
+    b3 := (*s)[off + 3] & 255
+    << (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+}
+
+pub fn br_push_be_u16(out $&string, v int) {
+    out.push_byte((v >> 8) & 255)
+    out.push_byte(v & 255)
+}
+
+pub fn br_push_be_u32(out $&string, v int) {
+    out.push_byte((v >> 24) & 255)
+    out.push_byte((v >> 16) & 255)
+    out.push_byte((v >> 8) & 255)
+    out.push_byte(v & 255)
+}
+
+pub fn br_is_valid_ttf_sfnt(raw &string) bool {
+    if raw.len < 12 { << false }
+    magic := br_be_u32(raw, 0)
+    << magic == 0x00010000 || magic == 0x74727565
+}
+
+pub fn br_woff1_to_ttf(raw &string) string {
+    if raw.len < 44 { << "" }
+    if br_be_u32(raw, 0) != 0x774F4646 { << "" }
+    flavor := br_be_u32(raw, 4)
+    // font.parse_ttf only supports TrueType (glyf/loca), not CFF ('OTTO')
+    if flavor != 0x00010000 && flavor != 0x74727565 { << "" }
+    num_tables := br_be_u16(raw, 12)
+    if num_tables <= 0 || num_tables > 128 { << "" }
+    dir_end := 44 + num_tables * 20
+    if dir_end > raw.len { << "" }
+    $tags := []int{}
+    $csums := []int{}
+    $orig_lens := []int{}
+    $bodies := []string{}
+    $cur_off := 12 + num_tables * 16
+    for i in 0:num_tables {
+        eoff := 44 + i * 20
+        t_tag := br_be_u32(raw, eoff)
+        t_off := br_be_u32(raw, eoff + 4)
+        t_comp := br_be_u32(raw, eoff + 8)
+        t_orig := br_be_u32(raw, eoff + 12)
+        t_csum := br_be_u32(raw, eoff + 16)
+        if t_off < dir_end || t_comp <= 0 || t_comp > raw.len || t_off > raw.len - t_comp { << "" }
+        if t_orig <= 0 || t_orig > 4194304 || cur_off + t_orig > 8388608 { << "" }
+        chunk := (*raw)[t_off : t_off + t_comp]
+        $t_data := ""
+        if t_comp < t_orig {
+            t_data = br_try_zlib(&chunk)
+        } else if t_comp == t_orig {
+            t_data = chunk
+        } else {
+            << ""
+        }
+        if t_data.len != t_orig { << "" }
+        tags.push(t_tag)
+        csums.push(t_csum)
+        orig_lens.push(t_orig)
+        bodies.push(t_data)
+        padded_len := ((t_orig + 3) / 4) * 4
+        cur_off += padded_len
+    }
+    $entry_sel := 0
+    $pow2 := 1
+    while pow2 * 2 <= num_tables {
+        pow2 *= 2
+        entry_sel += 1
+    }
+    search_range := pow2 * 16
+    range_shift := num_tables * 16 - search_range
+    $out := ""
+    br_push_be_u32($&out, flavor)
+    br_push_be_u16($&out, num_tables)
+    br_push_be_u16($&out, search_range)
+    br_push_be_u16($&out, entry_sel)
+    br_push_be_u16($&out, range_shift)
+    $body_off := 12 + num_tables * 16
+    for i in 0:num_tables {
+        br_push_be_u32($&out, tags[i])
+        br_push_be_u32($&out, csums[i])
+        br_push_be_u32($&out, body_off)
+        br_push_be_u32($&out, orig_lens[i])
+        body_off += ((orig_lens[i] + 3) / 4) * 4
+    }
+    for i in 0:num_tables {
+        out.push_str(bodies[i])
+        rem := orig_lens[i] % 4
+        if rem > 0 {
+            for pi in 0:(4 - rem) { out.push_byte(0) }
+        }
+    }
+    << out
+}

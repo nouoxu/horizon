@@ -129,29 +129,7 @@ fn br_merge_strip_overrides(dst $&AqCssRule, src &AqCssRule) {
     if src.has_align { br_rule_remove_prop_token($&dst.revert_layer_props, &"text-align") }
 }
 
-fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
-    if src.all_revert {
-        br_rule_reset_author(dst)
-        dst.all_revert = true
-        for lvi in 0:src.local_var_names.len {
-            lvn := &src.local_var_names[lvi]
-            lvv := &src.local_var_vals[lvi]
-            $found_l := false
-            for di in 0:dst.local_var_names.len {
-                if dst.local_var_names[di] == *lvn {
-                    dst.local_var_vals[di] = *lvv + ""
-                    found_l = true
-                    <-
-                }
-            }
-            if !found_l {
-                dst.local_var_names.push(*lvn + "")
-                dst.local_var_vals.push(*lvv + "")
-            }
-        }
-        <<
-    }
-    br_merge_strip_overrides(dst, src)
+fn br_merge_color_bg_border(dst $&AqCssRule, src &AqCssRule) {
     if src.fg_inherit {
         dst.fg_inherit = true
         dst.has_fg = false
@@ -375,6 +353,9 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
     } else if src.overflow_hidden {
         dst.overflow_hidden = true
     }
+}
+
+fn br_merge_box_sizing(dst $&AqCssRule, src &AqCssRule) {
     if src.has_pad_t || src.has_pad_r || src.has_pad_b || src.has_pad_l {
         if src.has_pad_t {
             dst.pad_t = src.pad_t
@@ -434,40 +415,6 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
         dst.radius = src.radius
         dst.has_radius = true
         dst.radius_inherit = false
-    }
-    if src.font_sz > 0.0 || src.font_sz_rel > 0.0 {
-        dst.font_sz = src.font_sz
-        dst.font_sz_rel = src.font_sz_rel
-    }
-    if src.has_bold {
-        dst.bold = src.bold
-        dst.has_bold = true
-    } else if src.bold {
-        dst.bold = true
-        dst.has_bold = true
-    }
-    if src.has_italic {
-        dst.is_italic = src.is_italic
-        dst.has_italic = true
-    } else if src.is_italic {
-        dst.is_italic = true
-        dst.has_italic = true
-    }
-    if src.is_mono { dst.is_mono = true }
-    if src.font_fam.len > 0 { dst.font_fam = src.font_fam + "" }
-    if src.has_align {
-        dst.align = src.align
-        dst.has_align = true
-    } else if src.align != 0 {
-        dst.align = src.align
-        dst.has_align = true
-    }
-    if src.has_justify {
-        dst.justify = src.justify
-        dst.has_justify = true
-    } else if src.justify != 0 {
-        dst.justify = src.justify
-        dst.has_justify = true
     }
     if src.has_mt {
         dst.margin_top = src.margin_top
@@ -587,6 +534,46 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
         dst.line_h_pct = src.line_h_pct
         dst.line_h_px = 0
     }
+}
+
+fn br_merge_typography(dst $&AqCssRule, src &AqCssRule) {
+    if src.font_sz > 0.0 || src.font_sz_rel > 0.0 {
+        dst.font_sz = src.font_sz
+        dst.font_sz_rel = src.font_sz_rel
+    }
+    if src.has_bold {
+        dst.bold = src.bold
+        dst.has_bold = true
+    } else if src.bold {
+        dst.bold = true
+        dst.has_bold = true
+    }
+    if src.has_italic {
+        dst.is_italic = src.is_italic
+        dst.has_italic = true
+    } else if src.is_italic {
+        dst.is_italic = true
+        dst.has_italic = true
+    }
+    if src.is_mono { dst.is_mono = true }
+    if src.font_fam.len > 0 { dst.font_fam = src.font_fam + "" }
+    if src.has_align {
+        dst.align = src.align
+        dst.has_align = true
+    } else if src.align != 0 {
+        dst.align = src.align
+        dst.has_align = true
+    }
+    if src.has_justify {
+        dst.justify = src.justify
+        dst.has_justify = true
+    } else if src.justify != 0 {
+        dst.justify = src.justify
+        dst.has_justify = true
+    }
+}
+
+fn br_merge_flex_grid_table(dst $&AqCssRule, src &AqCssRule) {
     if src.has_display {
         dst.display_none = src.display_none
         dst.display_mode = src.display_mode
@@ -771,6 +758,9 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
         dst.col_gap = src.gap
         dst.has_gap = true
     }
+}
+
+fn br_merge_pos_transform_anim(dst $&AqCssRule, src &AqCssRule) {
     if src.pos_cleared {
         dst.pos_kind = 0
         dst.pos_cleared = true
@@ -832,14 +822,14 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
         dst.tx_dx_pct = src.tx_dx_pct
         dst.tx_dy_pct = src.tx_dy_pct
         dst.tx_dz = src.tx_dz
-        dst.tx_persp_px = src.tx_persp_px
+        dst.xform3d.tx_persp_px = src.xform3d.tx_persp_px
         dst.scale_x = src.scale_x
         dst.scale_y = src.scale_y
         dst.scale_z = src.scale_z
         dst.has_scale = src.has_scale
         dst.rotate_deg = src.rotate_deg
-        dst.rot_x_deg = src.rot_x_deg
-        dst.rot_y_deg = src.rot_y_deg
+        dst.xform3d.rot_x_deg = src.xform3d.rot_x_deg
+        dst.xform3d.rot_y_deg = src.xform3d.rot_y_deg
         dst.has_rotate = src.has_rotate
         dst.has_3d_tx = src.has_3d_tx
         dst.has_transform = true
@@ -849,17 +839,17 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
         if src.tx_dx_pct != 0.0 { dst.tx_dx_pct = src.tx_dx_pct }
         if src.tx_dy_pct != 0.0 { dst.tx_dy_pct = src.tx_dy_pct }
     }
-    if src.has_persp {
-        dst.persp_px = src.persp_px
-        dst.has_persp = true
+    if src.xform3d.has_persp {
+        dst.xform3d.persp_px = src.xform3d.persp_px
+        dst.xform3d.has_persp = true
     }
-    if src.has_transform_style {
+    if src.xform3d.has_transform_style {
         dst.preserve_3d = src.preserve_3d
-        dst.has_transform_style = true
+        dst.xform3d.has_transform_style = true
     }
-    if src.has_backface {
-        dst.backface_hidden = src.backface_hidden
-        dst.has_backface = true
+    if src.xform3d.has_backface {
+        dst.xform3d.backface_hidden = src.xform3d.backface_hidden
+        dst.xform3d.has_backface = true
     }
     if src.has_dir {
         dst.dir_mode = src.dir_mode
@@ -998,6 +988,9 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
             }
         }
     }
+}
+
+fn br_merge_modern_meta(dst $&AqCssRule, src &AqCssRule) {
     if src.dyn_mask != 0 { dst.dyn_mask = dst.dyn_mask | src.dyn_mask }
     if src.has_white_space {
         dst.nowrap = src.nowrap
@@ -1107,26 +1100,26 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
     } else if src.writing_mode != 0 {
         dst.writing_mode = src.writing_mode
     }
-    if src.anchor_name.len > 0 { dst.anchor_name = src.anchor_name + "" }
-    if src.position_anchor.len > 0 { dst.position_anchor = src.position_anchor + "" }
-    if src.pos_top_cleared || src.has_pos_top { dst.anchor_top = src.anchor_top + "" }
-    if src.pos_bottom_cleared || src.has_pos_bottom { dst.anchor_bottom = src.anchor_bottom + "" }
-    if src.pos_left_cleared || src.has_pos_left { dst.anchor_left = src.anchor_left + "" }
-    if src.pos_right_cleared || src.has_pos_right { dst.anchor_right = src.anchor_right + "" }
-    if src.width_cleared || src.has_width { dst.anchor_w = src.anchor_w + "" }
-    if src.height_cleared || src.has_height { dst.anchor_h = src.anchor_h + "" }
-    if src.has_anim_timeline {
-        dst.anim_timeline = src.anim_timeline + ""
-        dst.has_anim_timeline = true
+    if src.anchor.anchor_name.len > 0 { dst.anchor.anchor_name = src.anchor.anchor_name + "" }
+    if src.anchor.position_anchor.len > 0 { dst.anchor.position_anchor = src.anchor.position_anchor + "" }
+    if src.pos_top_cleared || src.has_pos_top { dst.anchor.anchor_top = src.anchor.anchor_top + "" }
+    if src.pos_bottom_cleared || src.has_pos_bottom { dst.anchor.anchor_bottom = src.anchor.anchor_bottom + "" }
+    if src.pos_left_cleared || src.has_pos_left { dst.anchor.anchor_left = src.anchor.anchor_left + "" }
+    if src.pos_right_cleared || src.has_pos_right { dst.anchor.anchor_right = src.anchor.anchor_right + "" }
+    if src.width_cleared || src.has_width { dst.anchor.anchor_w = src.anchor.anchor_w + "" }
+    if src.height_cleared || src.has_height { dst.anchor.anchor_h = src.anchor.anchor_h + "" }
+    if src.timeline.has_anim_timeline {
+        dst.timeline.anim_timeline = src.timeline.anim_timeline + ""
+        dst.timeline.has_anim_timeline = true
     }
-    if src.scroll_tl_name.len > 0 { dst.scroll_tl_name = src.scroll_tl_name + "" }
-    if src.scroll_tl_axis.len > 0 { dst.scroll_tl_axis = src.scroll_tl_axis + "" }
-    if src.view_tl_name.len > 0 { dst.view_tl_name = src.view_tl_name + "" }
-    if src.view_tl_axis.len > 0 { dst.view_tl_axis = src.view_tl_axis + "" }
-    if src.has_anim_range {
-        dst.anim_range_start = src.anim_range_start + ""
-        dst.anim_range_end = src.anim_range_end + ""
-        dst.has_anim_range = true
+    if src.timeline.scroll_tl_name.len > 0 { dst.timeline.scroll_tl_name = src.timeline.scroll_tl_name + "" }
+    if src.timeline.scroll_tl_axis.len > 0 { dst.timeline.scroll_tl_axis = src.timeline.scroll_tl_axis + "" }
+    if src.timeline.view_tl_name.len > 0 { dst.timeline.view_tl_name = src.timeline.view_tl_name + "" }
+    if src.timeline.view_tl_axis.len > 0 { dst.timeline.view_tl_axis = src.timeline.view_tl_axis + "" }
+    if src.timeline.has_anim_range {
+        dst.timeline.anim_range_start = src.timeline.anim_range_start + ""
+        dst.timeline.anim_range_end = src.timeline.anim_range_end + ""
+        dst.timeline.has_anim_range = true
     }
     if src.view_transition_name.len > 0 { dst.view_transition_name = src.view_transition_name + "" }
     if src.field_sizing_content { dst.field_sizing_content = true }
@@ -1205,6 +1198,63 @@ fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
         }
     }
 }
+
+fn br_merge_rule(dst $&AqCssRule, src &AqCssRule) {
+    if src.all_revert {
+        br_rule_reset_author(dst)
+        dst.all_revert = true
+        for lvi in 0:src.local_var_names.len {
+            lvn := &src.local_var_names[lvi]
+            lvv := &src.local_var_vals[lvi]
+            $found_l := false
+            for di in 0:dst.local_var_names.len {
+                if dst.local_var_names[di] == *lvn {
+                    dst.local_var_vals[di] = *lvv + ""
+                    found_l = true
+                    <-
+                }
+            }
+            if !found_l {
+                dst.local_var_names.push(*lvn + "")
+                dst.local_var_vals.push(*lvv + "")
+            }
+        }
+        <<
+    }
+    br_merge_strip_overrides(dst, src)
+    br_merge_color_bg_border(dst, src)
+    br_merge_box_sizing(dst, src)
+    br_merge_typography(dst, src)
+    br_merge_flex_grid_table(dst, src)
+    br_merge_pos_transform_anim(dst, src)
+    br_merge_modern_meta(dst, src)
+}
+fn br_css_anchor_clone(src &BrCssAnchor) BrCssAnchor {
+    << BrCssAnchor{
+        anchor_name: src.anchor_name + "", position_anchor: src.position_anchor + "",
+        anchor_top: src.anchor_top + "", anchor_bottom: src.anchor_bottom + "",
+        anchor_left: src.anchor_left + "", anchor_right: src.anchor_right + "",
+        anchor_w: src.anchor_w + "", anchor_h: src.anchor_h + ""
+    }
+}
+
+fn br_css_timeline_clone(src &BrCssTimeline) BrCssTimeline {
+    << BrCssTimeline{
+        anim_timeline: src.anim_timeline + "", has_anim_timeline: src.has_anim_timeline,
+        scroll_tl_name: src.scroll_tl_name + "", scroll_tl_axis: src.scroll_tl_axis + "",
+        view_tl_name: src.view_tl_name + "", view_tl_axis: src.view_tl_axis + "",
+        anim_range_start: src.anim_range_start + "", anim_range_end: src.anim_range_end + "", has_anim_range: src.has_anim_range
+    }
+}
+
+fn br_css_3d_transform_clone(src &BrCss3dTransform) BrCss3dTransform {
+    << BrCss3dTransform{
+        persp_px: src.persp_px, has_persp: src.has_persp, tx_persp_px: src.tx_persp_px,
+        rot_x_deg: src.rot_x_deg, rot_y_deg: src.rot_y_deg,
+        has_transform_style: src.has_transform_style, backface_hidden: src.backface_hidden, has_backface: src.has_backface
+    }
+}
+
 fn br_clone_rule(src &AqCssRule) AqCssRule {
     $gw := []int{}
     $gtk := []int{}
@@ -1391,21 +1441,14 @@ fn br_clone_rule(src &AqCssRule) AqCssRule {
         col_count: src.col_count, col_width_px: src.col_width_px, col_rule_w: src.col_rule_w, col_rule_rgb: src.col_rule_rgb,
         has_col_rule: src.has_col_rule, col_span_all: src.col_span_all,
         writing_mode: src.writing_mode, has_writing_mode: src.has_writing_mode,
-        anchor_name: src.anchor_name + "", position_anchor: src.position_anchor + "",
-        anchor_top: src.anchor_top + "", anchor_bottom: src.anchor_bottom + "",
-        anchor_left: src.anchor_left + "", anchor_right: src.anchor_right + "",
-        anchor_w: src.anchor_w + "", anchor_h: src.anchor_h + "",
-        anim_timeline: src.anim_timeline + "", has_anim_timeline: src.has_anim_timeline,
-        scroll_tl_name: src.scroll_tl_name + "", scroll_tl_axis: src.scroll_tl_axis + "",
-        view_tl_name: src.view_tl_name + "", view_tl_axis: src.view_tl_axis + "",
-        anim_range_start: src.anim_range_start + "", anim_range_end: src.anim_range_end + "", has_anim_range: src.has_anim_range,
+        anchor: br_css_anchor_clone(&src.anchor),
+        timeline: br_css_timeline_clone(&src.timeline),
         view_transition_name: src.view_transition_name + "",
         field_sizing_content: src.field_sizing_content,
         interpolate_size_allow: src.interpolate_size_allow,
-        persp_px: src.persp_px, has_persp: src.has_persp, tx_persp_px: src.tx_persp_px,
-        rot_x_deg: src.rot_x_deg, rot_y_deg: src.rot_y_deg, tx_dz: src.tx_dz, scale_z: src.scale_z, has_3d_tx: src.has_3d_tx,
-        preserve_3d: src.preserve_3d, has_transform_style: src.has_transform_style,
-        backface_hidden: src.backface_hidden, has_backface: src.has_backface,
+        xform3d: br_css_3d_transform_clone(&src.xform3d),
+        tx_dz: src.tx_dz, scale_z: src.scale_z, has_3d_tx: src.has_3d_tx,
+        preserve_3d: src.preserve_3d,
         dir_mode: src.dir_mode, has_dir: src.has_dir,
         content_vis: src.content_vis, intrinsic_w: src.intrinsic_w,
         intrinsic_h: src.intrinsic_h, text_wrap_balance: src.text_wrap_balance,

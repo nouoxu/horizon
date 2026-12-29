@@ -79,8 +79,8 @@ fn br_lay_emit_rec_ex(
     }
     $has_scroll_tl := false
     $scroll_prog := 0.0
-    if ctx.boxes[bid].rule.has_anim_timeline && ctx.boxes[bid].rule.anim_timeline != "auto" && ctx.boxes[bid].rule.anim_timeline != "none" {
-        tl_s := ctx.boxes[bid].rule.anim_timeline + ""
+    if ctx.boxes[bid].rule.timeline.has_anim_timeline && ctx.boxes[bid].rule.timeline.anim_timeline != "auto" && ctx.boxes[bid].rule.timeline.anim_timeline != "none" {
+        tl_s := ctx.boxes[bid].rule.timeline.anim_timeline + ""
         if hcore.br_index_of(&tl_s, "scroll(", 0) == 0 {
             has_scroll_tl = true
             if hcore.br_index_of(&tl_s, "self", 0) >= 0 {
@@ -112,24 +112,24 @@ fn br_lay_emit_rec_ex(
                 ti -= 1
             }
         }
-        if has_scroll_tl && ctx.boxes[bid].rule.has_anim_range {
+        if has_scroll_tl && ctx.boxes[bid].rule.timeline.has_anim_range {
             $r0 := 0.0
             $r1 := 1.0
-            if ctx.boxes[bid].rule.anim_range_start.len > 0 {
-                pct0 := hcore.br_index_of(&ctx.boxes[bid].rule.anim_range_start, "%", 0)
+            if ctx.boxes[bid].rule.timeline.anim_range_start.len > 0 {
+                pct0 := hcore.br_index_of(&ctx.boxes[bid].rule.timeline.anim_range_start, "%", 0)
                 if pct0 > 0 {
                     $si0 := pct0 - 1
-                    while si0 >= 0 && (((ctx.boxes[bid].rule.anim_range_start[si0] & 255) >= 48 && (ctx.boxes[bid].rule.anim_range_start[si0] & 255) <= 57) || (ctx.boxes[bid].rule.anim_range_start[si0] & 255) == 46) { si0 -= 1 }
-                    num_s0 := ctx.boxes[bid].rule.anim_range_start[si0 + 1 : pct0]
+                    while si0 >= 0 && (((ctx.boxes[bid].rule.timeline.anim_range_start[si0] & 255) >= 48 && (ctx.boxes[bid].rule.timeline.anim_range_start[si0] & 255) <= 57) || (ctx.boxes[bid].rule.timeline.anim_range_start[si0] & 255) == 46) { si0 -= 1 }
+                    num_s0 := ctx.boxes[bid].rule.timeline.anim_range_start[si0 + 1 : pct0]
                     r0 = hcore.br_css_parse_f64(&num_s0) / 100.0
                 }
             }
-            if ctx.boxes[bid].rule.anim_range_end.len > 0 {
-                pct1 := hcore.br_index_of(&ctx.boxes[bid].rule.anim_range_end, "%", 0)
+            if ctx.boxes[bid].rule.timeline.anim_range_end.len > 0 {
+                pct1 := hcore.br_index_of(&ctx.boxes[bid].rule.timeline.anim_range_end, "%", 0)
                 if pct1 > 0 {
                     $si1 := pct1 - 1
-                    while si1 >= 0 && (((ctx.boxes[bid].rule.anim_range_end[si1] & 255) >= 48 && (ctx.boxes[bid].rule.anim_range_end[si1] & 255) <= 57) || (ctx.boxes[bid].rule.anim_range_end[si1] & 255) == 46) { si1 -= 1 }
-                    num_s1 := ctx.boxes[bid].rule.anim_range_end[si1 + 1 : pct1]
+                    while si1 >= 0 && (((ctx.boxes[bid].rule.timeline.anim_range_end[si1] & 255) >= 48 && (ctx.boxes[bid].rule.timeline.anim_range_end[si1] & 255) <= 57) || (ctx.boxes[bid].rule.timeline.anim_range_end[si1] & 255) == 46) { si1 -= 1 }
+                    num_s1 := ctx.boxes[bid].rule.timeline.anim_range_end[si1 + 1 : pct1]
                     r1 = hcore.br_css_parse_f64(&num_s1) / 100.0
                 }
             }
@@ -318,9 +318,9 @@ fn br_lay_emit_rec_ex(
     }
 
     if bx_kind == BR_BOX_TEXT || bx_kind == BR_BOX_BR { << }
-    if ctx.boxes[bid].rule.backface_hidden && ctx.boxes[bid].rule.has_3d_tx {
+    if ctx.boxes[bid].rule.xform3d.backface_hidden && ctx.boxes[bid].rule.has_3d_tx {
         deg_r := 3.141592653589793 / 180.0
-        nz := math.cos(ctx.boxes[bid].rule.rot_x_deg * deg_r) * math.cos(ctx.boxes[bid].rule.rot_y_deg * deg_r)
+        nz := math.cos(ctx.boxes[bid].rule.xform3d.rot_x_deg * deg_r) * math.cos(ctx.boxes[bid].rule.xform3d.rot_y_deg * deg_r)
         if nz < -0.0001 { << }
     }
     hit_dom_nid := hcore.aq_sel_i(ctx.boxes[bid].rule.pointer_events_none, hcore.aq_sel_i(eff_motion_id >= 0, -2, -3), bx_dom_nid)
@@ -380,7 +380,7 @@ fn br_lay_emit_rec_ex(
             tint_c := hcore.aq_sel_i(ctx.boxes[bid].rule.has_bg, ctx.boxes[bid].rule.bg, hcore.aq_sel_i(ctx.boxes[bid].rule.has_fg, ctx.boxes[bid].rule.fg, ctx.pal_fg))
             burl := ctx.base_url + ""
             m_url_s := ctx.boxes[bid].rule.mask_img_url + ""
-            mcidx := hnet.br_load_mask_img_cached(ctx.img_cache, &burl, &m_url_s, mw_i, mh_i, tint_c)
+            mcidx := br_load_mask_img_cached(ctx.img_cache, &burl, &m_url_s, mw_i, mh_i, tint_c)
             if mcidx >= 0 && mcidx < ctx.img_cache.len && ctx.img_cache[mcidx].ok {
                 ctx.paint_seq += 1
                 ctx.out_imgs.push(AqDomImg{
@@ -424,7 +424,7 @@ fn br_lay_emit_rec_ex(
             if bg_is_cached || ctx.ext_img_cnt < 96 {
                 burl := ctx.base_url + ""
                 bg_u_c := ctx.boxes[bid].rule.bg_img_url + ""
-                bg_cidx := hnet.br_load_img_cached(ctx.img_cache, &burl, &bg_u_c, &"", req_bw, req_bh, bg_col)
+                bg_cidx := br_load_img_cached(ctx.img_cache, &burl, &bg_u_c, &"", req_bw, req_bh, bg_col)
                 if !bg_is_cached { ctx.ext_img_cnt += 1 }
                 if bg_cidx >= 0 && bg_cidx < ctx.img_cache.len && ctx.img_cache[bg_cidx].ok {
                     bg_img_cidx = bg_cidx
@@ -726,12 +726,12 @@ fn br_lay_emit_rec_ex(
 
     // Stably sort children by stacking priority for paint-order emission
     if kids.len == 0 { << }
-    if ctx.boxes[bid].rule.scroll_tl_name.len > 0 && ctx.boxes[bid].rule.scroll_tl_name != "none" {
-        ctx.tl_names.push(ctx.boxes[bid].rule.scroll_tl_name + "")
+    if ctx.boxes[bid].rule.timeline.scroll_tl_name.len > 0 && ctx.boxes[bid].rule.timeline.scroll_tl_name != "none" {
+        ctx.tl_names.push(ctx.boxes[bid].rule.timeline.scroll_tl_name + "")
         ctx.tl_progs.push(self_scroll_prog)
     }
-    if ctx.boxes[bid].rule.view_tl_name.len > 0 && ctx.boxes[bid].rule.view_tl_name != "none" {
-        ctx.tl_names.push(ctx.boxes[bid].rule.view_tl_name + "")
+    if ctx.boxes[bid].rule.timeline.view_tl_name.len > 0 && ctx.boxes[bid].rule.timeline.view_tl_name != "none" {
+        ctx.tl_names.push(ctx.boxes[bid].rule.timeline.view_tl_name + "")
         ctx.tl_progs.push(view_prog)
     }
     if can_scroll_y {

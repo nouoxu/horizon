@@ -1,0 +1,1187 @@
+@"github.com/xu-language/horizon/tests/suites"
+
+hcore #"github.com/xu-language/horizon/core"
+hplat #"github.com/xu-language/horizon/platform"
+hdom #"github.com/xu-language/horizon/dom"
+himg #"github.com/xu-language/horizon/img"
+hwasm #"github.com/xu-language/horizon/wasm"
+hnet #"github.com/xu-language/horizon/net"
+hstyle #"github.com/xu-language/horizon/style"
+hjs #"github.com/xu-language/horizon/js"
+hengine #"github.com/xu-language/horizon/engine"
+hbrowser #"github.com/xu-language/horizon/browser"
+#net
+#strings
+#time
+#ui/font
+
+pub fn suite_security_and_cookies(fails $&int) {
+    // 1. Cookie domain/path suffix spoofing & Secure/HttpOnly enforcement
+    t_check("sec.cookie.anti_suffix", !hnet.br_cookie_domain_matches(&"evil-example.com", &"example.com"), fails)
+    t_check("sec.cookie.sub_match", hnet.br_cookie_domain_matches(&"sub.example.com", &"example.com"), fails)
+    t_check("sec.cookie.host_only", !hnet.br_cookie_domain_matches_ex(&"sub.example.com", &"example.com", true), fails)
+    t_check("sec.cookie.path_prefix", !hnet.br_cookie_path_matches(&"/app2", &"/app") && hnet.br_cookie_path_matches(&"/app/x", &"/app"), fails)
+
+    $cks := []hcore.AqHttpCookie{}
+    hnet.br_cookie_store_header_ex($&cks, &"app.example.com", &"sid=abc; Secure; HttpOnly; Path=/", true)
+    hnet.br_cookie_store_header_ex($&cks, &"app.example.com", &"pub=123; Path=/app", true)
+    // Attempt JS overwrite of HttpOnly cookie must be ignored
+    hnet.br_cookie_store_header_ex($&cks, &"app.example.com", &"sid=hacked; Path=/", false)
+    hdr_http := hnet.br_cookie_header_for_req(&cks, &"app.example.com", &"/app/index.html", false, false)
+    hdr_https := hnet.br_cookie_header_for_req(&cks, &"app.example.com", &"/app/index.html", true, false)
+    hdr_js := hnet.br_cookie_header_for_req(&cks, &"app.example.com", &"/app/index.html", true, true)
+    t_check("sec.cookie.secure_http_only",
+        hcore.br_index_of(&hdr_http, "sid=", 0) < 0 &&
+        hcore.br_index_of(&hdr_https, "sid=abc", 0) >= 0 &&
+        hcore.br_index_of(&hdr_js, "sid=", 0) < 0 &&
+        hcore.br_index_of(&hdr_js, "pub=123", 0) >= 0,
+        fails)
+
+    // 2. IPC sanitization & URL scheme/path restrictions
+    dirty_ipc := "https://x.org/\nXU_IPC_INJECT\r\n"
+    clean_ipc := hbrowser.br_sanitize_ipc_val(&dirty_ipc, 128)
+    clean_clip := hbrowser.br_sanitize_ipc_clip(&("ok\nline\r2"))
+    t_check("sec.ipc.sanitize", hcore.br_index_of(&clean_ipc, "\n", 0) < 0 && hcore.br_index_of(&clean_ipc, "\r", 0) < 0 && clean_clip == "ok line 2", fails)
+    t_check("sec.url.target_policy",
+        !hcore.br_is_allowed_target_url(&"https://example.com/", &"file:///etc/passwd") &&
+        !hcore.br_is_allowed_target_url(&"https://example.com/", &"horizon://settings") &&
+        hcore.br_is_allowed_target_url(&"https://example.com/", &"https://xulang.org/"),
+        fails)
+    t_check("sec.tmp.path_guard", hnet.br_is_safe_tmp_path(&"/tmp/page.html") && !hnet.br_is_safe_tmp_path(&"/tmp/../etc/passwd"), fails)
+}
+
+pub fn suite_html5_and_culling(fails $&int) {
+    tag_s := "<div title=\"a>b\" data-x='c>d'>hi</div>"
+    t_end := hcore.br_find_tag_end(&tag_s, 0)
+    t_check("html.quote_tag_end", t_end == 29, fails)
+    t_check("html.decode_entities", hcore.br_decode_entities(&"a&amp;b&lt;c&gt;&quot;d") == "a&b<c>\"d", fails)
+    t_check("html.entities_stdlib_extended", hcore.br_decode_entities(&"&frac12;&frac14;&frac34;&sup2;&rarr;&euro;&alpha;&infin;&le;&ge;&ne;&check;") == "½¼¾²→€α∞≤≥≠✓", fails)
+    sample_body := "Hello XUOS Browser HTTP Compression! " + "Repeated-Payload-1234567890-Repeated-Payload!"
+    gz_z := t_zlib_comp(&sample_body)
+    gz_f := t_flate_comp(&sample_body)
+    gz_b := t_brotli_comp(&sample_body)
+    gz_s := t_zstd_comp(&sample_body)
+    comp_ok := hnet.br_try_inflate_deflate(&gz_z) == sample_body &&
+        hnet.br_try_inflate_deflate(&gz_f) == sample_body &&
+        hnet.br_try_brotli(&gz_b) == sample_body &&
+        hnet.br_try_zstd(&gz_s) == sample_body
+    t_check("net.http_compress_stdlib", comp_ok, fails)
+    bh := hcore.br_extract_base_href(&"<head><base href=\"https://xulang.org/docs/\"></head>", &"https://example.com/")
+    t_check("html.base_href", bh == "https://xulang.org/docs/", fails)
+
+    // 2D culling: non-monotonic boxes where box 0 is below box 1
+    $st := hbrowser.aq_browser_state_new(false)
+    $t := &st.tabs[0]
+    _ := t
+    mut_tab := $&st.tabs[0]
+    b0 := hstyle.AqDomBox{
+        x: 10, y: 200, w: 100, h: 60, bg: 0x111111, has_bg: true, bg_grad2: 0, has_grad2: false,
+        bg_grad3: 0, has_grad3: false, grad_kind: 0, grad_angle: 180, grad_alphas: 0,
+        has_rad_glow: false, rad_glow_rgb: 0, rad_glow_alpha: 0,
+        has_dot_grid: false, dot_grid_rgb: 0, dot_grid_alpha: 0, dot_grid_step: 0,
+        border: 0, has_border: false, border_t: 0, has_border_t: false, border_l: 0, has_border_l: false,
+        border_b: 0, has_border_b: false, border_r: 0, has_border_r: false, border_widths: 0, border_dashed: false, border_dotted: false,
+        overflow_hidden: false, scroll_y_able: false, scroll_max_y: 0, scroll_top: 0, overscroll_contain: false,
+        scroll_base_top: 0, scroll_host_bidx: -1, inner_clip_moves: false,
+        radius: 0, clip_radius: 0, paint_seq: 0, alpha: 255, bg_alpha: 255, z_index: 0, has_shadow: false, sh_dx: 0, sh_dy: 0,
+        sh_blur: 0, sh_spread: 0, sh_rgb: 0, sh_alpha: 0, anim_kind: 0, anim_ms: 0,
+        has_clip: false, clip_x0: 0, clip_y0: 0, clip_x1: 0, clip_y1: 0,
+        paint_layer: 0, paint_sub: 0, sticky_mode: 0, sticky_top: 0, sticky_orig_y: 0, sticky_max_y: 0,
+        bg_img_cidx: -1, bg_img_x: 0, bg_img_y: 0, bg_img_w: 0, bg_img_h: 0, bg_repeat: 0,
+        dom_nid: -1, motion_id: -1, href: "", cursor_kind: 0,
+        filter_css: "", backdrop_filter_css: "", clip_path_css: "", mix_blend_mode: 0,
+        scroll_snap_type: 0, scroll_pad_t: 0, scroll_snap_points: []int{}
+    }
+    b1 := hstyle.AqDomBox{
+        x: 20, y: 50, w: 100, h: 70, bg: 0x222222, has_bg: true, bg_grad2: 0, has_grad2: false,
+        bg_grad3: 0, has_grad3: false, grad_kind: 0, grad_angle: 180, grad_alphas: 0,
+        has_rad_glow: false, rad_glow_rgb: 0, rad_glow_alpha: 0,
+        has_dot_grid: false, dot_grid_rgb: 0, dot_grid_alpha: 0, dot_grid_step: 0,
+        border: 0, has_border: false, border_t: 0, has_border_t: false, border_l: 0, has_border_l: false,
+        border_b: 0, has_border_b: false, border_r: 0, has_border_r: false, border_widths: 0, border_dashed: false, border_dotted: false,
+        overflow_hidden: false, scroll_y_able: false, scroll_max_y: 0, scroll_top: 0, overscroll_contain: false,
+        scroll_base_top: 0, scroll_host_bidx: -1, inner_clip_moves: false,
+        radius: 0, clip_radius: 0, paint_seq: 0, alpha: 255, bg_alpha: 255, z_index: 0, has_shadow: false, sh_dx: 0, sh_dy: 0,
+        sh_blur: 0, sh_spread: 0, sh_rgb: 0, sh_alpha: 0, anim_kind: 0, anim_ms: 0,
+        has_clip: false, clip_x0: 0, clip_y0: 0, clip_x1: 0, clip_y1: 0,
+        paint_layer: 0, paint_sub: 0, sticky_mode: 0, sticky_top: 0, sticky_orig_y: 0, sticky_max_y: 0,
+        bg_img_cidx: -1, bg_img_x: 0, bg_img_y: 0, bg_img_w: 0, bg_img_h: 0, bg_repeat: 0,
+        dom_nid: -1, motion_id: -1, href: "", cursor_kind: 0,
+        filter_css: "", backdrop_filter_css: "", clip_path_css: "", mix_blend_mode: 0,
+        scroll_snap_type: 0, scroll_pad_t: 0, scroll_snap_points: []int{}
+    }
+    mut_tab.boxes = [b0, b1]
+    mut_tab.bars = []hstyle.AqDomBar{}
+    mut_tab.imgs = []hstyle.AqDomImg{}
+    mut_tab.lines = []hstyle.AqDomLine{}
+    hbrowser.br_build_tab_display_list(mut_tab)
+    dl_ok := mut_tab.dl_valid && mut_tab.display_list.items.len == 2 &&
+        mut_tab.display_list.src_boxes == 2 &&
+        mut_tab.display_list.items[0].doc_y0 <= 200 &&
+        mut_tab.display_list.items[1].doc_y0 <= 50
+    t_check("layout.cull_2d_bounds", dl_ok, fails)
+}
+
+pub fn suite_html5_dom_forms_webapis(fails $&int) {
+    // 1. Implicit tag auto-closing, <template> content & inertness, expanded HTML5 entities
+    imp_html := "<html><body><p>A<p>B<ul><li>1<li>2</ul><table><tr><td>X<td>Y<tr><td>Z</table><template id='tp'><scr" + "ipt>window.tplRan=1;</scr" + "ipt><p>Hi</p></template></body></html>"
+    $dom := hdom.js_dom_parse_html(&imp_html)
+    ps := hdom.js_dom_query_all(&dom, 0, &"p")
+    lis := hdom.js_dom_query_all(&dom, 0, &"li")
+    trs := hdom.js_dom_query_all(&dom, 0, &"tr")
+    ent_ok := hcore.br_decode_entities(&"&euro;&alpha;&infin;&divide;&times;") == "€α∞÷×" && dom.scripts.len == 0
+
+    $out_l := []hstyle.AqDomLine{}
+    $out_b := []hstyle.AqDomBox{}
+    $out_i := []hstyle.AqDomImg{}
+    $out_bar := []hstyle.AqDomBar{}
+    $out_aids := []string{}
+    $out_ays := []int{}
+    $pbg := -1
+    $ttl := ""
+    $ic := []himg.AqImgCacheEntry{}
+    $cc := hstyle.br_css_cache_new()
+    tpl_lay := "<html><body><template><p>SECRET_TPL</p></template><p>VISIBLE_BODY</p></body></html>"
+    _ := hstyle.br_parse_and_layout_html(&tpl_lay, &"https://example.com/", "T", 800, false, true, 100, $&ic, $&cc, $&ttl, $&out_l, $&out_b, $&out_i, $&out_bar, $&out_aids, $&out_ays, $&pbg)
+    $saw_sec := false
+    $saw_vis := false
+    for li in 0:out_l.len {
+        if hcore.br_index_of(&out_l[li].text, "SECRET_TPL", 0) >= 0 { saw_sec = true }
+        if hcore.br_index_of(&out_l[li].text, "VISIBLE_BODY", 0) >= 0 { saw_vis = true }
+    }
+    t_check("html5.implicit_close_template_entities",
+        ps.len >= 2 && dom.nodes[ps[0]].parent == dom.nodes[ps[1]].parent &&
+        lis.len == 2 && dom.nodes[lis[0]].parent == dom.nodes[lis[1]].parent &&
+        trs.len == 2 && dom.nodes[trs[0]].parent == dom.nodes[trs[1]].parent &&
+        ent_ok && !saw_sec && saw_vis,
+        fails)
+
+    // 2. HTML5 Constraint Validation & FormData
+    fhtml := "<html><body><form id='f'><input id='e' name='email' type='email' required><input id='n' name='qty' type='number' min='2' max='10' step='2' value='4'><input id='p' name='code' pattern='[A-Z]+' value='abc'></form><template id='tp2'><span>Inside</span></template></body></html>"
+    $vm := hjs.js_vm_new("https://example.com/", &fhtml, true)
+    fjs := "var tp = document.getElementById('tp2');\n" +
+        "var e = document.getElementById('e'); var n = document.getElementById('n'); var p = document.getElementById('p'); var f = document.getElementById('f');\n" +
+        "var m1 = e.validity.valueMissing && !e.checkValidity();\n" +
+        "e.value = 'bad'; var m2 = e.validity.typeMismatch;\n" +
+        "e.value = 'a@b.com'; n.stepUp(); var vStepUp = n.value;\n" +
+        "var pBad = p.validity.patternMismatch;\n" +
+        "e.setCustomValidity('bad'); var cBad = e.validity.customError && !e.checkValidity(); e.setCustomValidity('');\n" +
+        "var fd = new FormData(f); var fOk = f.elements.length === 3 && fd.get('email') === 'a@b.com' && fd.has('qty');\n" +
+        "tp.content.firstElementChild.tagName === 'SPAN' && m1 && m2 && vStepUp === '6' && pBad && cBad && fOk;"
+    r_f := hjs.js_eval_script($&vm, &fjs)
+    t_check("html5.form_validity_formdata_template", r_f.kind == hjs.JS_BOOL && r_f.b, fails)
+
+    // 3. Modern DOM, CustomEvent bubbling, DOMParser/XMLSerializer, Blob/File/FileReader, MutationObserver
+    mhtml := "<html><body><div id='par'><span id='mid'>M</span></div></body></html>"
+    $vm2 := hjs.js_vm_new("https://example.com/", &mhtml, true)
+    mjs := "var par = document.getElementById('par'); var mid = document.getElementById('mid');\n" +
+        "var b = document.createElement('b'); b.textContent = 'B';\n" +
+        "var i = document.createElement('i'); i.textContent = 'I';\n" +
+        "mid.before(b); mid.after(i);\n" +
+        "b.toggleAttribute('data-on', true); b.dataset.role = 'tag';\n" +
+        "b.style.cssText = 'color: red; padding: 4px'; b.style.removeProperty('padding');\n" +
+        "var evHits = 0; function onPar(e) { evHits += e.detail.n; }\n" +
+        "par.addEventListener('ping', onPar);\n" +
+        "mid.dispatchEvent(new CustomEvent('ping', {bubbles: true, detail: {n: 42}}));\n" +
+        "par.removeEventListener('ping', onPar);\n" +
+        "mid.dispatchEvent(new CustomEvent('ping', {bubbles: true, detail: {n: 99}}));\n" +
+        "var doc2 = new DOMParser().parseFromString('<box id=\"x\">hello</box>', 'text/xml');\n" +
+        "var xmlOut = new XMLSerializer().serializeToString(doc2);\n" +
+        "var fl = new File(['abc'], 'hi.txt', {type: 'text/plain'});\n" +
+        "var fr = new FileReader(); var frTxt = ''; fr.onload = () => { frTxt = fr.result; }; fr.readAsText(fl);\n" +
+        "var urlOut = URL.createObjectURL(fl);\n" +
+        "var mutCnt = 0; var mo = new MutationObserver(recs => { mutCnt += recs.length; });\n" +
+        "mo.observe(par, {childList: true, attributes: true});\n" +
+        "par.setAttribute('data-z', '1'); par.append(document.createElement('u'));\n" +
+        "delete b.dataset.role;\n" +
+        "par.childElementCount === 4 && par.firstElementChild === b && b.hasAttribute('data-on') && !('role' in b.dataset) && par.isConnected && evHits === 42 && xmlOut.indexOf('<box') >= 0 && fl.name === 'hi.txt' && frTxt === 'abc' && urlOut.indexOf('blob:') === 0;"
+    r_m := hjs.js_eval_script($&vm2, &mjs)
+    hjs.js_drain_timers($&vm2, 12)
+    r_mo := hjs.js_eval_script($&vm2, &"mutCnt >= 2;")
+    t_check("dom.modern_events_parser_blob_mutation", r_m.kind == hjs.JS_BOOL && r_m.b && r_mo.kind == hjs.JS_BOOL && r_mo.b, fails)
+}
+
+pub fn suite_perf_keepalive_and_fastpaths(fails $&int) {
+    // 1. net.http_keepalive_framing: chunked end pos, Content-Length, 204, HEAD, Connection: close
+    raw_cl := "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\nhello"
+    $hp1 := false
+    $bo1 := 0
+    $cl1 := -1
+    $ch1 := false
+    $cc1 := false
+    ok_cl := hnet.br_http_check_done_ex(&raw_cl, $&hp1, $&bo1, $&cl1, $&ch1, false, $&cc1) && !cc1 && raw_cl.len == bo1 + cl1
+    raw_ch := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nX-Tr: 1\r\n\r\n"
+    $hp2 := false
+    $bo2 := 0
+    $cl2 := -1
+    $ch2 := false
+    $cc2 := false
+    ok_ch_full := hnet.br_http_check_done_ex(&raw_ch, $&hp2, $&bo2, $&cl2, $&ch2, false, $&cc2) && ch2 && hnet.br_http_chunked_end_pos(&raw_ch, bo2) == raw_ch.len
+    raw_ch_inc := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhe"
+    $hp3 := false
+    $bo3 := 0
+    $cl3 := -1
+    $ch3 := false
+    $cc3 := false
+    ok_ch_inc := !hnet.br_http_check_done_ex(&raw_ch_inc, $&hp3, $&bo3, $&cl3, $&ch3, false, $&cc3) && hnet.br_http_chunked_end_pos(&raw_ch_inc, bo3) < 0
+    raw_head := "HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 999\r\n\r\n"
+    $hp4 := false
+    $bo4 := 0
+    $cl4 := -1
+    $ch4 := false
+    $cc4 := false
+    ok_head := hnet.br_http_check_done_ex(&raw_head, $&hp4, $&bo4, $&cl4, $&ch4, true, $&cc4) && cc4 && cl4 == 0
+    t_check("net.http_keepalive_framing", ok_cl && ok_ch_full && ok_ch_inc && ok_head, fails)
+
+    // 2. js.pending_nav_early_abort
+    lt := hcore.aq_ascii_char(60)
+    gt := hcore.aq_ascii_char(62)
+    sc_o := lt + "scr" + "ipt" + gt
+    sc_c := lt + "/scr" + "ipt" + gt
+    redir_html := lt + "html" + gt + lt + "body" + gt + lt + "div id='flag'" + gt + "init" + lt + "/div" + gt +
+        sc_o + "(function(){ document.cookie='xu-lang=zh; Path=/'; window.location.replace('/zh/'); window.__after_redir = 1; })();" + sc_c +
+        sc_o + "window.__second_script = 1; document.addEventListener('DOMContentLoaded', function(){ window.__dcl = 1; });" + sc_c +
+        lt + "/body" + gt + lt + "/html" + gt
+    $r_ic := []himg.AqImgCacheEntry{}
+    $r_ck := []hcore.AqHttpCookie{}
+    $r_nl := []hcore.AqNetLogEntry{}
+    $r_dom := ""
+    r_vm := hbrowser.br_init_page_js(&"https://xulang.org/", &redir_html, true, $&r_ic, $&r_ck, $&r_nl, $&r_dom)
+    k_after := "__after_redir"
+    k_second := "__second_script"
+    k_dcl := "__dcl"
+    after_v := hjs.js_obj_get(&r_vm, r_vm.window_obj, &k_after)
+    second_v := hjs.js_obj_get(&r_vm, r_vm.window_obj, &k_second)
+    dcl_v := hjs.js_obj_get(&r_vm, r_vm.window_obj, &k_dcl)
+    $got_ck := false
+    for ci in 0:r_ck.len {
+        if r_ck[ci].name == "xu-lang" && r_ck[ci].val == "zh" { got_ck = true }
+    }
+    t_check("js.pending_nav_early_abort",
+        r_vm.pending_nav == "/zh/" &&
+        after_v.kind == hjs.JS_UNDEF && second_v.kind == hjs.JS_UNDEF && dcl_v.kind == hjs.JS_UNDEF &&
+        got_ck,
+        fails
+    )
+
+    // 3. css.font_face_and_indexed_pseudo
+    blob := strings.repeat(&"QUJDRA==", 400)
+    ff_css := "@font-face { font-family: 'XuIcons'; src: url('data:font/woff;charset=utf-8;base64," + blob + "'); }\n" +
+        ":root { --accent: #38bdf8; }\n" +
+        ".xi-bolt { color: var(--accent); }\n" +
+        ".xi-bolt:before { content: \"!OK\"; }\n"
+    $ff_vars := []hstyle.AqCssVar{}
+    $ff_kfs := []hstyle.BrKeyframeRule{}
+    $fh := false
+    $fa := false
+    $ff := false
+    ff_rules := hstyle.br_parse_stylesheet_kf(&ff_css, true, 1024, $&ff_vars, $&ff_kfs, $&fh, $&fa, $&ff)
+    ff_html := lt + "html" + gt + lt + "head" + gt + lt + "style" + gt + ff_css + lt + "/style" + gt + lt + "/head" + gt +
+        lt + "body" + gt + lt + "span class='xi-bolt'" + gt + "Hi" + lt + "/span" + gt + lt + "/body" + gt + lt + "/html" + gt
+    $fi_ic := []himg.AqImgCacheEntry{}
+    $fi_cc := hstyle.br_css_cache_new()
+    $fi_ttl := ""
+    $fi_l := []hstyle.AqDomLine{}
+    $fi_b := []hstyle.AqDomBox{}
+    $fi_im := []hstyle.AqDomImg{}
+    $fi_br := []hstyle.AqDomBar{}
+    $fi_ai := []string{}
+    $fi_ay := []int{}
+    $fi_bg := -1
+    _ := hstyle.br_parse_and_layout_html(&ff_html, &"https://example.com/", "FF", 800, false, true, 100, $&fi_ic, $&fi_cc, $&fi_ttl, $&fi_l, $&fi_b, $&fi_im, $&fi_br, $&fi_ai, $&fi_ay, $&fi_bg)
+    $has_pseudo_txt := false
+    for li in 0:fi_l.len {
+        if hcore.br_index_of(&fi_l[li].text, "!OK", 0) >= 0 { has_pseudo_txt = true }
+    }
+    t_check("css.font_face_and_indexed_pseudo", ff_rules.len == 3 && has_pseudo_txt, fails)
+
+    // 4. js.json_fast_str_roundtrip
+    $j_vm := hjs.js_vm_new("https://example.com/", &"", true)
+    long_p := strings.repeat(&"abcdefgh", 200)
+    j_res := hjs.js_eval_script($&j_vm, &("var d = JSON.parse('{\"a\":\"plain_" + long_p + "\",\"b\":\"line1\\\\n\\\\\"q\\\\\"\\\\u4e2d\\\\u6587\",\"c\":\"\"}'); (d.a.length === 1606) + '|' + d.b + '|' + (d.c === '');"))
+    t_check("js.json_fast_str_roundtrip", hcore.br_index_of(&j_res.s, "true|line1\n\"q\"中文|true", 0) >= 0, fails)
+}
+
+pub fn suite_round14_websocket(fails $&int) {
+    lt := hcore.aq_ascii_char(60)
+    gt := hcore.aq_ascii_char(62)
+    h_html := lt + "html" + gt + lt + "head" + gt + lt + "/head" + gt + lt + "body" + gt + lt + "/body" + gt + lt + "/html" + gt
+
+    ln := net.listen_on("tcp", "127.0.0.1:0") >>> (err) {
+        t_check("polish14.websocket_rfc6455_e2e_text_binary_close", false, fails)
+        _ := err
+        <<
+    }
+    laddr := ln.addr()
+    done_ch := chan string{cap: 1}
+    xu t_ws_echo_server(ln, done_ch)
+
+    ws_js := "var constOk = (WebSocket.CONNECTING === 0 && WebSocket.OPEN === 1 && WebSocket.CLOSING === 2 && WebSocket.CLOSED === 3);\n" +
+        "var badUrlErr = '';\n" +
+        "try { new WebSocket('ftp://example.com/ws'); } catch (e) { badUrlErr = e.name || ''; }\n" +
+        "var fragErr = '';\n" +
+        "try { new WebSocket('ws://127.0.0.1/ws#bad'); } catch (e) { fragErr = e.name || ''; }\n" +
+        "var dupErr = '';\n" +
+        "try { new WebSocket('ws://127.0.0.1/ws', ['p1', 'P1']); } catch (e) { dupErr = e.name || ''; }\n" +
+        "var ws = new WebSocket('ws://" + laddr + "/chat', ['chat.v1', 'chat.v2']);\n" +
+        "var rs0 = ws.readyState;\n" +
+        "var sendEarlyErr = '';\n" +
+        "try { ws.send('early'); } catch (e) { sendEarlyErr = e.name || ''; }\n" +
+        "var badCloseErr = '';\n" +
+        "try { ws.close(1001, 'bad'); } catch (e) { badCloseErr = e.name || ''; }\n" +
+        "var openCnt = 0;\n" +
+        "var msgSeq = [];\n" +
+        "var binAbOk = false;\n" +
+        "var blobDone = false;\n" +
+        "var closeInfo = '';\n" +
+        "ws.onopen = function() {\n" +
+        "  openCnt += 1;\n" +
+        "  ws.send('hello-ws');\n" +
+        "};\n" +
+        "ws.addEventListener('open', function() { openCnt += 10; });\n" +
+        "ws.onmessage = function(ev) {\n" +
+        "  if (typeof ev.data === 'string') {\n" +
+        "    msgSeq.push(ev.data + '@' + ev.origin);\n" +
+        "    ws.binaryType = 'arraybuffer';\n" +
+        "    var u = new Uint8Array([9, 8, 7, 6]);\n" +
+        "    ws.send(u);\n" +
+        "  } else if (ev.data instanceof ArrayBuffer) {\n" +
+        "    var v = new Uint8Array(ev.data);\n" +
+        "    binAbOk = (v.length === 4 && v[0] === 9 && v[3] === 6);\n" +
+        "    ws.binaryType = 'blob';\n" +
+        "    ws.send(new Uint8Array([42, 43]));\n" +
+        "  } else if (ev.data && typeof ev.data.arrayBuffer === 'function') {\n" +
+        "    ev.data.arrayBuffer().then(function(buf) {\n" +
+        "      var bv = new Uint8Array(buf);\n" +
+        "      blobDone = (bv.length === 2 && bv[0] === 42 && bv[1] === 43);\n" +
+        "      ws.close(1000, 'bye');\n" +
+        "    });\n" +
+        "  }\n" +
+        "};\n" +
+        "ws.onclose = function(ev) {\n" +
+        "  closeInfo = ev.code + ':' + ev.reason + ':' + (ev.wasClean ? 'T' : 'F') + ':' + ws.readyState;\n" +
+        "};\n"
+
+    $vm_ws := hjs.js_vm_new("https://example.com/", &h_html, true)
+    _ := hjs.js_eval_script($&vm_ws, &ws_js)
+
+    $srv_res := ""
+    $srv_done := false
+    for _ in 0:150 {
+        _ := hjs.js_ws_tick($&vm_ws)
+        hjs.js_drain_timers_budget($&vm_ws, 20.0, 16)
+        hjs.js_tick_raf($&vm_ws, 1)
+        if !srv_done {
+            select {
+                r := <-done_ch {
+                    srv_res = r
+                    srv_done = true
+                }
+                else {}
+            }
+        }
+        rs_now := hjs.js_eval_script($&vm_ws, &"ws.readyState === 3")
+        if srv_done && rs_now.kind == hjs.JS_BOOL && rs_now.b { <- }
+        time.sleep(10 * time.millisecond())
+    }
+    _ := hjs.js_ws_tick($&vm_ws)
+    hjs.js_drain_timers_budget($&vm_ws, 20.0, 8)
+
+    res_js := "(constOk && badUrlErr === 'SyntaxError' && fragErr === 'SyntaxError' && dupErr === 'SyntaxError' && " +
+        "rs0 === 0 && sendEarlyErr === 'InvalidStateError' && badCloseErr === 'InvalidAccessError' && " +
+        "openCnt === 11 && ws.protocol === 'chat.v1' && " +
+        "msgSeq.length === 1 && msgSeq[0] === 'echo:hello-ws@http://" + laddr + "' && " +
+        "binAbOk && blobDone && closeInfo === '1000:bye:T:3') ? 'OK' : " +
+        "('const=' + constOk + ',badUrl=' + badUrlErr + ',frag=' + fragErr + ',dup=' + dupErr + " +
+        "',rs0=' + rs0 + ',sendEarly=' + sendEarlyErr + ',badClose=' + badCloseErr + " +
+        "',open=' + openCnt + ',proto=' + ws.protocol + ',msgs=' + msgSeq.join('|') + " +
+        "',ab=' + binAbOk + ',blob=' + blobDone + ',close=' + closeInfo)"
+    res_v := hjs.js_eval_script($&vm_ws, &res_js)
+    hjs.js_ws_close_all($&vm_ws)
+    ok_e2e := res_v.kind == hjs.JS_STR && res_v.s == "OK" && srv_res == "pong=true|code=1000|reason=bye"
+    if !ok_e2e {
+        println("DEBUG ws res=" + res_v.s + " srv=" + srv_res)
+    }
+    t_check("polish14.websocket_rfc6455_e2e_text_binary_close", ok_e2e, fails)
+}
+
+pub fn suite_m16_security_net_cookies_and_encoding(fails $&int) {
+    // 1. Real WebCrypto HMAC-SHA256, AES-GCM, non-extractable exportKey, honest rejection, hardened getRandomValues
+    $vm_c := hjs.js_vm_new_ex("https://crypto.example.com/", &"", false, false)
+    sc_crypto := "var r = { hmacOk: false, tamperRej: false, gcmOk: false, gcmTamperRej: false, nonExtRej: false, rsaRej: false, f32Err: '', quotaErr: '' };\n" +
+        "try { crypto.getRandomValues(new Float32Array(2)); } catch (e) { r.f32Err = e.name || ''; }\n" +
+        "try { crypto.getRandomValues(new Int32Array(20000)); } catch (e) { r.quotaErr = e.name || ''; }\n" +
+        "var keyData = new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);\n" +
+        "var msg = new TextEncoder().encode('horizon-m16-hmac');\n" +
+        "crypto.subtle.importKey('raw', keyData, { name: 'HMAC', hash: 'SHA-256' }, true, ['sign', 'verify']).then(function(k) {\n" +
+        "  return crypto.subtle.sign('HMAC', k, msg).then(function(sig) {\n" +
+        "    return crypto.subtle.verify('HMAC', k, sig, msg).then(function(ok1) {\n" +
+        "      var sv = new Uint8Array(sig);\n" +
+        "      var bad = new Uint8Array(sv.length);\n" +
+        "      for (var bi = 0; bi < sv.length; bi++) bad[bi] = sv[bi];\n" +
+        "      bad[0] = bad[0] ^ 255;\n" +
+        "      return crypto.subtle.verify('HMAC', k, bad, msg).then(function(ok2) {\n" +
+        "        r.hmacOk = (ok1 === true && ok2 === false);\n" +
+        "      });\n" +
+        "    });\n" +
+        "  });\n" +
+        "});\n" +
+        "var iv = new Uint8Array([10,11,12,13,14,15,16,17,18,19,20,21]);\n" +
+        "var pt = new TextEncoder().encode('hello-m16-gcm');\n" +
+        "var aad = new TextEncoder().encode('ctx-1');\n" +
+        "crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']).then(function(gk) {\n" +
+        "  crypto.subtle.exportKey('raw', gk).catch(function() { r.nonExtRej = true; });\n" +
+        "  return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: aad }, gk, pt).then(function(ct) {\n" +
+        "    var cv = new Uint8Array(ct);\n" +
+        "    var ctBad = new Uint8Array(cv.length);\n" +
+        "    for (var ci = 0; ci < cv.length; ci++) ctBad[ci] = cv[ci];\n" +
+        "    ctBad[0] = ctBad[0] ^ 1;\n" +
+        "    crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, additionalData: aad }, gk, ctBad).catch(function() { r.gcmTamperRej = true; });\n" +
+        "    return crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, additionalData: aad }, gk, ct).then(function(out) {\n" +
+        "      r.gcmOk = (new TextDecoder().decode(out) === 'hello-m16-gcm');\n" +
+        "    });\n" +
+        "  });\n" +
+        "});\n" +
+        "crypto.subtle.generateKey({ name: 'RSA-OAEP' }, true, ['encrypt']).catch(function() { r.rsaRej = true; });\n"
+    _ := hjs.js_eval_script($&vm_c, &sc_crypto)
+    _ := hjs.js_drain_timers_budget($&vm_c, 100.0, 64)
+    rc_s := hjs.js_to_str(&vm_c, &hjs.js_eval_script($&vm_c, &"(r.hmacOk && r.gcmOk && r.gcmTamperRej && r.nonExtRej && r.rsaRej && r.f32Err === 'TypeMismatchError' && r.quotaErr === 'QuotaExceededError') ? 'OK' : JSON.stringify(r)"))
+    t_check("m16.webcrypto_hmac_aes_gcm_and_rng", rc_s == "OK", fails)
+    hjs.js_vm_release($&vm_c)
+
+    // 2. HttpOnly cookie isolation, Expires deletion, Domain/PSL rejection, SameSite enforcement
+    $jar := []hcore.AqHttpCookie{}
+    hnet.br_cookie_store_header_tls($&jar, &"app.example.com", &"sid=s123; HttpOnly; Secure; SameSite=Strict", true, true)
+    hnet.br_cookie_store_header_tls($&jar, &"app.example.com", &"vis=v456; Max-Age=3600; SameSite=Lax", true, true)
+    hnet.br_cookie_store_header_tls($&jar, &"app.example.com", &"temp=gone; Expires=Wed, 21 Oct 2099 07:28:00 GMT", true, true)
+    // Invalid cross-domain & PSL & IP Domain= must be rejected entirely (not host-only fallback)
+    cnt_before := hnet.br_active_cookie_count(&jar)
+    hnet.br_cookie_store_header_tls($&jar, &"app.example.com", &"bad1=1; Domain=evil.com", true, true)
+    hnet.br_cookie_store_header_tls($&jar, &"my.github.io", &"bad2=1; Domain=github.io", true, true)
+    hnet.br_cookie_store_header_tls($&jar, &"127.0.0.1", &"bad3=1; Domain=127.0.0.1", true, true)
+    cnt_after := hnet.br_active_cookie_count(&jar)
+    js_hdr0 := hnet.br_cookie_header_for_req(&jar, &"app.example.com", &"/", true, true)
+    req_hdr0 := hnet.br_cookie_header_for_req(&jar, &"app.example.com", &"/", true, false)
+    ss_nav := hnet.br_cookie_header_for_req_site(&jar, &"app.example.com", &"/", true, false, false, true)
+    ss_post := hnet.br_cookie_header_for_req_site(&jar, &"app.example.com", &"/", true, false, false, false)
+
+    $vm_ck := hjs.js_vm_new_ex("https://app.example.com/", &"", false, false)
+    vm_ck.doc_cookie = js_hdr0 + ""
+    vm_ck.req_cookie_hdr = req_hdr0 + ""
+    _ := hjs.js_eval_script($&vm_ck, &"document.cookie = 'sid=evil'; document.cookie = 'vis=updated'; document.cookie = 'temp=x; Expires=Wed, 21 Oct 2015 07:28:00 GMT';")
+    hjs.br_sync_vm_cookies_out($&vm_ck, &"https://app.example.com/", $&jar)
+    req_hdr1 := hnet.br_cookie_header_for_req(&jar, &"app.example.com", &"/", true, false)
+    js_hdr1 := hnet.br_cookie_header_for_req(&jar, &"app.example.com", &"/", true, true)
+    ck_ok := cnt_before == 3 && cnt_after == 3 &&
+        hcore.br_index_of(&js_hdr0, "sid=", 0) < 0 && hcore.br_index_of(&js_hdr0, "vis=v456", 0) >= 0 &&
+        hcore.br_index_of(&req_hdr0, "sid=s123", 0) >= 0 &&
+        hcore.br_index_of(&ss_nav, "sid=", 0) < 0 && hcore.br_index_of(&ss_nav, "vis=v456", 0) >= 0 &&
+        hcore.br_index_of(&ss_post, "vis=", 0) < 0 &&
+        hcore.br_index_of(&req_hdr1, "sid=s123", 0) >= 0 && hcore.br_index_of(&req_hdr1, "vis=updated", 0) >= 0 &&
+        hcore.br_index_of(&req_hdr1, "temp=", 0) < 0 && hcore.br_index_of(&js_hdr1, "sid=", 0) < 0
+    t_check("m16.httponly_cookie_isolation_and_expires", ck_ok, fails)
+    hjs.js_vm_release($&vm_ck)
+
+    // 3. localStorage scheme/host/port origin isolation & 512-key / 2MB QuotaExceededError
+    m16_prof := hnet.br_tmp_path("horizon_m16_ls_test")
+    _ := hplat.platform_set_profile_dir(m16_prof + "")
+    hnet.br_ls_clear_all()
+    ok1 := hcore.br_storage_origin_key(&"http://example.com:8080/a")
+    ok2 := hcore.br_storage_origin_key(&"http://example.com:9090/b")
+    ok3 := hcore.br_storage_origin_key(&"https://example.com/c")
+    $vm_ls1 := hjs.js_vm_new_ex("http://example.com:8080/app", &"", false, false)
+    _ := hjs.js_eval_script($&vm_ls1, &"localStorage.setItem('token', 't8080');")
+    $vm_ls2 := hjs.js_vm_new_ex("http://example.com:9090/app", &"", false, false)
+    iso_other := hjs.js_to_str(&vm_ls2, &hjs.js_eval_script($&vm_ls2, &"(localStorage.getItem('token') === null) ? 'OK' : 'LEAK'"))
+    _ := hjs.js_eval_script($&vm_ls2, &"var keyErr = ''; for (var i = 0; i < 513; i++) { try { localStorage.setItem('k' + i, 'v'); } catch (e) { keyErr = e.name || ''; break; } }")
+    key_err := hjs.js_to_str(&vm_ls2, &hjs.js_eval_script($&vm_ls2, &"keyErr"))
+    _ := hjs.js_eval_script($&vm_ls2, &"localStorage.clear(); var bigErr = ''; var big = 'x'.repeat(4096); while (big.length < 2100000) big = big + big; try { localStorage.setItem('b', big); } catch (e) { bigErr = e.name || ''; }")
+    big_err := hjs.js_to_str(&vm_ls2, &hjs.js_eval_script($&vm_ls2, &"bigErr"))
+    $vm_ls1b := hjs.js_vm_new_ex("http://example.com:8080/app2", &"", false, false)
+    persisted_1 := hjs.js_to_str(&vm_ls1b, &hjs.js_eval_script($&vm_ls1b, &"localStorage.getItem('token')"))
+    t_check("m16.localstorage_origin_isolation_and_quota", ok1 != ok2 && ok2 != ok3 && ok1 != ok3 && iso_other == "OK" && persisted_1 == "t8080" && key_err == "QuotaExceededError" && big_err == "QuotaExceededError", fails)
+    hjs.js_vm_release($&vm_ls1)
+    hjs.js_vm_release($&vm_ls2)
+    hjs.js_vm_release($&vm_ls1b)
+    hnet.br_ls_clear_all()
+    _ := hplat.platform_set_profile_dir("")
+
+    // 4. SSRF non-standard IP encodings, CORS preflight & header filter, CSP & <iframe sandbox>
+    ssrf_ok := hcore.br_is_private_or_loopback_host(&"0177.0.0.1") &&
+        hcore.br_is_private_or_loopback_host(&"0x7f000001") &&
+        hcore.br_is_private_or_loopback_host(&"2130706433") &&
+        hcore.br_is_private_or_loopback_host(&"127.1") &&
+        hcore.br_is_private_or_loopback_host(&"::ffff:7f00:1") &&
+        hcore.br_is_private_or_loopback_host(&"[::ffff:a00:1]") &&
+        !hcore.br_is_private_or_loopback_host(&"93.184.216.34")
+    cors_ok := !hnet.br_cors_needs_preflight(&"GET", &"Content-Type: text/plain\r\n") &&
+        hnet.br_cors_needs_preflight(&"PATCH", &"") &&
+        hnet.br_cors_needs_preflight(&"POST", &"X-Custom: 1\r\n")
+    filt_h := hnet.br_cors_filter_resp_hdrs(&"content-type: text/plain\r\nx-secret: s\r\nx-public: pub\r\naccess-control-expose-headers: X-Public\r\n")
+    cors_flt_ok := hcore.br_index_of(&filt_h, "x-secret", 0) < 0 && hcore.br_index_of(&filt_h, "x-public: pub", 0) >= 0
+
+    $wv_csp := hengine.webview_new(hengine.engine_config_default())
+    sc_t := "scr" + "ipt"
+    csp_html := "<html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'self'; script-src 'none'; connect-src https://api.example.com\"></head><body><" + sc_t + ">window.__cspRan=1;</" + sc_t + "></body></html>"
+    wv_csp.load_html("https://csp.example.com/", &csp_html)
+    csp_ran := wv_csp.eval_js(&"window.__cspRan ? 'RAN' : 'BLOCKED'")
+    _ := wv_csp.eval_js(&"var fErr=''; fetch('https://evil.example.com/').catch(function(){ fErr='CSP_BLOCKED'; });")
+    _ := hjs.js_drain_timers_budget($&wv_csp.js_vm, 50.0, 32)
+    csp_fetch_blk := wv_csp.eval_js(&"fErr")
+
+    $vm_sb := hjs.js_vm_new_ex("https://sb.example.com/", &"<html><body></body></html>", false, false)
+    sb_js := "var f1 = document.createElement('iframe'); f1.setAttribute('sandbox', ''); f1.setAttribute('srcdoc', '<" + sc_t + ">window.__sbBad=1;</" + sc_t + "><p>x</p>'); document.body.appendChild(f1);\n" +
+        "var f2 = document.createElement('iframe'); f2.setAttribute('sandbox', 'allow-scripts allow-same-origin'); f2.setAttribute('srcdoc', '<" + sc_t + ">window.__sbOk=1;</" + sc_t + "><p id=ok>y</p>'); document.body.appendChild(f2);\n"
+    _ := hjs.js_eval_script($&vm_sb, &sb_js)
+    _ := hjs.js_drain_timers_budget($&vm_sb, 50.0, 32)
+    sb_res := hjs.js_to_str(&vm_sb, &hjs.js_eval_script($&vm_sb, &"(!window.__sbBad && !window.__sbOk && f2.contentWindow.__sbOk === 1 && f1.contentDocument === null && f2.contentDocument !== null) ? 'OK' : 'FAIL'"))
+    t_check("m16.ssrf_cors_and_csp", ssrf_ok && cors_ok && cors_flt_ok && csp_ran == "BLOCKED" && csp_fetch_blk == "CSP_BLOCKED" && sb_res == "OK", fails)
+    hjs.js_vm_release($&vm_sb)
+
+    // 5. HTTP 1xx skipping, exact header match, multi-stage Content-Encoding, no false gunzip, HTTP date/cache, live PATCH + data: fetch
+    raw_100 := "HTTP/1.1 100 Continue\r\nServer: early\r\n\r\nHTTP/1.1 200 OK\r\nX-Connection: close\r\nContent-Length: 5\r\n\r\nhello"
+    $hp := false
+    $bo := 0
+    $ec := -1
+    $echk := false
+    $cc := false
+    done_100 := hnet.br_http_check_done_ex(&raw_100, $&hp, $&bo, $&ec, $&echk, false, $&cc)
+    $dec_st := 0
+    $dec_loc := ""
+    $dec_cks := []string{}
+    $dec_rh := ""
+    dec_body := hnet.br_http_decode_raw_response(&raw_100, $&dec_st, $&dec_loc, $&dec_cks, $&dec_rh)
+
+    orig_msg := "horizon-multistage-encoding-test-payload-1234567890"
+    enc_ms := t_brotli_comp(&t_zlib_comp(&orig_msg))
+    raw_ms := "HTTP/1.1 200 OK\r\nContent-Encoding: deflate, br\r\nContent-Length: " + str(enc_ms.len) + "\r\n\r\n" + enc_ms
+    dec_ms := hnet.br_http_decode_raw_response(&raw_ms, $&dec_st, $&dec_loc, $&dec_cks, $&dec_rh)
+
+    $gz_magic := ""
+    hwasm.wasm_push_bytes($&gz_magic, &[0x1F, 0x8B, 0x08, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E])
+    raw_bin := "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + str(gz_magic.len) + "\r\n\r\n" + gz_magic
+    dec_bin := hnet.br_http_decode_raw_response(&raw_bin, $&dec_st, $&dec_loc, $&dec_cks, $&dec_rh)
+
+    d_imf := hnet.br_parse_http_date_ms(&"Sun, 06 Nov 1994 08:49:37 GMT")
+    d_850 := hnet.br_parse_http_date_ms(&"Sunday, 06-Nov-94 08:49:37 GMT")
+    d_asc := hnet.br_parse_http_date_ms(&"Sun Nov  6 08:49:37 1994")
+    dates_ok := d_imf == i64(784111777000) && d_850 == i64(784111777000) && d_asc == i64(784111777000)
+
+    $hc := hnet.br_http_cache_new(16, 1024 * 1024)
+    $hit := false
+    $et := ""
+    $lm := ""
+    hnet.br_http_cache_store($&hc, &"https://ex.com/vary", 200, &"vary: *\r\ncache-control: max-age=60\r\n", &"v", 1000, false)
+    _ := hnet.br_http_cache_lookup($&hc, &"https://ex.com/vary", 2000, $&hit, $&et, $&lm)
+    vary_rej := !hit
+    hnet.br_http_cache_store($&hc, &"https://ex.com/sc", 200, &"set-cookie: a=1\r\ncache-control: max-age=60\r\n", &"s", 1000, false)
+    _ := hnet.br_http_cache_lookup($&hc, &"https://ex.com/sc", 2000, $&hit, $&et, $&lm)
+    sc_rej := !hit
+    hnet.br_http_cache_store($&hc, &"https://ex.com/pr", 200, &"pragma: no-cache\r\n", &"p", 1000, false)
+    _ := hnet.br_http_cache_lookup($&hc, &"https://ex.com/pr", 2000, $&hit, $&et, $&lm)
+    pr_reval := !hit
+    hnet.br_http_cache_store($&hc, &"https://ex.com/exp0", 200, &"expires: 0\r\n", &"e", 1000, false)
+    _ := hnet.br_http_cache_lookup($&hc, &"https://ex.com/exp0", 2000, $&hit, $&et, $&lm)
+    exp0_reval := !hit
+
+    ln_p := net.listen_on("tcp", "127.0.0.1:0") >>> (err) {
+        _ := err
+        t_check("m16.http_framing_patch_cache_and_h2", false, fails)
+        <<
+    }
+    laddr_p := ln_p.addr()
+    done_p := chan string{cap: 1}
+    xu t_m16_patch_srv(ln_p, 2, done_p)
+    $vm_p := hjs.js_vm_new_ex("http://127.0.0.1/app", &"", false, false)
+    patch_js := "var pRes = { st: 0, txt: '', pubH: '', secH: 'NONE', dataTxt: '' };\n" +
+        "fetch('http://" + laddr_p + "/item', { method: 'PATCH', body: 'patch-payload', headers: { 'Content-Type': 'text/plain', 'X-Test': '1' } }).then(function(r) {\n" +
+        "  pRes.st = r.status;\n" +
+        "  pRes.pubH = r.headers.get('X-Public') || '';\n" +
+        "  if (r.headers.has('X-Secret')) pRes.secH = 'LEAK';\n" +
+        "  return r.text().then(function(t) { pRes.txt = t; });\n" +
+        "});\n" +
+        "fetch('data:text/plain;base64,SGVsbG8=').then(function(r) { return r.text(); }).then(function(t) { pRes.dataTxt = t; });\n"
+    _ := hjs.js_eval_script($&vm_p, &patch_js)
+    for _ in 0:600 {
+        _ := hjs.js_async_net_tick($&vm_p)
+        _ := hjs.js_drain_timers_budget($&vm_p, 16.0, 16)
+        if vm_p.async_fetches.len == 0 { <- }
+        time.sleep(5 * time.millisecond())
+    }
+    srv_req := <-done_p
+    p_res_ok := hjs.js_to_str(&vm_p, &hjs.js_eval_script($&vm_p, &"(pRes.st === 200 && pRes.txt === 'patched-ok' && pRes.pubH === 'visible' && pRes.secH === 'NONE' && pRes.dataTxt === 'Hello') ? 'OK' : JSON.stringify(pRes)"))
+    t_check("m16.http_framing_patch_cache_and_h2",
+        done_100 && !cc && dec_st == 200 && dec_body == "hello" &&
+        dec_ms == orig_msg && dec_bin == gz_magic &&
+        dates_ok && vary_rej && sc_rej && pr_reval && exp0_reval &&
+        hcore.aq_starts_with(&srv_req, "PATCH ") && p_res_ok == "OK", fails)
+    hjs.js_vm_release($&vm_p)
+
+    // 6. Charset sniffing, GBK/UTF-16/Win1252 transcoding, document.characterSet, and JS TextDecoder
+    $u8bom := ""
+    hwasm.wasm_push_bytes($&u8bom, &[0xEF, 0xBB, 0xBF])
+    u8bom = u8bom + "hello"
+    u8_ok := hcore.br_decode_bytes_to_utf8(&u8bom, &"utf-8", true) == "hello"
+    $u16le := ""
+    hwasm.wasm_push_bytes($&u16le, &[0xFF, 0xFE, 0x41, 0x00, 0x3D, 0xD8, 0x00, 0xDE])
+    u16_ok := hcore.br_decode_bytes_to_utf8(&u16le, &"utf-16le", true) == "A😀"
+    $w1252 := ""
+    hwasm.wasm_push_bytes($&w1252, &[0x80, 0x93, 0xE9])
+    w_ok := hcore.br_decode_bytes_to_utf8(&w1252, &"windows-1252", false) == "€“é"
+    $gbk_b := ""
+    hwasm.wasm_push_bytes($&gbk_b, &[0xC4, 0xE3, 0xBA, 0xC3, 0xCA, 0xC0, 0xBD, 0xE7])
+    gbk_ok := hcore.br_decode_bytes_to_utf8(&gbk_b, &"gbk", false) == "你好世界"
+
+    $gbk_hi := ""
+    hwasm.wasm_push_bytes($&gbk_hi, &[0xC4, 0xE3, 0xBA, 0xC3])
+    gbk_html := "<html><head><meta charset=\"gbk\"><title>" + gbk_hi + "</title></head><body></body></html>"
+    $wv_cs := hengine.webview_new(hengine.engine_config_default())
+    wv_cs.load_html("https://gbk.example.com/", &gbk_html)
+    cs_res := wv_cs.eval_js(&"(document.characterSet === 'GBK' && document.title === '你好') ? 'OK' : (document.characterSet + ':' + document.title)")
+    td_res := wv_cs.eval_js(&"var d1 = new TextDecoder('gbk').decode(new Uint8Array([0xC4, 0xE3, 0xBA, 0xC3])); var fErr = ''; try { new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([0xFF])); } catch (e) { fErr = e.name || ''; } (d1 === '你好' && fErr === 'TypeError') ? 'OK' : (d1 + ':' + fErr)")
+    t_check("m16.charset_sniffing_gbk_and_text_decoder", u8_ok && u16_ok && w_ok && gbk_ok && cs_res == "OK" && td_res == "OK", fails)
+}
+
+pub fn suite_m17_html5_forms_dom_and_events(fails $&int) {
+    println("[SUITE] m17_html5_forms_dom_and_events")
+
+    // 1. HTML5 rawtext/script states, <noscript>, detached <template>, comments, legacy entities, <style media>
+    m17_html1 := "<!doctype html><html><head>" +
+        "<style media=\"print\">#m17box{color:#ff0000;}</style>" +
+        "<style media=\"screen\">#m17box{color:#008000;}</style>" +
+        "</head><body>" +
+        "<script>window.__s17 = '<!-- <script></scr" + "ipt> -->'; window.__after17 = 7;</scr" + "ipt>" +
+        "<noscript id=\"ns17\"><p id=\"nsp17\">NoJS</p></noscript>" +
+        "<template id=\"tpl17\"><p class=\"in_tpl\">Inside17</p></template>" +
+        "<!--><!--c2--><!---><div id=\"cmtbox\">A<!-- x --!>B</div>" +
+        "<div id=\"entbox\">&#xD800;&#56320;</div>" +
+        "<div id=\"m17box\">Color</div>" +
+        "</body></html>"
+    $wv1 := hengine.webview_new(hengine.engine_config_default())
+    wv1.load_html("https://example.com/m17", &m17_html1)
+    r1_js := "var d='';\n" +
+        "if (!(window.__after17 === 7 && window.__s17 === '<!-- <script></scr' + 'ipt> -->')) d += 'sc:' + window.__after17 + ':' + window.__s17 + ';';\n" +
+        "if (document.getElementById('nsp17') !== null || document.getElementById('ns17').textContent.indexOf('NoJS') < 0) d += 'ns;';\n" +
+        "var tpl = document.getElementById('tpl17');\n" +
+        "if (document.querySelector('.in_tpl') !== null || !tpl.content || tpl.content.querySelector('.in_tpl').textContent !== 'Inside17') d += 'tpl1;';\n" +
+        "if (tpl.innerHTML.indexOf('Inside17') < 0) d += 'tpl2:' + tpl.innerHTML + ';';\n" +
+        "var cmtbox = document.getElementById('cmtbox');\n" +
+        "if (cmtbox.children.length !== 0 || cmtbox.textContent !== 'AB') d += 'cmt:' + cmtbox.children.length + ':' + cmtbox.textContent + ';';\n" +
+        "var cs = getComputedStyle(document.getElementById('m17box')).color;\n" +
+        "if (cs === 'rgb(255, 0, 0)' || document.getElementById('entbox').textContent.length !== 2) d += 'cs:' + cs + ':' + document.getElementById('entbox').textContent.length + ';';\n" +
+        "d === '' ? 'OK' : d;"
+    r1_s := wv1.eval_js(&r1_js)
+    $nojs_doc := hdom.js_dom_new()
+    hdom.js_dom_parse_fragment($&nojs_doc, 0, &"<html><body><noscript><p id='nj'>Off</p></noscript></body></html>", false)
+    nj_nid := hdom.js_dom_get_by_id(&nojs_doc, &"nj")
+    ent_plain := hcore.br_decode_entities_ex(&"&copy 2026&nbspok", false)
+    ent_attr := hcore.br_decode_entities_ex(&"/?a=1&copy=2&copy1=3", true)
+    sur_dec := hcore.br_decode_entities(&"&#xD800;")
+    ok_g1 := r1_s == "OK" &&
+        nj_nid >= 0 && nojs_doc.nodes[nj_nid].tag == "p" &&
+        hcore.aq_starts_with(&ent_plain, "© 2026") && hcore.br_index_of(&ent_plain, "&nbsp", 0) < 0 &&
+        ent_attr == "/?a=1&copy=2&copy1=3" &&
+        sur_dec == hcore.br_encode_utf8(0xFFFD)
+    if !ok_g1 {
+        println("  [m17.g1] js=" + r1_s + " nj=" + str(nj_nid) + " ep=" + ent_plain + " ea=" + ent_attr + " err=" + wv1.last_err)
+    }
+    t_check("m17.html5_rawtext_noscript_template_comments_entities", ok_g1, fails)
+    wv1.close()
+
+    // 2. Foreign SVG/MathML, CDATA, <base href>, <picture>/srcset CDN URLs, implicit closes
+    m17_html2 := "<!doctype html><html><head>" +
+        "<!-- <base href=\"https://evil.test/\"> -->" +
+        "<template><base href=\"https://tpl.test/\"></template>" +
+        "<base href=\"https://sub.example.com/dir/page.html\">" +
+        "</head><body>" +
+        "<svg id=\"svg17\" viewBox=\"0 0 20 20\"><linearGradient id=\"lg17\"></linearGradient><text id=\"svt17\"><![CDATA[x<y]]></text><foreignObject><div id=\"fo17\">ok</div></foreignObject></svg>" +
+        "<math><mi id=\"mi17\"><b id=\"mib17\">M</b></mi></math>" +
+        "<div id=\"imp17\"><h1>A<h2>B<a id=\"a1\" href=\"#1\">X<a id=\"a2\" href=\"#2\">Y</a><table><td id=\"td17\">Cell</td></table></div>" +
+        "</body></html>"
+    $vm2 := hjs.js_vm_new("https://example.com/root", &m17_html2, true)
+    r2_js := "var d='';\n" +
+        "if (document.baseURI !== 'https://sub.example.com/dir/page.html') d += 'base:' + document.baseURI + ';';\n" +
+        "var sv = document.getElementById('svg17'); var lg = document.getElementById('lg17'); var fo = document.getElementById('fo17');\n" +
+        "if (!sv.hasAttribute('viewBox') || lg.tagName !== 'linearGradient' || fo.tagName !== 'DIV') d += 'svg:' + lg.tagName + ':' + fo.tagName + ';';\n" +
+        "var svt = document.getElementById('svt17');\n" +
+        "if (!svt.firstChild || svt.firstChild.nodeType !== 3 || svt.firstChild.nodeValue !== 'x<y') d += 'cd:' + (svt.firstChild ? svt.firstChild.nodeType + ':' + svt.firstChild.nodeValue : 'null') + ';';\n" +
+        "if (document.getElementById('mib17').tagName !== 'B') d += 'math:' + document.getElementById('mib17').tagName + ';';\n" +
+        "var imp = document.getElementById('imp17');\n" +
+        "if (imp.firstElementChild.tagName !== 'H1' || imp.firstElementChild.nextElementSibling.tagName !== 'H2') d += 'h12;';\n" +
+        "if (document.getElementById('a1').nextElementSibling.id !== 'a2') d += 'a12;';\n" +
+        "var td = document.getElementById('td17');\n" +
+        "if (td.parentNode.tagName !== 'TR' || td.parentNode.parentNode.tagName !== 'TBODY') d += 'tbl:' + td.parentNode.tagName + ';';\n" +
+        "d === '' ? 'OK' : d;"
+    r2_v := hjs.js_eval_script($&vm2, &r2_js)
+    ss_cdn := "https://cdn.example/w_400,f_auto/sm.jpg 400w, https://cdn.example/w_1200,f_auto/lg.jpg 1200w"
+    sz_cdn := "(max-width: 600px) 400px, 1200px"
+    pick_lg := hstyle.br_pick_srcset_url_ex(&ss_cdn, &sz_cdn, 1280, 1.0)
+    pick_sm := hstyle.br_pick_srcset_url_ex(&ss_cdn, &sz_cdn, 400, 1.0)
+    pic_html := "<html><body><picture><source srcset=\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2233%22%20height%3D%2211%22%3E%3C%2Fsvg%3E\"><img src=\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2255%22%20height%3D%2211%22%3E%3C%2Fsvg%3E\" srcset=\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2277%22%20height%3D%2211%22%3E%3C%2Fsvg%3E 2x\"></picture></body></html>"
+    $pl := []hstyle.AqDomLine{}
+    $pb := []hstyle.AqDomBox{}
+    $pi := []hstyle.AqDomImg{}
+    $pbar := []hstyle.AqDomBar{}
+    $pa := []string{}
+    $pay := []int{}
+    $pbg := -1
+    $pttl := ""
+    $pic_c := []himg.AqImgCacheEntry{}
+    $pcc := hstyle.br_css_cache_new()
+    _ := hstyle.br_parse_and_layout_html(&pic_html, &"https://example.com/", "P", 800, false, false, 100, $&pic_c, $&pcc, $&pttl, $&pl, $&pb, $&pi, $&pbar, $&pa, $&pay, $&pbg)
+    $pic_ok := false
+    for ii in 0:pi.len {
+        if pi[ii].w == 33 { pic_ok = true }
+    }
+    base_ext := hcore.br_extract_base_href(&m17_html2, &"https://example.com/root")
+    ok_g2 := r2_v.s == "OK" &&
+        pick_lg == "https://cdn.example/w_1200,f_auto/lg.jpg" &&
+        pick_sm == "https://cdn.example/w_400,f_auto/sm.jpg" &&
+        pic_ok && base_ext == "https://sub.example.com/dir/page.html"
+    if !ok_g2 {
+        println("  [m17.g2] js=" + r2_v.s + " lg=" + pick_lg + " sm=" + pick_sm + " pic=" + hcore.aq_sel_s(pic_ok, "1", "0") + " pi_len=" + str(pi.len) + " base=" + base_ext)
+    }
+    t_check("m17.foreign_svg_mathml_base_picture_implicit_close", ok_g2, fails)
+    hjs.js_vm_release($&vm2)
+
+    // 3. Unified form state, radio/checkbox preventDefault, fieldset disabled, form="id", reset/submit/requestSubmit, multipart, labels
+    m17_html3 := "<!doctype html><html><body>" +
+        "<label for=\"iv3\">L1</label>" +
+        "<label id=\"wl3\">L2<input id=\"win3\" name=\"win\" value=\"w0\"></label>" +
+        "<form id=\"f3\" action=\"/submit3\" method=\"post\" enctype=\"multipart/form-data\">" +
+        "<input id=\"iv3\" name=\"u\" value=\"init\">" +
+        "<input id=\"cb3\" type=\"checkbox\" name=\"agree\" value=\"yes\">" +
+        "<input id=\"r1\" type=\"radio\" name=\"rg\" value=\"a\" checked required>" +
+        "<input id=\"r2\" type=\"radio\" name=\"rg\" value=\"b\" required>" +
+        "<fieldset disabled><legend><input id=\"leg3\" name=\"leg\" value=\"lv\"></legend><input id=\"dis3\" name=\"dis\" value=\"dv\"></fieldset>" +
+        "<button id=\"btn_main\" type=\"submit\" name=\"go\" value=\"m\">Main</button>" +
+        "<button id=\"btn_alt\" type=\"submit\" name=\"go\" value=\"alt\" formaction=\"/alt3\" formmethod=\"post\" formenctype=\"text/plain\">Alt</button>" +
+        "</form>" +
+        "<input id=\"ext3\" form=\"f3\" name=\"ext\" value=\"e0\">" +
+        "</body></html>"
+    $vm3 := hjs.js_vm_new("https://example.com/form3", &m17_html3, true)
+    r3_js := "var d='';\n" +
+        "var iv = document.getElementById('iv3'); var f = document.getElementById('f3');\n" +
+        "var cb = document.getElementById('cb3'); var r1 = document.getElementById('r1'); var r2 = document.getElementById('r2');\n" +
+        "iv.value = 'changed';\n" +
+        "if (!(iv.value === 'changed' && iv.defaultValue === 'init' && iv.getAttribute('value') === 'init')) d += 'v1;';\n" +
+        "iv.defaultValue = 'def2'; if (!(iv.value === 'changed' && iv.getAttribute('value') === 'def2')) d += 'v2;';\n" +
+        "var cbEvs = []; cb.addEventListener('input', function(){ cbEvs.push('i'); }); cb.addEventListener('change', function(){ cbEvs.push('c'); });\n" +
+        "cb.click(); if (!(cb.checked === true && cb.defaultChecked === false && cbEvs.join(',') === 'i,c')) d += 'cb1;';\n" +
+        "cb.addEventListener('click', function(e){ e.preventDefault(); }); cb.click();\n" +
+        "if (cb.checked !== true) d += 'cb2;';\n" +
+        "r2.click(); if (!(!r1.checked && r2.checked && r1.checkValidity() && r2.checkValidity())) d += 'rad1;';\n" +
+        "r1.addEventListener('click', function(e){ e.preventDefault(); }); r1.click();\n" +
+        "if (!(!r1.checked && r2.checked)) d += 'rad2;';\n" +
+        "if (!(!document.getElementById('leg3').disabled && document.getElementById('dis3').disabled)) d += 'fs;';\n" +
+        "var ext = document.getElementById('ext3');\n" +
+        "if (!(ext.form === f && f.elements.length === 10)) d += 'fe:' + f.elements.length + ';';\n" +
+        "var fd = new FormData(f, document.getElementById('btn_main'));\n" +
+        "if (!(fd.get('u') === 'changed' && fd.get('ext') === 'e0' && fd.get('leg') === 'lv' && !fd.has('dis') && fd.get('go') === 'm' && fd.get('rg') === 'b')) d += 'fd:' + fd.get('go') + ';';\n" +
+        "var subCalls = 0; var subTag = '';\n" +
+        "f.addEventListener('submit', function(e){ subCalls++; subTag = e.submitter ? e.submitter.id : 'none'; e.preventDefault(); });\n" +
+        "f.submit(); if (subCalls !== 0) d += 'sub0;';\n" +
+        "f.requestSubmit(document.getElementById('btn_alt')); if (!(subCalls === 1 && subTag === 'btn_alt')) d += 'rsub:' + subCalls + ':' + subTag + ';';\n" +
+        "var rstEv = 0; f.addEventListener('reset', function(){ rstEv++; }); f.reset();\n" +
+        "if (!(rstEv === 1 && iv.value === 'def2' && !cb.checked)) d += 'rst:' + rstEv + ':' + iv.value + ':' + cb.checked + ';';\n" +
+        "var lbl1 = document.querySelector('label[for=\"iv3\"]'); var wl = document.getElementById('wl3'); var win = document.getElementById('win3');\n" +
+        "if (!(lbl1.control === iv && wl.control === win && iv.labels.length === 1 && win.labels.length === 1)) d += 'lbl;';\n" +
+        "d === '' ? 'OK' : d;"
+    r3_v := hjs.js_eval_script($&vm3, &r3_js)
+    f3_nid := hdom.js_dom_get_by_id(&vm3.dom, &"f3")
+    btn_main_nid := hdom.js_dom_get_by_id(&vm3.dom, &"btn_main")
+    btn_alt_nid := hdom.js_dom_get_by_id(&vm3.dom, &"btn_alt")
+    sub_mp := hjs.js_build_form_submission(&vm3, f3_nid, btn_main_nid, &vm3.url)
+    sub_tp := hjs.js_build_form_submission(&vm3, f3_nid, btn_alt_nid, &vm3.url)
+    ok_g3 := r3_v.s == "OK" &&
+        hcore.aq_starts_with(&sub_mp, "__POST_CT__|https://example.com/submit3\nmultipart/form-data; boundary=") &&
+        hcore.br_index_of(&sub_mp, "Content-Disposition: form-data; name=\"ext\"", 0) >= 0 &&
+        hcore.aq_starts_with(&sub_tp, "__POST_CT__|https://example.com/alt3\ntext/plain\n") &&
+        hcore.br_index_of(&sub_tp, "go=alt\r\n", 0) >= 0 &&
+        hcore.aq_starts_with(&vm3.pending_form_sub, "__POST_CT__|https://example.com/submit3\nmultipart/form-data")
+    if !ok_g3 {
+        println("  [m17.g3] js=" + r3_v.s + " pend=" + vm3.pending_form_sub + " mp=" + sub_mp + " tp=" + sub_tp)
+    }
+    t_check("m17.forms_unified_state_validation_multipart_labels", ok_g3, fails)
+    hjs.js_vm_release($&vm3)
+
+    // 4. DOM mutations, geometry/scroll, focusin/out, relList, DOMContentLoaded, inline handlers, listener isolation, keyup
+    m17_html4 := "<!doctype html><html><body>" +
+        "<div id=\"rc4\"><p id=\"old4\">Old</p></div>" +
+        "<div id=\"aft4\"><span id=\"an4\">A</span></div>" +
+        "<table><tbody id=\"tb4\"></tbody></table>" +
+        "<a id=\"a4\" href=\"/x\" rel=\"noopener\">L</a>" +
+        "<input id=\"in4a\"><input id=\"in4b\">" +
+        "<div id=\"vis4\" style=\"position:absolute;left:10px;top:200px;width:80px;height:30px;\">V</div>" +
+        "<div id=\"fix4\" style=\"position:fixed;left:10px;top:50px;width:40px;height:20px;\">F</div>" +
+        "<div id=\"hid4\" style=\"display:none;\"><div id=\"hidchild\" style=\"width:50px;height:50px;\">H</div></div>" +
+        "<button id=\"inl4\" onclick=\"this.dataset.hit='1';return false;\">Inl</button>" +
+        "<button id=\"iso4\">Iso</button>" +
+        "<input id=\"cb4\" type=\"checkbox\">" +
+        "</body></html>"
+    $wv4 := hengine.webview_new(hengine.engine_config_default())
+    wv4.load_html("https://example.com/m17_4", &m17_html4)
+    vis4_nid := hdom.js_dom_get_by_id(&wv4.js_vm.dom, &"vis4")
+    fix4_nid := hdom.js_dom_get_by_id(&wv4.js_vm.dom, &"fix4")
+    hidc_nid := hdom.js_dom_get_by_id(&wv4.js_vm.dom, &"hidchild")
+    hjs.js_set_dom_rect($&wv4.js_vm, vis4_nid, 10, 200, 80, 30)
+    hjs.js_set_dom_rect($&wv4.js_vm, fix4_nid, 10, 50, 40, 20)
+    hjs.js_set_dom_rect($&wv4.js_vm, hidc_nid, 0, 0, 50, 50)
+    $dcl_wv := hengine.webview_new(hengine.engine_config_default())
+    dcl_html := "<html><body><script>window.__dcl=0;function h1(){window.__dcl+=10;}function h2(){window.__dcl+=1;}document.addEventListener('DOMContentLoaded',h1,{once:true});document.addEventListener('DOMContentLoaded',h2);document.removeEventListener('DOMContentLoaded',h2);</scr" + "ipt></body></html>"
+    dcl_wv.load_html("https://example.com/dcl", &dcl_html)
+    dcl_ok := dcl_wv.eval_js(&"String(window.__dcl)") == "10"
+    r4_js := "var d='';\n" +
+        "var old4 = document.getElementById('old4'); var np = document.createElement('b');\n" +
+        "document.getElementById('rc4').replaceChildren(np);\n" +
+        "if (old4.parentNode !== null || np.parentNode.id !== 'rc4') d += 'rc;';\n" +
+        "var frag = document.createDocumentFragment(); var f1 = document.createElement('i'); var f2 = document.createElement('u'); frag.appendChild(f1); frag.appendChild(f2);\n" +
+        "var n2 = document.createElement('em'); document.getElementById('an4').after(frag, n2);\n" +
+        "var aft = document.getElementById('aft4');\n" +
+        "if (aft.children.length !== 4 || aft.children[1].tagName !== 'I' || aft.children[2].tagName !== 'U' || aft.children[3].tagName !== 'EM') d += 'aft;';\n" +
+        "document.getElementById('tb4').insertAdjacentHTML('beforeend', '<tr><td>C</td></tr>');\n" +
+        "if (!document.getElementById('tb4').firstElementChild || document.getElementById('tb4').firstElementChild.tagName !== 'TR') d += 'iah;';\n" +
+        "var synErr = ''; try { aft.insertAdjacentHTML('invalid', '<p></p>'); } catch (e) { synErr = e.name || ''; }\n" +
+        "if (synErr !== 'SyntaxError') d += 'syn:' + synErr + ';';\n" +
+        "var detA = document.createElement('div'); var detB = document.createElement('div');\n" +
+        "if ((detA.compareDocumentPosition(detB) ^ detB.compareDocumentPosition(detA)) !== 6) d += 'cdp;';\n" +
+        "var a4 = document.getElementById('a4'); a4.relList.add('nofollow'); a4.relList.remove('noopener'); a4.relList.toggle('external');\n" +
+        "if (!a4.relList.contains('nofollow') || a4.relList.contains('noopener') || a4.rel.indexOf('external') < 0) d += 'rl:' + a4.rel + ';';\n" +
+        "var fevs = []; var inA = document.getElementById('in4a'); var inB = document.getElementById('in4b');\n" +
+        "inA.addEventListener('focus', function(){ fevs.push('af'); }); inA.addEventListener('blur', function(){ fevs.push('ab'); });\n" +
+        "document.body.addEventListener('focusin', function(e){ fevs.push('fi:' + e.target.id); }); document.body.addEventListener('focusout', function(e){ fevs.push('fo:' + e.target.id); });\n" +
+        "inB.addEventListener('focus', function(){ fevs.push('bf'); });\n" +
+        "inA.focus(); inB.focus();\n" +
+        "if (fevs.join(',') !== 'af,fi:in4a,ab,fo:in4a,bf,fi:in4b') d += 'foc:' + fevs.join(',') + ';';\n" +
+        "var scCnt = 0; window.addEventListener('scroll', function(){ scCnt++; }); document.addEventListener('scroll', function(){ scCnt++; });\n" +
+        "window.scrollTo(0, 120);\n" +
+        "if (window.scrollY !== 120 || scCnt !== 2) d += 'sc:' + window.scrollY + ':' + scCnt + ';';\n" +
+        "var rDet = detA.getBoundingClientRect(); var rHid = document.getElementById('hidchild').getBoundingClientRect();\n" +
+        "var rVis = document.getElementById('vis4').getBoundingClientRect(); var rFix = document.getElementById('fix4').getBoundingClientRect();\n" +
+        "if (rDet.width !== 0 || rHid.width !== 0 || rVis.top !== 80 || rFix.top !== 50) d += 'rect:' + rDet.width + ':' + rHid.width + ':' + rVis.top + ':' + rFix.top + ';';\n" +
+        "var isoLog = []; var isoBtn = document.getElementById('iso4');\n" +
+        "isoBtn.addEventListener('click', function(){ throw new Error('boom'); });\n" +
+        "isoBtn.addEventListener('click', function(){ isoLog.push('second'); });\n" +
+        "isoBtn.click(); if (isoLog.join(',') !== 'second') d += 'iso;';\n" +
+        "window.__ku = ''; window.addEventListener('keyup', function(e){ window.__ku = e.key; });\n" +
+        "d === '' ? 'OK' : d;"
+    wv4.content_h = 2000
+    r4_s := wv4.eval_js(&r4_js)
+    r4_ok := r4_s == "OK"
+    inl_nid := hdom.js_dom_get_by_id(&wv4.js_vm.dom, &"inl4")
+    inl_prev := hjs.js_dispatch_click($&wv4.js_vm, inl_nid)
+    inl_hit := wv4.eval_js(&"document.getElementById('inl4').dataset.hit")
+    body_nid4 := wv4.js_vm.dom.body_id
+    _ := hjs.js_dispatch_keyup_ex($&wv4.js_vm, body_nid4, "KeyK", false, false, false, false)
+    ku_val := wv4.eval_js(&"window.__ku")
+    wv4.scroll_to(50)
+    sc50 := wv4.eval_js(&"String(window.scrollY)") == "50"
+    cb4_sel := "#cb4"
+    cb4_clk := wv4.click_selector(&cb4_sel)
+    cb4_chk := wv4.eval_js(&"String(document.getElementById('cb4').checked)") == "true"
+    ok_g4 := dcl_ok && r4_ok && inl_prev && inl_hit == "1" && ku_val == "KeyK" && sc50 && cb4_clk && cb4_chk
+    if !ok_g4 {
+        println("  [m17.g4] dcl=" + hcore.aq_sel_s(dcl_ok, "1", "0") + " r4=" + r4_s + " inl=" + hcore.aq_sel_s(inl_prev, "1", "0") + ":" + inl_hit + " ku=" + ku_val + " sc=" + hcore.aq_sel_s(sc50, "1", "0") + " cb=" + hcore.aq_sel_s(cb4_clk && cb4_chk, "1", "0") + " err=" + wv4.last_err)
+    }
+    t_check("m17.dom_apis_geometry_scroll_and_events", ok_g4, fails)
+    wv4.close()
+    dcl_wv.close()
+}
+
+pub fn suite_m27_html5_dom_living_standard(fails $&int) {
+    println("=== Suite M27: HTML5 & DOM Living Standard Completeness (Shadow DOM, Custom Elements, Popover Top Layer, postMessage/MessagePort, Selection/execCommand/contenteditable, Adoption Agency) ===")
+
+    hplat.aq_set_fb_size(400, 300)
+    hplat.aq_set_fb_dpr(1)
+    $fs := font.new_font_stack()
+    $mfs := font.new_font_stack()
+    $atl := font.new_glyph_atlas(512, 512, 1024, 1024) >>> (err) {
+        _ := err
+        t_check("m27.font_init", false, fails)
+        <<
+    }
+    $matl := font.new_glyph_atlas(256, 256, 512, 512) >>> (err) {
+        _ := err
+        t_check("m27.font_init", false, fails)
+        <<
+    }
+    fonts_ok := t_r23_load_fonts($&fs, $&mfs)
+    if fonts_ok {
+        hstyle.br_calibrate_font_metrics(&fs, $&atl, &mfs, $&matl)
+    }
+
+    // 1. m27.shadow_dom_slot_declarative_and_scoped_css_pixels
+    $cfg1 := hengine.engine_config_default()
+    cfg1.viewport_w = 400
+    cfg1.viewport_h = 300
+    cfg1.dpr = 1
+    $wv1 := hengine.webview_new(cfg1)
+    h1 := "<!doctype html><html><head><style>" +
+        "body{margin:0;background:#101010}" +
+        ".leak{color:#FF0000;background:#FF0000}" +
+        "</style></head><body>" +
+        "<div id='dec'>" +
+        "<template shadowrootmode='open'>" +
+        "<style>:host{display:block;width:120px;height:60px;background:#2244CC} .leak{color:#008800} .inner{background:#990099} ::slotted(.sl){display:block;width:80px;height:40px;background:#22CC44}</style>" +
+        "<div id='in_el' class='leak'>Inner</div><slot name='main'></slot>" +
+        "</template>" +
+        "<span id='s1' class='sl' slot='main'>Hi</span>" +
+        "</div>" +
+        "<div id='out_el' class='inner'>Light</div>" +
+        "<div id='imp_host'></div>" +
+        "</body></html>"
+    wv1.load_html("https://m27s1.test/", &h1)
+    wv1.layout()
+    s1_js := "(function(){" +
+        "var dec=document.getElementById('dec');" +
+        "var dupErr=false; try{ dec.attachShadow({mode:'open'}); }catch(e){ dupErr = (e.name==='NotSupportedError'); }" +
+        "var sr=dec.shadowRoot; var s1=document.getElementById('s1');" +
+        "var sl=sr.querySelector('slot[name=\"main\"]');" +
+        "var asgSlotOk=(s1.assignedSlot===sl && sl.assignedNodes().length===1 && sl.assignedElements()[0]===s1);" +
+        "var inEl=sr.getElementById('in_el'); var outEl=document.getElementById('out_el');" +
+        "var inCol=getComputedStyle(inEl).color; var outBg=getComputedStyle(outEl).backgroundColor;" +
+        "var slotChanges=0; sl.addEventListener('slotchange', function(){ slotChanges++; });" +
+        "var s2=document.createElement('span'); s2.setAttribute('slot','main'); s2.textContent='Two'; dec.appendChild(s2);" +
+        "var imp=document.getElementById('imp_host'); var isr=imp.attachShadow({mode:'open'});" +
+        "isr.innerHTML='<span id=\"ib\" class=\"bx\">Box</span>';" +
+        "var sh=new CSSStyleSheet(); sh.replaceSync(':host(.active) .bx { color: #11AA22; }'); isr.adoptedStyleSheets=[sh];" +
+        "var colBefore=getComputedStyle(isr.getElementById('ib')).color;" +
+        "imp.classList.add('active');" +
+        "var colAfter=getComputedStyle(isr.getElementById('ib')).color;" +
+        "return [dupErr?1:0, asgSlotOk?1:0, inCol, outBg, slotChanges, sl.assignedElements().length, colBefore===colAfter?0:1, colAfter].join('|');" +
+        "})()"
+    s1_res := wv1.eval_js(&s1_js)
+    $ras1 := hplat.sw_raster_new(400, 300)
+    wv1.render_to_raster($&ras1, &fs, $&atl, &mfs, $&matl)
+    px_sl := t_r23_px_rgb(ras1.pix_ptr(), 400, 20, 40)
+    px_host := t_r23_px_rgb(ras1.pix_ptr(), 400, 100, 20)
+    wv1.close()
+    ok1 := (s1_res == "1|1|#008800|rgba(0, 0, 0, 0)|1|2|1|#11AA22" || hcore.aq_starts_with(&s1_res, "1|1|rgb(0, 136, 0)|rgba(0, 0, 0, 0)|1|2|1|")) &&
+        m26_px_close(px_sl, 0x22, 0xCC, 0x44, 8) && m26_px_close(px_host, 0x22, 0x44, 0xCC, 8)
+    if !ok1 {
+        println("  [m27.1] res=" + s1_res + " px_sl=" + str(px_sl) + " px_host=" + str(px_host))
+    }
+    t_check("m27.shadow_dom_slot_declarative_and_scoped_css_pixels", ok1, fails)
+
+    // 2. m27.shadow_event_retargeting_and_composed_path
+    $vm2 := hjs.js_vm_new("https://m27s2.test/", &"<!doctype html><html><body><div id='oh'></div><div id='ch'></div></body></html>", true)
+    js2 := "(function(){" +
+        "var oh=document.getElementById('oh'); var osr=oh.attachShadow({mode:'open'});" +
+        "osr.innerHTML='<button id=\"ob\">O</button>'; var ob=osr.getElementById('ob');" +
+        "var rootLocal=(ob.getRootNode()===osr); var rootComp=(ob.getRootNode({composed:true})===document);" +
+        "var inT=null, outT=null, compPathHasBtn=false, outPathHasHost=false, localSawOut=0;" +
+        "ob.addEventListener('ping', function(e){ inT=e.target; compPathHasBtn=(e.composedPath()[0]===ob); });" +
+        "document.body.addEventListener('ping', function(e){ outT=e.target; var p=e.composedPath(); outPathHasHost=(p.indexOf(oh)>=0 && p.indexOf(ob)>=0 && p.indexOf(osr)>=0); });" +
+        "ob.dispatchEvent(new CustomEvent('ping', {bubbles:true, composed:true}));" +
+        "document.body.addEventListener('local', function(){ localSawOut++; });" +
+        "ob.dispatchEvent(new CustomEvent('local', {bubbles:true, composed:false}));" +
+        "var ch=document.getElementById('ch'); var csr=ch.attachShadow({mode:'closed'});" +
+        "csr.innerHTML='<button id=\"cb\">C</button>'; var cb=csr.getElementById('cb');" +
+        "var cOutT=null, cLeaked=true;" +
+        "ch.addEventListener('cping', function(e){ cOutT=e.target; var p=e.composedPath(); cLeaked=(p.indexOf(cb)>=0 || p.indexOf(csr)>=0); });" +
+        "cb.dispatchEvent(new CustomEvent('cping', {bubbles:true, composed:true}));" +
+        "return rootLocal && rootComp && inT===ob && outT===oh && compPathHasBtn && outPathHasHost && localSawOut===0 && cOutT===ch && !cLeaked;" +
+        "})()"
+    r2 := hjs.js_eval_script($&vm2, &js2)
+    t_check("m27.shadow_event_retargeting_and_composed_path", r2.kind == hjs.JS_BOOL && r2.b, fails)
+
+    // 3. m27.custom_elements_full_lifecycle
+    $vm3 := hjs.js_vm_new("https://m27s3.test/", &"<!doctype html><html><body><x-badge id='pre' label='p0'></x-badge><div id='box'></div></body></html>", true)
+    js3 := "(function(){" +
+        "var step='def'; try {" +
+        "var logs=[];" +
+        "class XBadge extends HTMLElement {" +
+        "  static observedAttributes = ['label', 'count'];" +
+        "  constructor() { super(); logs.push('ctor:' + this.getAttribute('label')); }" +
+        "  connectedCallback() { logs.push('conn:' + this.id); }" +
+        "  disconnectedCallback() { logs.push('disc:' + this.id); }" +
+        "  attributeChangedCallback(name, oldV, newV) { logs.push('attr:' + name + ':' + oldV + '->' + newV); }" +
+        "  ping() { return 'pong:' + this.getAttribute('label'); }" +
+        "}" +
+        "customElements.define('x-badge', XBadge);" +
+        "step='pre'; var pre=document.getElementById('pre');" +
+        "var prePing=pre.ping();" +
+        "step='cr'; var el=document.createElement('x-badge'); el.id='dyn'; el.setAttribute('label','a1'); el.setAttribute('ignored','z');" +
+        "step='ap'; document.getElementById('box').appendChild(el);" +
+        "step='at'; el.setAttribute('label','a2'); el.removeAttribute('label'); el.remove();" +
+        "step='ih'; document.getElementById('box').innerHTML='<x-badge id=\"ih\" label=\"hi\"></x-badge>';" +
+        "var ihPing=document.getElementById('ih').ping();" +
+        "var s=logs.join('|');" +
+        "return (prePing==='pong:p0' && ihPing==='pong:hi' && s.indexOf('ctor:p0')>=0 && s.indexOf('attr:label:null->p0')>=0 && " +
+        "s.indexOf('conn:pre')>=0 && s.indexOf('attr:label:a1->a2')>=0 && s.indexOf('attr:label:a2->null')>=0 && " +
+        "s.indexOf('attr:ignored')===-1 && s.indexOf('disc:dyn')>=0 && s.indexOf('conn:ih')>=0) ? 'OK' : (prePing+'|'+ihPing+'|'+s);" +
+        "} catch(e) { return 'ERR@'+step+':'+(e&&e.message?e.message:e); }" +
+        "})()"
+    r3 := hjs.js_eval_script($&vm3, &js3)
+    if !(r3.kind == hjs.JS_STR && r3.s == "OK") {
+        println("  [m27.3] fail=" + r3.s + " err=" + vm3.last_err)
+    }
+    t_check("m27.custom_elements_full_lifecycle", r3.kind == hjs.JS_STR && r3.s == "OK", fails)
+
+    // 4. m27.popover_api_top_layer_light_dismiss_and_pixels
+    $cfg4 := hengine.engine_config_default()
+    cfg4.viewport_w = 400
+    cfg4.viewport_h = 300
+    cfg4.dpr = 1
+    $wv4 := hengine.webview_new(cfg4)
+    h4 := "<!doctype html><html><body style='margin:0;background:#101010'>" +
+        "<div id='highz' style='position:relative;z-index:99999;width:160px;height:160px;background:#2222CC'></div>" +
+        "<button id='inv' popovertarget='p1' style='width:80px;height:24px'>Toggle</button>" +
+        "<button id='outbtn' style='width:80px;height:24px'>Out</button>" +
+        "<div id='p1' popover='auto' style='margin:0;top:10px;left:10px;width:100px;height:80px;background:#EE2222'>P1</div>" +
+        "<div id='p2' popover='auto' style='margin:0;top:20px;left:120px;width:60px;height:40px;background:#22EE22'>P2</div>" +
+        "<div id='pm' popover='manual' style='margin:0;top:180px;left:10px;width:80px;height:40px;background:#EEEE22'>PM</div>" +
+        "</body></html>"
+    wv4.load_html("https://m27s4.test/", &h4)
+    init4 := wv4.eval_js(&"getComputedStyle(document.getElementById('p1')).display + '|' + (document.getElementById('p1').matches(':popover-open')?1:0)")
+    $ras4a := hplat.sw_raster_new(400, 300)
+    wv4.render_to_raster($&ras4a, &fs, $&atl, &mfs, $&matl)
+    px4_init := t_r23_px_rgb(ras4a.pix_ptr(), 400, 40, 40)
+
+    ev4_js := "(function(){" +
+        "var p1=document.getElementById('p1'), p2=document.getElementById('p2'), pm=document.getElementById('pm');" +
+        "var logs=[]; var blk=true;" +
+        "function onBt(e){ logs.push('bt:'+e.oldState+'->'+e.newState); if(blk) e.preventDefault(); }" +
+        "p1.addEventListener('beforetoggle', onBt);" +
+        "p1.addEventListener('toggle', function(e){ logs.push('tg:'+e.oldState+'->'+e.newState); });" +
+        "p1.showPopover();" +
+        "var blocked=(!p1.matches(':popover-open'));" +
+        "blk=false; p1.showPopover();" +
+        "var shown1=p1.matches(':popover-open') && getComputedStyle(p1).display!=='none';" +
+        "pm.showPopover();" +
+        "return (blocked && shown1 && pm.matches(':popover-open') ? '1':'0') + '|' + logs.join(',');" +
+        "})()"
+    ev4 := wv4.eval_js(&ev4_js)
+    $ras4b := hplat.sw_raster_new(400, 300)
+    wv4.render_to_raster($&ras4b, &fs, $&atl, &mfs, $&matl)
+    px4_open := t_r23_px_rgb(ras4b.pix_ptr(), 400, 40, 40)
+
+    excl4_js := "(function(){" +
+        "var p1=document.getElementById('p1'), p2=document.getElementById('p2'), pm=document.getElementById('pm');" +
+        "p2.showPopover();" +
+        "return (!p1.matches(':popover-open') && p2.matches(':popover-open') && pm.matches(':popover-open')) ? '1':'0';" +
+        "})()"
+    excl4 := wv4.eval_js(&excl4_js)
+    _ := wv4.send_key("Escape", 0)
+    esc4 := wv4.eval_js(&"(!document.getElementById('p2').matches(':popover-open') && document.getElementById('pm').matches(':popover-open')) ? '1':'0'")
+    _ := wv4.click(40, 172)
+    inv_open := wv4.eval_js(&"document.getElementById('p1').matches(':popover-open') ? '1':'0'")
+    _ := wv4.click(120, 172)
+    light_closed := wv4.eval_js(&"!document.getElementById('p1').matches(':popover-open') ? '1':'0'")
+    $ras4c := hplat.sw_raster_new(400, 300)
+    wv4.render_to_raster($&ras4c, &fs, $&atl, &mfs, $&matl)
+    px4_closed := t_r23_px_rgb(ras4c.pix_ptr(), 400, 40, 40)
+    wv4.close()
+    ok4 := init4 == "none|0" && m26_px_close(px4_init, 0x22, 0x22, 0xCC, 8) &&
+        ev4 == "1|bt:closed->open,bt:closed->open,tg:closed->open" &&
+        m26_px_close(px4_open, 0xEE, 0x22, 0x22, 8) &&
+        excl4 == "1" && esc4 == "1" && inv_open == "1" && light_closed == "1" &&
+        m26_px_close(px4_closed, 0x22, 0x22, 0xCC, 8)
+    if !ok4 {
+        println("  [m27.4] init=" + init4 + " ev=" + ev4 + " excl=" + excl4 + " esc=" + esc4 + " inv=" + inv_open + " lc=" + light_closed +
+            " px=(" + str(px4_init) + "," + str(px4_open) + "," + str(px4_closed) + ")")
+    }
+    t_check("m27.popover_api_top_layer_light_dismiss_and_pixels", ok4, fails)
+
+    // 5. m27.postmessage_async_origin_and_messageport_queue
+    $vm5 := hjs.js_vm_new("https://m27.test/app", &"<!doctype html><html><body></body></html>", true)
+    js5a := "var winMsgs=[]; var ch=new MessageChannel();" +
+        "window.addEventListener('message', function(e){ winMsgs.push(e.origin+':'+e.data.n+':'+e.ports.length); });" +
+        "var payload={n:1};" +
+        "window.postMessage({n:0}, 'https://wrong.test');" +
+        "window.postMessage(payload, 'https://m27.test', [ch.port2]);" +
+        "payload.n = 99;" +
+        "var syncLen = winMsgs.length;" +
+        "var qLog=[]; var mc2=new MessageChannel();" +
+        "mc2.port2.addEventListener('message', function(e){ qLog.push(e.data); });" +
+        "mc2.port1.postMessage('q1'); mc2.port1.postMessage('q2');" +
+        "var qOn=[]; var mc3=new MessageChannel(); mc3.port1.postMessage('m1');" +
+        "syncLen === 0;"
+    r5a := hjs.js_eval_script($&vm5, &js5a)
+    r5b := hjs.js_eval_script($&vm5, &"var qBefore = qLog.length; mc2.port2.start(); mc3.port2.onmessage = function(e){ qOn.push(e.data); }; qBefore === 0;")
+    r5c := hjs.js_eval_script($&vm5, &"winMsgs.join(',') === 'https://m27.test:1:1' && qLog.join(',') === 'q1,q2' && qOn.join(',') === 'm1';")
+    ok5 := r5a.b && r5b.b && r5c.b
+    if !ok5 {
+        println("  [m27.5] a=" + hcore.aq_sel_s(r5a.b, "1", "0") + " b=" + hcore.aq_sel_s(r5b.b, "1", "0") + " c=" + hcore.aq_sel_s(r5c.b, "1", "0"))
+    }
+    t_check("m27.postmessage_async_origin_and_messageport_queue", ok5, fails)
+
+    // 6. m27.selection_range_execcommand_and_contenteditable
+    $cfg6 := hengine.engine_config_default()
+    cfg6.viewport_w = 400
+    cfg6.viewport_h = 300
+    cfg6.dpr = 1
+    $wv6 := hengine.webview_new(cfg6)
+    h6 := "<!doctype html><html><body style='margin:0'><div id='ed' contenteditable='true' style='width:200px;height:60px;background:#ffffff'></div><div id='ed2' contenteditable='true'></div></body></html>"
+    wv6.load_html("https://m27s6.test/", &h6)
+    wv6.layout()
+    sel_js := "(function(){" +
+        "var ed2=document.getElementById('ed2'); ed2.textContent='Hello world';" +
+        "var sChanges=0; document.addEventListener('selectionchange', function(){ sChanges++; });" +
+        "var s=window.getSelection(); var same=(s===document.getSelection());" +
+        "var r=document.createRange(); r.setStart(ed2.firstChild, 0); r.setEnd(ed2.firstChild, 5);" +
+        "s.addRange(r); var str0=s.toString();" +
+        "document.execCommand('bold');" +
+        "var hasB=ed2.querySelectorAll('b').length===1 && ed2.querySelector('b').textContent==='Hello';" +
+        "var stB=document.queryCommandState('bold');" +
+        "s.collapse(ed2.firstChild.firstChild, 5); document.execCommand('insertText', false, '!');" +
+        "var txtAfter=ed2.querySelector('b').textContent;" +
+        "s.selectAllChildren(ed2); var fullStr=s.toString();" +
+        "s.collapse(ed2.lastChild, 0); s.extend(ed2.lastChild, 3); var extStr=s.toString();" +
+        "s.deleteFromDocument();" +
+        "var ok=(same && str0==='Hello' && hasB && stB && txtAfter==='Hello!' && fullStr==='Hello! world' && extStr===' wo' && sChanges>=3);" +
+        "return ok ? '1' : [same,str0,hasB,stB,txtAfter,fullStr,extStr,sChanges].join('|');" +
+        "})()"
+    sel_ok := wv6.eval_js(&sel_js)
+    _ := wv6.click(20, 20)
+    ce_ls_js := "(function(){" +
+        "var ed=document.getElementById('ed'); window.__bi=0; window.__in=0; window.__blk=false;" +
+        "ed.addEventListener('beforeinput', function(e){ window.__bi++; if(window.__blk) e.preventDefault(); });" +
+        "ed.addEventListener('input', function(e){ window.__in++; });" +
+        "})()"
+    _ := wv6.eval_js(&ce_ls_js)
+    _ := wv6.send_key("A", 0)
+    _ := wv6.send_key(" ", 0)
+    _ := wv6.send_key("B", 0)
+    _ := wv6.send_key("X", 0)
+    _ := wv6.send_key("Backspace", 0)
+    _ := wv6.eval_js(&"window.__blk = true;")
+    _ := wv6.send_key("Z", 0)
+    ce_ok := wv6.eval_js(&"document.getElementById('ed').textContent + '|' + window.__bi + '|' + window.__in + '|' + window.scrollY")
+    wv6.close()
+    ok6 := sel_ok == "1" && ce_ok == "A B|6|5|0"
+    if !ok6 {
+        println("  [m27.6] sel_ok=" + sel_ok + " ce_ok=" + ce_ok)
+    }
+    t_check("m27.selection_range_execcommand_and_contenteditable", ok6, fails)
+
+    // 7. m27.html5_adoption_agency_misnested_formatting
+    doc7 := hdom.js_dom_parse_html(&"<!doctype html><html><body><p id='t'><b>1<i>2</b>3</i></p><div id='deep'><b><i><u>1<b>2</i>3</u></b></div></body></html>")
+    p_nid := hdom.js_dom_get_by_id(&doc7, &"t")
+    $p_txt := ""
+    $b_cnt := 0
+    $i_cnt := 0
+    $i2_txt := ""
+    if p_nid >= 0 {
+        p_txt = hdom.js_dom_get_text(&doc7, p_nid)
+        for ci in 0:doc7.nodes[p_nid].children.len {
+            ch := doc7.nodes[p_nid].children[ci]
+            if doc7.nodes[ch].tag == "b" {
+                b_cnt += 1
+                for gi in 0:doc7.nodes[ch].children.len {
+                    g := doc7.nodes[ch].children[gi]
+                    if doc7.nodes[g].tag == "i" { i_cnt += 1 }
+                }
+            } else if doc7.nodes[ch].tag == "i" {
+                i_cnt += 1
+                i2_txt = hdom.js_dom_get_text(&doc7, ch)
+            }
+        }
+    }
+    deep_nid := hdom.js_dom_get_by_id(&doc7, &"deep")
+    ok7 := p_nid >= 0 && deep_nid >= 0 && p_txt == "123" && b_cnt == 1 && i_cnt == 2 && i2_txt == "3" && hdom.js_dom_get_text(&doc7, deep_nid) == "123"
+    if !ok7 {
+        println("  [m27.7] p_txt=" + p_txt + " b=" + str(b_cnt) + " i=" + str(i_cnt) + " i2=" + i2_txt)
+    }
+    t_check("m27.html5_adoption_agency_misnested_formatting", ok7, fails)
+}

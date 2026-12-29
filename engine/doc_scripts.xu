@@ -1,0 +1,425 @@
+@"github.com/xu-language/horizon/engine"
+
+hcore #"github.com/xu-language/horizon/core"
+hdom #"github.com/xu-language/horizon/dom"
+himg #"github.com/xu-language/horizon/img"
+hnet #"github.com/xu-language/horizon/net"
+hjs #"github.com/xu-language/horizon/js"
+#strings
+#time
+
+pub struct EngScriptRunOpts {
+    pub defer_post_paint bool
+    pub enable_net bool
+    pub offline_mode bool
+    pub is_private bool
+    pub sync_cookies_out bool
+    pub block_private_net bool
+    pub allow_file_urls bool
+    pub stop_on_pending_nav bool
+    pub skip_horizon_wildcard bool
+    pub inject_host_bridge bool
+    pub raf_ticks int
+    pub max_ext_scripts int
+    pub budget_us int
+}
+
+pub fn eng_has_valid_pending_nav(url &string, pending_nav &string) bool {
+    if pending_nav.len == 0 { << false }
+    res_u := hcore.br_resolve_url(url, pending_nav)
+    << res_u.len > 0 && res_u != *url && hcore.br_is_allowed_target_url(url, &res_u)
+}
+
+pub fn eng_eval_script_with_ast_cache(
+    vm $&hjs.JsVm,
+    code &string,
+    src_url &string,
+    carry_urls $&[]string,
+    carry_asts $&[]hjs.JsAst
+) {
+    if code.len == 0 { << }
+    if src_url.len > 0 {
+        for ci in 0:carry_urls.len {
+            if carry_urls[ci] == *src_url && ci < carry_asts.len && carry_asts[ci].nodes.len > 0 {
+                $ast := hjs.JsAst{nodes: []hjs.JsAstNode{}, text_hashes: []int{}, root: carry_asts[ci].root, err: carry_asts[ci].err + ""}
+                unsafe {
+                    hcore.wasm_swap_desc((&ast.nodes) as *raw u64, (&carry_asts[ci].nodes) as *raw u64)
+                    hcore.wasm_swap_desc((&ast.text_hashes) as *raw u64, (&carry_asts[ci].text_hashes) as *raw u64)
+                }
+                carry_urls[ci] = ""
+                _ := hjs.js_eval_ast(vm, ast, *src_url + "")
+                <<
+            }
+        }
+    }
+    _ := hjs.js_eval_ast(vm, hjs.js_parse(code), *src_url + "")
+}
+
+fn eng_exec_single_script(
+    vm $&hjs.JsVm,
+    base_url &string,
+    sc_nid int,
+    s_src &string,
+    s_body &string,
+    tp &string,
+    is_async bool,
+    is_deferred_phase bool,
+    opts &EngScriptRunOpts,
+    img_cache $&[]himg.AqImgCacheEntry,
+    net_log $&[]hcore.AqNetLogEntry,
+    net_rules &[]EngineNetPolicyRule,
+    routes &[]EngineRouteRule,
+    carry_urls $&[]string,
+    carry_asts $&[]hjs.JsAst,
+    t_js0 i64,
+    ext_js_cnt $&int
+) {
+    if sc_nid >= 0 && hdom.js_dom_has_attr(&vm.dom, sc_nid, "nomodule") { << }
+    if *tp == "importmap" {
+        if !is_deferred_phase && s_src.len == 0 && hjs.js_vm_csp_allows_inline(vm, "script-src") {
+            _ := hjs.js_register_importmap(vm, s_body, base_url)
+        }
+        <<
+    }
+    if tp.len > 0 && *tp != "text/javascript" && *tp != "application/javascript" && *tp != "module" { << }
+    vm.cur_script_nid = sc_nid
+    $code := ""
+    $src_eff := *base_url + ""
+    if s_src.len > 0 {
+        if !hcore.js_should_fetch_script(s_src, base_url) {
+            vm.cur_script_nid = -1
+            <<
+        }
+        s_src_low := hcore.br_to_lower_ascii(s_src)
+        $res_u := ""
+        if hcore.aq_starts_with(&s_src_low, "data:") {
+            res_u = *s_src + ""
+        } else {
+            res_u = hcore.br_resolve_url(base_url, s_src)
+            if res_u.len == 0 && eng_match_route(routes, s_src) >= 0 {
+                res_u = *s_src + ""
+            }
+        }
+        src_eff = res_u + ""
+        res_low := hcore.br_to_lower_ascii(&res_u)
+        if hcore.aq_starts_with(&res_low, "data:") {
+            if hjs.js_vm_csp_allows_url(vm, "script-src", &res_u) {
+                code = hnet.br_decode_data_uri_asset(&res_u)
+            }
+        } else {
+            ri := eng_match_route(routes, &res_u)
+            if ri >= 0 {
+                if hjs.js_vm_csp_allows_url(vm, "script-src", &res_u) {
+                    code = routes[ri].body + ""
+                }
+            } else {
+                $sc_hdrs := ""
+                if !hjs.js_vm_csp_allows_url(vm, "script-src", &res_u) || !eng_eval_net_policy(net_rules, &res_u, $&sc_hdrs) {
+                    if !opts.is_private {
+                        hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                            method: "GET", url: hnet.br_strip_url_userinfo(&res_u),
+                            status: 403, remote_ip: "policy-blocked", bytes: 0,
+                            hops: 0, set_ck_cnt: 0, has_auth: false, tls_verified: false
+                        })
+                    }
+                    vm.cur_script_nid = -1
+                    <<
+                }
+                if !hcore.br_is_allowed_target_url_sandbox(base_url, &res_u, opts.block_private_net, opts.allow_file_urls) {
+                    if !opts.is_private {
+                        hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                            method: "GET", url: hnet.br_strip_url_userinfo(&res_u),
+                            status: 403, remote_ip: "sandbox-blocked", bytes: 0,
+                            hops: 0, set_ck_cnt: 0, has_auth: false, tls_verified: false
+                        })
+                    }
+                    vm.cur_script_nid = -1
+                    <<
+                }
+                sc_ck := "raw:" + res_u
+                sc_hit := himg.br_cache_find(img_cache, &sc_ck)
+                elapsed_us := (time.now() / 1000) - t_js0
+                is_noncrit := is_async || (is_deferred_phase && *tp == "module")
+                if opts.budget_us > 0 {
+                    if sc_hit < 0 {
+                        if (opts.max_ext_scripts > 0 && *ext_js_cnt >= opts.max_ext_scripts) || elapsed_us >= i64(opts.budget_us) || (is_noncrit && elapsed_us >= 5000000) {
+                            vm.cur_script_nid = -1
+                            <<
+                        }
+                    } else if is_noncrit && elapsed_us >= 5000000 {
+                        vm.cur_script_nid = -1
+                        <<
+                    }
+                }
+                if sc_hit >= 0 {
+                    code = img_cache[sc_hit].raw_body + ""
+                } else if opts.enable_net && !opts.offline_mode {
+                    $sc_st := 0
+                    $sc_err := ""
+                    code = hnet.br_fetch_binary_asset_for(base_url, &res_u, $&sc_st, $&sc_err)
+                    himg.br_cache_store_raw(img_cache, sc_ck, code + "")
+                    *ext_js_cnt += 1
+                }
+            }
+        }
+        if code.len > 0 && !(opts.budget_us > 0 && code.len > 4194304 && (time.now() / 1000 - t_js0) >= 8000000) {
+            if sc_nid >= 0 {
+                sinteg := strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, sc_nid, "integrity"))
+                if sinteg.len > 0 && !hnet.br_verify_sri_integrity(&code, &sinteg) {
+                    _ := hjs.js_dispatch_event(vm, sc_nid, "error", "")
+                    vm.cur_script_nid = -1
+                    <<
+                }
+            }
+            if *tp == "module" {
+                _ := hjs.js_eval_module_ast(vm, hjs.js_parse(&code), src_eff)
+            } else if carry_urls.len > 0 {
+                eng_eval_script_with_ast_cache(vm, &code, &src_eff, carry_urls, carry_asts)
+            } else {
+                _ := hjs.js_eval_ast(vm, hjs.js_parse(&code), src_eff)
+            }
+        }
+    } else if s_body.len > 0 {
+        if hjs.js_vm_csp_allows_inline(vm, "script-src") {
+            if *tp == "module" {
+                _ := hjs.js_eval_module_ast(vm, hjs.js_parse(s_body), *base_url + "")
+            } else {
+                _ := hjs.js_eval_ast(vm, hjs.js_parse(s_body), "")
+            }
+        }
+    }
+    vm.cur_script_nid = -1
+}
+
+fn eng_prefetch_script_urls(
+    vm &hjs.JsVm,
+    base_url &string,
+    sc_nids &[]int,
+    sc_srcs &[]string,
+    sc_typs &[]string,
+    sc_defers &[]bool,
+    max_pass int,
+    only_all bool,
+    opts &EngScriptRunOpts,
+    img_cache $&[]himg.AqImgCacheEntry,
+    cookies &[]hcore.AqHttpCookie,
+    net_rules &[]EngineNetPolicyRule,
+    routes &[]EngineRouteRule
+) {
+    if opts.offline_mode || !opts.enable_net { << }
+    $batch_js := []string{}
+    passes := hcore.aq_sel_i(only_all, 1, max_pass)
+    for pass_p in 0:passes {
+        want_def_p := pass_p == 1
+        for i in 0:sc_srcs.len {
+            if batch_js.len >= 48 { <- }
+            if !only_all && sc_defers[i] != want_def_p { -> }
+            if i < sc_nids.len && hdom.js_dom_has_attr(&vm.dom, sc_nids[i], "nomodule") { -> }
+            tp := &sc_typs[i]
+            if tp.len > 0 && *tp != "text/javascript" && *tp != "application/javascript" && *tp != "module" { -> }
+            s_src := &sc_srcs[i]
+            if s_src.len > 0 && hcore.js_should_fetch_script(s_src, base_url) {
+                res_u := hcore.br_resolve_url(base_url, s_src)
+                if res_u.len == 0 || eng_match_route(routes, &res_u) >= 0 { -> }
+                $b_pol_hdrs := ""
+                if (hcore.aq_starts_with(&res_u, "http://") || hcore.aq_starts_with(&res_u, "https://")) &&
+                   hcore.br_is_allowed_target_url_sandbox(base_url, &res_u, opts.block_private_net, opts.allow_file_urls) &&
+                   hjs.js_vm_csp_allows_url(vm, "script-src", &res_u) &&
+                   eng_eval_net_policy(net_rules, &res_u, $&b_pol_hdrs) {
+                    rkey := "raw:" + res_u
+                    if himg.br_cache_find(img_cache, &rkey) < 0 {
+                        $dup_j := false
+                        for bi in 0:batch_js.len {
+                            if batch_js[bi] == res_u {
+                                dup_j = true
+                                <-
+                            }
+                        }
+                        if !dup_j { batch_js.push(res_u) }
+                    }
+                }
+            }
+        }
+    }
+    if batch_js.len == 0 { << }
+    if xu_target_os() != 6 && batch_js.len >= 2 {
+        $b_urls := []string{}
+        $b_bodies := []string{}
+        _ := hnet.br_fetch_batch_parallel_sandbox(base_url, &batch_js, 6, opts.block_private_net, opts.allow_file_urls, $&b_urls, $&b_bodies)
+        for bi in 0:hcore.aq_min_i(b_urls.len, b_bodies.len) {
+            if b_bodies[bi].len > 0 {
+                himg.br_cache_store_raw(img_cache, "raw:" + b_urls[bi], b_bodies[bi] + "")
+            }
+        }
+    } else if only_all {
+        $pf_u := []string{}
+        $pf_b := []string{}
+        _ := hnet.br_ka_pipeline_prefetch(base_url, &batch_js, cookies, $&pf_u, $&pf_b)
+        for pfi in 0:hcore.aq_min_i(pf_u.len, pf_b.len) {
+            himg.br_cache_store_raw(img_cache, "raw:" + pf_u[pfi], pf_b[pfi] + "")
+        }
+    }
+}
+
+pub fn eng_run_doc_scripts(
+    vm $&hjs.JsVm,
+    base_url &string,
+    opts &EngScriptRunOpts,
+    img_cache $&[]himg.AqImgCacheEntry,
+    cookies $&[]hcore.AqHttpCookie,
+    net_log $&[]hcore.AqNetLogEntry,
+    net_rules &[]EngineNetPolicyRule,
+    user_scripts &[]EngineUserScript,
+    routes &[]EngineRouteRule,
+    carry_urls $&[]string,
+    carry_asts $&[]hjs.JsAst
+) bool {
+    $sc_nids := []int{}
+    $sc_srcs := []string{}
+    $sc_bodies := []string{}
+    $sc_typs := []string{}
+    $sc_defers := []bool{}
+    $sc_asyncs := []bool{}
+    $has_ext_defer := false
+    for i in 0:vm.dom.scripts.len {
+        sc := &vm.dom.scripts[i]
+        if sc.is_defer && sc.src.len > 0 && hcore.js_should_fetch_script(&sc.src, base_url) {
+            if sc.typ.len == 0 || sc.typ == "text/javascript" || sc.typ == "application/javascript" || sc.typ == "module" {
+                has_ext_defer = true
+            }
+        }
+        sc_nids.push(sc.nid)
+        sc_srcs.push(sc.src + "")
+        sc_bodies.push(sc.body + "")
+        sc_typs.push(sc.typ + "")
+        sc_defers.push(sc.is_defer)
+        sc_asyncs.push(sc.is_async)
+    }
+    vm.dom.scripts = []hdom.JsScriptItem{}
+    vm.in_initial_load = true
+    vm.ready_state = 0
+    if opts.inject_host_bridge {
+        shim := "var horizon = { postMessage: function(ch, data) { __horizon_host_post(ch, data); }, emit: function(ch, data) { var p = (typeof data === 'string') ? data : JSON.stringify(data === undefined ? null : data); __horizon_host_post('nexus:' + String(ch), p); }, applyBatch: function(ops) { return __horizon_apply_batch(ops); }, batchMutations: function(fn) { return document.batchMutations(fn); } }; window.horizon = horizon; window.nexus = { emit: horizon.emit };"
+        _ := hjs.js_eval_script(vm, &shim)
+    }
+    eng_run_user_scripts_on_vm(vm, base_url, user_scripts, ENG_RUN_DOC_START, opts.skip_horizon_wildcard)
+    can_defer_stage2 := opts.defer_post_paint && hcore.br_is_remote_url(base_url) && has_ext_defer
+    max_pass := hcore.aq_sel_i(can_defer_stage2, 1, 2)
+    eng_prefetch_script_urls(vm, base_url, &sc_nids, &sc_srcs, &sc_typs, &sc_defers, max_pass, false, opts, img_cache, cookies, net_rules, routes)
+    t_js0 := time.now() / 1000
+    $ext_js_cnt := 0
+    $aborted_nav := false
+    for pass in 0:max_pass {
+        want_defer := pass == 1
+        for i in 0:sc_srcs.len {
+            if sc_defers[i] != want_defer { -> }
+            eng_exec_single_script(
+                vm, base_url, sc_nids[i], &sc_srcs[i], &sc_bodies[i], &sc_typs[i], sc_asyncs[i], false,
+                opts, img_cache, net_log, net_rules, routes, carry_urls, carry_asts, t_js0, $&ext_js_cnt
+            )
+            if opts.stop_on_pending_nav && eng_has_valid_pending_nav(base_url, &vm.pending_nav) {
+                aborted_nav = true
+                <-
+            }
+        }
+        if aborted_nav { <- }
+    }
+    if aborted_nav {
+        vm.in_initial_load = false
+        if opts.sync_cookies_out {
+            hjs.br_sync_vm_cookies_out(vm, base_url, cookies)
+        }
+        if !opts.is_private {
+            hjs.br_sync_vm_net_logs_out(vm, net_log)
+        }
+        hjs.br_sync_vm_imgs_out(vm, img_cache)
+        << true
+    }
+    if can_defer_stage2 {
+        for i in 0:sc_srcs.len {
+            if sc_defers[i] {
+                vm.defer_nids.push(sc_nids[i])
+                vm.defer_srcs.push(sc_srcs[i] + "")
+                vm.defer_bodies.push(sc_bodies[i] + "")
+                vm.defer_typs.push(sc_typs[i] + "")
+                vm.defer_asyncs.push(sc_asyncs[i])
+            }
+        }
+        vm.has_deferred_js = vm.defer_srcs.len > 0
+    } else {
+        hjs.js_fire_dom_ready(vm)
+        hjs.js_tick_raf(vm, hcore.aq_max_i(1, opts.raf_ticks))
+        vm.ready_state = 2
+    }
+    eng_run_user_scripts_on_vm(vm, base_url, user_scripts, ENG_RUN_DOC_END, opts.skip_horizon_wildcard)
+    vm.in_initial_load = false
+    if opts.sync_cookies_out {
+        hjs.br_sync_vm_cookies_out(vm, base_url, cookies)
+    }
+    if !opts.is_private {
+        hjs.br_sync_vm_net_logs_out(vm, net_log)
+    }
+    hjs.br_sync_vm_imgs_out(vm, img_cache)
+    << false
+}
+
+pub fn eng_finish_deferred_doc_scripts(
+    vm $&hjs.JsVm,
+    base_url &string,
+    opts &EngScriptRunOpts,
+    img_cache $&[]himg.AqImgCacheEntry,
+    cookies $&[]hcore.AqHttpCookie,
+    net_log $&[]hcore.AqNetLogEntry,
+    net_rules &[]EngineNetPolicyRule,
+    routes &[]EngineRouteRule
+) bool {
+    if !vm.has_deferred_js { << false }
+    vm.has_deferred_js = false
+    $d_nids := []int{}
+    $d_srcs := []string{}
+    $d_bodies := []string{}
+    $d_typs := []string{}
+    $d_asyncs := []bool{}
+    unsafe {
+        hcore.wasm_swap_desc((&d_nids) as *raw u64, (&vm.defer_nids) as *raw u64)
+        hcore.wasm_swap_desc((&d_srcs) as *raw u64, (&vm.defer_srcs) as *raw u64)
+        hcore.wasm_swap_desc((&d_bodies) as *raw u64, (&vm.defer_bodies) as *raw u64)
+        hcore.wasm_swap_desc((&d_typs) as *raw u64, (&vm.defer_typs) as *raw u64)
+        hcore.wasm_swap_desc((&d_asyncs) as *raw u64, (&vm.defer_asyncs) as *raw u64)
+    }
+    $dummy_defs := []bool{}
+    eng_prefetch_script_urls(vm, base_url, &d_nids, &d_srcs, &d_typs, &dummy_defs, 1, true, opts, img_cache, cookies, net_rules, routes)
+    vm.in_initial_load = true
+    vm.ready_state = 0
+    prev_dirty := vm.dom.dirty
+    vm.dom.dirty = false
+    t_js0 := time.now() / 1000
+    $ext_js_cnt := 0
+    $empty_cu := []string{}
+    $empty_ca := []hjs.JsAst{}
+    for i in 0:d_srcs.len {
+        nid_i := hcore.aq_sel_i(i < d_nids.len, d_nids[i], -1)
+        body_i := hcore.aq_sel_s(i < d_bodies.len, d_bodies[i] + "", "")
+        asy_i := i < d_asyncs.len && d_asyncs[i]
+        eng_exec_single_script(
+            vm, base_url, nid_i, &d_srcs[i], &body_i, &d_typs[i], asy_i, true,
+            opts, img_cache, net_log, net_rules, routes, $&empty_cu, $&empty_ca, t_js0, $&ext_js_cnt
+        )
+        if eng_has_valid_pending_nav(base_url, &vm.pending_nav) { <- }
+    }
+    if !eng_has_valid_pending_nav(base_url, &vm.pending_nav) {
+        hjs.js_fire_dom_ready(vm)
+        hjs.js_tick_raf(vm, hcore.aq_max_i(1, opts.raf_ticks))
+        vm.ready_state = 2
+    }
+    vm.in_initial_load = false
+    if opts.sync_cookies_out {
+        hjs.br_sync_vm_cookies_out(vm, base_url, cookies)
+    }
+    if !opts.is_private {
+        hjs.br_sync_vm_net_logs_out(vm, net_log)
+    }
+    hjs.br_sync_vm_imgs_out(vm, img_cache)
+    _ := eng_sync_vm_canvases_changed(vm, img_cache)
+    << vm.dom.dirty || prev_dirty || vm.canvases.len > 0 || eng_has_valid_pending_nav(base_url, &vm.pending_nav)
+}

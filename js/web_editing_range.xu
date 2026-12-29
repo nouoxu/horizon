@@ -1002,7 +1002,7 @@ fn js_edit_dispatch_input_from(vm $&JsVm, start_nid int, itype string, data stri
     iev := js_make_ev_obj(vm, "input", true, false)
     js_obj_set(vm, iev, "__ctor", jv_str("InputEvent"))
     js_obj_set(vm, iev, "composed", jv_bool(true))
-    js_obj_set(vm, iev, "isComposing", jv_bool(vm.ime_composing))
+    js_obj_set(vm, iev, "isComposing", jv_bool(vm.ime.composing))
     js_obj_set(vm, iev, "inputType", jv_str(itype + ""))
     $dv := jv_null()
     if data.len > 0 { dv = jv_str(data + "") }
@@ -1022,7 +1022,7 @@ fn js_edit_dispatch_beforeinput(vm $&JsVm, start_nid int, itype string, data str
     bev := js_make_ev_obj(vm, "beforeinput", true, true)
     js_obj_set(vm, bev, "__ctor", jv_str("InputEvent"))
     js_obj_set(vm, bev, "composed", jv_bool(true))
-    js_obj_set(vm, bev, "isComposing", jv_bool(vm.ime_composing))
+    js_obj_set(vm, bev, "isComposing", jv_bool(vm.ime.composing))
     js_obj_set(vm, bev, "inputType", jv_str(itype + ""))
     $dv := jv_null()
     if data.len > 0 { dv = jv_str(data + "") }
@@ -1119,62 +1119,62 @@ fn js_ime_apply_text(vm $&JsVm, tgt int, base_s &string, ins_s &string) {
 pub fn js_ime_start(vm $&JsVm) bool {
     tgt := js_ime_target_node(vm)
     if tgt < 0 { << false }
-    if vm.ime_composing && vm.ime_target_nid == tgt { << true }
+    if vm.ime.composing && vm.ime.target_nid == tgt { << true }
     tg := vm.dom.nodes[tgt].tag + ""
     if tg == "input" || tg == "textarea" {
-        vm.ime_base_val = js_ctrl_value(vm, tgt)
+        vm.ime.base_val = js_ctrl_value(vm, tgt)
     } else {
-        vm.ime_base_val = hdom.js_dom_get_text(&vm.dom, tgt)
+        vm.ime.base_val = hdom.js_dom_get_text(&vm.dom, tgt)
     }
-    vm.ime_base_pos = vm.ime_base_val.len
-    vm.ime_target_nid = tgt
-    vm.ime_text = ""
-    vm.ime_composing = true
+    vm.ime.base_pos = vm.ime.base_val.len
+    vm.ime.target_nid = tgt
+    vm.ime.text = ""
+    vm.ime.composing = true
     if js_ime_dispatch_comp(vm, tgt, "compositionstart", "") {
-        vm.ime_composing = false
-        vm.ime_target_nid = -1
+        vm.ime.composing = false
+        vm.ime.target_nid = -1
         << false
     }
     << true
 }
 
 pub fn js_ime_update(vm $&JsVm, preedit string) bool {
-    if !vm.ime_composing {
+    if !vm.ime.composing {
         if !js_ime_start(vm) { << false }
     }
-    tgt := vm.ime_target_nid
+    tgt := vm.ime.target_nid
     if tgt < 0 || tgt >= vm.dom.nodes.len { << false }
-    vm.ime_text = preedit + ""
+    vm.ime.text = preedit + ""
     _ := js_ime_dispatch_comp(vm, tgt, "compositionupdate", preedit + "")
-    base_cp := vm.ime_base_val + ""
+    base_cp := vm.ime.base_val + ""
     js_ime_apply_text(vm, tgt, &base_cp, &preedit)
     js_edit_dispatch_input_from(vm, tgt, "insertCompositionText", preedit + "")
     << true
 }
 
 pub fn js_ime_commit(vm $&JsVm, committed string) bool {
-    if !vm.ime_composing {
+    if !vm.ime.composing {
         if !js_ime_start(vm) { << false }
     }
-    tgt := vm.ime_target_nid
+    tgt := vm.ime.target_nid
     if tgt < 0 || tgt >= vm.dom.nodes.len { << false }
-    base_cp := vm.ime_base_val + ""
+    base_cp := vm.ime.base_val + ""
     js_ime_apply_text(vm, tgt, &base_cp, &committed)
-    vm.ime_composing = false
-    vm.ime_text = ""
-    vm.ime_target_nid = -1
+    vm.ime.composing = false
+    vm.ime.text = ""
+    vm.ime.target_nid = -1
     js_edit_dispatch_input_from(vm, tgt, "insertFromComposition", committed + "")
     _ := js_ime_dispatch_comp(vm, tgt, "compositionend", committed + "")
     << true
 }
 
 pub fn js_ime_cancel(vm $&JsVm) bool {
-    if !vm.ime_composing { << false }
-    tgt := vm.ime_target_nid
-    base_cp := vm.ime_base_val + ""
-    vm.ime_composing = false
-    vm.ime_text = ""
-    vm.ime_target_nid = -1
+    if !vm.ime.composing { << false }
+    tgt := vm.ime.target_nid
+    base_cp := vm.ime.base_val + ""
+    vm.ime.composing = false
+    vm.ime.text = ""
+    vm.ime.target_nid = -1
     if tgt >= 0 && tgt < vm.dom.nodes.len {
         empty_s := ""
         js_ime_apply_text(vm, tgt, &base_cp, &empty_s)

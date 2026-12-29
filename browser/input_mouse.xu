@@ -43,7 +43,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_up_ex(mx int, my int, rel_btn int, mods 
             $ih := 0
             if br_iframe_screen_rect(&d.br.tabs[ti_if], d.wins[5].x, d.br_vp_top(), ifi, $&ix, $&iy, $&iw, $&ih) {
                 btn_if := hcore.aq_sel_i(rel_btn != 0, rel_btn, 1)
-                _ := d.br.tabs[ti_if].iframes[ifi].send_mouse(hengine.ENG_MOUSE_UP, mx - ix, my - iy, btn_if, mods)
+                _ := d.br.tabs[ti_if].iframes[ifi].wv.send_mouse(hengine.ENG_MOUSE_UP, mx - ix, my - iy, btn_if, mods)
                 br_drain_iframe_open_url(d, ti_if, ifi)
                 d.invalidate_win_content(5)
                 changed = true
@@ -245,7 +245,7 @@ pub fn (d $&AqDesktop) browser_on_wheel_at(mx int, my int, dz int, mods int) boo
                 $iw_w := 0
                 $ih_w := 0
                 if br_iframe_screen_rect(&d.br.tabs[ti], w.x, vp_top, ifi_w, $&ix_w, $&iy_w, $&iw_w, $&ih_w) {
-                    _ := d.br.tabs[ti].iframes[ifi_w].send_wheel(mx - ix_w, my - iy_w, 0, -dz * 40)
+                    _ := d.br.tabs[ti].iframes[ifi_w].wv.send_wheel(mx - ix_w, my - iy_w, 0, -dz * 40)
                     wy0 := hcore.aq_clamp_i(iy_w - 2, vp_top, vp_bot)
                     wy1 := hcore.aq_clamp_i(iy_w + ih_w + 2, vp_top, vp_bot)
                     if wy1 > wy0 { d.invalidate_win_band(5, wy0, wy1) }
@@ -395,17 +395,12 @@ pub fn (d $&AqDesktop) browser_on_wheel_at(mx int, my int, dz int, mods int) boo
 pub fn (d $&AqDesktop) browser_on_wheel(dz int) bool {
     << d.browser_on_wheel_at(d.br.last_doc_mx, d.br.last_doc_my, dz, 0)
 }
-pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, prev_target int, mods int, btn_mask int) int {
-    _ := d.browser_run_deferred_js()
-    d.browser_ensure_layout()
+fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int, handled $&bool) int {
     w := d.wins[5]
     wx := w.x
     wy := w.y
     ww := w.w
-    d.br.overlay_pointer_down = false
-    d.br.url_drag = false
-    d.last_click_target = 0
-
+    *handled = true
     if d.br.alert_open {
         $ax := 0
         $ay := 0
@@ -674,7 +669,16 @@ pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, p
             }
         }
     }
+    *handled = false
+    << 0
+}
 
+fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_target int, mods int, btn_mask int, handled $&bool) int {
+    w := d.wins[5]
+    wx := w.x
+    wy := w.y
+    ww := w.w
+    *handled = true
     if my <= wy + 38 {
         if (btn_mask & 2) != 0 && my >= wy + 6 && my <= wy + 35 && mx >= wx + br_tab_left_inset() {
             for ti in 0:d.br.tabs.len {
@@ -877,7 +881,15 @@ pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, p
         d.invalidate_win_content(5)
         << 1
     }
+    *handled = false
+    << 0
+}
 
+fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn_mask int, handled $&bool) int {
+    w := d.wins[5]
+    wx := w.x
+    ww := w.w
+    *handled = true
     if d.br.devtools_open && d.br.tabs.len > 0 {
         $dt_x := 0
         $dt_y := 0
@@ -1054,7 +1066,15 @@ pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, p
         }
         << 1
     }
+    *handled = false
+    << 0
+}
 
+fn (d $&AqDesktop) br_mouse_down_viewport(mx int, my int, raw_dbl bool, prev_target int, mods int, btn_mask int) int {
+    w := d.wins[5]
+    wx := w.x
+    ww := w.w
+    lay_v := d.br_chrome_layout()
     d.br.url_focused = false
     d.br.url_sel_anchor = -1
     d.br.url_drag = false
@@ -1204,7 +1224,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, p
                         d.br.dom_input_nid = -1
                         d.br.dom_iframe_idx = ifi
                         d.br.tabs[ti_if].active_iframe = ifi
-                        _ := d.br.tabs[ti_if].iframes[ifi].send_mouse(hengine.ENG_MOUSE_DOWN, mx - ix, my - iy, btn_mask, mods)
+                        _ := d.br.tabs[ti_if].iframes[ifi].wv.send_mouse(hengine.ENG_MOUSE_DOWN, mx - ix, my - iy, btn_mask, mods)
                         br_drain_iframe_open_url(d, ti_if, ifi)
                         d.invalidate_win_content(5)
                         << 1
@@ -1808,6 +1828,22 @@ pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, p
     << 1
 }
 
+pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, prev_target int, mods int, btn_mask int) int {
+    _ := d.browser_run_deferred_js()
+    d.browser_ensure_layout()
+    d.br.overlay_pointer_down = false
+    d.br.url_drag = false
+    d.last_click_target = 0
+    $h := false
+    $rc := d.br_mouse_down_overlays(mx, my, mods, btn_mask, $&h)
+    if h { << rc }
+    rc = d.br_mouse_down_chrome_bars(mx, my, raw_dbl, prev_target, mods, btn_mask, $&h)
+    if h { << rc }
+    rc = d.br_mouse_down_devtools_and_find(mx, my, mods, btn_mask, $&h)
+    if h { << rc }
+    << d.br_mouse_down_viewport(mx, my, raw_dbl, prev_target, mods, btn_mask)
+}
+
 pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods int) bool {
     $changed := false
     d.br.last_doc_mx = mx
@@ -1829,7 +1865,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
             $iw_m := 0
             $ih_m := 0
             if br_iframe_screen_rect(&d.br.tabs[ti_if_m], w.x, vp_top, ifi_m, $&ix_m, $&iy_m, $&iw_m, $&ih_m) {
-                _ := d.br.tabs[ti_if_m].iframes[ifi_m].send_mouse(hengine.ENG_MOUSE_MOVE, mx - ix_m, my - iy_m, btns, mods)
+                _ := d.br.tabs[ti_if_m].iframes[ifi_m].wv.send_mouse(hengine.ENG_MOUSE_MOVE, mx - ix_m, my - iy_m, btns, mods)
                 by0 := hcore.aq_clamp_i(iy_m - 2, vp_top, vp_bot)
                 by1 := hcore.aq_clamp_i(iy_m + ih_m + 2, vp_top, vp_bot)
                 if by1 > by0 { d.invalidate_win_band(5, by0, by1) }
@@ -2070,7 +2106,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
                     $iw_h := 0
                     $ih_h := 0
                     if br_iframe_screen_rect(&d.br.tabs[ti_hv], w.x, vp_top, ifi_h, $&ix_h, $&iy_h, $&iw_h, $&ih_h) {
-                        if d.br.tabs[ti_hv].iframes[ifi_h].send_mouse(hengine.ENG_MOUSE_MOVE, mx - ix_h, my - iy_h, 0, mods) {
+                        if d.br.tabs[ti_hv].iframes[ifi_h].wv.send_mouse(hengine.ENG_MOUSE_MOVE, mx - ix_h, my - iy_h, 0, mods) {
                             hy0 := hcore.aq_clamp_i(iy_h - 2, vp_top, vp_bot)
                             hy1 := hcore.aq_clamp_i(iy_h + ih_h + 2, vp_top, vp_bot)
                             if hy1 > hy0 { d.invalidate_win_band(5, hy0, hy1) }

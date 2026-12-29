@@ -1,0 +1,406 @@
+@"github.com/xu-language/horizon/net"
+
+hcore #"github.com/xu-language/horizon/core"
+hplat #"github.com/xu-language/horizon/platform"
+#encoding/base64
+#os
+#strings
+
+pub fn br_is_safe_tmp_path(p &string) bool {
+    if !hcore.aq_starts_with(p, "/tmp/") || p.len <= 5 { << false }
+    if hcore.br_index_of(p, "..", 0) >= 0 { << false }
+    for i in 0:p.len {
+        ch := (*p)[i] & 255
+        if ch == 59 || ch == 10 || ch == 13 || ch == 0 { << false }
+    }
+    << true
+}
+
+pub fn br_tmp_path(name string) string {
+    if hplat.platform_is_profile_filename(&name) {
+        << hplat.platform_profile_file(name + "")
+    }
+    if xu_target_os() != 2 {
+        << "/tmp/" + name
+    }
+    td := os.temp_dir()
+    if td.len == 0 { << name }
+    last := td[td.len - 1] & 255
+    if last == 92 || last == 47 { << td + name }
+    << td + "\\" + name
+}
+
+pub fn br_url_encode_query(s &string) string {
+    hex := "0123456789ABCDEF"
+    $out := ""
+    for i in 0:s.len {
+        c := (*s)[i] & 255
+        if c == 32 {
+            out.push_byte(43)
+        } else if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 || c == 46 {
+            out.push_byte(c)
+        } else {
+            out.push_byte(37)
+            hi := (c >> 4) & 15
+            lo := c & 15
+            out.push_str(hex[hi : hi + 1])
+            out.push_str(hex[lo : lo + 1])
+        }
+    }
+    << out
+}
+
+pub fn br_ua_string_for_preset(preset &string) string {
+    pl := hcore.br_to_lower_ascii(preset)
+    if pl == "chrome" {
+        << "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    }
+    if pl == "safari" {
+        << "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+    }
+    if pl == "mobile" {
+        << "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    }
+    << "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Horizon/0.20"
+}
+
+pub fn br_ua_active_string() string {
+    raw := hplat.try_read(br_tmp_path("horizon_prefs.txt"), "")
+    pos := hcore.br_index_of(&raw, "ua_preset=", 0)
+    if pos < 0 {
+        def_p := "horizon"
+        << br_ua_string_for_preset(&def_p)
+    }
+    $i := pos + 10
+    $val := ""
+    while i < raw.len {
+        ch := raw[i] & 255
+        if ch >= 97 && ch <= 122 {
+            val.push_byte(ch)
+            i += 1
+        } else {
+            <-
+        }
+    }
+    << br_ua_string_for_preset(&val)
+}
+
+pub fn br_search_url_for_engine(engine &string, query &string) string {
+    en := hcore.br_to_lower_ascii(engine)
+    q := br_url_encode_query(query)
+    hss := hcore.br_https_scheme()
+    if en == "google" { << hss + "www.google.com/search?q=" + q }
+    if en == "bing" { << hss + "www.bing.com/search?q=" + q }
+    if en == "baidu" { << hss + "www.baidu.com/s?wd=" + q }
+    if en == "github" { << hss + "github.com/search?q=" + q }
+    if en == "wiki" { << hss + "en.wikipedia.org/w/index.php?search=" + q }
+    << hss + "duckduckgo.com/html/?q=" + q
+}
+
+fn br_is_ascii_alnum(b int) bool {
+    << (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn br_looks_like_host_or_url(raw &string) bool {
+    if raw.len == 0 { << false }
+    for i in 0:raw.len {
+        b := (*raw)[i] & 255
+        if b <= 32 || b == 127 { << false }
+    }
+    $auth_end := raw.len
+    for i in 0:raw.len {
+        b := (*raw)[i] & 255
+        if b == 47 || b == 63 || b == 35 {
+            auth_end = i
+            <-
+        }
+    }
+    if auth_end == 0 { << false }
+    auth := (*raw)[0:auth_end]
+    if (auth[0] & 255) == 91 {
+        << hcore.br_index_of(&auth, "]", 1) > 1
+    }
+    $host := auth + ""
+    $has_port := false
+    colon := hcore.br_index_of(&auth, ":", 0)
+    if colon >= 0 {
+        if colon == 0 || colon + 1 >= auth.len { << false }
+        port_s := auth[colon + 1 : auth.len]
+        if port_s.len > 5 { << false }
+        $pval := 0
+        for pi in 0:port_s.len {
+            pb := port_s[pi] & 255
+            if pb < 48 || pb > 57 { << false }
+            pval = pval * 10 + (pb - 48)
+        }
+        if pval < 1 || pval > 65535 { << false }
+        host = auth[0:colon]
+        has_port = true
+    }
+    if host.len == 0 { << false }
+    if (host[0] & 255) == 46 || (host[host.len - 1] & 255) == 46 { << false }
+    $dot_cnt := 0
+    $last_dot := -1
+    $prev_dot := false
+    for hi in 0:host.len {
+        hb := host[hi] & 255
+        if hb == 46 {
+            if prev_dot { << false }
+            dot_cnt += 1
+            last_dot = hi
+            prev_dot = true
+        } else if br_is_ascii_alnum(hb) || hb == 45 {
+            prev_dot = false
+        } else {
+            << false
+        }
+    }
+    if dot_cnt == 0 {
+        << has_port
+    }
+    // Check IPv4 (4 numeric octets 0..255)
+    if dot_cnt == 3 {
+        $is_v4 := true
+        $seg_st := 0
+        $seg_i := 0
+        while seg_i < 4 {
+            $seg_en := host.len
+            if seg_i < 3 {
+                seg_en = hcore.br_index_of(&host, ".", seg_st)
+            }
+            if seg_en <= seg_st || seg_en - seg_st > 3 {
+                is_v4 = false
+                <-
+            }
+            $ov := 0
+            for oi in seg_st:seg_en {
+                ob := host[oi] & 255
+                if ob < 48 || ob > 57 {
+                    is_v4 = false
+                    <-
+                }
+                ov = ov * 10 + (ob - 48)
+            }
+            if !is_v4 || ov > 255 {
+                is_v4 = false
+                <-
+            }
+            seg_st = seg_en + 1
+            seg_i += 1
+        }
+        if is_v4 { << true }
+    }
+    // Require alphabetic TLD of length >= 2 (rejects v0.20.0, 1.5, .gitignore, e.g., foo.bar())
+    tld := host[last_dot + 1 : host.len]
+    if tld.len < 2 { << false }
+    for ti in 0:tld.len {
+        tb := tld[ti] & 255
+        if !((tb >= 65 && tb <= 90) || (tb >= 97 && tb <= 122)) {
+            << false
+        }
+    }
+    << true
+}
+
+pub fn br_normalize_input_url_ex(raw &string, def_engine &string) string {
+    t := strings.trim_space(raw)
+    if t.len == 0 { << "horizon://home" }
+    tl := hcore.br_to_lower_ascii(&t)
+    if tl == "about:blank" {
+        << "about:blank"
+    }
+    if tl == "about:version" || tl == "about:horizon" {
+        << "horizon://settings"
+    }
+    if hcore.aq_starts_with(&tl, "data:") {
+        << t
+    }
+    if hcore.aq_starts_with(&tl, "view-source:") {
+        $inner := strings.trim_space(&t[12:t.len])
+        $inner_l := hcore.br_to_lower_ascii(&inner)
+        while hcore.aq_starts_with(&inner_l, "view-source:") {
+            inner = strings.trim_space(&inner[12:inner.len])
+            inner_l = hcore.br_to_lower_ascii(&inner)
+        }
+        if inner.len == 0 { << "horizon://home" }
+        << "view-source:" + br_normalize_input_url_ex(&inner, def_engine)
+    }
+    hs := hcore.br_http_scheme()
+    hss := hcore.br_https_scheme()
+    if hcore.aq_starts_with(&tl, "xuos://") {
+        << "horizon://" + t[7:t.len]
+    }
+    if hcore.aq_starts_with(&tl, hs + "") {
+        << hs + t[hs.len : t.len]
+    }
+    if hcore.aq_starts_with(&tl, hss + "") {
+        << hss + t[hss.len : t.len]
+    }
+    if hcore.aq_starts_with(&tl, "horizon://") {
+        << "horizon://" + t[10:t.len]
+    }
+    if hcore.aq_starts_with(&tl, "file://") {
+        << "file://" + t[7:t.len]
+    }
+    if hcore.aq_starts_with(&tl, "app://") {
+        << "app://" + t[6:t.len]
+    }
+    if (t[0] & 255) == 47 {
+        << "file://" + t
+    }
+    if tl == "home" || tl == "portal" || tl == "docs" || tl == "wasm" || tl == "js" || tl == "html5test" || tl == "webrtc" || tl == "settings" || tl == "history" || tl == "downloads" || tl == "bookmarks" || tl == "net" || tl == "extensions" {
+        << "horizon://" + tl
+    }
+    if hcore.aq_starts_with(&tl, "10.") || hcore.aq_starts_with(&tl, "127.") || hcore.aq_starts_with(&tl, "192.168.") ||
+       hcore.aq_starts_with(&tl, "localhost") || hcore.aq_starts_with(&tl, "gateway") ||
+       hcore.aq_starts_with(&tl, "[::1]") ||
+       hcore.br_index_of(&tl, ":80", 0) > 0 || hcore.br_index_of(&tl, ":8080", 0) > 0 {
+        << hs + t
+    }
+    if hcore.aq_starts_with(&tl, "@g ") && t.len > 3 {
+        << br_search_url_for_engine(&"google", &t[3:t.len])
+    }
+    if hcore.aq_starts_with(&tl, "@b ") && t.len > 3 {
+        << br_search_url_for_engine(&"baidu", &t[3:t.len])
+    }
+    if hcore.aq_starts_with(&tl, "@baidu ") && t.len > 7 {
+        << br_search_url_for_engine(&"baidu", &t[7:t.len])
+    }
+    if hcore.aq_starts_with(&tl, "@bing ") && t.len > 6 {
+        << br_search_url_for_engine(&"bing", &t[6:t.len])
+    }
+    if hcore.aq_starts_with(&tl, "@gh ") && t.len > 4 {
+        << br_search_url_for_engine(&"github", &t[4:t.len])
+    }
+    if hcore.aq_starts_with(&tl, "@wiki ") && t.len > 6 {
+        << br_search_url_for_engine(&"wiki", &t[6:t.len])
+    }
+    if hcore.aq_starts_with(&tl, "@ddg ") && t.len > 5 {
+        << br_search_url_for_engine(&"ddg", &t[5:t.len])
+    }
+    if br_looks_like_host_or_url(&t) {
+        if hcore.br_index_of(&t, ".", 0) < 0 {
+            << hs + t
+        }
+        << hss + t
+    }
+    << br_search_url_for_engine(def_engine, &t)
+}
+
+pub fn br_normalize_input_url(raw &string) string {
+    << br_normalize_input_url_ex(raw, &"ddg")
+}
+
+pub fn br_extract_url_basic_auth(url &string) string {
+    $frag := ""
+    clean := hcore.br_split_frag(url, $&frag)
+    hs := hcore.br_http_scheme()
+    hss := hcore.br_https_scheme()
+    $rest := ""
+    if hcore.aq_starts_with(&clean, hss + "") {
+        rest = clean[hss.len : clean.len]
+    } else if hcore.aq_starts_with(&clean, hs + "") {
+        rest = clean[hs.len : clean.len]
+    } else {
+        << ""
+    }
+    $auth_end := rest.len
+    sl := hcore.br_index_of(&rest, "/", 0)
+    qm := hcore.br_index_of(&rest, "?", 0)
+    if sl >= 0 && sl < auth_end { auth_end = sl }
+    if qm >= 0 && qm < auth_end { auth_end = qm }
+    auth := rest[0:auth_end]
+    at := hcore.aq_last_index_of_ch(&auth, 64)
+    if at <= 0 { << "" }
+    ui := auth[0:at]
+    << "Basic " + hcore.js_btoa(&ui)
+}
+
+pub fn br_strip_url_userinfo(url &string) string {
+    << hcore.br_strip_url_userinfo(url)
+}
+
+pub fn br_wf_url_path_no_q(u &string) string {
+    $end := u.len
+    q := hcore.br_index_of(u, "?", 0)
+    if q >= 0 && q < end { end = q }
+    h := hcore.br_index_of(u, "#", 0)
+    if h >= 0 && h < end { end = h }
+    << (*u)[0:end]
+}
+
+fn br_pct_decode_ascii(payload &string) string {
+    $out := ""
+    $i := 0
+    while i < payload.len {
+        c := payload[i] & 255
+        if c == 37 && i + 2 < payload.len {
+            h1 := hcore.br_hex_nibble(payload[i + 1] & 255)
+            h2 := hcore.br_hex_nibble(payload[i + 2] & 255)
+            if h1 >= 0 && h2 >= 0 {
+                out.push_byte((h1 << 4) | h2)
+                i += 3
+                ->
+            }
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    << out
+}
+
+pub fn br_decode_data_uri_asset(u &string) string {
+    u_l := hcore.br_to_lower_ascii(u)
+    if !hcore.aq_starts_with(&u_l, "data:") { << "" }
+    comma := hcore.br_index_of(u, ",", 5)
+    if comma < 5 || comma + 1 >= u.len { << "" }
+    meta := u_l[5:comma]
+    if hcore.br_index_of(&meta, ";base64", 0) >= 0 {
+        << br_wf_decode_data_url(u)
+    }
+    payload := (*u)[comma + 1 : u.len]
+    << br_pct_decode_ascii(&payload)
+}
+
+pub fn br_wf_decode_data_url(u &string) string {
+    u_l := hcore.br_to_lower_ascii(u)
+    if !hcore.aq_starts_with(&u_l, "data:") { << "" }
+    comma := hcore.br_index_of(u, ",", 5)
+    if comma <= 5 || comma + 1 >= u.len { << "" }
+    meta := u_l[5:comma]
+    if hcore.br_index_of(&meta, ";base64", 0) < 0 { << "" }
+    raw_payload := (*u)[comma + 1 : u.len]
+    payload := br_pct_decode_ascii(&raw_payload)
+    $clean := ""
+    for i in 0:payload.len {
+        c := payload[i] & 255
+        if c == 32 || c == 9 || c == 10 || c == 13 { -> }
+        clean.push_byte(c)
+    }
+    rem := clean.len % 4
+    if rem == 2 { clean.push_str("==") }
+    else if rem == 3 { clean.push_byte(61) }
+    << base64.decode_string(clean) >>> (err) {
+        _ := err
+        << ""
+    }
+}
+
+pub fn br_wf_extract_family(body &string) string {
+    $pos := 0
+    while pos < body.len {
+        fi := hcore.br_index_of_ci(body, "font-family", pos)
+        if fi < 0 { << "" }
+        prev_ok := fi == 0 || ((*body)[fi - 1] & 255) <= 32 || ((*body)[fi - 1] & 255) == 59
+        $k := fi + 11
+        while k < body.len && (((*body)[k] & 255) == 32 || ((*body)[k] & 255) == 9) { k += 1 }
+        if prev_ok && k < body.len && ((*body)[k] & 255) == 58 {
+            $e := k + 1
+            while e < body.len && ((*body)[e] & 255) != 59 && ((*body)[e] & 255) != 125 { e += 1 }
+            fam := hcore.br_to_lower_ascii(&hcore.br_wf_strip_quotes_ws(&(*body)[k + 1 : e]))
+            if fam.len > 0 { << fam }
+        }
+        pos = fi + 11
+    }
+    << ""
+}

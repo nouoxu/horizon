@@ -584,10 +584,6 @@ pub fn br_pref_set_theme_mode(t string) {
     br_prefs_save_struct(&p)
 }
 
-fn br_pref_ua_preset() string {
-    << br_prefs_load().ua_preset
-}
-
 fn br_pref_save_host_zooms(keys &[]string, vals &[]int) {
     $p := br_prefs_load()
     $hk := []string{}
@@ -610,14 +606,6 @@ fn br_pref_set_ua_preset(ua string) {
 
 fn br_pref_restore_session() bool {
     << br_prefs_load().restore_session
-}
-
-fn br_pref_search_engine() string {
-    << br_prefs_load().search_engine
-}
-
-fn br_pref_zoom_pct() int {
-    << br_prefs_load().zoom_pct
 }
 
 fn br_pref_set_restore_session(on bool) {
@@ -661,28 +649,6 @@ fn br_host_cookie_count(cookies &[]hcore.AqHttpCookie, host &string) int {
         }
     }
     << cnt
-}
-
-fn br_security_summary(tab &AqBrowserTab, cookies &[]hcore.AqHttpCookie, net_log &[]hcore.AqNetLogEntry) string {
-    hss := hcore.br_https_url("")
-    $proto := "HTTP (Unencrypted)"
-    if hcore.aq_starts_with(&tab.url, "horizon://") || hcore.aq_starts_with(&tab.url, "xuos://") {
-        proto = "Horizon Internal"
-    } else if hcore.aq_starts_with(&tab.url, "file://") {
-        proto = "Local XUFS File"
-    } else if hcore.aq_starts_with(&tab.url, hss + "") {
-        proto = hcore.aq_sel_s(tab.tls_verified, "HTTPS TLS 1.3 (Verified)", "HTTPS TLS (Unverified CA)")
-    }
-    $out := proto
-    if tab.is_reader { out = out + " · Reader View" }
-    if br_url_has_auth(&tab.url, net_log) { out = out + " · BasicAuth" }
-    if tab.status_code > 0 { out = out + " · HTTP " + str(tab.status_code) }
-    if tab.remote_ip.len > 0 && tab.remote_ip != "local" { out = out + " · IP " + tab.remote_ip }
-    host := hcore.br_host_from_url(&tab.url)
-    if host.len > 0 {
-        out = out + " · Cookies: " + str(br_host_cookie_count(cookies, &host))
-    }
-    << out
 }
 
 fn br_reader_in_skip_ancestor(dom &hdom.JsDomDoc, nid int) bool {

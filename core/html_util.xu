@@ -805,3 +805,61 @@ pub fn br_link(href string, label string) string {
     << lt + "a href=\"" + br_html_escape(&href) + "\"" + gt + label + lt + "/a" + gt
 }
 
+
+pub fn br_detect_page_dark(html &string, url &string, os_dark bool) bool {
+    if aq_starts_with(url, "horizon://") || aq_starts_with(url, "file://") {
+        << os_dark
+    }
+    lt_ch := aq_ascii_char(60)
+    gt_ch := aq_ascii_char(62)
+    h_open := br_index_of_ci(html, lt_ch + "html", 0)
+    if h_open >= 0 {
+        h_gt := br_index_of(html, gt_ch + "", h_open + 5)
+        if h_gt > h_open {
+            htag := html[h_open + 5 : h_gt]
+            dt := br_to_lower_ascii(&br_extract_attr(&htag, "data-theme"))
+            if dt == "dark" { << true }
+            if dt == "light" { << false }
+            cm := br_to_lower_ascii(&br_extract_attr(&htag, "data-color-mode"))
+            if cm == "dark" { << true }
+            if cm == "light" { << false }
+            hc := br_extract_attr(&htag, "class")
+            if hc.len > 0 {
+                if br_cls_has(&hc, "dark") || br_cls_has(&hc, "theme-dark") || br_cls_has(&hc, "dark-mode") { << true }
+            }
+        }
+    }
+    head_lim := aq_min_i(html.len, 4096)
+    head_sl := (*html)[0:head_lim]
+    cs_pos := br_index_of_ci(&head_sl, "color-scheme", 0)
+    if cs_pos >= 0 {
+        cs_gt := br_index_of(&head_sl, gt_ch + "", cs_pos)
+        if cs_gt > cs_pos {
+            cs_sub := head_sl[cs_pos:cs_gt]
+            cs_val := br_to_lower_ascii(&br_extract_attr(&cs_sub, "content"))
+            if cs_val == "dark" { << true }
+            if cs_val == "light" { << false }
+            if br_index_of(&cs_val, "dark", 0) >= 0 && br_index_of(&cs_val, "light", 0) >= 0 { << os_dark }
+        }
+    }
+    b_open := br_index_of_ci(html, lt_ch + "body", 0)
+    if b_open >= 0 {
+        b_gt := br_index_of(html, gt_ch + "", b_open + 5)
+        if b_gt > b_open {
+            btag := html[b_open + 5 : b_gt]
+            bsty := br_extract_attr(&btag, "style")
+            if bsty.len > 0 {
+                bg_p := br_index_of_ci(&bsty, "background", 0)
+                if bg_p >= 0 {
+                    bg_sub := bsty[bg_p:bsty.len]
+                    $bc := 0
+                    if br_css_extract_color_token_bg(&bg_sub, 0xFFFFFF, $&bc) {
+                        lum := ((bc >> 16) & 255) * 299 + ((bc >> 8) & 255) * 587 + (bc & 255) * 114
+                        << lum < 110000
+                    }
+                }
+            }
+        }
+    }
+    << false
+}

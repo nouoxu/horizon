@@ -48,14 +48,6 @@ fn js_v050_bytes_to_u8_slice(raw &string) []u8 {
     << out
 }
 
-fn js_v050_u8_slice_to_str(data &[]u8) string {
-    $out := ""
-    for i in 0:data.len {
-        out.push_byte(int(data[i]))
-    }
-    << out
-}
-
 fn js_v050_write_u16_le(out $&string, v int) {
     out.push_byte(v & 255)
     out.push_byte((v >> 8) & 255)
@@ -122,17 +114,6 @@ fn js_v050_extract_bytes_from_any(vm $&JsVm, v &JsVal) string {
         }
     }
     << js_extract_wasm_bytes(vm, v, 0)
-}
-
-fn js_v050_make_ta_u8(vm $&JsVm, raw &string) JsVal {
-    buf := js_v050_bytes_to_u8_slice(raw)
-    bid := js_new_buf(vm, buf)
-    ab := js_new_obj(vm, -1)
-    js_obj_set(vm, ab, "__ctor", jv_str("ArrayBuffer"))
-    js_obj_set(vm, ab, "__buf_id", jv_num(f64(bid)))
-    js_obj_set(vm, ab, "byteLength", jv_num(f64(raw.len)))
-    tid := js_new_typed_arr(vm, TA_U8, bid, ab, 0, raw.len, 1)
-    << jv_typed_arr(tid, TA_U8)
 }
 
 fn js_v050_make_async_iter(vm $&JsVm, items []JsVal) JsVal {
@@ -283,8 +264,8 @@ pub fn js_url_try_parse(vm $&JsVm, args &[]JsVal, out_val $&JsVal) bool {
 // ============================================================
 
 fn js_opfs_ensure_root(vm $&JsVm) {
-    if vm.opfs_entries.len == 0 {
-        vm.opfs_entries.push(JsOpfsEntry{
+    if vm.plat.opfs_entries.len == 0 {
+        vm.plat.opfs_entries.push(JsOpfsEntry{
             parent: -1, is_dir: true, name: "", data: "", deleted: false, sync_locked: false
         })
     }
@@ -300,8 +281,8 @@ fn js_opfs_valid_name(name &string) bool {
 }
 
 fn js_opfs_find_child(vm &JsVm, parent_id int, name &string) int {
-    for i in 1:vm.opfs_entries.len {
-        if !vm.opfs_entries[i].deleted && vm.opfs_entries[i].parent == parent_id && vm.opfs_entries[i].name == *name {
+    for i in 1:vm.plat.opfs_entries.len {
+        if !vm.plat.opfs_entries[i].deleted && vm.plat.opfs_entries[i].parent == parent_id && vm.plat.opfs_entries[i].name == *name {
             << i
         }
     }
@@ -309,11 +290,11 @@ fn js_opfs_find_child(vm &JsVm, parent_id int, name &string) int {
 }
 
 fn js_opfs_subtree_locked(vm &JsVm, id int) bool {
-    if id < 0 || id >= vm.opfs_entries.len || vm.opfs_entries[id].deleted { << false }
-    if vm.opfs_entries[id].sync_locked { << true }
-    if !vm.opfs_entries[id].is_dir { << false }
-    for i in 1:vm.opfs_entries.len {
-        if !vm.opfs_entries[i].deleted && vm.opfs_entries[i].parent == id {
+    if id < 0 || id >= vm.plat.opfs_entries.len || vm.plat.opfs_entries[id].deleted { << false }
+    if vm.plat.opfs_entries[id].sync_locked { << true }
+    if !vm.plat.opfs_entries[id].is_dir { << false }
+    for i in 1:vm.plat.opfs_entries.len {
+        if !vm.plat.opfs_entries[i].deleted && vm.plat.opfs_entries[i].parent == id {
             if js_opfs_subtree_locked(vm, i) { << true }
         }
     }
@@ -321,12 +302,12 @@ fn js_opfs_subtree_locked(vm &JsVm, id int) bool {
 }
 
 fn js_opfs_delete_subtree(vm $&JsVm, id int) {
-    if id <= 0 || id >= vm.opfs_entries.len { << }
-    vm.opfs_entries[id].deleted = true
-    vm.opfs_entries[id].data = ""
-    if vm.opfs_entries[id].is_dir {
-        for i in 1:vm.opfs_entries.len {
-            if !vm.opfs_entries[i].deleted && vm.opfs_entries[i].parent == id {
+    if id <= 0 || id >= vm.plat.opfs_entries.len { << }
+    vm.plat.opfs_entries[id].deleted = true
+    vm.plat.opfs_entries[id].data = ""
+    if vm.plat.opfs_entries[id].is_dir {
+        for i in 1:vm.plat.opfs_entries.len {
+            if !vm.plat.opfs_entries[i].deleted && vm.plat.opfs_entries[i].parent == id {
                 js_opfs_delete_subtree(vm, i)
             }
         }
@@ -335,8 +316,8 @@ fn js_opfs_delete_subtree(vm $&JsVm, id int) {
 
 fn js_opfs_make_handle(vm $&JsVm, id int) JsVal {
     js_opfs_ensure_root(vm)
-    is_dir := vm.opfs_entries[id].is_dir
-    nm := vm.opfs_entries[id].name + ""
+    is_dir := vm.plat.opfs_entries[id].is_dir
+    nm := vm.plat.opfs_entries[id].name + ""
     o := js_new_obj(vm, -1)
     js_obj_set(vm, o, "__ctor", jv_str(hcore.aq_sel_s(is_dir, "FileSystemDirectoryHandle", "FileSystemFileHandle")))
     js_obj_set(vm, o, "__v5_opfs_id", jv_num(f64(id)))
@@ -389,9 +370,9 @@ fn js_opfs_truncate_bytes(base &string, sz int) string {
 
 fn js_opfs_calc_usage(vm $&JsVm, out_fs $&int, out_ls $&int, out_idb $&int, out_cache $&int) int {
     $fs_b := 0
-    for i in 1:vm.opfs_entries.len {
-        if !vm.opfs_entries[i].deleted && !vm.opfs_entries[i].is_dir {
-            fs_b += vm.opfs_entries[i].data.len
+    for i in 1:vm.plat.opfs_entries.len {
+        if !vm.plat.opfs_entries[i].deleted && !vm.plat.opfs_entries[i].is_dir {
+            fs_b += vm.plat.opfs_entries[i].data.len
         }
     }
     $ls_b := 0
@@ -430,31 +411,31 @@ fn js_opfs_calc_usage(vm $&JsVm, out_fs $&int, out_ls $&int, out_idb $&int, out_
 // ============================================================
 
 fn js_locks_can_grant(vm &JsVm, name &string, shared bool, ignore_idx int) bool {
-    for i in 0:vm.lock_reqs.len {
+    for i in 0:vm.plat.lock_reqs.len {
         if i == ignore_idx { -> }
-        if !vm.lock_reqs[i].done && vm.lock_reqs[i].held && vm.lock_reqs[i].name == *name {
-            if !vm.lock_reqs[i].shared || !shared { << false }
+        if !vm.plat.lock_reqs[i].done && vm.plat.lock_reqs[i].held && vm.plat.lock_reqs[i].name == *name {
+            if !vm.plat.lock_reqs[i].shared || !shared { << false }
         }
     }
     << true
 }
 
 fn js_locks_find_idx(vm &JsVm, req_id int) int {
-    for i in 0:vm.lock_reqs.len {
-        if vm.lock_reqs[i].id == req_id { << i }
+    for i in 0:vm.plat.lock_reqs.len {
+        if vm.plat.lock_reqs[i].id == req_id { << i }
     }
     << -1
 }
 
 fn js_locks_grant(vm $&JsVm, idx int) {
-    if idx < 0 || idx >= vm.lock_reqs.len { << }
-    if vm.lock_reqs[idx].done || vm.lock_reqs[idx].held { << }
-    vm.lock_reqs[idx].held = true
-    rid := vm.lock_reqs[idx].id
-    lname := vm.lock_reqs[idx].name + ""
-    lmode := hcore.aq_sel_s(vm.lock_reqs[idx].shared, "shared", "exclusive")
-    cb := jv_clone(&vm.lock_reqs[idx].cb)
-    res_p := vm.lock_reqs[idx].res_prom
+    if idx < 0 || idx >= vm.plat.lock_reqs.len { << }
+    if vm.plat.lock_reqs[idx].done || vm.plat.lock_reqs[idx].held { << }
+    vm.plat.lock_reqs[idx].held = true
+    rid := vm.plat.lock_reqs[idx].id
+    lname := vm.plat.lock_reqs[idx].name + ""
+    lmode := hcore.aq_sel_s(vm.plat.lock_reqs[idx].shared, "shared", "exclusive")
+    cb := jv_clone(&vm.plat.lock_reqs[idx].cb)
+    res_p := vm.plat.lock_reqs[idx].res_prom
 
     lock_o := js_new_obj(vm, -1)
     js_obj_set(vm, lock_o, "__ctor", jv_str("Lock"))
@@ -466,8 +447,8 @@ fn js_locks_grant(vm $&JsVm, idx int) {
         err_v := jv_clone(&vm.sig_val)
         vm.sig = JS_SIG_NONE
         vm.sig_val = jv_undef()
-        vm.lock_reqs[idx].held = false
-        vm.lock_reqs[idx].done = true
+        vm.plat.lock_reqs[idx].held = false
+        vm.plat.lock_reqs[idx].done = true
         js_obj_set(vm, res_p, "__handled", jv_bool(true))
         js_promise_settle(vm, res_p, true, err_v)
         js_locks_pump(vm)
@@ -479,8 +460,8 @@ fn js_locks_grant(vm $&JsVm, idx int) {
         st := int(js_obj_get(vm, src_p, &"__state").n)
         if st != 0 {
             pv := js_obj_get(vm, src_p, &"__val")
-            vm.lock_reqs[idx].held = false
-            vm.lock_reqs[idx].done = true
+            vm.plat.lock_reqs[idx].held = false
+            vm.plat.lock_reqs[idx].done = true
             js_promise_settle(vm, res_p, st == 2, pv)
             js_locks_pump(vm)
             <<
@@ -491,8 +472,8 @@ fn js_locks_grant(vm $&JsVm, idx int) {
         js_promise_attach(vm, src_p, np, on_ful, on_rej)
         <<
     }
-    vm.lock_reqs[idx].held = false
-    vm.lock_reqs[idx].done = true
+    vm.plat.lock_reqs[idx].held = false
+    vm.plat.lock_reqs[idx].done = true
     js_promise_settle(vm, res_p, false, cb_ret)
     js_locks_pump(vm)
 }
@@ -503,10 +484,10 @@ fn js_locks_pump(vm $&JsVm) {
     while progress && guard < 128 {
         progress = false
         guard += 1
-        for i in 0:vm.lock_reqs.len {
-            if !vm.lock_reqs[i].done && !vm.lock_reqs[i].held {
-                nm_c := vm.lock_reqs[i].name + ""
-                sh_c := vm.lock_reqs[i].shared
+        for i in 0:vm.plat.lock_reqs.len {
+            if !vm.plat.lock_reqs[i].done && !vm.plat.lock_reqs[i].held {
+                nm_c := vm.plat.lock_reqs[i].name + ""
+                sh_c := vm.plat.lock_reqs[i].shared
                 if js_locks_can_grant(vm, &nm_c, sh_c, i) {
                     js_locks_grant(vm, i)
                     progress = true
@@ -522,21 +503,21 @@ fn js_locks_pump(vm $&JsVm) {
 // ============================================================
 
 fn js_nav_ensure_meta(vm $&JsVm) {
-    while vm.nav_keys.len < vm.hist_urls.len {
-        seq := vm.next_nav_seq
-        vm.next_nav_seq += 1
-        vm.nav_keys.push("nav-k-" + str(seq))
+    while vm.plat.nav_keys.len < vm.hist_urls.len {
+        seq := vm.plat.next_nav_seq
+        vm.plat.next_nav_seq += 1
+        vm.plat.nav_keys.push("nav-k-" + str(seq))
     }
-    while vm.nav_ids.len < vm.hist_urls.len {
-        seq := vm.next_nav_seq
-        vm.next_nav_seq += 1
-        vm.nav_ids.push("nav-id-" + str(seq))
+    while vm.plat.nav_ids.len < vm.hist_urls.len {
+        seq := vm.plat.next_nav_seq
+        vm.plat.next_nav_seq += 1
+        vm.plat.nav_ids.push("nav-id-" + str(seq))
     }
-    if vm.nav_keys.len > vm.hist_urls.len {
-        vm.nav_keys = vm.nav_keys[0 : vm.hist_urls.len]
+    if vm.plat.nav_keys.len > vm.hist_urls.len {
+        vm.plat.nav_keys = vm.plat.nav_keys[0 : vm.hist_urls.len]
     }
-    if vm.nav_ids.len > vm.hist_urls.len {
-        vm.nav_ids = vm.nav_ids[0 : vm.hist_urls.len]
+    if vm.plat.nav_ids.len > vm.hist_urls.len {
+        vm.plat.nav_ids = vm.plat.nav_ids[0 : vm.hist_urls.len]
     }
 }
 
@@ -548,8 +529,8 @@ fn js_nav_make_entry(vm $&JsVm, idx int) int {
     $k := "nav-k-0"
     $id_s := "nav-id-0"
     if idx >= 0 && idx < vm.hist_urls.len { u = vm.hist_urls[idx] + "" }
-    if idx >= 0 && idx < vm.nav_keys.len { k = vm.nav_keys[idx] + "" }
-    if idx >= 0 && idx < vm.nav_ids.len { id_s = vm.nav_ids[idx] + "" }
+    if idx >= 0 && idx < vm.plat.nav_keys.len { k = vm.plat.nav_keys[idx] + "" }
+    if idx >= 0 && idx < vm.plat.nav_ids.len { id_s = vm.plat.nav_ids[idx] + "" }
     js_obj_set(vm, eo, "url", jv_str(u))
     js_obj_set(vm, eo, "key", jv_str(k))
     js_obj_set(vm, eo, "id", jv_str(id_s))
@@ -561,11 +542,11 @@ fn js_nav_make_entry(vm $&JsVm, idx int) int {
 }
 
 fn js_nav_refresh_props(vm $&JsVm) {
-    if vm.nav_api_oid < 0 || vm.nav_api_oid >= vm.objs.len { << }
+    if vm.plat.nav_api_oid < 0 || vm.plat.nav_api_oid >= vm.objs.len { << }
     js_nav_ensure_meta(vm)
     cur_i := hcore.aq_clamp_i(vm.hist_idx, 0, hcore.aq_max_i(0, vm.hist_urls.len - 1))
     cur_e := js_nav_make_entry(vm, cur_i)
-    no := vm.nav_api_oid
+    no := vm.plat.nav_api_oid
     js_obj_set(vm, no, "currentEntry", jv_obj(cur_e))
     js_obj_set(vm, no, "canGoBack", jv_bool(cur_i > 0))
     js_obj_set(vm, no, "canGoForward", jv_bool(cur_i + 1 < vm.hist_urls.len))
@@ -574,26 +555,26 @@ fn js_nav_refresh_props(vm $&JsVm) {
 pub fn js_nav_sync_from_history(vm $&JsVm, nav_type string, prev_idx int) {
     if vm.hist_urls.len == 0 { << }
     if nav_type == "push" {
-        keep := hcore.aq_clamp_i(prev_idx + 1, 0, vm.nav_keys.len)
+        keep := hcore.aq_clamp_i(prev_idx + 1, 0, vm.plat.nav_keys.len)
         $nk := []string{}
         $ni := []string{}
         for i in 0:keep {
-            nk.push(vm.nav_keys[i] + "")
-            if i < vm.nav_ids.len { ni.push(vm.nav_ids[i] + "") }
+            nk.push(vm.plat.nav_keys[i] + "")
+            if i < vm.plat.nav_ids.len { ni.push(vm.plat.nav_ids[i] + "") }
             else { ni.push("nav-id-" + str(i)) }
         }
-        seq := vm.next_nav_seq
-        vm.next_nav_seq += 1
+        seq := vm.plat.next_nav_seq
+        vm.plat.next_nav_seq += 1
         nk.push("nav-k-" + str(seq))
         ni.push("nav-id-" + str(seq))
-        vm.nav_keys = nk
-        vm.nav_ids = ni
+        vm.plat.nav_keys = nk
+        vm.plat.nav_ids = ni
     } else if nav_type == "replace" {
         js_nav_ensure_meta(vm)
-        hi := hcore.aq_clamp_i(vm.hist_idx, 0, vm.nav_ids.len - 1)
-        seq := vm.next_nav_seq
-        vm.next_nav_seq += 1
-        vm.nav_ids[hi] = "nav-id-" + str(seq)
+        hi := hcore.aq_clamp_i(vm.hist_idx, 0, vm.plat.nav_ids.len - 1)
+        seq := vm.plat.next_nav_seq
+        vm.plat.next_nav_seq += 1
+        vm.plat.nav_ids[hi] = "nav-id-" + str(seq)
     } else {
         js_nav_ensure_meta(vm)
     }
@@ -616,7 +597,7 @@ fn js_init_navigation_api(vm $&JsVm) int {
     js_obj_set(vm, no, "forward", jv_native("v5n.nav.forward", 0))
     js_obj_set(vm, no, "traverseTo", jv_native("v5n.nav.traverseTo", 0))
     js_obj_set(vm, no, "updateCurrentEntry", jv_native("v5n.nav.updateCurrentEntry", 0))
-    vm.nav_api_oid = no
+    vm.plat.nav_api_oid = no
     js_nav_refresh_props(vm)
     << no
 }
@@ -642,7 +623,7 @@ fn js_nav_dispatch_and_commit(
     new_state JsVal,
     info_val JsVal
 ) JsVal {
-    no := vm.nav_api_oid
+    no := vm.plat.nav_api_oid
     js_nav_ensure_meta(vm)
     prev_idx := hcore.aq_clamp_i(vm.hist_idx, 0, hcore.aq_max_i(0, vm.hist_urls.len - 1))
     from_entry := js_nav_make_entry(vm, prev_idx)
@@ -655,9 +636,9 @@ fn js_nav_dispatch_and_commit(
     js_obj_set(vm, dest_o, "url", jv_str(*dest_url + ""))
     $dk := ""
     $did := ""
-    if nav_type == "traverse" && target_idx >= 0 && target_idx < vm.nav_keys.len {
-        dk = vm.nav_keys[target_idx] + ""
-        did = vm.nav_ids[target_idx] + ""
+    if nav_type == "traverse" && target_idx >= 0 && target_idx < vm.plat.nav_keys.len {
+        dk = vm.plat.nav_keys[target_idx] + ""
+        did = vm.plat.nav_ids[target_idx] + ""
     }
     js_obj_set(vm, dest_o, "key", jv_str(dk))
     js_obj_set(vm, dest_o, "id", jv_str(did))
@@ -723,21 +704,21 @@ fn js_nav_dispatch_and_commit(
             nu.push(vm.hist_urls[i] + "")
             if i < vm.hist_states.len { ns.push(jv_clone(&vm.hist_states[i])) }
             else { ns.push(jv_null()) }
-            if i < vm.nav_keys.len { nk.push(vm.nav_keys[i] + "") }
+            if i < vm.plat.nav_keys.len { nk.push(vm.plat.nav_keys[i] + "") }
             else { nk.push("nav-k-" + str(i)) }
-            if i < vm.nav_ids.len { ni.push(vm.nav_ids[i] + "") }
+            if i < vm.plat.nav_ids.len { ni.push(vm.plat.nav_ids[i] + "") }
             else { ni.push("nav-id-" + str(i)) }
         }
-        seq := vm.next_nav_seq
-        vm.next_nav_seq += 1
+        seq := vm.plat.next_nav_seq
+        vm.plat.next_nav_seq += 1
         nu.push(*dest_url + "")
         ns.push(jv_clone(&new_state))
         nk.push("nav-k-" + str(seq))
         ni.push("nav-id-" + str(seq))
         vm.hist_urls = nu
         vm.hist_states = ns
-        vm.nav_keys = nk
-        vm.nav_ids = ni
+        vm.plat.nav_keys = nk
+        vm.plat.nav_ids = ni
         vm.hist_idx = vm.hist_urls.len - 1
         vm.hist_len = vm.hist_urls.len
     } else if nav_type == "replace" {
@@ -751,11 +732,11 @@ fn js_nav_dispatch_and_commit(
             vm.hist_urls[hi] = *dest_url + ""
             if hi < vm.hist_states.len { vm.hist_states[hi] = jv_clone(&new_state) }
         }
-        seq := vm.next_nav_seq
-        vm.next_nav_seq += 1
+        seq := vm.plat.next_nav_seq
+        vm.plat.next_nav_seq += 1
         js_nav_ensure_meta(vm)
-        hi2 := hcore.aq_clamp_i(vm.hist_idx, 0, vm.nav_ids.len - 1)
-        vm.nav_ids[hi2] = "nav-id-" + str(seq)
+        hi2 := hcore.aq_clamp_i(vm.hist_idx, 0, vm.plat.nav_ids.len - 1)
+        vm.plat.nav_ids[hi2] = "nav-id-" + str(seq)
     } else if nav_type == "traverse" && target_idx >= 0 && target_idx < vm.hist_urls.len {
         vm.hist_idx = target_idx
     }
@@ -1072,14 +1053,14 @@ fn js_v050_init_css(vm $&JsVm, css_obj int) {
     js_obj_set(vm, hr, "values", jv_native("map.values", hr))
     js_obj_set(vm, hr, "entries", jv_native("map.entries", hr))
     js_obj_set(vm, hr, js_sym_key(JS_SYM_ITERATOR), jv_native("map.entries", hr))
-    vm.css_highlights_oid = hr
+    vm.plat.css_highlights_oid = hr
     js_obj_set(vm, css_obj, "highlights", jv_obj(hr))
 
     // CSS.paintWorklet (Worklet)
     pw := js_new_obj(vm, -1)
     js_obj_set(vm, pw, "__ctor", jv_str("Worklet"))
     js_obj_set(vm, pw, "addModule", jv_native("v5n.paint.addModule", 0))
-    vm.paint_worklet_oid = pw
+    vm.plat.paint_worklet_oid = pw
     js_obj_set(vm, css_obj, "paintWorklet", jv_obj(pw))
 
     // CSS Typed OM numeric factory functions
@@ -1091,11 +1072,11 @@ fn js_v050_init_css(vm $&JsVm, css_obj int) {
 }
 
 pub fn js_sync_paint_worklets(vm $&JsVm) {
-    if vm.paint_names.len == 0 || vm.paint_ver == vm.paint_synced_ver { << }
-    vm.paint_synced_ver = vm.paint_ver
-    for pi in 0:vm.paint_names.len {
-        pname := vm.paint_names[pi] + ""
-        ctor := jv_clone(&vm.paint_ctors[pi])
+    if vm.plat.paint_names.len == 0 || vm.plat.paint_ver == vm.plat.paint_synced_ver { << }
+    vm.plat.paint_synced_ver = vm.plat.paint_ver
+    for pi in 0:vm.plat.paint_names.len {
+        pname := vm.plat.paint_names[pi] + ""
+        ctor := jv_clone(&vm.plat.paint_ctors[pi])
         pw := 128
         ph := 128
         cid := js_canvas_create_offscreen(vm, pw, ph)
@@ -1232,11 +1213,11 @@ fn js_mr_emit_data(vm $&JsVm, mr_oid int) {
 // ============================================================
 
 fn js_v050_make_video_frame_obj(vm $&JsVm, vf_id int) JsVal {
-    w := vm.video_frames[vf_id].w
-    h := vm.video_frames[vf_id].h
-    fmt := vm.video_frames[vf_id].format + ""
-    ts := vm.video_frames[vf_id].timestamp
-    dur := vm.video_frames[vf_id].duration
+    w := vm.plat.video_frames[vf_id].w
+    h := vm.plat.video_frames[vf_id].h
+    fmt := vm.plat.video_frames[vf_id].format + ""
+    ts := vm.plat.video_frames[vf_id].timestamp
+    dur := vm.plat.video_frames[vf_id].duration
     rect := js_new_obj(vm, -1)
     js_obj_set(vm, rect, "x", jv_num(0.0))
     js_obj_set(vm, rect, "y", jv_num(0.0))
@@ -1262,11 +1243,11 @@ fn js_v050_make_video_frame_obj(vm $&JsVm, vf_id int) JsVal {
 }
 
 fn js_v050_make_audio_data_obj(vm $&JsVm, ad_id int) JsVal {
-    sr := vm.audio_datas[ad_id].sample_rate
-    ch := vm.audio_datas[ad_id].channels
-    fr := vm.audio_datas[ad_id].frames
-    fmt := vm.audio_datas[ad_id].format + ""
-    ts := vm.audio_datas[ad_id].timestamp
+    sr := vm.plat.audio_datas[ad_id].sample_rate
+    ch := vm.plat.audio_datas[ad_id].channels
+    fr := vm.plat.audio_datas[ad_id].frames
+    fmt := vm.plat.audio_datas[ad_id].format + ""
+    ts := vm.plat.audio_datas[ad_id].timestamp
     dur := hcore.aq_sel_f(sr > 0, (f64(fr) * 1000000.0) / f64(sr), 0.0)
     o := js_new_obj(vm, -1)
     js_obj_set(vm, o, "__ctor", jv_str("AudioData"))
@@ -1430,11 +1411,11 @@ pub fn js_v050_handle_native(
         << js_v050_resolved_promise(vm, js_opfs_make_handle(vm, 0))
     }
     if *nm == "v5n.stor.persist" {
-        vm.opfs_persisted = true
+        vm.plat.opfs_persisted = true
         << js_v050_resolved_promise(vm, jv_bool(true))
     }
     if *nm == "v5n.stor.persisted" {
-        << js_v050_resolved_promise(vm, jv_bool(vm.opfs_persisted))
+        << js_v050_resolved_promise(vm, jv_bool(vm.plat.opfs_persisted))
     }
     if *nm == "v5n.stor.estimate" {
         $fs_b := 0
@@ -1476,7 +1457,7 @@ pub fn js_v050_handle_native(
         }
         $cid := js_opfs_find_child(vm, aux, &ename)
         if cid >= 0 {
-            if vm.opfs_entries[cid].is_dir != want_dir {
+            if vm.plat.opfs_entries[cid].is_dir != want_dir {
                 << js_v050_rejected_dom_exc(vm, "TypeMismatchError", 17, "Entry kind mismatch")
             }
             << js_v050_resolved_promise(vm, js_opfs_make_handle(vm, cid))
@@ -1484,8 +1465,8 @@ pub fn js_v050_handle_native(
         if !create {
             << js_v050_rejected_dom_exc(vm, "NotFoundError", 8, "Entry not found: " + ename)
         }
-        cid = vm.opfs_entries.len
-        vm.opfs_entries.push(JsOpfsEntry{
+        cid = vm.plat.opfs_entries.len
+        vm.plat.opfs_entries.push(JsOpfsEntry{
             parent: aux, is_dir: want_dir, name: ename, data: "", deleted: false, sync_locked: false
         })
         << js_v050_resolved_promise(vm, js_opfs_make_handle(vm, cid))
@@ -1501,10 +1482,10 @@ pub fn js_v050_handle_native(
         }
         cid := js_opfs_find_child(vm, aux, &ename)
         if cid < 0 { << js_v050_rejected_dom_exc(vm, "NotFoundError", 8, "Entry not found") }
-        if vm.opfs_entries[cid].is_dir && !rec {
+        if vm.plat.opfs_entries[cid].is_dir && !rec {
             $non_empty := false
-            for i in 1:vm.opfs_entries.len {
-                if !vm.opfs_entries[i].deleted && vm.opfs_entries[i].parent == cid {
+            for i in 1:vm.plat.opfs_entries.len {
+                if !vm.plat.opfs_entries[i].deleted && vm.plat.opfs_entries[i].parent == cid {
                     non_empty = true
                     <-
                 }
@@ -1530,15 +1511,15 @@ pub fn js_v050_handle_native(
         $rev := []string{}
         $found := false
         $guard := 0
-        while cur >= 0 && cur < vm.opfs_entries.len && guard < 128 {
+        while cur >= 0 && cur < vm.plat.opfs_entries.len && guard < 128 {
             guard += 1
             if cur == aux {
                 found = true
                 <-
             }
-            if vm.opfs_entries[cur].deleted { <- }
-            rev.push(vm.opfs_entries[cur].name + "")
-            cur = vm.opfs_entries[cur].parent
+            if vm.plat.opfs_entries[cur].deleted { <- }
+            rev.push(vm.plat.opfs_entries[cur].name + "")
+            cur = vm.plat.opfs_entries[cur].parent
         }
         if !found { << js_v050_resolved_promise(vm, jv_null()) }
         $parts := []JsVal{}
@@ -1552,9 +1533,9 @@ pub fn js_v050_handle_native(
     if *nm == "v5n.opfs.entries" || *nm == "v5n.opfs.keys" || *nm == "v5n.opfs.values" {
         js_opfs_ensure_root(vm)
         $items := []JsVal{}
-        for i in 1:vm.opfs_entries.len {
-            if !vm.opfs_entries[i].deleted && vm.opfs_entries[i].parent == aux {
-                en := vm.opfs_entries[i].name + ""
+        for i in 1:vm.plat.opfs_entries.len {
+            if !vm.plat.opfs_entries[i].deleted && vm.plat.opfs_entries[i].parent == aux {
+                en := vm.plat.opfs_entries[i].name + ""
                 if *nm == "v5n.opfs.keys" {
                     items.push(jv_str(en))
                 } else if *nm == "v5n.opfs.values" {
@@ -1569,27 +1550,27 @@ pub fn js_v050_handle_native(
     }
     if *nm == "v5n.opfs.getFile" {
         js_opfs_ensure_root(vm)
-        if aux < 0 || aux >= vm.opfs_entries.len || vm.opfs_entries[aux].deleted {
+        if aux < 0 || aux >= vm.plat.opfs_entries.len || vm.plat.opfs_entries[aux].deleted {
             << js_v050_rejected_dom_exc(vm, "NotFoundError", 8, "File not found")
         }
-        fnm := vm.opfs_entries[aux].name + ""
-        fdata := vm.opfs_entries[aux].data + ""
+        fnm := vm.plat.opfs_entries[aux].name + ""
+        fdata := vm.plat.opfs_entries[aux].data + ""
         fmime := js_v050_infer_mime(&fnm)
         << js_v050_resolved_promise(vm, js_make_file_val(vm, fnm, fmime, fdata))
     }
     if *nm == "v5n.opfs.createWritable" {
         js_opfs_ensure_root(vm)
-        if aux < 0 || aux >= vm.opfs_entries.len || vm.opfs_entries[aux].deleted {
+        if aux < 0 || aux >= vm.plat.opfs_entries.len || vm.plat.opfs_entries[aux].deleted {
             << js_v050_rejected_dom_exc(vm, "NotFoundError", 8, "File not found")
         }
-        if vm.opfs_entries[aux].sync_locked {
+        if vm.plat.opfs_entries[aux].sync_locked {
             << js_v050_rejected_dom_exc(vm, "NoModificationAllowedError", 7, "File is locked by SyncAccessHandle")
         }
         $keep := false
         if args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 {
             keep = js_obj_get(vm, args[0].id, &"keepExistingData").b
         }
-        init_buf := hcore.aq_sel_s(keep, vm.opfs_entries[aux].data + "", "")
+        init_buf := hcore.aq_sel_s(keep, vm.plat.opfs_entries[aux].data + "", "")
         wo := js_new_obj(vm, -1)
         js_obj_set(vm, wo, "__ctor", jv_str("FileSystemWritableFileStream"))
         js_obj_set(vm, wo, "__v5_opfs_id", jv_num(f64(aux)))
@@ -1665,11 +1646,11 @@ pub fn js_v050_handle_native(
         oid := int(js_obj_get(vm, aux, &"__v5_opfs_id").n)
         buf := js_obj_get(vm, aux, &"__v5_buf").s + ""
         js_obj_set(vm, aux, "__v5_closed", jv_bool(true))
-        if oid >= 0 && oid < vm.opfs_entries.len && !vm.opfs_entries[oid].deleted {
-            if vm.opfs_entries[oid].sync_locked {
+        if oid >= 0 && oid < vm.plat.opfs_entries.len && !vm.plat.opfs_entries[oid].deleted {
+            if vm.plat.opfs_entries[oid].sync_locked {
                 << js_v050_rejected_dom_exc(vm, "NoModificationAllowedError", 7, "File is locked by SyncAccessHandle")
             }
-            vm.opfs_entries[oid].data = buf
+            vm.plat.opfs_entries[oid].data = buf
         }
         << js_v050_resolved_promise(vm, jv_undef())
     }
@@ -1679,13 +1660,13 @@ pub fn js_v050_handle_native(
     }
     if *nm == "v5n.opfs.createSync" {
         js_opfs_ensure_root(vm)
-        if aux < 0 || aux >= vm.opfs_entries.len || vm.opfs_entries[aux].deleted {
+        if aux < 0 || aux >= vm.plat.opfs_entries.len || vm.plat.opfs_entries[aux].deleted {
             << js_v050_rejected_dom_exc(vm, "NotFoundError", 8, "File not found")
         }
-        if vm.opfs_entries[aux].sync_locked {
+        if vm.plat.opfs_entries[aux].sync_locked {
             << js_v050_rejected_dom_exc(vm, "NoModificationAllowedError", 7, "SyncAccessHandle already open")
         }
-        vm.opfs_entries[aux].sync_locked = true
+        vm.plat.opfs_entries[aux].sync_locked = true
         so := js_new_obj(vm, -1)
         js_obj_set(vm, so, "__ctor", jv_str("FileSystemSyncAccessHandle"))
         js_obj_set(vm, so, "__v5_opfs_id", jv_num(f64(aux)))
@@ -1701,12 +1682,12 @@ pub fn js_v050_handle_native(
     if *nm == "v5o.opfs.s_read" {
         if js_obj_get(vm, aux, &"__v5_closed").b { << js_throw_dom_exc(vm, "InvalidStateError", 11, "Handle is closed") }
         oid := int(js_obj_get(vm, aux, &"__v5_opfs_id").n)
-        if args.len < 1 || oid < 0 || oid >= vm.opfs_entries.len { << jv_num(0.0) }
+        if args.len < 1 || oid < 0 || oid >= vm.plat.opfs_entries.len { << jv_num(0.0) }
         $at := 0
         if args.len >= 2 && args[1].kind == JS_OBJ && args[1].id >= 0 {
             at = hcore.aq_max_i(0, int(js_to_num(&js_obj_get(vm, args[1].id, &"at"))))
         }
-        fdata := &vm.opfs_entries[oid].data
+        fdata := &vm.plat.opfs_entries[oid].data
         if at >= fdata.len { << jv_num(0.0) }
         slice := (*fdata)[at : fdata.len]
         copied := js_v050_write_bytes_to_dest(vm, &args[0], &slice, slice.len)
@@ -1715,29 +1696,29 @@ pub fn js_v050_handle_native(
     if *nm == "v5o.opfs.s_write" {
         if js_obj_get(vm, aux, &"__v5_closed").b { << js_throw_dom_exc(vm, "InvalidStateError", 11, "Handle is closed") }
         oid := int(js_obj_get(vm, aux, &"__v5_opfs_id").n)
-        if args.len < 1 || oid < 0 || oid >= vm.opfs_entries.len { << jv_num(0.0) }
+        if args.len < 1 || oid < 0 || oid >= vm.plat.opfs_entries.len { << jv_num(0.0) }
         $at := 0
         if args.len >= 2 && args[1].kind == JS_OBJ && args[1].id >= 0 {
             at = hcore.aq_max_i(0, int(js_to_num(&js_obj_get(vm, args[1].id, &"at"))))
         }
         chunk := js_v050_extract_bytes_from_any(vm, &args[0])
-        prev := vm.opfs_entries[oid].data + ""
-        vm.opfs_entries[oid].data = js_opfs_splice_bytes(&prev, at, &chunk)
+        prev := vm.plat.opfs_entries[oid].data + ""
+        vm.plat.opfs_entries[oid].data = js_opfs_splice_bytes(&prev, at, &chunk)
         << jv_num(f64(chunk.len))
     }
     if *nm == "v5o.opfs.s_trunc" {
         if js_obj_get(vm, aux, &"__v5_closed").b { << js_throw_dom_exc(vm, "InvalidStateError", 11, "Handle is closed") }
         oid := int(js_obj_get(vm, aux, &"__v5_opfs_id").n)
-        if oid >= 0 && oid < vm.opfs_entries.len {
-            prev := vm.opfs_entries[oid].data + ""
-            vm.opfs_entries[oid].data = js_opfs_truncate_bytes(&prev, js_arg_int(args, 0, 0))
+        if oid >= 0 && oid < vm.plat.opfs_entries.len {
+            prev := vm.plat.opfs_entries[oid].data + ""
+            vm.plat.opfs_entries[oid].data = js_opfs_truncate_bytes(&prev, js_arg_int(args, 0, 0))
         }
         << jv_undef()
     }
     if *nm == "v5o.opfs.s_size" {
         if js_obj_get(vm, aux, &"__v5_closed").b { << js_throw_dom_exc(vm, "InvalidStateError", 11, "Handle is closed") }
         oid := int(js_obj_get(vm, aux, &"__v5_opfs_id").n)
-        if oid >= 0 && oid < vm.opfs_entries.len { << jv_num(f64(vm.opfs_entries[oid].data.len)) }
+        if oid >= 0 && oid < vm.plat.opfs_entries.len { << jv_num(f64(vm.plat.opfs_entries[oid].data.len)) }
         << jv_num(0.0)
     }
     if *nm == "v5o.opfs.s_flush" {
@@ -1748,7 +1729,7 @@ pub fn js_v050_handle_native(
         if !js_obj_get(vm, aux, &"__v5_closed").b {
             oid := int(js_obj_get(vm, aux, &"__v5_opfs_id").n)
             js_obj_set(vm, aux, "__v5_closed", jv_bool(true))
-            if oid >= 0 && oid < vm.opfs_entries.len { vm.opfs_entries[oid].sync_locked = false }
+            if oid >= 0 && oid < vm.plat.opfs_entries.len { vm.plat.opfs_entries[oid].sync_locked = false }
         }
         << jv_undef()
     }
@@ -1757,13 +1738,13 @@ pub fn js_v050_handle_native(
     if *nm == "v5n.locks.query" {
         $held := []JsVal{}
         $pend := []JsVal{}
-        for i in 0:vm.lock_reqs.len {
-            if vm.lock_reqs[i].done { -> }
+        for i in 0:vm.plat.lock_reqs.len {
+            if vm.plat.lock_reqs[i].done { -> }
             lo := js_new_obj(vm, -1)
-            js_obj_set(vm, lo, "name", jv_str(vm.lock_reqs[i].name + ""))
-            js_obj_set(vm, lo, "mode", jv_str(hcore.aq_sel_s(vm.lock_reqs[i].shared, "shared", "exclusive")))
+            js_obj_set(vm, lo, "name", jv_str(vm.plat.lock_reqs[i].name + ""))
+            js_obj_set(vm, lo, "mode", jv_str(hcore.aq_sel_s(vm.plat.lock_reqs[i].shared, "shared", "exclusive")))
             js_obj_set(vm, lo, "clientId", jv_str("horizon-client-1"))
-            if vm.lock_reqs[i].held { held.push(jv_obj(lo)) }
+            if vm.plat.lock_reqs[i].held { held.push(jv_obj(lo)) }
             else { pend.push(jv_obj(lo)) }
         }
         snap := js_new_obj(vm, -1)
@@ -1812,11 +1793,11 @@ pub fn js_v050_handle_native(
             << js_v050_rejected_dom_exc(vm, "AbortError", 20, "The lock request is aborted")
         }
         if steal {
-            for i in 0:vm.lock_reqs.len {
-                if !vm.lock_reqs[i].done && vm.lock_reqs[i].held && vm.lock_reqs[i].name == lname {
-                    vm.lock_reqs[i].held = false
-                    vm.lock_reqs[i].done = true
-                    js_promise_settle(vm, vm.lock_reqs[i].res_prom, true, js_v050_make_dom_exc_obj(vm, "AbortError", 20, "Lock stolen"))
+            for i in 0:vm.plat.lock_reqs.len {
+                if !vm.plat.lock_reqs[i].done && vm.plat.lock_reqs[i].held && vm.plat.lock_reqs[i].name == lname {
+                    vm.plat.lock_reqs[i].held = false
+                    vm.plat.lock_reqs[i].done = true
+                    js_promise_settle(vm, vm.plat.lock_reqs[i].res_prom, true, js_v050_make_dom_exc_obj(vm, "AbortError", 20, "Lock stolen"))
                 }
             }
         }
@@ -1835,11 +1816,11 @@ pub fn js_v050_handle_native(
             }
             << jv_obj(res_p)
         }
-        rid := vm.next_lock_id
-        vm.next_lock_id += 1
+        rid := vm.plat.next_lock_id
+        vm.plat.next_lock_id += 1
         res_p := js_make_promise(vm)
-        idx := vm.lock_reqs.len
-        vm.lock_reqs.push(JsLockReq{
+        idx := vm.plat.lock_reqs.len
+        vm.plat.lock_reqs.push(JsLockReq{
             id: rid, name: lname, shared: shared, held: false, done: false,
             cb: cb, res_prom: res_p, rel_prom: -1, sig_oid: sig_oid
         })
@@ -1857,13 +1838,13 @@ pub fn js_v050_handle_native(
     }
     if *nm == "v5n.locks.rel_ok" || *nm == "v5n.locks.rel_err" {
         idx := js_locks_find_idx(vm, aux)
-        if idx >= 0 && !vm.lock_reqs[idx].done {
+        if idx >= 0 && !vm.plat.lock_reqs[idx].done {
             val := hcore.aq_sel_i(args.len >= 1, 0, -1)
             $rv := jv_undef()
             if val >= 0 { rv = jv_clone(&args[0]) }
-            res_p := vm.lock_reqs[idx].res_prom
-            vm.lock_reqs[idx].held = false
-            vm.lock_reqs[idx].done = true
+            res_p := vm.plat.lock_reqs[idx].res_prom
+            vm.plat.lock_reqs[idx].held = false
+            vm.plat.lock_reqs[idx].done = true
             js_promise_settle(vm, res_p, *nm == "v5n.locks.rel_err", rv)
             js_locks_pump(vm)
         }
@@ -1871,10 +1852,10 @@ pub fn js_v050_handle_native(
     }
     if *nm == "v5n.locks.abort" {
         idx := js_locks_find_idx(vm, aux)
-        if idx >= 0 && !vm.lock_reqs[idx].done && !vm.lock_reqs[idx].held {
-            res_p := vm.lock_reqs[idx].res_prom
-            sig_o := vm.lock_reqs[idx].sig_oid
-            vm.lock_reqs[idx].done = true
+        if idx >= 0 && !vm.plat.lock_reqs[idx].done && !vm.plat.lock_reqs[idx].held {
+            res_p := vm.plat.lock_reqs[idx].res_prom
+            sig_o := vm.plat.lock_reqs[idx].sig_oid
+            vm.plat.lock_reqs[idx].done = true
             $err := js_v050_make_dom_exc_obj(vm, "AbortError", 20, "The lock request is aborted")
             if sig_o >= 0 {
                 rsn := js_obj_get(vm, sig_o, &"reason")
@@ -1912,7 +1893,7 @@ pub fn js_v050_handle_native(
         se := js_new_obj(vm, -1)
         js_obj_set(vm, se, "__ctor", jv_str("Event"))
         js_obj_set(vm, se, "type", jv_str("navigatesuccess"))
-        js_v050_fire_ev_on_prop(vm, vm.nav_api_oid, se, &"onnavigatesuccess")
+        js_v050_fire_ev_on_prop(vm, vm.plat.nav_api_oid, se, &"onnavigatesuccess")
         js_promise_settle(vm, aux, false, ent)
         << jv_undef()
     }
@@ -1923,7 +1904,7 @@ pub fn js_v050_handle_native(
         js_obj_set(vm, ee, "__ctor", jv_str("Event"))
         js_obj_set(vm, ee, "type", jv_str("navigateerror"))
         js_obj_set(vm, ee, "error", jv_clone(&ev_v))
-        js_v050_fire_ev_on_prop(vm, vm.nav_api_oid, ee, &"onnavigateerror")
+        js_v050_fire_ev_on_prop(vm, vm.plat.nav_api_oid, ee, &"onnavigateerror")
         js_promise_settle(vm, aux, true, ev_v)
         << jv_undef()
     }
@@ -1948,7 +1929,7 @@ pub fn js_v050_handle_native(
             js_obj_set(vm, cev, "type", jv_str("currententrychange"))
             js_obj_set(vm, cev, "navigationType", jv_null())
             js_obj_set(vm, cev, "from", jv_obj(from_e))
-            js_v050_fire_ev_on_prop(vm, vm.nav_api_oid, cev, &"oncurrententrychange")
+            js_v050_fire_ev_on_prop(vm, vm.plat.nav_api_oid, cev, &"oncurrententrychange")
         }
         << jv_undef()
     }
@@ -2002,8 +1983,8 @@ pub fn js_v050_handle_native(
         js_nav_ensure_meta(vm)
         tkey := js_arg_str(vm, args, 0, "")
         $found_i := -1
-        for i in 0:vm.nav_keys.len {
-            if vm.nav_keys[i] == tkey { found_i = i }
+        for i in 0:vm.plat.nav_keys.len {
+            if vm.plat.nav_keys[i] == tkey { found_i = i }
         }
         if found_i < 0 {
             e := js_v050_make_dom_exc_obj(vm, "InvalidStateError", 11, "History key not found")
@@ -2431,18 +2412,18 @@ pub fn js_v050_handle_native(
             << js_throw_error(vm, "TypeError", "registerPaint name must not be empty")
         }
         $found := false
-        for i in 0:vm.paint_names.len {
-            if vm.paint_names[i] == pname {
-                vm.paint_ctors[i] = jv_clone(&args[1])
+        for i in 0:vm.plat.paint_names.len {
+            if vm.plat.paint_names[i] == pname {
+                vm.plat.paint_ctors[i] = jv_clone(&args[1])
                 found = true
                 <-
             }
         }
         if !found {
-            vm.paint_names.push(pname)
-            vm.paint_ctors.push(jv_clone(&args[1]))
+            vm.plat.paint_names.push(pname)
+            vm.plat.paint_ctors.push(jv_clone(&args[1]))
         }
-        vm.paint_ver += 1
+        vm.plat.paint_ver += 1
         vm.dom.dirty = true
         << jv_undef()
     }
@@ -2616,8 +2597,8 @@ pub fn js_v050_handle_native(
             if fv.kind == JS_STR && fv.s.len > 0 { fmt = fv.s + "" }
         }
         if js_canvas_extract_source_pixels(vm, &args[0], $&w, $&h, $&pix) && w > 0 && h > 0 {
-            vfid := vm.video_frames.len
-            vm.video_frames.push(JsVideoFrame{w: w, h: h, timestamp: ts, duration: dur, format: fmt, closed: false, pixels: pix})
+            vfid := vm.plat.video_frames.len
+            vm.plat.video_frames.push(JsVideoFrame{w: w, h: h, timestamp: ts, duration: dur, format: fmt, closed: false, pixels: pix})
             << js_v050_make_video_frame_obj(vm, vfid)
         }
         if args.len >= 2 && args[1].kind == JS_OBJ && args[1].id >= 0 {
@@ -2639,30 +2620,30 @@ pub fn js_v050_handle_native(
                         pix.push((a << u32(24)) | (r << u32(16)) | (g << u32(8)) | b)
                     }
                 }
-                vfid := vm.video_frames.len
-                vm.video_frames.push(JsVideoFrame{w: w, h: h, timestamp: ts, duration: dur, format: fmt, closed: false, pixels: pix})
+                vfid := vm.plat.video_frames.len
+                vm.plat.video_frames.push(JsVideoFrame{w: w, h: h, timestamp: ts, duration: dur, format: fmt, closed: false, pixels: pix})
                 << js_v050_make_video_frame_obj(vm, vfid)
             }
         }
         << js_throw_error(vm, "TypeError", "Invalid VideoFrame source or dimensions")
     }
     if *nm == "v5n.vf.allocSize" {
-        if aux >= 0 && aux < vm.video_frames.len && !vm.video_frames[aux].closed {
-            << jv_num(f64(vm.video_frames[aux].w * vm.video_frames[aux].h * 4))
+        if aux >= 0 && aux < vm.plat.video_frames.len && !vm.plat.video_frames[aux].closed {
+            << jv_num(f64(vm.plat.video_frames[aux].w * vm.plat.video_frames[aux].h * 4))
         }
         << js_throw_dom_exc(vm, "InvalidStateError", 11, "VideoFrame is closed")
     }
     if *nm == "v5o.vf.copyTo" {
         vfid := int(js_obj_get(vm, aux, &"__v5_vf_id").n)
-        if vfid < 0 || vfid >= vm.video_frames.len || vm.video_frames[vfid].closed {
+        if vfid < 0 || vfid >= vm.plat.video_frames.len || vm.plat.video_frames[vfid].closed {
             << js_v050_rejected_dom_exc(vm, "InvalidStateError", 11, "VideoFrame is closed")
         }
         if args.len < 1 { << js_v050_rejected_type_err(vm, "Destination buffer required") }
-        w := vm.video_frames[vfid].w
-        h := vm.video_frames[vfid].h
+        w := vm.plat.video_frames[vfid].w
+        h := vm.plat.video_frames[vfid].h
         $raw := ""
         for p in 0:(w * h) {
-            px := vm.video_frames[vfid].pixels[p]
+            px := vm.plat.video_frames[vfid].pixels[p]
             raw.push_byte(int((px >> u32(16)) & u32(255)))
             raw.push_byte(int((px >> u32(8)) & u32(255)))
             raw.push_byte(int(px & u32(255)))
@@ -2675,25 +2656,25 @@ pub fn js_v050_handle_native(
         << js_v050_resolved_promise(vm, jv_arr(js_new_arr(vm, [jv_obj(lay)])))
     }
     if *nm == "v5n.vf.clone" {
-        if aux < 0 || aux >= vm.video_frames.len || vm.video_frames[aux].closed {
+        if aux < 0 || aux >= vm.plat.video_frames.len || vm.plat.video_frames[aux].closed {
             << js_throw_dom_exc(vm, "InvalidStateError", 11, "VideoFrame is closed")
         }
         $px_c := []u32{}
-        px_c.reserve(vm.video_frames[aux].pixels.len)
-        for i in 0:vm.video_frames[aux].pixels.len { px_c.push(vm.video_frames[aux].pixels[i]) }
-        nvf := vm.video_frames.len
-        vm.video_frames.push(JsVideoFrame{
-            w: vm.video_frames[aux].w, h: vm.video_frames[aux].h,
-            timestamp: vm.video_frames[aux].timestamp, duration: vm.video_frames[aux].duration,
-            format: vm.video_frames[aux].format + "", closed: false, pixels: px_c
+        px_c.reserve(vm.plat.video_frames[aux].pixels.len)
+        for i in 0:vm.plat.video_frames[aux].pixels.len { px_c.push(vm.plat.video_frames[aux].pixels[i]) }
+        nvf := vm.plat.video_frames.len
+        vm.plat.video_frames.push(JsVideoFrame{
+            w: vm.plat.video_frames[aux].w, h: vm.plat.video_frames[aux].h,
+            timestamp: vm.plat.video_frames[aux].timestamp, duration: vm.plat.video_frames[aux].duration,
+            format: vm.plat.video_frames[aux].format + "", closed: false, pixels: px_c
         })
         << js_v050_make_video_frame_obj(vm, nvf)
     }
     if *nm == "v5o.vf.close" {
         vfid := int(js_obj_get(vm, aux, &"__v5_vf_id").n)
-        if vfid >= 0 && vfid < vm.video_frames.len {
-            vm.video_frames[vfid].closed = true
-            vm.video_frames[vfid].pixels = []u32{}
+        if vfid >= 0 && vfid < vm.plat.video_frames.len {
+            vm.plat.video_frames[vfid].closed = true
+            vm.plat.video_frames[vfid].pixels = []u32{}
         }
         js_obj_set(vm, aux, "format", jv_null())
         js_obj_set(vm, aux, "codedWidth", jv_num(0.0))
@@ -2724,52 +2705,52 @@ pub fn js_v050_handle_native(
                 smps.push(f32(0.0))
             }
         }
-        adid := vm.audio_datas.len
-        vm.audio_datas.push(JsAudioDataBuf{
+        adid := vm.plat.audio_datas.len
+        vm.plat.audio_datas.push(JsAudioDataBuf{
             sample_rate: sr, channels: ch, frames: fr, timestamp: ts,
             format: hcore.aq_sel_s(fmt.len > 0, fmt, "f32-planar"), closed: false, samples: smps
         })
         << js_v050_make_audio_data_obj(vm, adid)
     }
     if *nm == "v5n.ad.allocSize" {
-        if aux >= 0 && aux < vm.audio_datas.len && !vm.audio_datas[aux].closed {
-            << jv_num(f64(vm.audio_datas[aux].samples.len * 4))
+        if aux >= 0 && aux < vm.plat.audio_datas.len && !vm.plat.audio_datas[aux].closed {
+            << jv_num(f64(vm.plat.audio_datas[aux].samples.len * 4))
         }
         << js_throw_dom_exc(vm, "InvalidStateError", 11, "AudioData is closed")
     }
     if *nm == "v5o.ad.copyTo" {
         adid := int(js_obj_get(vm, aux, &"__v5_ad_id").n)
-        if adid < 0 || adid >= vm.audio_datas.len || vm.audio_datas[adid].closed {
+        if adid < 0 || adid >= vm.plat.audio_datas.len || vm.plat.audio_datas[adid].closed {
             << js_throw_dom_exc(vm, "InvalidStateError", 11, "AudioData is closed")
         }
         if args.len < 1 { << js_throw_error(vm, "TypeError", "Destination required") }
         $raw := ""
-        n := vm.audio_datas[adid].samples.len
+        n := vm.plat.audio_datas[adid].samples.len
         for i in 0:n {
-            js_v050_write_u32_le($&raw, u32(math.float32_bits(f64(vm.audio_datas[adid].samples[i]))))
+            js_v050_write_u32_le($&raw, u32(math.float32_bits(f64(vm.plat.audio_datas[adid].samples[i]))))
         }
         _ := js_v050_write_bytes_to_dest(vm, &args[0], &raw, raw.len)
         << jv_undef()
     }
     if *nm == "v5n.ad.clone" {
-        if aux < 0 || aux >= vm.audio_datas.len || vm.audio_datas[aux].closed {
+        if aux < 0 || aux >= vm.plat.audio_datas.len || vm.plat.audio_datas[aux].closed {
             << js_throw_dom_exc(vm, "InvalidStateError", 11, "AudioData is closed")
         }
         $sc := []f32{}
-        for i in 0:vm.audio_datas[aux].samples.len { sc.push(vm.audio_datas[aux].samples[i]) }
-        nad := vm.audio_datas.len
-        vm.audio_datas.push(JsAudioDataBuf{
-            sample_rate: vm.audio_datas[aux].sample_rate, channels: vm.audio_datas[aux].channels,
-            frames: vm.audio_datas[aux].frames, timestamp: vm.audio_datas[aux].timestamp,
-            format: vm.audio_datas[aux].format + "", closed: false, samples: sc
+        for i in 0:vm.plat.audio_datas[aux].samples.len { sc.push(vm.plat.audio_datas[aux].samples[i]) }
+        nad := vm.plat.audio_datas.len
+        vm.plat.audio_datas.push(JsAudioDataBuf{
+            sample_rate: vm.plat.audio_datas[aux].sample_rate, channels: vm.plat.audio_datas[aux].channels,
+            frames: vm.plat.audio_datas[aux].frames, timestamp: vm.plat.audio_datas[aux].timestamp,
+            format: vm.plat.audio_datas[aux].format + "", closed: false, samples: sc
         })
         << js_v050_make_audio_data_obj(vm, nad)
     }
     if *nm == "v5o.ad.close" {
         adid := int(js_obj_get(vm, aux, &"__v5_ad_id").n)
-        if adid >= 0 && adid < vm.audio_datas.len {
-            vm.audio_datas[adid].closed = true
-            vm.audio_datas[adid].samples = []f32{}
+        if adid >= 0 && adid < vm.plat.audio_datas.len {
+            vm.plat.audio_datas[adid].closed = true
+            vm.plat.audio_datas[adid].samples = []f32{}
         }
         js_obj_set(vm, aux, "numberOfFrames", jv_num(0.0))
         << jv_undef()
@@ -2852,33 +2833,33 @@ pub fn js_v050_handle_native(
         out_cb := js_obj_get(vm, aux, &"__v5_out")
         if ct == "VideoEncoder" && args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 {
             vfid := int(js_obj_get(vm, args[0].id, &"__v5_vf_id").n)
-            if vfid >= 0 && vfid < vm.video_frames.len && !vm.video_frames[vfid].closed {
-                w := vm.video_frames[vfid].w
-                h := vm.video_frames[vfid].h
-                ts := vm.video_frames[vfid].timestamp
-                dur := vm.video_frames[vfid].duration
+            if vfid >= 0 && vfid < vm.plat.video_frames.len && !vm.plat.video_frames[vfid].closed {
+                w := vm.plat.video_frames[vfid].w
+                h := vm.plat.video_frames[vfid].h
+                ts := vm.plat.video_frames[vfid].timestamp
+                dur := vm.plat.video_frames[vfid].duration
                 $pkt := "HZNV"
                 js_v050_write_u32_le($&pkt, u32(w))
                 js_v050_write_u32_le($&pkt, u32(h))
                 for p in 0:(w * h) {
-                    js_v050_write_u32_le($&pkt, vm.video_frames[vfid].pixels[p])
+                    js_v050_write_u32_le($&pkt, vm.plat.video_frames[vfid].pixels[p])
                 }
                 ch_v := js_v050_make_encoded_chunk(vm, "EncodedVideoChunk", "key", ts, dur, pkt)
                 _ := js_call_val(vm, jv_clone(&out_cb), jv_undef(), &[jv_clone(&ch_v), jv_obj(js_new_obj(vm, -1))])
             }
         } else if ct == "AudioEncoder" && args.len >= 1 && args[0].kind == JS_OBJ && args[0].id >= 0 {
             adid := int(js_obj_get(vm, args[0].id, &"__v5_ad_id").n)
-            if adid >= 0 && adid < vm.audio_datas.len && !vm.audio_datas[adid].closed {
-                sr := vm.audio_datas[adid].sample_rate
-                nc := vm.audio_datas[adid].channels
-                nf := vm.audio_datas[adid].frames
-                ts := vm.audio_datas[adid].timestamp
+            if adid >= 0 && adid < vm.plat.audio_datas.len && !vm.plat.audio_datas[adid].closed {
+                sr := vm.plat.audio_datas[adid].sample_rate
+                nc := vm.plat.audio_datas[adid].channels
+                nf := vm.plat.audio_datas[adid].frames
+                ts := vm.plat.audio_datas[adid].timestamp
                 $pkt := "HZNA"
                 js_v050_write_u32_le($&pkt, u32(sr))
                 js_v050_write_u32_le($&pkt, u32(nc))
                 js_v050_write_u32_le($&pkt, u32(nf))
-                for i in 0:vm.audio_datas[adid].samples.len {
-                    js_v050_write_u32_le($&pkt, u32(math.float32_bits(f64(vm.audio_datas[adid].samples[i]))))
+                for i in 0:vm.plat.audio_datas[adid].samples.len {
+                    js_v050_write_u32_le($&pkt, u32(math.float32_bits(f64(vm.plat.audio_datas[adid].samples[i]))))
                 }
                 dur := hcore.aq_sel_f(sr > 0, (f64(nf) * 1000000.0) / f64(sr), 0.0)
                 ch_v := js_v050_make_encoded_chunk(vm, "EncodedAudioChunk", "key", ts, dur, pkt)
@@ -2906,8 +2887,8 @@ pub fn js_v050_handle_native(
                     for p in 0:(w * h) {
                         pix.push(js_v050_read_u32_le(&pkt, 12 + p * 4))
                     }
-                    vfid := vm.video_frames.len
-                    vm.video_frames.push(JsVideoFrame{w: w, h: h, timestamp: ts, duration: dur, format: "RGBA", closed: false, pixels: pix})
+                    vfid := vm.plat.video_frames.len
+                    vm.plat.video_frames.push(JsVideoFrame{w: w, h: h, timestamp: ts, duration: dur, format: "RGBA", closed: false, pixels: pix})
                     vf_v := js_v050_make_video_frame_obj(vm, vfid)
                     _ := js_call_val(vm, jv_clone(&out_cb), jv_undef(), &[jv_clone(&vf_v)])
                 }
@@ -2923,8 +2904,8 @@ pub fn js_v050_handle_native(
                         bits := js_v050_read_u32_le(&pkt, 16 + i * 4)
                         smps.push(f32(math.float32_from_bits(int(bits))))
                     }
-                    adid := vm.audio_datas.len
-                    vm.audio_datas.push(JsAudioDataBuf{
+                    adid := vm.plat.audio_datas.len
+                    vm.plat.audio_datas.push(JsAudioDataBuf{
                         sample_rate: sr, channels: nc, frames: nf, timestamp: ts,
                         format: "f32-planar", closed: false, samples: smps
                     })

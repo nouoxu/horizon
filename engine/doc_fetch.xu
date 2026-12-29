@@ -1,0 +1,475 @@
+@"github.com/xu-language/horizon/engine"
+
+hcore #"github.com/xu-language/horizon/core"
+hdom #"github.com/xu-language/horizon/dom"
+hwasm #"github.com/xu-language/horizon/wasm"
+hnet #"github.com/xu-language/horizon/net"
+hjs #"github.com/xu-language/horizon/js"
+#strings
+#time
+
+pub const ENG_FETCH_BLOCK_NONE    = 0
+pub const ENG_FETCH_BLOCK_POLICY  = 1
+pub const ENG_FETCH_BLOCK_SANDBOX = 2
+pub const ENG_FETCH_BLOCK_OFFLINE = 3
+
+pub const ENG_FORM_NONE    = 0
+pub const ENG_FORM_MISSING = 1
+pub const ENG_FORM_GET     = 2
+pub const ENG_FORM_POST    = 3
+
+pub struct EngFetchOpts {
+    pub enable_net bool
+    pub offline_mode bool
+    pub enable_http_cache bool
+    pub is_private bool
+    pub store_cookies bool
+    pub block_private_net bool
+    pub allow_file_urls bool
+    pub max_redirects int
+    pub custom_ua string
+    pub method string
+    pub content_type string
+    pub post_body string
+    pub log_policy_blocks bool
+}
+
+pub struct EngFetchResult {
+    pub ok bool
+    pub status int
+    pub final_url string
+    pub remote_ip string
+    pub tls_verified bool
+    pub body string
+    pub resp_hdrs string
+    pub content_type string
+    pub charset string
+    pub csp string
+    pub is_wasm bool
+    pub err_code string
+    pub hops int
+    pub blocked_kind int
+    pub set_ck_cnt int
+    pub has_auth bool
+}
+
+pub struct EngFormSubmission {
+    pub kind int
+    pub url string
+    pub content_type string
+    pub body string
+    pub missing_field string
+}
+
+pub fn eng_url_matches_ext_pattern(pat &string, url &string, skip_horizon_wildcard bool) bool {
+    if skip_horizon_wildcard {
+        u_low := hcore.br_to_lower_ascii(url)
+        if hcore.aq_starts_with(&u_low, "horizon://") {
+            p_trim := strings.trim_space(pat)
+            p_low := hcore.br_to_lower_ascii(&p_trim)
+            if !hcore.aq_starts_with(&p_low, "horizon://") {
+                << false
+            }
+        }
+    }
+    << eng_url_matches_pattern(pat, url)
+}
+
+pub fn eng_apply_user_styles_to_dom(
+    dom $&hdom.JsDomDoc,
+    url &string,
+    user_styles &[]EngineUserStyle,
+    skip_horizon_wildcard bool
+) {
+    if user_styles.len == 0 { << }
+    $parent := dom.head_id
+    if parent < 0 { parent = dom.body_id }
+    if parent < 0 { parent = dom.html_id }
+    if parent < 0 { << }
+    for si in 0:user_styles.len {
+        us := &user_styles[si]
+        if us.css.len > 0 && eng_url_matches_ext_pattern(&us.pattern, url, skip_horizon_wildcard) {
+            st_id := hdom.js_dom_create_elem(dom, "style")
+            tx_id := hdom.js_dom_create_text(dom, us.css + "")
+            _ := hdom.js_dom_append_child(dom, st_id, tx_id)
+            _ := hdom.js_dom_append_child(dom, parent, st_id)
+            dom.dirty = true
+        }
+    }
+}
+
+pub fn eng_apply_user_styles_html(
+    url &string,
+    raw_html &string,
+    user_styles &[]EngineUserStyle,
+    skip_horizon_wildcard bool
+) string {
+    if user_styles.len == 0 { << *raw_html + "" }
+    $css_acc := ""
+    for i in 0:user_styles.len {
+        st := &user_styles[i]
+        if st.css.len > 0 && eng_url_matches_ext_pattern(&st.pattern, url, skip_horizon_wildcard) {
+            if css_acc.len > 0 { css_acc.push_str("\n") }
+            css_acc.push_str(st.css)
+        }
+    }
+    if css_acc.len == 0 { << *raw_html + "" }
+    tag := "<style data-horizon-user-style=\"1\">\n" + css_acc + "\n</style>"
+    idx := hcore.br_index_of_ci(raw_html, "</head>", 0)
+    if idx >= 0 {
+        << (*raw_html)[0:idx] + tag + (*raw_html)[idx : raw_html.len]
+    }
+    << *raw_html + "\n" + tag
+}
+
+pub fn eng_run_user_scripts_on_vm(
+    vm $&hjs.JsVm,
+    url &string,
+    user_scripts &[]EngineUserScript,
+    run_at int,
+    skip_horizon_wildcard bool
+) {
+    if user_scripts.len == 0 { << }
+    for i in 0:user_scripts.len {
+        sc := &user_scripts[i]
+        if sc.run_at != run_at || sc.code.len == 0 { -> }
+        if !eng_url_matches_ext_pattern(&sc.pattern, url, skip_horizon_wildcard) { -> }
+        _ := hjs.js_eval_script(vm, &sc.code)
+    }
+}
+
+pub fn eng_parse_data_uri_doc(clean_u &string, out_mime $&string, out_body $&string) bool {
+    low_u := hcore.br_to_lower_ascii(clean_u)
+    if !hcore.aq_starts_with(&low_u, "data:") { << false }
+    comma := hcore.br_index_of(clean_u, ",", 5)
+    $mime := "text/plain"
+    if comma > 5 {
+        meta := low_u[5:comma]
+        semi := hcore.br_index_of(&meta, ";", 0)
+        $mraw := meta + ""
+        if semi >= 0 { mraw = meta[0:semi] }
+        mtrim := strings.trim_space(&mraw)
+        if mtrim.len > 0 { mime = mtrim }
+    }
+    *out_mime = mime
+    *out_body = hnet.br_decode_data_uri_asset(clean_u)
+    << true
+}
+
+pub fn eng_parse_form_submission(raw &string) EngFormSubmission {
+    if raw.len == 0 {
+        << EngFormSubmission{kind: ENG_FORM_NONE, url: "", content_type: "", body: "", missing_field: ""}
+    }
+    if hcore.aq_starts_with(raw, "__REQ_MISSING__:") {
+        << EngFormSubmission{kind: ENG_FORM_MISSING, url: "", content_type: "", body: "", missing_field: (*raw)[16:raw.len]}
+    }
+    if hcore.aq_starts_with(raw, "__POST_CT__|") {
+        rest := (*raw)[12:raw.len]
+        nl1 := hcore.br_index_of(&rest, "\n", 0)
+        if nl1 > 0 {
+            post_dst := rest[0:nl1]
+            rest2 := rest[nl1 + 1 : rest.len]
+            nl2 := hcore.br_index_of(&rest2, "\n", 0)
+            if nl2 >= 0 {
+                << EngFormSubmission{kind: ENG_FORM_POST, url: post_dst, content_type: rest2[0:nl2], body: rest2[nl2 + 1 : rest2.len], missing_field: ""}
+            }
+        }
+        << EngFormSubmission{kind: ENG_FORM_NONE, url: "", content_type: "", body: "", missing_field: ""}
+    }
+    if hcore.aq_starts_with(raw, "__POST__|") {
+        rest_p := (*raw)[9:raw.len]
+        bar_p := hcore.br_index_of(&rest_p, "|", 0)
+        if bar_p > 0 {
+            << EngFormSubmission{kind: ENG_FORM_POST, url: rest_p[0:bar_p], content_type: "application/x-www-form-urlencoded", body: rest_p[bar_p + 1 : rest_p.len], missing_field: ""}
+        }
+        << EngFormSubmission{kind: ENG_FORM_NONE, url: "", content_type: "", body: "", missing_field: ""}
+    }
+    << EngFormSubmission{kind: ENG_FORM_GET, url: *raw + "", content_type: "", body: "", missing_field: ""}
+}
+
+pub fn eng_http_fetch_doc(
+    url &string,
+    opts &EngFetchOpts,
+    cookies $&[]hcore.AqHttpCookie,
+    net_log $&[]hcore.AqNetLogEntry,
+    http_cache $&hnet.BrHttpCache,
+    net_rules &[]EngineNetPolicyRule
+) EngFetchResult {
+    $res := EngFetchResult{
+        ok: false, status: 0, final_url: *url + "", remote_ip: "0.0.0.0",
+        tls_verified: false, body: "", resp_hdrs: "", content_type: "",
+        charset: "UTF-8", csp: "", is_wasm: false, err_code: "",
+        hops: 0, blocked_kind: ENG_FETCH_BLOCK_NONE, set_ck_cnt: 0, has_auth: false
+    }
+    $frag := ""
+    base_in := hcore.br_split_frag(url, $&frag)
+    $method := hcore.aq_sel_s(opts.method.len > 0, opts.method + "", "GET")
+    is_init_get := method == "GET" || method == "HEAD"
+    $post_body := opts.post_body + ""
+    $post_ct := opts.content_type + ""
+    max_hops := hcore.aq_clamp_i(opts.max_redirects, 1, 12)
+    init_auth := hnet.br_extract_url_basic_auth(&base_in)
+    page_host := hcore.br_host_from_url(url)
+    is_rem_pub := hcore.br_is_remote_url(url) && !hcore.br_is_private_or_loopback_host(&page_host)
+
+    $cur_u := base_in + ""
+    $init_host := ""
+    $init_tls := false
+    $init_port := 80
+    $hops_done := 0
+    $total_sc := 0
+    $used_auth := false
+    $last_err := ""
+    $last_ip := "0.0.0.0"
+    $last_tv := false
+
+    for hop in 0:max_hops {
+        $policy_hdrs := ""
+        if !eng_eval_net_policy(net_rules, &cur_u, $&policy_hdrs) {
+            if opts.log_policy_blocks && !opts.is_private {
+                hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                    method: method + "", url: hnet.br_strip_url_userinfo(&cur_u),
+                    status: 403, remote_ip: "policy-blocked", bytes: 0,
+                    hops: hops_done, set_ck_cnt: total_sc, has_auth: false, tls_verified: false
+                })
+            }
+            res.status = 403
+            res.remote_ip = "policy-blocked"
+            res.final_url = cur_u + ""
+            res.err_code = "blocked_by_policy"
+            res.blocked_kind = ENG_FETCH_BLOCK_POLICY
+            res.hops = hops_done
+            res.set_ck_cnt = total_sc
+            << res
+        }
+        $is_tls := false
+        $host := ""
+        $port := 80
+        $path_q := "/"
+        if !hcore.br_parse_net_url(&cur_u, $&is_tls, $&host, $&port, $&path_q) {
+            last_err = "invalid_url"
+            <-
+        }
+        host_low := hcore.br_to_lower_ascii(&host)
+        if opts.block_private_net && (hcore.br_is_private_or_loopback_host(&host_low) || hnet.br_host_resolves_to_private(&host_low)) {
+            if !opts.is_private {
+                hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                    method: method + "", url: hnet.br_strip_url_userinfo(&cur_u),
+                    status: 403, remote_ip: "sandbox-blocked", bytes: 0,
+                    hops: hops_done, set_ck_cnt: total_sc, has_auth: false, tls_verified: false
+                })
+            }
+            res.status = 403
+            res.remote_ip = "sandbox-blocked"
+            res.final_url = cur_u + ""
+            res.err_code = "private_network_blocked"
+            res.blocked_kind = ENG_FETCH_BLOCK_SANDBOX
+            res.hops = hops_done
+            res.set_ck_cnt = total_sc
+            << res
+        }
+        if hop > 0 && is_rem_pub && hnet.br_host_resolves_to_private(&host_low) {
+            last_err = "blocked_private_redirect"
+            <-
+        }
+        if hop == 0 {
+            init_host = host_low + ""
+            init_tls = is_tls
+            init_port = port
+        }
+        now_ms := int(time.now() / 1000000)
+        $cond_etag := ""
+        $cond_lm := ""
+        if is_init_get && method == "GET" && opts.enable_http_cache && !opts.is_private {
+            $cache_hit := false
+            ce := hnet.br_http_cache_lookup(http_cache, &cur_u, now_ms, $&cache_hit, $&cond_etag, $&cond_lm)
+            if cache_hit {
+                res.ok = true
+                res.status = ce.status
+                res.final_url = hcore.aq_sel_s(frag.len > 0, cur_u + "#" + frag, cur_u + "")
+                res.remote_ip = "cache"
+                res.tls_verified = is_tls
+                res.resp_hdrs = ce.resp_hdrs + ""
+                res.is_wasm = hwasm.wasm_is_binary(&ce.body)
+                $has_cct := false
+                cct := hnet.br_http_hdr_lookup(&ce.resp_hdrs, &"content-type", $&has_cct)
+                $has_ccsp := false
+                ccsp := hnet.br_http_hdr_lookup(&ce.resp_hdrs, &"content-security-policy", $&has_ccsp)
+                res.content_type = cct + ""
+                res.csp = ccsp + ""
+                if res.is_wasm {
+                    res.body = ce.body + ""
+                } else {
+                    ccs := hcore.br_sniff_html_charset(&cct, &ce.body)
+                    res.charset = hcore.br_charset_display_name(&ccs)
+                    has_cbom := ce.body.len >= 3 && (ce.body[0] & 255) == 0xEF && (ce.body[1] & 255) == 0xBB && (ce.body[2] & 255) == 0xBF
+                    if ccs != "utf-8" || has_cbom {
+                        res.body = hcore.br_decode_bytes_to_utf8(&ce.body, &ccs, true)
+                    } else {
+                        res.body = ce.body + ""
+                    }
+                }
+                << res
+            }
+        }
+        if opts.offline_mode {
+            if !opts.is_private {
+                hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                    method: method + "", url: hnet.br_strip_url_userinfo(&cur_u),
+                    status: 503, remote_ip: "offline-mode", bytes: 0,
+                    hops: hops_done, set_ck_cnt: total_sc, has_auth: false, tls_verified: false
+                })
+            }
+            res.status = 503
+            res.remote_ip = "offline-mode"
+            res.final_url = cur_u + ""
+            res.err_code = "offline_mode"
+            res.blocked_kind = ENG_FETCH_BLOCK_OFFLINE
+            res.hops = hops_done
+            res.set_ck_cnt = total_sc
+            << res
+        }
+        if !opts.enable_net {
+            res.status = 0
+            res.final_url = cur_u + ""
+            res.err_code = "network disabled"
+            res.blocked_kind = ENG_FETCH_BLOCK_OFFLINE
+            << res
+        }
+        $use_auth := ""
+        if init_auth.len > 0 && host_low == init_host && port == init_port && !(init_tls && !is_tls) {
+            use_auth = init_auth + ""
+            used_auth = true
+        }
+        $extra_req := policy_hdrs + ""
+        if method == "POST" && post_ct.len > 0 && hcore.br_index_of_ci(&extra_req, "content-type:", 0) < 0 {
+            san_ct := hcore.br_sanitize_hdr_part(&post_ct)
+            if san_ct.len > 0 {
+                extra_req = "Content-Type: " + san_ct + "\r\n" + extra_req
+            }
+        }
+        if opts.custom_ua.len > 0 && hcore.br_index_of_ci(&extra_req, "user-agent:", 0) < 0 {
+            san_ua := hcore.br_sanitize_hdr_part(&opts.custom_ua)
+            if san_ua.len > 0 {
+                extra_req = "User-Agent: " + san_ua + "\r\n" + extra_req
+            }
+        }
+        if cond_etag.len > 0 {
+            extra_req = extra_req + "If-None-Match: " + cond_etag + "\r\n"
+        }
+        if cond_lm.len > 0 {
+            extra_req = extra_req + "If-Modified-Since: " + cond_lm + "\r\n"
+        }
+        $st := 0
+        $ip_s := "0.0.0.0"
+        $loc := ""
+        $err_s := ""
+        $tls_v := false
+        $resp_hdrs := ""
+        ck_hdr := hnet.br_cookie_header_for_req(cookies, &host, &path_q, is_tls, false)
+        $set_cks := []string{}
+        $body := hnet.br_tcp_request_ex(method + "", is_tls, &host, port, &path_q, &post_body, &ck_hdr, &use_auth, &extra_req, $&set_cks, $&resp_hdrs, $&st, $&ip_s, $&loc, $&err_s, $&tls_v)
+        last_tv = tls_v
+        last_ip = ip_s + ""
+        hops_done += 1
+        total_sc += set_cks.len
+        if opts.store_cookies {
+            for sci in 0:set_cks.len {
+                hnet.br_cookie_store_header_tls(cookies, &host, &set_cks[sci], true, is_tls)
+            }
+        }
+        if st == 304 && method == "GET" && opts.enable_http_cache && !opts.is_private && (cond_etag.len > 0 || cond_lm.len > 0) {
+            ce_r := hnet.br_http_cache_revalidate(http_cache, &cur_u, &resp_hdrs, now_ms)
+            if ce_r.body.len > 0 {
+                st = 200
+                body = ce_r.body + ""
+                ip_s = "cache-304"
+            }
+        }
+        if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) && loc.len > 0 {
+            next_u := hcore.br_resolve_url(&cur_u, &loc)
+            if next_u.len == 0 || !hcore.br_is_allowed_target_url_sandbox(&cur_u, &next_u, opts.block_private_net, opts.allow_file_urls) {
+                if opts.block_private_net || !opts.allow_file_urls {
+                    res.status = 403
+                    res.remote_ip = "sandbox-blocked"
+                    res.final_url = cur_u + ""
+                    res.err_code = "blocked_redirect"
+                    res.blocked_kind = ENG_FETCH_BLOCK_SANDBOX
+                    res.hops = hops_done
+                    res.set_ck_cnt = total_sc
+                    << res
+                }
+                last_err = "blocked_redirect"
+                <-
+            }
+            if method == "POST" && (st == 301 || st == 302 || st == 303) {
+                method = "GET"
+                post_body = ""
+                post_ct = ""
+            }
+            cur_u = next_u
+            ->
+        }
+        if st > 0 && (body.len > 0 || st == 204) {
+            if method == "GET" && opts.enable_http_cache && !opts.is_private && st == 200 && ip_s != "cache-304" {
+                hnet.br_http_cache_store(http_cache, &cur_u, st, &resp_hdrs, &body, now_ms, opts.is_private)
+            }
+            if !opts.is_private {
+                hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+                    method: method + "", url: hnet.br_strip_url_userinfo(&cur_u),
+                    status: st, remote_ip: ip_s + "", bytes: body.len,
+                    hops: hops_done, set_ck_cnt: total_sc,
+                    has_auth: used_auth, tls_verified: tls_v
+                })
+            }
+            res.ok = true
+            res.status = st
+            res.final_url = hcore.aq_sel_s(frag.len > 0, cur_u + "#" + frag, cur_u + "")
+            res.remote_ip = ip_s + ""
+            res.tls_verified = tls_v
+            res.resp_hdrs = resp_hdrs + ""
+            res.hops = hops_done
+            res.set_ck_cnt = total_sc
+            res.has_auth = used_auth
+            res.is_wasm = hwasm.wasm_is_binary(&body)
+            $has_ct := false
+            ct_val := hnet.br_http_hdr_lookup(&resp_hdrs, &"content-type", $&has_ct)
+            $has_csp := false
+            csp_val := hnet.br_http_hdr_lookup(&resp_hdrs, &"content-security-policy", $&has_csp)
+            res.content_type = ct_val + ""
+            res.csp = csp_val + ""
+            if res.is_wasm {
+                res.body = body
+            } else {
+                cs := hcore.br_sniff_html_charset(&ct_val, &body)
+                res.charset = hcore.br_charset_display_name(&cs)
+                has_bom := body.len >= 3 && (body[0] & 255) == 0xEF && (body[1] & 255) == 0xBB && (body[2] & 255) == 0xBF
+                if cs != "utf-8" || has_bom {
+                    res.body = hcore.br_decode_bytes_to_utf8(&body, &cs, true)
+                } else {
+                    res.body = body
+                }
+            }
+            << res
+        }
+        last_err = err_s
+        <-
+    }
+
+    if !opts.is_private {
+        hnet.br_push_net_log(net_log, hcore.AqNetLogEntry{
+            method: method + "", url: hnet.br_strip_url_userinfo(&cur_u),
+            status: 502, remote_ip: last_ip + "", bytes: 0,
+            hops: hops_done, set_ck_cnt: total_sc, has_auth: used_auth, tls_verified: last_tv
+        })
+    }
+    res.status = 502
+    res.remote_ip = last_ip + ""
+    res.tls_verified = last_tv
+    res.final_url = cur_u + ""
+    res.err_code = hcore.aq_sel_s(last_err.len > 0, last_err + "", "fetch_failed")
+    res.hops = hops_done
+    res.set_ck_cnt = total_sc
+    res.has_auth = used_auth
+    << res
+}
