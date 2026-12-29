@@ -1,0 +1,356 @@
+@main
+
+hplat #"github.com/xu-language/horizon/platform"
+hbrowser #"github.com/xu-language/horizon/browser"
+#archive/tar
+#archive/zip
+#compress/gzip
+#crypto/ed25519
+#crypto/sha256
+#encoding/base64
+#net
+#net/http
+#os
+#strconv
+#strings
+
+struct Suite {
+    passed int
+    failed int
+}
+
+fn (s $&Suite) check(cond bool, msg string) {
+    if cond {
+        s.passed += 1
+    } else {
+        s.failed += 1
+        println("  [FAIL] " + msg)
+    }
+}
+
+fn push_u16_le(dst $&string, v int) {
+    dst.push_byte(v & 255)
+    dst.push_byte((v >> 8) & 255)
+}
+
+fn push_u32_le(dst $&string, v int) {
+    dst.push_byte(v & 255)
+    dst.push_byte((v >> 8) & 255)
+    dst.push_byte((v >> 16) & 255)
+    dst.push_byte((v >> 24) & 255)
+}
+
+fn make_fake_binary(target &string, fill int) string {
+    $b := ""
+    if strings.has_prefix(target, "macos-") {
+        push_u32_le($&b, 0xfeedfacf)
+        if *target == "macos-x64" { push_u32_le($&b, 0x01000007) }
+        else { push_u32_le($&b, 0x0100000c) }
+    } else if strings.has_prefix(target, "linux-") {
+        b.push_byte(0x7f)
+        b.push_byte(69)
+        b.push_byte(76)
+        b.push_byte(70)
+        for _ in 4:18 { b.push_byte(0) }
+        if *target == "linux-arm64" { push_u16_le($&b, 183) }
+        else if *target == "linux-riscv64" { push_u16_le($&b, 243) }
+        else if *target == "linux-loongarch64" { push_u16_le($&b, 258) }
+        else { push_u16_le($&b, 62) }
+    } else if strings.has_prefix(target, "windows-") {
+        b.push_byte(77)
+        b.push_byte(90)
+        for _ in 2:0x3c { b.push_byte(0) }
+        push_u32_le($&b, 0x40)
+        b.push_byte(80)
+        b.push_byte(69)
+        b.push_byte(0)
+        b.push_byte(0)
+        if *target == "windows-arm64" { push_u16_le($&b, 0xaa64) }
+        else { push_u16_le($&b, 0x8664) }
+    }
+    while b.len < 128 { b.push_byte(fill & 255) }
+    << b
+}
+
+fn build_zip_bytes(names &[]string, bodies &[]string) string {
+    $zw := zip.new_writer()
+    for i in 0:names.len {
+        _ := zw.write_file(&names[i], &bodies[i]) >>> (e) {
+            _ := e.msg()
+            << ""
+        }
+    }
+    _ := zw.close() >>> (e) {
+        _ := e.msg()
+        << ""
+    }
+    << zw.bytes()
+}
+
+fn build_targz_bytes(names &[]string, bodies &[]string) string {
+    $tw := tar.new_writer()
+    for i in 0:names.len {
+        _ := tw.write_file(&names[i], &bodies[i], 493) >>> (e) {
+            _ := e.msg()
+            << ""
+        }
+    }
+    _ := tw.close() >>> (e) {
+        _ := e.msg()
+        << ""
+    }
+    tb := tw.bytes()
+    << gzip.compress(&tb) >>> (e) {
+        _ := e.msg()
+        << ""
+    }
+}
+
+fn try_net_close(fd int) {
+    _ := net.conn_close(fd) >>> (e) {
+        _ := e.msg()
+        <<
+    }
+}
+
+fn try_http_write(fd int, code int, ctype string, body &string) {
+    _ := http.write(fd, code, ctype, body) >>> (e) {
+        _ := e.msg()
+        <<
+    }
+}
+
+fn try_conn_read(fd int) string {
+    << net.conn_read(fd, 8192) >>> (e) {
+        _ := e.msg()
+        << ""
+    }
+}
+
+fn try_net_accept(lfd int) int {
+    << net.accept(lfd) >>> (e) {
+        _ := e.msg()
+        << -1
+    }
+}
+
+fn try_remove_all(p string) {
+    _ := os.remove_all(p) >>> (e) {
+        _ := e.msg()
+        <<
+    }
+}
+
+fn try_mkdir_all(p string) {
+    _ := os.mkdir_all(p) >>> (e) {
+        _ := e.msg()
+        <<
+    }
+}
+
+fn try_write_file(p string, data string) bool {
+    pc := p + ""
+    _ := os.write(p, data) >>> (e) {
+        println("  [FAIL] write " + pc + ": " + e.msg())
+        << false
+    }
+    << true
+}
+
+fn read_or_empty(p &string) string {
+    << os.read(*p + "") >>> (e) {
+        _ := e.msg()
+        << ""
+    }
+}
+
+fn try_http_stop(url_s string) {
+    $hc := http.new_client()
+    hc.set_timeout(2 * 1000000000)
+    _ := hc.get(url_s) >>> (e) {
+        _ := e.msg()
+        <<
+    }
+}
+
+fn mock_server(
+    lfd int,
+    ver string,
+    arch_name string,
+    good_arch string,
+    bad_arch string,
+    app_arch_name string,
+    good_app_arch string,
+    sums_txt string,
+    json_body string,
+    done_ch chan int
+) {
+    for _ in 0:40 {
+        fd := try_net_accept(lfd)
+        if fd < 0 { <- }
+        req := try_conn_read(fd)
+        lines := strings.split(&req, "\r\n")
+        $path := "/"
+        if lines.len > 0 {
+            parts := strings.split(&lines[0], " ")
+            if parts.len >= 2 { path = parts[1] + "" }
+        }
+        if path == "/__stop" {
+            ok_s := "bye"
+            try_http_write(fd, 200, "text/plain", &ok_s)
+            try_net_close(fd)
+            <-
+        } else if path == "/latest" || path == "/bad/latest" {
+            try_http_write(fd, 200, "application/json", &json_body)
+        } else if path == "/download/v" + ver + "/SHA256SUMS.txt" || path == "/SHA256SUMS.txt" ||
+                  path == "/bad/download/v" + ver + "/SHA256SUMS.txt" {
+            try_http_write(fd, 200, "text/plain", &sums_txt)
+        } else if path == "/download/v" + ver + "/" + arch_name {
+            try_http_write(fd, 200, "application/octet-stream", &good_arch)
+        } else if app_arch_name.len > 0 && path == "/download/v" + ver + "/" + app_arch_name {
+            try_http_write(fd, 200, "application/octet-stream", &good_app_arch)
+        } else if path == "/bad/download/v" + ver + "/" + arch_name {
+            try_http_write(fd, 200, "application/octet-stream", &bad_arch)
+        } else {
+            nf := "not found: " + path
+            try_http_write(fd, 404, "text/plain", &nf)
+        }
+        try_net_close(fd)
+    }
+    try_net_close(lfd)
+    done_ch <- 1
+}
+
+fn main() int {
+    $s := Suite{passed: 0, failed: 0}
+
+    s.check(hplat.updater_compare_semver(&"0.20.0", &"0.21.0") < 0, "semver 0.20.0 < 0.21.0")
+    s.check(!hplat.updater_is_cli_invocation(&["horizon", "update"]), "bare 'horizon update' not hijacked")
+    s.check(hplat.updater_is_cli_invocation(&["horizon", "self-update", "--check"]), "self-update recognized")
+    s.check(hplat.updater_is_cli_invocation(&["horizon", "--check-update"]), "--check-update recognized")
+
+    $uerr := ""
+    s.check(!hplat.updater_validate_url(&"http://evil.example/rel", false, $&uerr), "rejects remote HTTP")
+    s.check(hplat.updater_validate_url(&"http://127.0.0.1:8080/rel", false, $&uerr), "allows loopback HTTP")
+    s.check(hplat.updater_validate_url(&"https://github.com/xu-language/horizon", false, $&uerr), "allows HTTPS")
+
+    $perr := ""
+    _ := hplat.updater_sanitize_archive_rel_path(&"../escape", true, $&perr)
+    s.check(perr.len > 0, "rejects path traversal")
+
+    // Ed25519 helper check
+    priv := ed25519.generate_key() >>> (e) {
+        println("  [FAIL] keygen: " + e.msg())
+        <<< 1
+    }
+    pub_raw := ed25519.public(&priv) >>> (e) {
+        println("  [FAIL] pub: " + e.msg())
+        <<< 1
+    }
+    pub_b64 := base64.encode_to_string(pub_raw + "")
+    sample_sums := strings.repeat(&"a", 64) + "  horizon-9.9.9-macos-arm64.tar.gz\n"
+    msg_ok := hplat.UPD_SIG_DOMAIN + "\n" + sample_sums
+    sig_ok := ed25519.sign(&priv, &msg_ok) >>> (e) {
+        println("  [FAIL] sign: " + e.msg())
+        <<< 1
+    }
+    sig_ok_b64 := base64.encode_to_string(sig_ok + "")
+    bad_m := hplat.UPD_SIG_DOMAIN + "\nBAD"
+    sig_bad := ed25519.sign(&priv, &bad_m) >>> (e) {
+        println("  [FAIL] sign bad: " + e.msg())
+        <<< 1
+    }
+    sig_bad_b64 := base64.encode_to_string(sig_bad + "")
+    s.check(hplat.updater_verify_sums_ed25519(&sample_sums, &sig_ok_b64, &pub_b64), "accepts valid Ed25519 sig")
+    s.check(!hplat.updater_verify_sums_ed25519(&sample_sums, &sig_bad_b64, &pub_b64), "rejects tampered Ed25519 sig")
+
+    // Loopback HTTP end-to-end check, tamper reject, atomic apply, rollback, macOS .app swap
+    tgt := hplat.updater_current_target_triple()
+    ver := "9.9.9"
+    arch_name := hplat.updater_portable_archive_for(&ver, &tgt)
+    $bin_name := "horizon"
+    if strings.has_prefix(&tgt, "windows-") { bin_name = "horizon.exe" }
+    old_b := make_fake_binary(&tgt, 0x41)
+    new_b := make_fake_binary(&tgt, 0x5A)
+    names := ["horizon-" + ver + "-" + tgt + "/" + bin_name]
+    bodies := [new_b + ""]
+    $good_arch := ""
+    if strings.has_suffix(&arch_name, ".zip") {
+        good_arch = build_zip_bytes(&names, &bodies)
+    } else {
+        good_arch = build_targz_bytes(&names, &bodies)
+    }
+    bad_arch := good_arch + "CORRUPT"
+    good_sha_raw := sha256.sum256(good_arch + "")
+    good_sha := strings.to_lower(&good_sha_raw)
+    app_arch_name := hplat.updater_macos_app_archive_for(&ver, &tgt)
+    $good_app := ""
+    $sums_txt := good_sha + "  " + arch_name + "\n"
+    if app_arch_name.len > 0 {
+        an := ["Horizon.app/Contents/MacOS/horizon", "Horizon.app/Contents/Info.plist"]
+        ab := [new_b + "", "<plist/>"]
+        good_app = build_targz_bytes(&an, &ab)
+        asha_raw := sha256.sum256(good_app + "")
+        asha := strings.to_lower(&asha_raw)
+        sums_txt = sums_txt + asha + "  " + app_arch_name + "\n"
+    }
+    json_body := "{\"tag_name\":\"v" + ver + "\",\"assets\":[]}"
+
+    $ln := net.listen_on("tcp", "127.0.0.1:0") >>> (e) {
+        println("  [FAIL] listen: " + e.msg())
+        <<< 1
+    }
+    srv_addr := ln.addr()
+    lfd := ln.detach_fd()
+    done_ch := chan int{cap: 1}
+    xu mock_server(lfd, ver + "", arch_name + "", good_arch + "", bad_arch + "", app_arch_name + "", good_app + "", sums_txt + "", json_body + "", done_ch)
+
+    base_url := "http://" + srv_addr
+    bad_url := "http://" + srv_addr + "/bad"
+    tmp_dir := "/tmp/horizon_upd_test_" + strconv.itoa(os.getpid())
+    try_remove_all(tmp_dir + "")
+    try_mkdir_all(tmp_dir + "")
+    dst_b := tmp_dir + "/" + bin_name
+    s.check(try_write_file(dst_b + "", old_b + ""), "seed fake horizon bin")
+
+    $e_chk := ""
+    info := hplat.updater_check_sync(&"", &base_url, &"", false, false, $&e_chk)
+    s.check(e_chk.len == 0 && info.update_available && info.latest_version == ver, "check_sync discovers v9.9.9")
+    j_info := hplat.updater_encode_info_json(&info)
+    s.check(strings.contains(&j_info, "\"ok\":true"), "info JSON conforms to Contract v1")
+
+    $e_bad := ""
+    _ := hplat.updater_apply_sync(&"", &bad_url, &"", &tmp_dir, false, false, false, $&e_bad)
+    s.check(strings.contains(&e_bad, "SHA-256") && read_or_empty(&dst_b) == old_b, "tampered archive rejected before extraction")
+
+    $e_ap := ""
+    res := hplat.updater_apply_sync(&"", &base_url, &"", &tmp_dir, false, false, false, $&e_ap)
+    s.check(e_ap.len == 0 && read_or_empty(&dst_b) == new_b, "atomic apply replaces horizon")
+
+    $e_rb := ""
+    rb := hplat.updater_rollback_sync(&tmp_dir, $&e_rb)
+    s.check(e_rb.len == 0 && rb == dst_b && read_or_empty(&dst_b) == old_b, "rollback restores horizon bit-for-bit")
+
+    if app_arch_name.len > 0 {
+        fake_app := tmp_dir + "/Horizon.app"
+        fake_macos := fake_app + "/Contents/MacOS"
+        fake_bin := fake_macos + "/horizon"
+        try_mkdir_all(fake_macos + "")
+        s.check(try_write_file(fake_bin + "", old_b + ""), "seed fake Horizon.app")
+        $e_app := ""
+        ares := hplat.updater_apply_sync(&"", &base_url, &"", &tmp_dir, true, false, false, $&e_app)
+        s.check(e_app.len == 0 && ares.app_bundle_updated && read_or_empty(&fake_bin) == new_b, "macOS Horizon.app swapped atomically")
+    }
+
+    try_http_stop(base_url + "/__stop")
+    _ := <- done_ch
+    try_remove_all(tmp_dir + "")
+
+    // Settings HTML contains Software Updates card
+    html := hbrowser.aq_default_settings_html()
+    s.check(strings.contains(&html, "horizon://settings?update=check") && strings.contains(&html, "Horizon v0.21.0"), "horizon://settings renders update controls")
+
+    println("[HORIZON UPDATER TESTS] passed=" + str(s.passed) + " failed=" + str(s.failed))
+    if s.failed > 0 { <<< 1 }
+    << 0
+}

@@ -40,6 +40,7 @@ struct CliArgs {
     user_script_paths []string
     user_style_paths []string
     ext_dirs []string
+    open_updates bool
     exit_early bool
     exit_code int
 }
@@ -52,6 +53,11 @@ fn print_help() {
     println("  -h, --help                Show this help and exit")
     println("  -v, -V, --version         Print Horizon version and exit")
     println("  --caps                    Print platform & media capabilities and exit")
+    println("  self-update [options]     SHA-256 verified self-update (--check, --rollback, --mirror, --json)")
+    println("  --check-update            Check for a newer Horizon release")
+    println("  --update                  Download and install latest verified release")
+    println("  --rollback-update         Restore previous Horizon binary/.app from .prev backup")
+    println("  --updates                 Open Horizon Settings at the Software Update section")
     println("  --profile-dir <dir>       Override browser profile/data directory")
     println("  --locale <loc>            UI language: en-US, zh-CN, ja-JP")
     println("")
@@ -95,7 +101,7 @@ fn print_help() {
     println("  --serve-stdio             Run NDJSON stdio RPC server (Horizon, CDP, BiDi)")
     println("  --host-bridge             Enable window.horizon.postMessage bridge")
     println("")
-    println("Environment: HORIZON_LOCALE, HORIZON_PROFILE_DIR, HORIZON_ASSETS")
+    println("Environment: HORIZON_LOCALE, HORIZON_PROFILE_DIR, HORIZON_ASSETS, HORIZON_UPDATE_MIRROR, HORIZON_UPDATE_ED25519_PUB")
     println("Examples:")
     println("  horizon https://xulang.org")
     println("  horizon ./page.html")
@@ -153,6 +159,7 @@ fn cli_fail(cfg $&CliArgs, is_rpc bool, msg string) CliArgs {
         user_script_paths: []string{},
         user_style_paths: []string{},
         ext_dirs: []string{},
+        open_updates: false,
         exit_early: true,
         exit_code: 2
     }
@@ -217,6 +224,7 @@ fn parse_cli_args(is_xuos bool) CliArgs {
         user_script_paths: []string{},
         user_style_paths: []string{},
         ext_dirs: []string{},
+        open_updates: false,
         exit_early: false,
         exit_code: 0
     }
@@ -303,6 +311,8 @@ fn parse_cli_args(is_xuos bool) CliArgs {
             cfg.is_headless = true
         } else if arg == "--offline" {
             cfg.cli_offline = true
+        } else if arg == "--updates" {
+            cfg.open_updates = true
         } else if arg == "--host-bridge" {
             cfg.cli_host_bridge = true
         } else if arg == "--theme" || arg == "--block-url" || arg == "--profile-dir" || arg == "--locale" ||

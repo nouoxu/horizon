@@ -428,6 +428,8 @@ pub struct BrowserPrefs {
     pub status_bar bool
     pub theme_mode string
     pub locale string
+    pub update_mirror string
+    pub auto_check_updates bool
     pub hz_keys []string
     pub hz_vals []int
 }
@@ -453,6 +455,7 @@ pub fn br_prefs_load() BrowserPrefs {
     $p := BrowserPrefs{
         restore_session: false, zoom_pct: 100, search_engine: "ddg", ua_preset: "horizon",
         bm_mode: HZ_BM_MODE_AUTO, status_bar: false, theme_mode: "", locale: "",
+        update_mirror: "", auto_check_updates: false,
         hz_keys: []string{}, hz_vals: []int{}
     }
     raw := hplat.try_read(hnet.br_tmp_path("horizon_prefs.txt"), "")
@@ -488,9 +491,14 @@ pub fn br_prefs_load() BrowserPrefs {
         }
         if digits > 0 { p.zoom_pct = hcore.aq_clamp_i(zval, 75, 150) }
     }
+    if hcore.br_index_of(&raw, "auto_check_updates=1", 0) >= 0 { p.auto_check_updates = true }
     lines := strings.split(&raw, "\n")
     for i in 0:lines.len {
         tr := strings.trim_space(&lines[i])
+        if hcore.aq_starts_with(&tr, "update_mirror=") {
+            p.update_mirror = strings.trim_space(&tr[14:tr.len])
+            ->
+        }
         if !hcore.aq_starts_with(&tr, "host_zoom=") { -> }
         rest := tr[10:tr.len]
         $last_col := -1
@@ -527,6 +535,10 @@ pub fn br_prefs_save_struct(p &BrowserPrefs) {
     if p.locale == "en-US" || p.locale == "zh-CN" || p.locale == "ja-JP" {
         loc_line = "locale=" + p.locale + "\n"
     }
+    $upd_lines := hcore.aq_sel_s(p.auto_check_updates, "auto_check_updates=1\n", "auto_check_updates=0\n")
+    if p.update_mirror.len > 0 {
+        upd_lines = upd_lines + "update_mirror=" + p.update_mirror + "\n"
+    }
     $body := hcore.aq_sel_s(p.restore_session, "restore_session=1\n", "restore_session=0\n") +
         "zoom_pct=" + str(zp) + "\n" +
         "search_engine=" + use_e + "\n" +
@@ -534,7 +546,8 @@ pub fn br_prefs_save_struct(p &BrowserPrefs) {
         "bookmarks_bar=" + bm_s + "\n" +
         "status_bar=" + sb_s + "\n" +
         th_line +
-        loc_line
+        loc_line +
+        upd_lines
     n := hcore.aq_min_i(p.hz_keys.len, p.hz_vals.len)
     for i in 0:n {
         if p.hz_keys[i].len > 0 {
@@ -546,6 +559,18 @@ pub fn br_prefs_save_struct(p &BrowserPrefs) {
 
 pub fn br_pref_locale() string {
     << br_prefs_load().locale
+}
+
+pub fn br_pref_set_auto_check_updates(on bool) {
+    $p := br_prefs_load()
+    p.auto_check_updates = on
+    br_prefs_save_struct(&p)
+}
+
+pub fn br_pref_set_update_mirror(mirror string) {
+    $p := br_prefs_load()
+    p.update_mirror = strings.trim_space(&mirror)
+    br_prefs_save_struct(&p)
 }
 
 pub fn br_pref_set_locale(loc string) {

@@ -1,0 +1,136 @@
+@"github.com/xu-language/horizon/browser"
+
+hcore #"github.com/xu-language/horizon/core"
+hi18n #"github.com/xu-language/horizon/i18n"
+hplat #"github.com/xu-language/horizon/platform"
+#strings
+
+pub const HZ_UPD_IDLE = 0
+pub const HZ_UPD_CHECKING = 1
+pub const HZ_UPD_UP_TO_DATE = 2
+pub const HZ_UPD_AVAILABLE = 3
+pub const HZ_UPD_INSTALLING = 4
+pub const HZ_UPD_INSTALLED = 5
+pub const HZ_UPD_ROLLING_BACK = 6
+pub const HZ_UPD_ROLLED_BACK = 7
+pub const HZ_UPD_ERROR = 8
+
+pub fn (d $&AqDesktop) br_poll_update_events() bool {
+    ev := hplat.update_task_poll($&d.upd_task)
+    if ev.kind == hplat.UPD_EV_NONE { << false }
+    if ev.kind == hplat.UPD_EV_CHECK_OK {
+        d.upd_info = hplat.clone_update_info(&ev.info)
+        if d.upd_info.update_available {
+            d.upd_state = HZ_UPD_AVAILABLE
+            d.upd_msg = "v" + d.upd_info.latest_version + " (" + d.upd_info.archive_name + ")"
+            d.show_hud("Update available: Horizon v" + d.upd_info.latest_version)
+        } else {
+            d.upd_state = HZ_UPD_UP_TO_DATE
+            d.upd_msg = "v" + d.upd_info.current_version
+            d.show_hud("Horizon is up to date (v" + d.upd_info.current_version + ")")
+        }
+    } else if ev.kind == hplat.UPD_EV_CHECK_ERR {
+        d.upd_state = HZ_UPD_ERROR
+        d.upd_msg = ev.error_msg + ""
+        d.show_hud("Update check failed")
+    } else if ev.kind == hplat.UPD_EV_APPLY_OK {
+        d.upd_result = hplat.clone_update_apply_result(&ev.result)
+        d.upd_state = HZ_UPD_INSTALLED
+        d.upd_msg = d.upd_result.from_version + " -> " + d.upd_result.to_version
+        d.show_hud("Updated to Horizon v" + d.upd_result.to_version + " — restart to finish")
+    } else if ev.kind == hplat.UPD_EV_APPLY_ERR {
+        d.upd_state = HZ_UPD_ERROR
+        d.upd_msg = ev.error_msg + ""
+        d.show_hud("Update install failed")
+    } else if ev.kind == hplat.UPD_EV_ROLLBACK_OK {
+        d.upd_state = HZ_UPD_ROLLED_BACK
+        d.upd_msg = ev.restored_path + ""
+        d.show_hud("Rolled back Horizon from .prev backup")
+    } else if ev.kind == hplat.UPD_EV_ROLLBACK_ERR {
+        d.upd_state = HZ_UPD_ERROR
+        d.upd_msg = ev.error_msg + ""
+        d.show_hud("Rollback failed")
+    }
+    d.invalidate_scene()
+    << true
+}
+
+pub fn (d $&AqDesktop) br_start_update_check() {
+    if xu_target_os() == 6 {
+        d.upd_state = HZ_UPD_ERROR
+        d.upd_msg = "Unavailable on xuos freestanding target"
+        d.show_hud(d.upd_msg + "")
+        <<
+    }
+    prefs := br_prefs_load()
+    if hplat.update_task_start_check($&d.upd_task, &prefs.update_mirror, false) {
+        d.upd_state = HZ_UPD_CHECKING
+        d.upd_msg = ""
+        d.show_hud("Checking for Horizon updates...")
+    }
+}
+
+pub fn (d $&AqDesktop) br_start_update_install() {
+    if xu_target_os() == 6 {
+        d.upd_state = HZ_UPD_ERROR
+        d.upd_msg = "Unavailable on xuos freestanding target"
+        d.show_hud(d.upd_msg + "")
+        <<
+    }
+    prefs := br_prefs_load()
+    if hplat.update_task_start_apply($&d.upd_task, &prefs.update_mirror, false, false) {
+        d.upd_state = HZ_UPD_INSTALLING
+        d.upd_msg = ""
+        d.show_hud("Downloading & verifying Horizon update...")
+    }
+}
+
+pub fn (d $&AqDesktop) br_start_update_rollback() {
+    if xu_target_os() == 6 {
+        d.upd_state = HZ_UPD_ERROR
+        d.upd_msg = "Unavailable on xuos freestanding target"
+        d.show_hud(d.upd_msg + "")
+        <<
+    }
+    if hplat.update_task_start_rollback($&d.upd_task) {
+        d.upd_state = HZ_UPD_ROLLING_BACK
+        d.upd_msg = ""
+        d.show_hud("Rolling back Horizon...")
+    }
+}
+
+pub fn br_update_card_html(loc &string) string {
+    prefs := br_prefs_load()
+    tgt := hplat.updater_current_target_triple()
+    ver := hplat.HORIZON_VERSION
+    $src_lbl := "github:" + hplat.GITHUB_REPO
+    if prefs.update_mirror.len > 0 { src_lbl = prefs.update_mirror + "" }
+    empty := ""
+    has_bak := hplat.updater_has_rollback_backup(&empty)
+    auto_ctrl := hz_pill_link("horizon://settings?update=auto_toggle", hi18n.br_i18n_tr(loc, "upd.auto_check"), prefs.auto_check_updates)
+    $act_row := hz_act_link("horizon://settings?update=check", hi18n.br_i18n_tr(loc, "upd.btn_check"), false) +
+        hz_act_link("horizon://settings?update=install", hi18n.br_i18n_tr(loc, "upd.btn_install"), false)
+    if has_bak {
+        act_row = act_row + hz_act_link("horizon://settings?update=rollback", hi18n.br_i18n_tr(loc, "upd.btn_rollback"), true)
+    }
+    mir_val := hcore.br_html_escape(&src_lbl)
+    cli_val := "horizon self-update --check  |  horizon self-update --rollback"
+    $mir_clear := ""
+    if prefs.update_mirror.len > 0 {
+        mir_clear = hz_act_link("horizon://settings?update=mirror_clear", hi18n.br_i18n_tr(loc, "upd.btn_clear_mirror"), true)
+    }
+    << hcore.br_tag("h2", hi18n.br_i18n_tr(loc, "upd.sec_title")) + hcore.br_tag_cls("div", "hz-panel-tight",
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_version")) + hcore.br_tag_cls("div", "hz-set-ctrl",
+            hcore.br_tag_cls("span", "hz-mono", "Horizon v" + ver) +
+            hcore.br_tag_cls("span", "hz-badge", tgt) +
+            hcore.br_tag_cls("span", "hz-muted", hi18n.br_i18n_tr(loc, "upd.security_hint"))
+        )) +
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_actions")) + hcore.br_tag_cls("div", "hz-set-ctrl", act_row)) +
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_source")) + hcore.br_tag_cls("div", "hz-set-ctrl",
+            hcore.br_tag_cls("span", "hz-mono", mir_val) + auto_ctrl + mir_clear
+        )) +
+        hcore.br_tag_cls("div", "hz-set-row-last", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_cli")) + hcore.br_tag_cls("div", "hz-set-ctrl",
+            hcore.br_tag_cls("span", "hz-mono", cli_val)
+        ))
+    )
+}

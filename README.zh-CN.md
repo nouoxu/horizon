@@ -61,6 +61,8 @@ make build
 ./build/horizon --serve-stdio   # 多上下文/多页面 NDJSON stdio RPC 服务（见 RPC_PROTOCOL.zh-CN.md）
 ./build/horizon --headless --viewport-only --tablet --user-agent "CustomApp/1.0" --screenshot build/tablet.png "https://xulang.org/"
 ./build/horizon --headless --profile-dir /tmp/my-profile horizon://settings
+./build/horizon self-update --check          # SHA-256 校验更新（支持可选 Ed25519 签名）
+./build/horizon self-update --rollback       # 从 .prev 备份回滚上一版本
 
 # 示例、测试、静态交叉检查、独立性校验与打包
 make example

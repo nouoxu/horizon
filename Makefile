@@ -46,6 +46,7 @@ screenshot: $(HOST_BIN)
 
 test: xuui-test
 	$(XU) run tests/browser_test.xu
+	$(XU) run tests/updater_test.xu
 
 xuui-test:
 	$(XU) check examples/xuui_webview.xu

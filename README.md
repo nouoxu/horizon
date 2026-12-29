@@ -47,6 +47,8 @@ make build
 ./build/horizon --version
 ./build/horizon --caps
 ./build/horizon --smoke
+./build/horizon self-update --check          # SHA-256 verified (+ optional Ed25519)
+./build/horizon self-update --rollback       # Restore previous binary/.app from .prev backup
 
 # Launch GUI (desktop) or built-in WebRTC demo
 ./build/horizon

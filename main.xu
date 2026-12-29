@@ -11,7 +11,7 @@ hbrowser #"github.com/xu-language/horizon/browser"
 #strings
 
 fn print_version() {
-    println("Horizon 0.20.0")
+    println("Horizon 0.21.0")
 }
 
 fn cli_file_exists(path string) bool {
@@ -64,6 +64,13 @@ fn cli_read_required_file(path &string, label string, is_rpc bool) string {
 
 fn main() int {
     is_xuos := xu_target_os() == 6
+    if !is_xuos {
+        raw_argv := os.args()
+        if hplat.updater_is_cli_invocation(&raw_argv) {
+            prefs := hbrowser.br_prefs_load()
+            << hplat.updater_run_cli(&raw_argv, &prefs.update_mirror)
+        }
+    }
     hplat.platform_warm_desktop_stack()
     cli := parse_cli_args(is_xuos)
     if cli.exit_early {
@@ -99,6 +106,8 @@ fn main() int {
         }
         if cli.cli_url.len > 0 {
             start_url = cli_resolve_start_url(&cli.cli_url)
+        } else if cli.open_updates {
+            start_url = "horizon://settings"
         } else {
             start_url = strings.trim_space(&hplat.try_read(hnet.br_tmp_path("browser_url.txt"), "horizon://home"))
             if start_url.len == 0 { start_url = "horizon://home" }
