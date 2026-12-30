@@ -213,7 +213,7 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
     my := ctx.my
     left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
     if br_has_window_controls() {
-        hgfx.aq_draw_win_controls_policy(base, wx, wy, 0, active, mx, my, &d.win_ctrl_policy, d.window_pinned, d.window_maximized, &d.logo_img)
+        hgfx.aq_draw_win_controls_policy_themed(base, wx, wy, 0, active, th.dark, mx, my, &d.win_ctrl_policy, d.window_pinned, d.window_maximized, &d.logo_img)
     } else {
         min_x := wx + ww - 102
         max_x := wx + ww - 70
@@ -1339,17 +1339,11 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         d.br_alert_modal_rect_ex($&ax, $&ay, $&aw, $&ah)
         ui_draw_surface_card(base, ax, ay, aw, ah, 12.0, th.bg_elevated, th.border_strong, th.popover_alpha, th.shadow_alpha)
         cl_hov := mx >= ax + 10 && mx <= ax + 32 && my >= ay + 8 && my <= ay + 30
+        cl_fill := hcore.aq_sel_i(th.dark, hcore.aq_sel_i(cl_hov, 0xFF5F57, 0xC94A44), hcore.aq_sel_i(cl_hov, 0xE5433B, 0xED6A63))
+        hgfx.aq_fill_shaded_quad_tile(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, 15, cl_fill)
         if cl_hov {
-            hgfx.aq_fill_rrect(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, 0xFF5F57, 255)
-            hgfx.aq_stroke_rrect(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, 1.0, 0xE0443E, 235)
             hgfx.aq_draw_seg(base, f64(ax) + 17.5, f64(ay) + 15.5, f64(ax) + 24.5, f64(ay) + 22.5, 1.4, 0x4D0000, 240)
             hgfx.aq_draw_seg(base, f64(ax) + 24.5, f64(ay) + 15.5, f64(ax) + 17.5, f64(ay) + 22.5, 1.4, 0x4D0000, 240)
-        } else {
-            idle_bg := hcore.aq_sel_i(th.dark, 0x71717A, 0xA1A1AA)
-            idle_gly := hcore.aq_sel_i(th.dark, 0x18181B, 0x27272A)
-            hgfx.aq_fill_rrect(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, idle_bg, 255)
-            hgfx.aq_draw_seg(base, f64(ax) + 17.5, f64(ay) + 15.5, f64(ax) + 24.5, f64(ay) + 22.5, 1.35, idle_gly, 230)
-            hgfx.aq_draw_seg(base, f64(ax) + 24.5, f64(ay) + 15.5, f64(ax) + 17.5, f64(ay) + 22.5, 1.35, idle_gly, 230)
         }
         al_hdr := hi18n.br_i18n_tr(&al_loc, "alert.title")
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + 40), f64(ay + 12), 13.0, th.ink_primary, 255, true, &al_hdr, ax + 38, ay + 8, ax + aw - 12, ay + 32)
