@@ -1,4 +1,4 @@
-HOST_XU_ROOT ?= $(abspath ../xu)
+HOST_XU_ROOT ?= $(if $(wildcard ../xu/bin/xu),$(abspath ../xu),$(abspath ../../ripetap/xu))
 HOST_XU_BIN := $(HOST_XU_ROOT)/bin/xu
 ifeq ($(origin XU), undefined)
 ifneq ($(wildcard $(HOST_XU_BIN)),)
@@ -156,6 +156,6 @@ clean:
 
 .PHONY: site site-serve
 site:
-	python3 ../website/site-kit/build.py --repo . --output site/dist
+	python3 $(if $(wildcard ../website/site-kit/build.py),../website/site-kit/build.py,../../ripetap/website/site-kit/build.py) --repo . --output site/dist
 site-serve: site
 	python3 -m http.server 8090 --bind 127.0.0.1 --directory site/dist

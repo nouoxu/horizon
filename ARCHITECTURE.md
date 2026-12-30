@@ -1,6 +1,6 @@
 # Horizon Architecture
 
-Horizon is structured as a standalone, strictly acyclic pure-Xu codebase (`github.com/xu-language/horizon`) designed for both full desktop/OS browser shells and chrome-free embedded headless/mobile WebViews.
+Horizon is structured as a standalone, strictly acyclic pure-Xu codebase (`github.com/nouoxu/horizon`) designed for both full desktop/OS browser shells and chrome-free embedded headless/mobile WebViews.
 
 ## 1. Layering & Acyclic Package DAG
 

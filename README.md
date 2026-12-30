@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-Standalone pure-Xu web browser and embeddable WebView engine (`github.com/xu-language/horizon`) with zero external repository dependencies and multi-platform support across **macOS** (`arm64` / `x64`), **Linux** (`x64`), **Windows** (`x64`), **XUOS** (`xuos-x64` / `xuos-arm64`), and chrome-free **Headless / Mobile / Embedded WebView** targets.
+Standalone pure-Xu web browser and embeddable WebView engine (`github.com/nouoxu/horizon`) with zero external repository dependencies and multi-platform support across **macOS** (`arm64` / `x64`), **Linux** (`x64`), **Windows** (`x64`), **XUOS** (`xuos-x64` / `xuos-arm64`), and chrome-free **Headless / Mobile / Embedded WebView** targets.
 
 ## Multi-Platform & Multi-End Matrix
 
@@ -85,8 +85,8 @@ make package-macos-app   # on macOS
 ```xu
 @main
 
-hplat #"github.com/xu-language/horizon/platform"
-hengine #"github.com/xu-language/horizon/engine"
+hplat #"github.com/nouoxu/horizon/platform"
+hengine #"github.com/nouoxu/horizon/engine"
 
 fn main() int {
     $fonts := hengine.engine_fonts_load(false) >>> (err) { << 1 }

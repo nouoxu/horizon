@@ -71,7 +71,7 @@ def main() -> int:
         "img": {"net", "dom", "style", "js", "engine", "browser"},
         "engine": {"browser"},
     }
-    imp_re = re.compile(r'#"github\.com/xu-language/horizon/([^"]+)"')
+    imp_re = re.compile(r'#"github\.com/nouoxu/horizon/([^"]+)"')
     for p in sorted(scan_paths):
         if p.suffix != ".xu":
             continue
