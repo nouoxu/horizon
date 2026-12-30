@@ -411,7 +411,8 @@ fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int
         d.br.dom_canvas_drag = false
         d.br.drag_sel = false
         _ := d.br_clear_page_hover(mods)
-        if mx >= ax + aw - 88 && mx <= ax + aw - 14 && my >= ay + ah - 36 && my <= ay + ah - 12 {
+        if (mx >= ax + 10 && mx <= ax + 32 && my >= ay + 8 && my <= ay + 30) ||
+           (mx >= ax + aw - 88 && mx <= ax + aw - 14 && my >= ay + ah - 36 && my <= ay + ah - 12) {
             d.br.alert_open = false
             d.invalidate_win_content(5)
         }
@@ -680,22 +681,23 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
     ww := w.w
     *handled = true
     if my <= wy + 38 {
-        if (btn_mask & 2) != 0 && my >= wy + 6 && my <= wy + 35 && mx >= wx + br_tab_left_inset() {
+        left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
+        if (btn_mask & 2) != 0 && my >= wy + 6 && my <= wy + 35 && mx >= wx + left_inset {
             for ti in 0:d.br.tabs.len {
                 $tx := 0
                 $tw := 0
-                br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
+                br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
                 if mx >= tx && mx <= tx + tw {
                     d.br_open_ctx_menu(2, mx, my, ti, "", -1)
                     << 1
                 }
             }
         }
-        if my >= wy + 6 && my <= wy + 35 && mx >= wx + br_tab_left_inset() {
+        if my >= wy + 6 && my <= wy + 35 && mx >= wx + left_inset {
             for ti in 0:d.br.tabs.len {
                 $tx := 0
                 $tw := 0
-                br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
+                br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
                 if mx >= tx && mx <= tx + tw {
                     if !d.br.tabs[ti].pinned && mx >= tx + tw - 24 {
                         d.browser_close_tab(ti)
@@ -709,7 +711,7 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
                     << 1
                 }
             }
-            plus_x := br_tab_strip_end_x(&d.br.tabs, wx, ww) + 2
+            plus_x := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, left_inset) + 2
             if mx >= plus_x && mx <= plus_x + 26 {
                 d.browser_new_tab("horizon://home")
                 << 1
@@ -1947,10 +1949,11 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
         dx_t := mx - d.br.tab_drag_start_x
         if dx_t >= 14 || dx_t <= -14 {
             $tgt_ti := -1
+            left_inset_td := br_tab_left_inset_for(&d.win_ctrl_policy)
             for ti_td in 0:d.br.tabs.len {
                 $tx_td := 0
                 $tw_td := 0
-                br_tab_rect(&d.br.tabs, w.x, w.w, ti_td, $&tx_td, $&tw_td)
+                br_tab_rect_for(&d.br.tabs, w.x, w.w, ti_td, left_inset_td, $&tx_td, $&tw_td)
                 if mx >= tx_td && mx <= tx_td + tw_td {
                     tgt_ti = ti_td
                     <-

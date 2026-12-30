@@ -1,0 +1,170 @@
+@"github.com/nouoxu/horizon/platform"
+$windows
+
+#ffi
+
+const KEY_HORIZON_WIN_HOOK = "horizon.platform.win.hook"
+const HWH_HWND = 0
+const HWH_PREV = 8
+const HWH_GET_WR = 16
+const HWH_CALL = 24
+const HWH_IS_ZOOM = 32
+const HWH_SHOW = 40
+const HWH_SIZE = 64
+
+extern "C" {
+    fn hw_get_active(fp c_ptr) c_ptr = dynamic
+    fn hw_get_wr(fp c_ptr, hwnd c_ptr, rect c_ptr) i32 = dynamic
+    fn hw_set_wlp(fp c_ptr, hwnd c_ptr, idx c_int, val c_ptr) c_ptr = dynamic
+    fn hw_call_wp(fp c_ptr, prev c_ptr, hwnd c_ptr, msg u32, wp u64, lp i64) i64 = dynamic
+    fn hw_is_zoomed(fp c_ptr, hwnd c_ptr) i32 = dynamic
+    fn hw_show_win(fp c_ptr, hwnd c_ptr, cmd c_int) i32 = dynamic
+    fn hw_set_win_pos(fp c_ptr, hwnd c_ptr, after c_ptr, x c_int, y c_int, cx c_int, cy c_int, flags u32) i32 = dynamic
+}
+
+fn hw_read_i32(p c_ptr, off int) int {
+    unsafe {
+        $v := int(ffi.read_u8(p, off)) |
+              (int(ffi.read_u8(p, off + 1)) << 8) |
+              (int(ffi.read_u8(p, off + 2)) << 16) |
+              (int(ffi.read_u8(p, off + 3)) << 24)
+        if (v & 0x80000000) != 0 { v = v - 0x100000000 }
+        << v
+    }
+}
+
+fn hw_lp_low_i16(lp i64) int {
+    v := int(lp & i64(0xFFFF))
+    if (v & 0x8000) != 0 { << v - 65536 }
+    << v
+}
+
+fn hw_lp_high_i16(lp i64) int {
+    v := int((lp >> 16) & i64(0xFFFF))
+    if (v & 0x8000) != 0 { << v - 65536 }
+    << v
+}
+
+fn hw_wndproc(hwnd c_ptr, msg u32, wp u64, lp i64) i64 {
+    unsafe {
+        b := ffi.process_slot_get_or_alloc(&KEY_HORIZON_WIN_HOOK, HWH_SIZE)
+        if !ffi.is_null(b) {
+            if int(msg) == 0x0084 {
+                wr_fn := ffi.read_ptr(b, HWH_GET_WR)
+                if !ffi.is_null(wr_fn) {
+                    rc := ffi.calloc(16)
+                    if !ffi.is_null(rc) {
+                        if hw_get_wr(wr_fn, hwnd, rc) != i32(0) {
+                            lx := hw_lp_low_i16(lp) - hw_read_i32(rc, 0)
+                            ly := hw_lp_high_i16(lp) - hw_read_i32(rc, 4)
+                            ffi.free(rc)
+                            pol := platform_win_ctrl_policy()
+                            if ly >= 0 && ly < 38 && lx >= 0 && lx < win_ctrl_nchittest_right(&pol) {
+                                << 1
+                            }
+                        } else {
+                            ffi.free(rc)
+                        }
+                    }
+                }
+            }
+            prev := ffi.read_ptr(b, HWH_PREV)
+            call_fn := ffi.read_ptr(b, HWH_CALL)
+            if !ffi.is_null(prev) && !ffi.is_null(call_fn) {
+                << hw_call_wp(call_fn, prev, hwnd, msg, wp, lp)
+            }
+        }
+        << 0
+    }
+}
+
+pub fn host_native_configure_window(w_px int, h_px int) {
+    _ := w_px
+    _ := h_px
+    unsafe {
+        u32d := ffi.dlopen(&"user32.dll")
+        if ffi.is_null(u32d) { << }
+        p_act := ffi.dlsym(u32d, &"GetActiveWindow")
+        p_swl := ffi.dlsym(u32d, &"SetWindowLongPtrW")
+        p_call := ffi.dlsym(u32d, &"CallWindowProcW")
+        p_wr := ffi.dlsym(u32d, &"GetWindowRect")
+        p_iz := ffi.dlsym(u32d, &"IsZoomed")
+        p_sw := ffi.dlsym(u32d, &"ShowWindow")
+        if ffi.is_null(p_act) || ffi.is_null(p_swl) || ffi.is_null(p_call) || ffi.is_null(p_wr) { << }
+        hwnd := hw_get_active(p_act)
+        if ffi.is_null(hwnd) { << }
+        b := ffi.process_slot_get_or_alloc(&KEY_HORIZON_WIN_HOOK, HWH_SIZE)
+        if ffi.is_null(b) || ffi.read_ptr(b, HWH_HWND) == hwnd { << }
+        ffi.write_ptr(b, HWH_GET_WR, p_wr)
+        ffi.write_ptr(b, HWH_CALL, p_call)
+        ffi.write_ptr(b, HWH_IS_ZOOM, p_iz)
+        ffi.write_ptr(b, HWH_SHOW, p_sw)
+        prev := hw_set_wlp(p_swl, hwnd, i32(-4), c_callback(hw_wndproc))
+        ffi.write_ptr(b, HWH_HWND, hwnd)
+        ffi.write_ptr(b, HWH_PREV, prev)
+    }
+}
+
+fn hw_target_hwnd() c_ptr {
+    unsafe {
+        b := ffi.process_slot_get(&KEY_HORIZON_WIN_HOOK)
+        if !ffi.is_null(b) {
+            h := ffi.read_ptr(b, HWH_HWND)
+            if !ffi.is_null(h) { << h }
+        }
+        u32d := ffi.dlopen(&"user32.dll")
+        if ffi.is_null(u32d) { << ffi.null() }
+        p_act := ffi.dlsym(u32d, &"GetActiveWindow")
+        if ffi.is_null(p_act) { << ffi.null() }
+        << hw_get_active(p_act)
+    }
+}
+
+pub fn host_native_toggle_maximize_override(out_max $&bool) bool {
+    *out_max = false
+    hwnd := hw_target_hwnd()
+    if ffi.is_null(hwnd) { << false }
+    unsafe {
+        u32d := ffi.dlopen(&"user32.dll")
+        if ffi.is_null(u32d) { << false }
+        p_iz := ffi.dlsym(u32d, &"IsZoomed")
+        p_sw := ffi.dlsym(u32d, &"ShowWindow")
+        if ffi.is_null(p_iz) || ffi.is_null(p_sw) { << false }
+        if hw_is_zoomed(p_iz, hwnd) != i32(0) {
+            _ := hw_show_win(p_sw, hwnd, i32(9))
+            *out_max = false
+        } else {
+            _ := hw_show_win(p_sw, hwnd, i32(3))
+            *out_max = true
+        }
+        << true
+    }
+}
+
+pub fn host_native_is_maximized_override(out_max $&bool) bool {
+    *out_max = false
+    hwnd := hw_target_hwnd()
+    if ffi.is_null(hwnd) { << false }
+    unsafe {
+        u32d := ffi.dlopen(&"user32.dll")
+        if ffi.is_null(u32d) { << false }
+        p_iz := ffi.dlsym(u32d, &"IsZoomed")
+        if ffi.is_null(p_iz) { << false }
+        *out_max = hw_is_zoomed(p_iz, hwnd) != i32(0)
+        << true
+    }
+}
+
+pub fn host_native_set_always_on_top(on bool) bool {
+    hwnd := hw_target_hwnd()
+    if ffi.is_null(hwnd) { << false }
+    unsafe {
+        u32d := ffi.dlopen(&"user32.dll")
+        if ffi.is_null(u32d) { << false }
+        p_pos := ffi.dlsym(u32d, &"SetWindowPos")
+        if ffi.is_null(p_pos) { << false }
+        $after_i := -2
+        if on { after_i = -1 }
+        << hw_set_win_pos(p_pos, hwnd, c_ptr(after_i), i32(0), i32(0), i32(0), i32(0), u32(0x0013)) != i32(0)
+    }
+}

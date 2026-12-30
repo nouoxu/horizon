@@ -411,6 +411,7 @@ pub fn host_desktop_open(h $&HostDesktopWindow, title &string, w int, h_px int) 
     _ := hd_win_set_hit_test(&win, &ht)
     hd_win_show(&win)
     _ := hd_win_raise(&win)
+    host_native_configure_window(w, h_px)
     hd_win_start_text(&win)
     h.wins = [win]
     h.rgba = []u8{}
@@ -573,14 +574,23 @@ pub fn host_desktop_minimize(h $&HostDesktopWindow) {
 
 pub fn host_desktop_is_maximized(h &HostDesktopWindow) bool {
     if !h.active || h.wins.len == 0 { << false }
+    $ov := false
+    if host_native_is_maximized_override($&ov) { << ov }
     << h.wins[0].is_maximized()
 }
 
 pub fn host_desktop_toggle_maximize(h $&HostDesktopWindow) bool {
     if !h.active || h.wins.len == 0 { << false }
+    is_mac := xu_target_os() == 0
+    $ov := false
+    if host_native_toggle_maximize_override($&ov) {
+        ht := window.HitTestMargins{titlebar_height: 38, resize_border: 6, drag_exclude_right: 6, enabled: !is_mac && !ov}
+        _ := hd_win_set_hit_test(&h.wins[0], &ht)
+        << ov
+    }
     if h.wins[0].is_maximized() {
         _ := hd_win_restore(&h.wins[0])
-        ht := window.HitTestMargins{titlebar_height: 38, resize_border: 6, drag_exclude_right: 6, enabled: true}
+        ht := window.HitTestMargins{titlebar_height: 38, resize_border: 6, drag_exclude_right: 6, enabled: !is_mac}
         _ := hd_win_set_hit_test(&h.wins[0], &ht)
         << false
     }
@@ -588,6 +598,11 @@ pub fn host_desktop_toggle_maximize(h $&HostDesktopWindow) bool {
     ht := window.HitTestMargins{titlebar_height: 38, resize_border: 6, drag_exclude_right: 6, enabled: false}
     _ := hd_win_set_hit_test(&h.wins[0], &ht)
     << true
+}
+
+pub fn host_desktop_set_always_on_top(h $&HostDesktopWindow, on bool) bool {
+    if !h.active || h.wins.len == 0 { << false }
+    << host_native_set_always_on_top(on)
 }
 
 pub fn host_desktop_is_focused(h &HostDesktopWindow) bool {
@@ -599,10 +614,25 @@ pub fn host_desktop_is_focused(h &HostDesktopWindow) bool {
     << st.focused
 }
 
+pub fn host_desktop_set_titlebar_drag_macos(h $&HostDesktopWindow, allow bool) {
+    if !h.active || h.wins.len == 0 || xu_target_os() != 0 { << }
+    ht := window.HitTestMargins{
+        titlebar_height: 38,
+        resize_border: 6,
+        drag_exclude_right: 6,
+        enabled: allow
+    }
+    _ := hd_win_set_hit_test(&h.wins[0], &ht)
+}
+
 pub fn host_desktop_set_hit_test_bounds(h $&HostDesktopWindow, w int, h_px int, drag_x0 int, drag_x1 int) {
     _ := h_px
     _ := drag_x0
     if !h.active || h.wins.len == 0 { << }
+    if xu_target_os() == 0 {
+        host_desktop_set_titlebar_drag_macos(h, false)
+        <<
+    }
     ht := window.HitTestMargins{
         titlebar_height: 38,
         resize_border: 6,

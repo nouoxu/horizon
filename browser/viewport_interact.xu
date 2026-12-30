@@ -1642,11 +1642,20 @@ pub fn (d &AqDesktop) browser_hover_id(mx int, my int) int {
         }
     }
     lay := d.br_chrome_layout()
-    if my >= w.y + 6 && my <= w.y + 36 {
-        if br_has_window_controls() && my >= w.y + 10 && my <= w.y + 28 {
-            if mx >= w.x + 12 && mx <= w.x + 28 { << 61 }
-            if mx >= w.x + 32 && mx <= w.x + 48 { << 62 }
-            if mx >= w.x + 52 && mx <= w.x + 68 { << 63 }
+    if my >= w.y && my <= w.y + 36 {
+        left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
+        if br_has_window_controls() {
+            wbtn := hplat.win_ctrl_hit_btn(&d.win_ctrl_policy, w.x, w.y, mx, my)
+            if wbtn == hplat.WIN_BTN_CLOSE { << 61 }
+            if wbtn == hplat.WIN_BTN_MIN { << 62 }
+            if wbtn == hplat.WIN_BTN_MAX { << 63 }
+            if wbtn == hplat.WIN_BTN_PIN { << 64 }
+            $cx0 := 0
+            $cy0 := 0
+            $cx1 := 0
+            $cy1 := 0
+            hplat.win_ctrl_cluster_bounds(&d.win_ctrl_policy, w.x, w.y, $&cx0, $&cy0, $&cx1, $&cy1)
+            if mx >= cx0 && mx <= cx1 && my >= cy0 && my <= cy1 { << 60 }
         }
         if !br_has_window_controls() && my >= w.y + 6 && my <= w.y + 34 {
             if mx >= w.x + w.w - 38 && mx <= w.x + w.w - 8 { << 61 }
@@ -1658,7 +1667,7 @@ pub fn (d &AqDesktop) browser_hover_id(mx int, my int) int {
             for ti in 0:n_tabs {
                 $tx := 0
                 $tw := 0
-                br_tab_rect(&d.br.tabs, w.x, w.w, ti, $&tx, $&tw)
+                br_tab_rect_for(&d.br.tabs, w.x, w.w, ti, left_inset, $&tx, $&tw)
                 if mx >= tx && mx <= tx + tw {
                     if !d.br.tabs[ti].pinned && mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= w.y + 8 && my <= w.y + 32 {
                         << 150 + ti
@@ -1666,7 +1675,7 @@ pub fn (d &AqDesktop) browser_hover_id(mx int, my int) int {
                     << 100 + ti
                 }
             }
-            px := br_tab_strip_end_x(&d.br.tabs, w.x, w.w) + 2
+            px := br_tab_strip_end_x_for(&d.br.tabs, w.x, w.w, left_inset) + 2
             if n_tabs < hcore.BR_MAX_TABS && mx >= px && mx <= px + 26 && my >= w.y + 8 && my <= w.y + 32 {
                 << 67
             }
@@ -2035,20 +2044,21 @@ pub fn (d &AqDesktop) browser_cursor_at(mx int, my int) int {
         }
     }
     lay := d.br_chrome_layout()
-    if br_has_window_controls() && my >= w.y + 10 && my <= w.y + 28 && mx >= w.x + 12 && mx <= w.x + 68 {
+    if br_has_window_controls() && hplat.win_ctrl_hit_btn(&d.win_ctrl_policy, w.x, w.y, mx, my) >= 0 {
         << hcore.AQ_CUR_POINTER
     }
     if !br_has_window_controls() && my >= w.y + 6 && my <= w.y + 34 && mx >= w.x + w.w - 102 && mx <= w.x + w.w - 8 {
         << hcore.AQ_CUR_POINTER
     }
     if my >= w.y + 6 && my <= w.y + 35 && d.br.tabs.len > 0 {
+        left_inset_c := br_tab_left_inset_for(&d.win_ctrl_policy)
         for ti_c in 0:d.br.tabs.len {
             $tx_c := 0
             $tw_c := 0
-            br_tab_rect(&d.br.tabs, w.x, w.w, ti_c, $&tx_c, $&tw_c)
+            br_tab_rect_for(&d.br.tabs, w.x, w.w, ti_c, left_inset_c, $&tx_c, $&tw_c)
             if mx >= tx_c && mx <= tx_c + tw_c { << hcore.AQ_CUR_POINTER }
         }
-        tabs_end := br_tab_strip_end_x(&d.br.tabs, w.x, w.w)
+        tabs_end := br_tab_strip_end_x_for(&d.br.tabs, w.x, w.w, left_inset_c)
         if mx >= tabs_end && mx <= tabs_end + 26 { << hcore.AQ_CUR_POINTER }
         << hcore.AQ_CUR_DEFAULT
     }
@@ -2119,11 +2129,12 @@ fn br_eval_xu_playground_fast(src &string) string {
 
 pub fn (d $&AqDesktop) browser_close_tab_at(mx int, my int) bool {
     w := d.wins[5]
-    if my >= w.y + 6 && my <= w.y + 35 && mx >= w.x + br_tab_left_inset() && d.br.tabs.len > 0 {
+    left_inset_cl := br_tab_left_inset_for(&d.win_ctrl_policy)
+    if my >= w.y + 6 && my <= w.y + 35 && mx >= w.x + left_inset_cl && d.br.tabs.len > 0 {
         for ti in 0:d.br.tabs.len {
             $tx := 0
             $tw := 0
-            br_tab_rect(&d.br.tabs, w.x, w.w, ti, $&tx, $&tw)
+            br_tab_rect_for(&d.br.tabs, w.x, w.w, ti, left_inset_cl, $&tx, $&tw)
             if mx >= tx && mx <= tx + tw {
                 d.browser_close_tab(ti)
                 << true

@@ -1341,10 +1341,11 @@ pub fn suite_realworld_fixes_phase2(fails $&int) {
     }
     t_check("polish2.textarea_compact_min_height", ta_sm_h >= 28 && ta_sm_h <= 52, fails)
 
-    // 6. Internal frameless window header controls + native hit-test zones
+    // 6. Internal frameless window header controls + native hit-test zones (compact 2x2 4-button layout)
     has_left := hbrowser.br_has_window_controls()
-    exp_inset := hcore.aq_sel_i(has_left, 80, 10)
+    exp_inset := hcore.aq_sel_i(has_left, 47, 10)
     $hd := hbrowser.br_host_new_ex(false, "horizon://home", true, 1280, 800)
+    hd.win_ctrl_policy = hplat.win_ctrl_policy_default()
     ht_tl := hcore.br_window_hit_test(2, 2, 1280, 800, 330, 1274, false) == 2
     ht_tr := hcore.br_window_hit_test(1278, 2, 1280, 800, 330, 1274, false) == 4
     ht_bl := hcore.br_window_hit_test(2, 798, 1280, 800, 330, 1274, false) == 8
@@ -1353,22 +1354,24 @@ pub fn suite_realworld_fixes_phase2(fails $&int) {
     ht_b := hcore.br_window_hit_test(600, 798, 1280, 800, 330, 1274, false) == 7
     ht_l := hcore.br_window_hit_test(2, 400, 1280, 800, 330, 1274, false) == 9
     ht_r := hcore.br_window_hit_test(1278, 400, 1280, 800, 330, 1274, false) == 5
-    ht_lights := hcore.br_window_hit_test(20, 19, 1280, 800, 330, 1274, false) == 0 &&
-        hcore.br_window_hit_test(40, 19, 1280, 800, 330, 1274, false) == 0 &&
-        hcore.br_window_hit_test(60, 19, 1280, 800, 330, 1274, false) == 0
+    ht_lights := hcore.br_window_hit_test(11, 11, 1280, 800, 330, 1274, false) == 0 &&
+        hcore.br_window_hit_test(27, 11, 1280, 800, 330, 1274, false) == 0 &&
+        hcore.br_window_hit_test(11, 27, 1280, 800, 330, 1274, false) == 0 &&
+        hcore.br_window_hit_test(27, 27, 1280, 800, 330, 1274, false) == 0
     ht_tabs := hcore.br_window_hit_test(150, 20, 1280, 800, 330, 1274, false) == 0 &&
         hcore.br_window_hit_test(310, 20, 1280, 800, 330, 1274, false) == 0
     ht_drag := hcore.br_window_hit_test(600, 20, 1280, 800, 330, 1274, false) == 1 &&
-        hcore.br_window_hit_test(74, 20, 1280, 800, 330, 1274, false) == hcore.aq_sel_i(has_left, 1, 0)
+        hcore.br_window_hit_test(41, 20, 1280, 800, 330, 1274, false) == hcore.aq_sel_i(has_left, 1, 0)
     ht_max := hcore.br_window_hit_test(2, 2, 1280, 800, 330, 1280, true) == 0 &&
         hcore.br_window_hit_test(1278, 400, 1280, 800, 330, 1280, true) == 0 &&
         hcore.br_window_hit_test(600, 20, 1280, 800, 330, 1280, true) == 1
     $hov_ok := false
     if has_left {
-        hov_ok = hd.browser_hover_id(20, 19) == 61 &&
-            hd.browser_hover_id(40, 19) == 62 &&
-            hd.browser_hover_id(60, 19) == 63 &&
-            hd.browser_cursor_at(20, 19) == 5
+        hov_ok = hd.browser_hover_id(11, 11) == 61 &&
+            hd.browser_hover_id(27, 11) == 63 &&
+            hd.browser_hover_id(11, 27) == 62 &&
+            hd.browser_hover_id(27, 27) == 64 &&
+            hd.browser_cursor_at(27, 27) == 5
     } else {
         hov_ok = hd.browser_hover_id(1260, 19) == 61 &&
             hd.browser_hover_id(1190, 19) == 62 &&
@@ -1376,9 +1379,17 @@ pub fn suite_realworld_fixes_phase2(fails $&int) {
             hd.browser_cursor_at(1260, 19) == 5
     }
     t_check("polish2.internal_header_and_hit_test",
-        hbrowser.br_tab_left_inset() == exp_inset &&
+        hbrowser.br_tab_left_inset_for(&hd.win_ctrl_policy) == exp_inset &&
         ht_tl && ht_tr && ht_bl && ht_br && ht_t && ht_b && ht_l && ht_r &&
         ht_lights && ht_tabs && ht_drag && ht_max && hov_ok,
+        fails)
+    hd.win_ctrl_policy = hplat.WindowControlPolicy{show_min: false, show_max: false, show_pin: false}
+    t_check("polish2.win_ctrl_policy_omission",
+        hbrowser.br_tab_left_inset_for(&hd.win_ctrl_policy) == hcore.aq_sel_i(has_left, 47, 10) &&
+        (!has_left || (hd.browser_hover_id(19, 19) == 61 &&
+            hd.browser_hover_id(27, 11) != 62 &&
+            hd.browser_hover_id(11, 27) != 63 &&
+            hd.browser_hover_id(27, 27) != 64)),
         fails)
 
     // 7. SVG <stop style="stop-color:..."> + linearGradient gradientTransform

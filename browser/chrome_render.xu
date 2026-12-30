@@ -15,19 +15,28 @@ pub fn br_has_window_controls() bool {
     << hplat.platform_has_left_controls()
 }
 
-pub fn br_tab_left_inset() int {
-    << hcore.aq_sel_i(br_has_window_controls(), 80, 10)
+pub fn br_tab_left_inset_for(p &hplat.WindowControlPolicy) int {
+    << hcore.aq_sel_i(br_has_window_controls(), hplat.win_ctrl_left_inset(p), 10)
 }
 
-pub fn br_tab_width(ww int, n_tabs int) int {
+pub fn br_tab_left_inset() int {
+    pol := hplat.platform_win_ctrl_policy()
+    << br_tab_left_inset_for(&pol)
+}
+
+pub fn br_tab_width_for(ww int, n_tabs int, left_inset int) int {
     right_inset := hcore.aq_sel_i(br_has_window_controls(), 56, 138)
-    avail := hcore.aq_max_i(180, ww - (br_tab_left_inset() + right_inset))
+    avail := hcore.aq_max_i(180, ww - (left_inset + right_inset))
     $n := hcore.aq_clamp_i(n_tabs, 1, hcore.BR_MAX_TABS)
     if n <= 0 { n = 1 }
     << hcore.aq_clamp_i((avail - (n - 1) * 4) / n, 88, 220)
 }
 
-pub fn br_tab_rect(tabs &[]AqBrowserTab, wx int, ww int, ti int, out_x $&int, out_w $&int) {
+pub fn br_tab_width(ww int, n_tabs int) int {
+    << br_tab_width_for(ww, n_tabs, br_tab_left_inset())
+}
+
+pub fn br_tab_rect_for(tabs &[]AqBrowserTab, wx int, ww int, ti int, left_inset int, out_x $&int, out_w $&int) {
     $n_pin := 0
     $n_reg := 0
     for i in 0:tabs.len {
@@ -36,13 +45,13 @@ pub fn br_tab_rect(tabs &[]AqBrowserTab, wx int, ww int, ti int, out_x $&int, ou
     }
     pin_w := 44
     right_inset := hcore.aq_sel_i(br_has_window_controls(), 56, 138)
-    avail := hcore.aq_max_i(120, ww - (br_tab_left_inset() + right_inset))
+    avail := hcore.aq_max_i(120, ww - (left_inset + right_inset))
     rem_w := hcore.aq_max_i(88, avail - n_pin * (pin_w + 4))
     $reg_w := 220
     if n_reg > 0 {
         reg_w = hcore.aq_clamp_i((rem_w - (n_reg - 1) * 4) / n_reg, 88, 220)
     }
-    $x := wx + br_tab_left_inset()
+    $x := wx + left_inset
     for i in 0:tabs.len {
         w_i := hcore.aq_sel_i(tabs[i].pinned, pin_w, reg_w)
         if i == ti {
@@ -56,12 +65,20 @@ pub fn br_tab_rect(tabs &[]AqBrowserTab, wx int, ww int, ti int, out_x $&int, ou
     *out_w = reg_w
 }
 
-pub fn br_tab_strip_end_x(tabs &[]AqBrowserTab, wx int, ww int) int {
-    if tabs.len == 0 { << wx + br_tab_left_inset() }
+pub fn br_tab_rect(tabs &[]AqBrowserTab, wx int, ww int, ti int, out_x $&int, out_w $&int) {
+    br_tab_rect_for(tabs, wx, ww, ti, br_tab_left_inset(), out_x, out_w)
+}
+
+pub fn br_tab_strip_end_x_for(tabs &[]AqBrowserTab, wx int, ww int, left_inset int) int {
+    if tabs.len == 0 { << wx + left_inset }
     $lx := 0
     $lw := 0
-    br_tab_rect(tabs, wx, ww, tabs.len - 1, $&lx, $&lw)
+    br_tab_rect_for(tabs, wx, ww, tabs.len - 1, left_inset, $&lx, $&lw)
     << lx + lw + 4
+}
+
+pub fn br_tab_strip_end_x(tabs &[]AqBrowserTab, wx int, ww int) int {
+    << br_tab_strip_end_x_for(tabs, wx, ww, br_tab_left_inset())
 }
 
 
@@ -194,8 +211,9 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
     active := ctx.active
     mx := ctx.mx
     my := ctx.my
+    left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
     if br_has_window_controls() {
-        hgfx.aq_draw_traffic_lights(base, wx, wy, 19, active, mx, my)
+        hgfx.aq_draw_win_controls_policy(base, wx, wy, 0, active, mx, my, &d.win_ctrl_policy, d.window_pinned, d.window_maximized, &d.logo_img)
     } else {
         min_x := wx + ww - 102
         max_x := wx + ww - 70
@@ -217,7 +235,7 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
         if ti == d.br.active_tab { -> }
         $tx := 0
         $tw := 0
-        br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
+        br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
         ty := wy + 6
         hov_t := mx >= tx && mx <= tx + tw && my >= ty && my <= ty + 30
         if hov_t {
@@ -276,7 +294,7 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
         }
     }
     if d.br.tabs.len < hcore.BR_MAX_TABS {
-        px := br_tab_strip_end_x(&d.br.tabs, wx, ww) + 2
+        px := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, left_inset) + 2
         hov_p := mx >= px && mx <= px + 26 && my >= wy + 8 && my <= wy + 32
         if hov_p {
             hgfx.aq_fill_rrect(base, f64(px), f64(wy + 8), 24.0, 24.0, 6.0, hov_pill, 220)
@@ -292,7 +310,7 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
         ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
         $tx := 0
         $tw := 0
-        br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx, $&tw)
+        br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
         ty := wy + 6
         hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 33.0, 8.0, bar_bg, 255)
         hgfx.aq_fill_rrect(base, f64(tx), f64(wy + 31), f64(tw), 8.0, 0.0, bar_bg, 255)
@@ -1320,8 +1338,21 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         $ah := 0
         d.br_alert_modal_rect_ex($&ax, $&ay, $&aw, $&ah)
         ui_draw_surface_card(base, ax, ay, aw, ah, 12.0, th.bg_elevated, th.border_strong, th.popover_alpha, th.shadow_alpha)
+        cl_hov := mx >= ax + 10 && mx <= ax + 32 && my >= ay + 8 && my <= ay + 30
+        if cl_hov {
+            hgfx.aq_fill_rrect(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, 0xFF5F57, 255)
+            hgfx.aq_stroke_rrect(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, 1.0, 0xE0443E, 235)
+            hgfx.aq_draw_seg(base, f64(ax) + 17.5, f64(ay) + 15.5, f64(ax) + 24.5, f64(ay) + 22.5, 1.4, 0x4D0000, 240)
+            hgfx.aq_draw_seg(base, f64(ax) + 24.5, f64(ay) + 15.5, f64(ax) + 17.5, f64(ay) + 22.5, 1.4, 0x4D0000, 240)
+        } else {
+            idle_bg := hcore.aq_sel_i(th.dark, 0x71717A, 0xA1A1AA)
+            idle_gly := hcore.aq_sel_i(th.dark, 0x18181B, 0x27272A)
+            hgfx.aq_fill_rrect(base, f64(ax + 10), f64(ay + 8), 22.0, 22.0, 5.0, idle_bg, 255)
+            hgfx.aq_draw_seg(base, f64(ax) + 17.5, f64(ay) + 15.5, f64(ax) + 24.5, f64(ay) + 22.5, 1.35, idle_gly, 230)
+            hgfx.aq_draw_seg(base, f64(ax) + 24.5, f64(ay) + 15.5, f64(ax) + 17.5, f64(ay) + 22.5, 1.35, idle_gly, 230)
+        }
         al_hdr := hi18n.br_i18n_tr(&al_loc, "alert.title")
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + 16), f64(ay + 12), 13.0, th.ink_primary, 255, true, &al_hdr, ax + 12, ay + 8, ax + aw - 12, ay + 32)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + 40), f64(ay + 12), 13.0, th.ink_primary, 255, true, &al_hdr, ax + 38, ay + 8, ax + aw - 12, ay + 32)
         al_max_w := hcore.aq_max_i(120, aw - 32)
         if int(hgfx.aq_text_width(fstack, atl, 12.0, &d.br.alert_msg)) <= al_max_w {
             hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + 16), f64(ay + 38), 12.0, fg, 245, false, &d.br.alert_msg, ax + 12, ay + 34, ax + aw - 12, ay + 68)
@@ -1351,17 +1382,33 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + aw - 88 + hcore.aq_max_i(4, (74 - ok_w) / 2)), f64(ay + ah - 31), 11.5, 0xFFFFFF, 255, true, &ok_lbl, ax + aw - 86, ay + ah - 36, ax + aw - 16, ay + ah - 12)
     }
 
-    if need_chrome && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && !d.br.cmd_palette_open && !d.br.url_focused && my >= wy + 6 && my < vp_top {
+    if need_chrome && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && !d.br.cmd_palette_open && !d.br.url_focused && my >= wy && my < vp_top {
         raw_tt_loc := hplat.locale_native_get()
         tt_loc := hi18n.br_i18n_normalize_locale(&raw_tt_loc)
-        if my >= wy + 6 && my <= wy + 36 && d.br.tabs.len > 0 {
-            if br_has_window_controls() && my >= wy + 10 && my <= wy + 28 {
-                if mx >= wx + 12 && mx <= wx + 28 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, wx + 20, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.close_win"), wx + 8, wx + ww - 8, d.dark_mode)
-                } else if mx >= wx + 32 && mx <= wx + 48 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, wx + 40, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.min_win"), wx + 8, wx + ww - 8, d.dark_mode)
-                } else if mx >= wx + 52 && mx <= wx + 68 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, wx + 60, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.max_win"), wx + 8, wx + ww - 8, d.dark_mode)
+        if my >= wy && my <= wy + 36 && d.br.tabs.len > 0 {
+            tt_left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
+            if br_has_window_controls() {
+                wbtn := hplat.win_ctrl_hit_btn(&d.win_ctrl_policy, wx, wy, mx, my)
+                if wbtn >= 0 {
+                    slots := hplat.win_ctrl_slots(&d.win_ctrl_policy)
+                    $wc_ax := wx + 16
+                    $wc_ay := wy + 16
+                    for si in 0:slots.len {
+                        if slots[si] == wbtn {
+                            hplat.win_ctrl_slot_center(slots.len, si, wx, wy, $&wc_ax, $&wc_ay)
+                        }
+                    }
+                    if wbtn == hplat.WIN_BTN_CLOSE {
+                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.close_win"), wx + 8, wx + ww - 8, d.dark_mode)
+                    } else if wbtn == hplat.WIN_BTN_MIN {
+                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.min_win"), wx + 8, wx + ww - 8, d.dark_mode)
+                    } else if wbtn == hplat.WIN_BTN_MAX {
+                        mk := hcore.aq_sel_s(d.window_maximized, "tt.restore_win", "tt.max_win")
+                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, mk), wx + 8, wx + ww - 8, d.dark_mode)
+                    } else if wbtn == hplat.WIN_BTN_PIN {
+                        pk := hcore.aq_sel_s(d.window_pinned, "tt.unpin_win", "tt.pin_win")
+                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, pk), wx + 8, wx + ww - 8, d.dark_mode)
+                    }
                 }
             } else if !br_has_window_controls() && my >= wy + 6 && my <= wy + 34 {
                 if mx >= wx + ww - 102 && mx <= wx + ww - 72 {
@@ -1375,7 +1422,7 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
             for ti in 0:d.br.tabs.len {
                 $tx_t := 0
                 $tw_t := 0
-                br_tab_rect(&d.br.tabs, wx, ww, ti, $&tx_t, $&tw_t)
+                br_tab_rect_for(&d.br.tabs, wx, ww, ti, tt_left_inset, $&tx_t, $&tw_t)
                 if d.br.tabs[ti].pinned && mx >= tx_t && mx <= tx_t + tw_t && my >= wy + 8 && my <= wy + 32 {
                     hgfx.aq_draw_tooltip(base, fstack, atl, tx_t + tw_t / 2, wy + 40, d.br.tabs[ti].title + " (" + hi18n.br_i18n_tr(&tt_loc, "tt.pinned") + ")", wx + 8, wx + ww - 8, d.dark_mode)
                 } else if !d.br.tabs[ti].pinned && mx >= tx_t + tw_t - 24 && mx <= tx_t + tw_t - 4 && my >= wy + 8 && my <= wy + 32 {
@@ -1385,7 +1432,7 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
                     hgfx.aq_draw_tooltip(base, fstack, atl, tx_t + tw_t / 2, wy + 40, tb_tt, wx + 8, wx + ww - 8, d.dark_mode)
                 }
             }
-            px_t := br_tab_strip_end_x(&d.br.tabs, wx, ww) + 2
+            px_t := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, tt_left_inset) + 2
             if d.br.tabs.len < hcore.BR_MAX_TABS && mx >= px_t && mx <= px_t + 26 && my >= wy + 8 && my <= wy + 32 {
                 hgfx.aq_draw_tooltip(base, fstack, atl, px_t + 12, wy + 40, hi18n.br_i18n_tr(&tt_loc, "m.new_tab") + " (" + hplat.platform_shortcut("T") + ")", wx + 8, wx + ww - 8, d.dark_mode)
             }

@@ -1,0 +1,47 @@
+@"github.com/nouoxu/horizon/platform"
+$macos !arm64
+
+#ffi
+
+@repr("C")
+struct HorMacPoint {
+    x f64
+    y f64
+}
+
+@repr("C")
+struct HorMacSize {
+    width f64
+    height f64
+}
+
+@repr("C")
+struct HorMacRect {
+    origin HorMacPoint
+    size HorMacSize
+}
+
+extern "C" {
+    fn hm_msg_rect_0_stret(fn_ptr c_ptr, out_rect c_ptr, obj c_ptr, sel c_ptr) = dynamic
+    fn hm_msg_void_rect_b_x64(fn_ptr c_ptr, obj c_ptr, sel c_ptr, r HorMacRect, disp u8) = dynamic
+}
+
+fn hm_msg_rect_0(_ms c_ptr, stret c_ptr, obj c_ptr, sel c_ptr) HorMacRect {
+    unsafe {
+        buf := ffi.calloc(32)
+        if ffi.is_null(buf) {
+            << HorMacRect{origin: HorMacPoint{x: 0.0, y: 0.0}, size: HorMacSize{width: 0.0, height: 0.0}}
+        }
+        hm_msg_rect_0_stret(stret, buf, obj, sel)
+        r := HorMacRect{
+            origin: HorMacPoint{x: ffi.read_f64(buf, 0), y: ffi.read_f64(buf, 8)},
+            size: HorMacSize{width: ffi.read_f64(buf, 16), height: ffi.read_f64(buf, 24)}
+        }
+        ffi.free(buf)
+        << r
+    }
+}
+
+fn hm_msg_void_rect_b(ms c_ptr, obj c_ptr, sel c_ptr, r HorMacRect, disp u8) {
+    unsafe { hm_msg_void_rect_b_x64(ms, obj, sel, r, disp) }
+}

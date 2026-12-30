@@ -1,0 +1,361 @@
+@"github.com/nouoxu/horizon/platform"
+$macos
+
+#ffi
+
+const KEY_HORIZON_MAC_WIN = "horizon.platform.mac.win"
+const KEY_HORIZON_MAC_MAX = "horizon.platform.macos.max"
+
+extern "C" {
+    fn hm_get_class(fn_ptr c_ptr, name cstr) c_ptr = dynamic
+    fn hm_sel_reg(fn_ptr c_ptr, name cstr) c_ptr = dynamic
+    fn hm_pool_push(fn_ptr c_ptr) c_ptr = dynamic
+    fn hm_pool_pop(fn_ptr c_ptr, pool c_ptr) = dynamic
+    fn hm_msg_ptr_0(fn_ptr c_ptr, obj c_ptr, sel c_ptr) c_ptr = dynamic
+    fn hm_msg_ptr_1u(fn_ptr c_ptr, obj c_ptr, sel c_ptr, a0 u64) c_ptr = dynamic
+    fn hm_msg_void_1p(fn_ptr c_ptr, obj c_ptr, sel c_ptr, a0 c_ptr) = dynamic
+    fn hm_msg_void_1u(fn_ptr c_ptr, obj c_ptr, sel c_ptr, a0 u64) = dynamic
+    fn hm_msg_void_1i(fn_ptr c_ptr, obj c_ptr, sel c_ptr, a0 i64) = dynamic
+    fn hm_msg_void_1b(fn_ptr c_ptr, obj c_ptr, sel c_ptr, a0 u8) = dynamic
+    fn hm_msg_u64_0(fn_ptr c_ptr, obj c_ptr, sel c_ptr) u64 = dynamic
+    fn hm_msg_u8_0(fn_ptr c_ptr, obj c_ptr, sel c_ptr) u8 = dynamic
+    fn hm_msg_u8_1p(fn_ptr c_ptr, obj c_ptr, sel c_ptr, a0 c_ptr) u8 = dynamic
+}
+
+fn hm_abs_f(v f64) f64 {
+    if v < 0.0 { << -v }
+    << v
+}
+
+fn hm_max_slot() c_ptr {
+    unsafe { << ffi.process_slot_get_or_alloc(&KEY_HORIZON_MAC_MAX, 40) }
+}
+
+fn hm_find_windows(p_cls c_ptr, p_sel c_ptr, ms c_ptr, nsapp c_ptr) []c_ptr {
+    $targets := []c_ptr{}
+    unsafe {
+        wins := hm_msg_ptr_0(ms, nsapp, hm_sel_reg(p_sel, &"windows"))
+        if !ffi.is_null(wins) {
+            cnt := hm_msg_u64_0(ms, wins, hm_sel_reg(p_sel, &"count"))
+            c_xpwin := hm_get_class(p_cls, &"XuPlatformWindow")
+            c_xpview := hm_get_class(p_cls, &"XuPlatformView")
+            s_at := hm_sel_reg(p_sel, &"objectAtIndex:")
+            s_kind := hm_sel_reg(p_sel, &"isKindOfClass:")
+            s_cv := hm_sel_reg(p_sel, &"contentView")
+            $i := u64(0)
+            while i < cnt {
+                w := hm_msg_ptr_1u(ms, wins, s_at, i)
+                if !ffi.is_null(w) {
+                    $hit := false
+                    if !ffi.is_null(c_xpwin) && hm_msg_u8_1p(ms, w, s_kind, c_xpwin) != u8(0) {
+                        hit = true
+                    } else if !ffi.is_null(c_xpview) {
+                        cv := hm_msg_ptr_0(ms, w, s_cv)
+                        if !ffi.is_null(cv) && hm_msg_u8_1p(ms, cv, s_kind, c_xpview) != u8(0) {
+                            hit = true
+                        }
+                    }
+                    if hit { targets.push(w) }
+                }
+                i += u64(1)
+            }
+        }
+        if targets.len == 0 {
+            kw := hm_msg_ptr_0(ms, nsapp, hm_sel_reg(p_sel, &"keyWindow"))
+            if !ffi.is_null(kw) { targets.push(kw) }
+        }
+    }
+    << targets
+}
+
+fn hm_nswin_vis_frame(p_cls c_ptr, p_sel c_ptr, ms c_ptr, stret c_ptr, nswin c_ptr) HorMacRect {
+    unsafe {
+        $scr := hm_msg_ptr_0(ms, nswin, hm_sel_reg(p_sel, &"screen"))
+        if ffi.is_null(scr) {
+            c_nsscr := hm_get_class(p_cls, &"NSScreen")
+            if !ffi.is_null(c_nsscr) { scr = hm_msg_ptr_0(ms, c_nsscr, hm_sel_reg(p_sel, &"mainScreen")) }
+        }
+        if ffi.is_null(scr) {
+            << HorMacRect{origin: HorMacPoint{x: 0.0, y: 0.0}, size: HorMacSize{width: 0.0, height: 0.0}}
+        }
+        << hm_msg_rect_0(ms, stret, scr, hm_sel_reg(p_sel, &"visibleFrame"))
+    }
+}
+
+fn hm_sym(lib c_ptr, name &string) c_ptr {
+    unsafe {
+        if !ffi.is_null(lib) {
+            s := ffi.dlsym(lib, name)
+            if !ffi.is_null(s) { << s }
+        }
+        << ffi.dlsym_default(name)
+    }
+}
+
+pub fn host_native_configure_window(w_px int, h_px int) {
+    _ := w_px
+    _ := h_px
+    unsafe {
+        _ := ffi.process_slot_get(&KEY_HORIZON_MAC_WIN)
+        libobjc := ffi.dlopen(&"/usr/lib/libobjc.A.dylib")
+        _ := ffi.dlopen(&"/System/Library/Frameworks/AppKit.framework/AppKit")
+        p_cls := hm_sym(libobjc, &"objc_getClass")
+        p_sel := hm_sym(libobjc, &"sel_registerName")
+        ms := hm_sym(libobjc, &"objc_msgSend")
+        p_push := hm_sym(libobjc, &"objc_autoreleasePoolPush")
+        p_pop := hm_sym(libobjc, &"objc_autoreleasePoolPop")
+        if ffi.is_null(p_cls) || ffi.is_null(p_sel) || ffi.is_null(ms) { << }
+        $pool := ffi.null()
+        if !ffi.is_null(p_push) { pool = hm_pool_push(p_push) }
+        c_nsapp := hm_get_class(p_cls, &"NSApplication")
+        if !ffi.is_null(c_nsapp) {
+            nsapp := hm_msg_ptr_0(ms, c_nsapp, hm_sel_reg(p_sel, &"sharedApplication"))
+            if !ffi.is_null(nsapp) {
+                wins := hm_msg_ptr_0(ms, nsapp, hm_sel_reg(p_sel, &"windows"))
+                $targets := []c_ptr{}
+                if !ffi.is_null(wins) {
+                    cnt := hm_msg_u64_0(ms, wins, hm_sel_reg(p_sel, &"count"))
+                    c_xpwin := hm_get_class(p_cls, &"XuPlatformWindow")
+                    c_xpview := hm_get_class(p_cls, &"XuPlatformView")
+                    s_at := hm_sel_reg(p_sel, &"objectAtIndex:")
+                    s_kind := hm_sel_reg(p_sel, &"isKindOfClass:")
+                    s_cv := hm_sel_reg(p_sel, &"contentView")
+                    $i := u64(0)
+                    while i < cnt {
+                        w := hm_msg_ptr_1u(ms, wins, s_at, i)
+                        if !ffi.is_null(w) {
+                            $hit := false
+                            if !ffi.is_null(c_xpwin) && hm_msg_u8_1p(ms, w, s_kind, c_xpwin) != u8(0) {
+                                hit = true
+                            } else if !ffi.is_null(c_xpview) {
+                                cv := hm_msg_ptr_0(ms, w, s_cv)
+                                if !ffi.is_null(cv) && hm_msg_u8_1p(ms, cv, s_kind, c_xpview) != u8(0) {
+                                    hit = true
+                                }
+                            }
+                            if hit { targets.push(w) }
+                        }
+                        i += u64(1)
+                    }
+                }
+                if targets.len == 0 {
+                    kw := hm_msg_ptr_0(ms, nsapp, hm_sel_reg(p_sel, &"keyWindow"))
+                    if !ffi.is_null(kw) { targets.push(kw) }
+                }
+                mask := u64(1 | 2 | 4 | 8 | (1 << 15))
+                s_mask := hm_sel_reg(p_sel, &"setStyleMask:")
+                s_tr := hm_sel_reg(p_sel, &"setTitlebarAppearsTransparent:")
+                s_tv := hm_sel_reg(p_sel, &"setTitleVisibility:")
+                s_mv := hm_sel_reg(p_sel, &"setMovableByWindowBackground:")
+                s_sh := hm_sel_reg(p_sel, &"setHasShadow:")
+                s_swb := hm_sel_reg(p_sel, &"standardWindowButton:")
+                s_hid := hm_sel_reg(p_sel, &"setHidden:")
+                s_front := hm_sel_reg(p_sel, &"makeKeyAndOrderFront:")
+                s_cv2 := hm_sel_reg(p_sel, &"contentView")
+                s_fr := hm_sel_reg(p_sel, &"makeFirstResponder:")
+                for ti in 0:targets.len {
+                    nw := targets[ti]
+                    hm_msg_void_1u(ms, nw, s_mask, mask)
+                    hm_msg_void_1b(ms, nw, s_tr, u8(1))
+                    hm_msg_void_1i(ms, nw, s_tv, i64(1))
+                    hm_msg_void_1b(ms, nw, s_mv, u8(0))
+                    hm_msg_void_1b(ms, nw, s_sh, u8(1))
+                    for bid in 0:3 {
+                        btn := hm_msg_ptr_1u(ms, nw, s_swb, u64(bid))
+                        if !ffi.is_null(btn) { hm_msg_void_1b(ms, btn, s_hid, u8(1)) }
+                    }
+                    hm_msg_void_1p(ms, nw, s_front, ffi.null())
+                    cv := hm_msg_ptr_0(ms, nw, s_cv2)
+                    if !ffi.is_null(cv) { _ := hm_msg_u8_1p(ms, nw, s_fr, cv) }
+                }
+            }
+        }
+        if !ffi.is_null(p_pop) && !ffi.is_null(pool) { hm_pool_pop(p_pop, pool) }
+    }
+}
+
+pub fn host_native_toggle_maximize_override(out_max $&bool) bool {
+    *out_max = false
+    $handled := false
+    unsafe {
+        libobjc := ffi.dlopen(&"/usr/lib/libobjc.A.dylib")
+        _ := ffi.dlopen(&"/System/Library/Frameworks/AppKit.framework/AppKit")
+        p_cls := hm_sym(libobjc, &"objc_getClass")
+        p_sel := hm_sym(libobjc, &"sel_registerName")
+        ms := hm_sym(libobjc, &"objc_msgSend")
+        $stret := hm_sym(libobjc, &"objc_msgSend_stret")
+        if ffi.is_null(stret) { stret = ms }
+        p_push := hm_sym(libobjc, &"objc_autoreleasePoolPush")
+        p_pop := hm_sym(libobjc, &"objc_autoreleasePoolPop")
+        if ffi.is_null(p_cls) || ffi.is_null(p_sel) || ffi.is_null(ms) { << false }
+        $pool := ffi.null()
+        if !ffi.is_null(p_push) { pool = hm_pool_push(p_push) }
+        c_nsapp := hm_get_class(p_cls, &"NSApplication")
+        if !ffi.is_null(c_nsapp) {
+            nsapp := hm_msg_ptr_0(ms, c_nsapp, hm_sel_reg(p_sel, &"sharedApplication"))
+            if !ffi.is_null(nsapp) {
+                targets := hm_find_windows(p_cls, p_sel, ms, nsapp)
+                if targets.len > 0 {
+                    nw := targets[0]
+                    cur := hm_msg_rect_0(ms, stret, nw, hm_sel_reg(p_sel, &"frame"))
+                    vis := hm_nswin_vis_frame(p_cls, p_sel, ms, stret, nw)
+                    b := hm_max_slot()
+                    if !ffi.is_null(b) {
+                        saved := ffi.read_i64(b, 0) != 0
+                        near_vis := vis.size.width > 0.0 && hm_abs_f(cur.size.width - vis.size.width) <= 12.0 && hm_abs_f(cur.size.height - vis.size.height) <= 44.0
+                        if saved && !near_vis { ffi.write_i64(b, 0, 0) }
+                        is_zoom := hm_msg_u8_0(ms, nw, hm_sel_reg(p_sel, &"isZoomed")) != u8(0)
+                        if (saved && near_vis) || is_zoom {
+                            sw := ffi.read_f64(b, 24)
+                            sh := ffi.read_f64(b, 32)
+                            if saved && sw >= 320.0 && sh >= 200.0 {
+                                r := HorMacRect{
+                                    origin: HorMacPoint{x: ffi.read_f64(b, 8), y: ffi.read_f64(b, 16)},
+                                    size: HorMacSize{width: sw, height: sh}
+                                }
+                                hm_msg_void_rect_b(ms, nw, hm_sel_reg(p_sel, &"setFrame:display:"), r, u8(1))
+                            } else if is_zoom {
+                                hm_msg_void_1p(ms, nw, hm_sel_reg(p_sel, &"zoom:"), ffi.null())
+                            } else if vis.size.width > 120.0 && vis.size.height > 120.0 {
+                                $rw := 1240.0
+                                if vis.size.width - 80.0 < rw { rw = vis.size.width - 80.0 }
+                                $rh := 800.0
+                                if vis.size.height - 80.0 < rh { rh = vis.size.height - 80.0 }
+                                r := HorMacRect{
+                                    origin: HorMacPoint{x: vis.origin.x + (vis.size.width - rw) * 0.5, y: vis.origin.y + (vis.size.height - rh) * 0.5},
+                                    size: HorMacSize{width: rw, height: rh}
+                                }
+                                hm_msg_void_rect_b(ms, nw, hm_sel_reg(p_sel, &"setFrame:display:"), r, u8(1))
+                            }
+                            ffi.write_i64(b, 0, 0)
+                            *out_max = false
+                        } else if vis.size.width > 0.0 && vis.size.height > 0.0 {
+                            ffi.write_f64(b, 8, cur.origin.x)
+                            ffi.write_f64(b, 16, cur.origin.y)
+                            ffi.write_f64(b, 24, cur.size.width)
+                            ffi.write_f64(b, 32, cur.size.height)
+                            ffi.write_i64(b, 0, 1)
+                            hm_msg_void_rect_b(ms, nw, hm_sel_reg(p_sel, &"setFrame:display:"), vis, u8(1))
+                            *out_max = true
+                        }
+                        handled = true
+                    }
+                }
+            }
+        }
+        if !ffi.is_null(p_pop) && !ffi.is_null(pool) { hm_pool_pop(p_pop, pool) }
+    }
+    << handled
+}
+
+pub fn host_native_is_maximized_override(out_max $&bool) bool {
+    *out_max = false
+    $handled := false
+    unsafe {
+        libobjc := ffi.dlopen(&"/usr/lib/libobjc.A.dylib")
+        _ := ffi.dlopen(&"/System/Library/Frameworks/AppKit.framework/AppKit")
+        p_cls := hm_sym(libobjc, &"objc_getClass")
+        p_sel := hm_sym(libobjc, &"sel_registerName")
+        ms := hm_sym(libobjc, &"objc_msgSend")
+        $stret := hm_sym(libobjc, &"objc_msgSend_stret")
+        if ffi.is_null(stret) { stret = ms }
+        p_push := hm_sym(libobjc, &"objc_autoreleasePoolPush")
+        p_pop := hm_sym(libobjc, &"objc_autoreleasePoolPop")
+        if ffi.is_null(p_cls) || ffi.is_null(p_sel) || ffi.is_null(ms) { << false }
+        $pool := ffi.null()
+        if !ffi.is_null(p_push) { pool = hm_pool_push(p_push) }
+        c_nsapp := hm_get_class(p_cls, &"NSApplication")
+        if !ffi.is_null(c_nsapp) {
+            nsapp := hm_msg_ptr_0(ms, c_nsapp, hm_sel_reg(p_sel, &"sharedApplication"))
+            if !ffi.is_null(nsapp) {
+                targets := hm_find_windows(p_cls, p_sel, ms, nsapp)
+                if targets.len > 0 {
+                    nw := targets[0]
+                    cur := hm_msg_rect_0(ms, stret, nw, hm_sel_reg(p_sel, &"frame"))
+                    vis := hm_nswin_vis_frame(p_cls, p_sel, ms, stret, nw)
+                    b := hm_max_slot()
+                    if !ffi.is_null(b) {
+                        saved := ffi.read_i64(b, 0) != 0
+                        near_vis := vis.size.width > 0.0 && hm_abs_f(cur.size.width - vis.size.width) <= 12.0 && hm_abs_f(cur.size.height - vis.size.height) <= 44.0
+                        if saved && !near_vis { ffi.write_i64(b, 0, 0) }
+                        *out_max = (saved && near_vis) || (hm_msg_u8_0(ms, nw, hm_sel_reg(p_sel, &"isZoomed")) != u8(0))
+                        handled = true
+                    }
+                }
+            }
+        }
+        if !ffi.is_null(p_pop) && !ffi.is_null(pool) { hm_pool_pop(p_pop, pool) }
+    }
+    << handled
+}
+
+pub fn host_native_set_always_on_top(on bool) bool {
+    $ok := false
+    unsafe {
+        libobjc := ffi.dlopen(&"/usr/lib/libobjc.A.dylib")
+        _ := ffi.dlopen(&"/System/Library/Frameworks/AppKit.framework/AppKit")
+        p_cls := hm_sym(libobjc, &"objc_getClass")
+        p_sel := hm_sym(libobjc, &"sel_registerName")
+        ms := hm_sym(libobjc, &"objc_msgSend")
+        p_push := hm_sym(libobjc, &"objc_autoreleasePoolPush")
+        p_pop := hm_sym(libobjc, &"objc_autoreleasePoolPop")
+        if ffi.is_null(p_cls) || ffi.is_null(p_sel) || ffi.is_null(ms) { << false }
+        $pool := ffi.null()
+        if !ffi.is_null(p_push) { pool = hm_pool_push(p_push) }
+        c_nsapp := hm_get_class(p_cls, &"NSApplication")
+        if !ffi.is_null(c_nsapp) {
+            nsapp := hm_msg_ptr_0(ms, c_nsapp, hm_sel_reg(p_sel, &"sharedApplication"))
+            if !ffi.is_null(nsapp) {
+                wins := hm_msg_ptr_0(ms, nsapp, hm_sel_reg(p_sel, &"windows"))
+                $targets := []c_ptr{}
+                if !ffi.is_null(wins) {
+                    cnt := hm_msg_u64_0(ms, wins, hm_sel_reg(p_sel, &"count"))
+                    c_xpwin := hm_get_class(p_cls, &"XuPlatformWindow")
+                    c_xpview := hm_get_class(p_cls, &"XuPlatformView")
+                    s_at := hm_sel_reg(p_sel, &"objectAtIndex:")
+                    s_kind := hm_sel_reg(p_sel, &"isKindOfClass:")
+                    s_cv := hm_sel_reg(p_sel, &"contentView")
+                    $i := u64(0)
+                    while i < cnt {
+                        w := hm_msg_ptr_1u(ms, wins, s_at, i)
+                        if !ffi.is_null(w) {
+                            $hit := false
+                            if !ffi.is_null(c_xpwin) && hm_msg_u8_1p(ms, w, s_kind, c_xpwin) != u8(0) {
+                                hit = true
+                            } else if !ffi.is_null(c_xpview) {
+                                cv := hm_msg_ptr_0(ms, w, s_cv)
+                                if !ffi.is_null(cv) && hm_msg_u8_1p(ms, cv, s_kind, c_xpview) != u8(0) {
+                                    hit = true
+                                }
+                            }
+                            if hit { targets.push(w) }
+                        }
+                        i += u64(1)
+                    }
+                }
+                if targets.len == 0 {
+                    kw := hm_msg_ptr_0(ms, nsapp, hm_sel_reg(p_sel, &"keyWindow"))
+                    if !ffi.is_null(kw) { targets.push(kw) }
+                }
+                s_set_lvl := hm_sel_reg(p_sel, &"setLevel:")
+                s_cb := hm_sel_reg(p_sel, &"collectionBehavior")
+                s_set_cb := hm_sel_reg(p_sel, &"setCollectionBehavior:")
+                $lvl := i64(0)
+                if on { lvl = i64(3) }
+                for ti in 0:targets.len {
+                    nw := targets[ti]
+                    hm_msg_void_1i(ms, nw, s_set_lvl, lvl)
+                    cb := hm_msg_u64_0(ms, nw, s_cb)
+                    $new_cb := cb & ~u64(1 | 256)
+                    if on {
+                        new_cb = (cb & ~u64(2)) | u64(1 | 256)
+                    }
+                    hm_msg_void_1u(ms, nw, s_set_cb, new_cb)
+                    ok = true
+                }
+            }
+        }
+        if !ffi.is_null(p_pop) && !ffi.is_null(pool) { hm_pool_pop(p_pop, pool) }
+    }
+    << ok
+}

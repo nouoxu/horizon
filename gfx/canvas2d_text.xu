@@ -1057,32 +1057,198 @@ pub fn aq_draw_text_clipped(base *raw u32, fstack &font.FontStack, atl $&font.Gl
     _ := aq_draw_text_span_clipped(base, fstack, atl, x, y, size, rgb, alpha, bold, text, cx0, cy0, cx1, cy1)
 }
 
-pub fn aq_draw_traffic_lights(base *raw u32, wx int, wy int, cy_off int, active bool, mx int, my int) {
-    cy := f64(wy + cy_off)
-    c1x := f64(wx + 20)
-    c2x := f64(wx + 40)
-    c3x := f64(wx + 60)
-    hov := mx >= wx + 10 && mx <= wx + 70 && my >= wy + cy_off - 9 && my <= wy + cy_off + 9
+// mask bits: 1=TL, 2=TR, 4=BR, 8=BL
+fn aq_fill_quad_tile(base *raw u32, x f64, y f64, w f64, h f64, r f64, mask int, fill int) {
+    $er := r
+    if w * 0.5 < er { er = w * 0.5 }
+    if h * 0.5 < er { er = h * 0.5 }
+    aq_fill_rrect(base, x, y, w, h, er, fill, 255)
+    if (mask & 1) == 0 { aq_fill_rrect(base, x, y, er, er, 0.0, fill, 255) }
+    if (mask & 2) == 0 { aq_fill_rrect(base, x + w - er, y, er, er, 0.0, fill, 255) }
+    if (mask & 4) == 0 { aq_fill_rrect(base, x + w - er, y + h - er, er, er, 0.0, fill, 255) }
+    if (mask & 8) == 0 { aq_fill_rrect(base, x, y + h - er, er, er, 0.0, fill, 255) }
+}
 
-    if active || hov {
-        aq_fill_circle(base, c1x, cy, 6.0, 0xFF5F57, 255)
-        aq_stroke_circle(base, c1x, cy, 6.0, 0.8, 0xE0443E, 210)
-        aq_fill_circle(base, c2x, cy, 6.0, 0xFEBC2E, 255)
-        aq_stroke_circle(base, c2x, cy, 6.0, 0.8, 0xD89E24, 210)
-        aq_fill_circle(base, c3x, cy, 6.0, 0x28C840, 255)
-        aq_stroke_circle(base, c3x, cy, 6.0, 0.8, 0x1AAB29, 210)
-        if hov {
-            aq_draw_seg(base, c1x - 2.3, cy - 2.3, c1x + 2.3, cy + 2.3, 1.35, 0x4D0000, 220)
-            aq_draw_seg(base, c1x + 2.3, cy - 2.3, c1x - 2.3, cy + 2.3, 1.35, 0x4D0000, 220)
-            aq_draw_seg(base, c2x - 2.8, cy, c2x + 2.8, cy, 1.4, 0x6B4400, 220)
-            aq_draw_seg(base, c3x - 2.6, cy, c3x + 2.6, cy, 1.4, 0x064E18, 220)
-            aq_draw_seg(base, c3x, cy - 2.6, c3x, cy + 2.6, 1.4, 0x064E18, 220)
+fn aq_blit_rgba_corner(base *raw u32, rgba &[]u8, sw int, sh int, dx int, dy int, dw int, dh int, br_r f64, dim_alpha int) {
+    if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || rgba.len < sw * sh * 4 || dim_alpha <= 0 { << }
+    dpr := hplat.aq_fb_dpr()
+    fb_w := hplat.aq_fb_phys_w()
+    fb_h := hplat.aq_fb_phys_h()
+    pdx := dx * dpr
+    pdy := dy * dpr
+    pdw := dw * dpr
+    pdh := dh * dpr
+    if pdw <= 0 || pdh <= 0 { << }
+    pr := br_r * f64(dpr)
+    da_lim := hcore.aq_clamp_i(dim_alpha, 0, 255)
+    for ly in 0:pdh {
+        py := pdy + ly
+        if py >= 0 && py < fb_h {
+            row := py * fb_w
+            sy0 := (ly * sh) / pdh
+            $sy1 := ((ly + 1) * sh) / pdh
+            if sy1 <= sy0 { sy1 = hcore.aq_min_i(sh, sy0 + 1) }
+            for lx in 0:pdw {
+                px := pdx + lx
+                if px >= 0 && px < fb_w {
+                    $cov := 1.0
+                    if pr > 0.0 {
+                        qx := math.max(pr - (f64(lx) + 0.5), (f64(lx) + 0.5) - (f64(pdw) - pr))
+                        qy := math.max(pr - (f64(ly) + 0.5), (f64(ly) + 0.5) - (f64(pdh) - pr))
+                        if qx > 0.0 && qy > 0.0 {
+                            d := math.sqrt(qx * qx + qy * qy) - pr
+                            if d >= 0.5 { cov = 0.0 }
+                            else if d > -0.5 { cov = 0.5 - d }
+                        }
+                    }
+                    if cov > 0.0 {
+                        sx0 := (lx * sw) / pdw
+                        $sx1 := ((lx + 1) * sw) / pdw
+                        if sx1 <= sx0 { sx1 = hcore.aq_min_i(sw, sx0 + 1) }
+                        $sr_sum := 0
+                        $sg_sum := 0
+                        $sb_sum := 0
+                        $sa_sum := 0
+                        $cnt := 0
+                        $sy := sy0
+                        while sy < sy1 {
+                            $sx := sx0
+                            while sx < sx1 {
+                                off := (sy * sw + sx) * 4
+                                r_c := int(rgba[off])
+                                g_c := int(rgba[off + 1])
+                                b_c := int(rgba[off + 2])
+                                a_c := int(rgba[off + 3])
+                                sr_sum += r_c * a_c
+                                sg_sum += g_c * a_c
+                                sb_sum += b_c * a_c
+                                sa_sum += a_c
+                                cnt += 1
+                                sx += 1
+                            }
+                            sy += 1
+                        }
+                        if sa_sum > 0 && cnt > 0 {
+                            ar := sr_sum / sa_sum
+                            ag := sg_sum / sa_sum
+                            ab := sb_sum / sa_sum
+                            aa := sa_sum / cnt
+                            eff_a := int(f64((aa * da_lim) / 255) * cov + 0.5)
+                            if eff_a > 0 {
+                                rgb := (hcore.aq_clamp_i(ar, 0, 255) << 16) | (hcore.aq_clamp_i(ag, 0, 255) << 8) | hcore.aq_clamp_i(ab, 0, 255)
+                                aq_blend_at(base, row + px, rgb, eff_a)
+                            }
+                        }
+                    }
+                }
+            }
         }
-    } else {
-        aq_fill_circle(base, c1x, cy, 6.0, 0x64748B, 155)
-        aq_fill_circle(base, c2x, cy, 6.0, 0x64748B, 155)
-        aq_fill_circle(base, c3x, cy, 6.0, 0x64748B, 155)
     }
+}
+
+pub fn aq_draw_win_controls_policy(base *raw u32, wx int, wy int, cy_off int, active bool, mx int, my int, policy &hplat.WindowControlPolicy, pinned bool, maximized bool, logo_img &hplat.AppLogoImage) {
+    _ := cy_off
+    slots := hplat.win_ctrl_slots(policy)
+    $x0 := 0
+    $y0 := 0
+    $x1 := 0
+    $y1 := 0
+    hplat.win_ctrl_cluster_bounds(policy, wx, wy, $&x0, $&y0, $&x1, $&y1)
+    hov := mx >= x0 && mx <= x1 && my >= y0 && my <= y1
+    if !hov {
+        aq_fill_quad_tile(base, f64(x0), f64(y0), 32.0, 32.0, 8.0, 15, 0x09090B)
+        if logo_img.width > 0 {
+            aq_blit_rgba_corner(base, &logo_img.rgba, logo_img.width, logo_img.height, x0, y0, 32, 32, 8.0, hcore.aq_sel_i(active, 255, 185))
+        } else {
+            brand_c := hcore.aq_sel_i(active, 0x38BDF8, 0x64748B)
+            lx := f64(x0 + 16)
+            ly := f64(y0 + 16)
+            aq_draw_seg(base, lx - 8.0, ly - 4.0, lx + 8.0, ly - 4.0, 1.8, brand_c, 240)
+            aq_draw_seg(base, lx - 8.0, ly + 1.0, lx + 8.0, ly + 1.0, 1.6, hcore.aq_sel_i(active, 0xE11D48, 0x64748B), 240)
+            aq_draw_seg(base, lx - 6.0, ly + 6.0, lx + 6.0, ly + 6.0, 1.4, 0xF4F4F5, 200)
+        }
+        if pinned {
+            aq_fill_circle(base, f64(x0 + 26), f64(y0 + 26), 3.2, 0x09090B, 235)
+            aq_fill_circle(base, f64(x0 + 26), f64(y0 + 26), 2.2, 0x2563EB, 255)
+        }
+        <<
+    }
+    n := slots.len
+    for si in 0:n {
+        kind := slots[si]
+        $tx_i := x0
+        $ty_i := y0
+        $tw_i := 32
+        $th_i := 32
+        $mask := 15
+        if n == 2 {
+            tx_i = x0 + si * 16
+            tw_i = 16
+            mask = hcore.aq_sel_i(si == 0, 9, 6)
+        } else if n >= 3 {
+            col := si % 2
+            row := si / 2
+            tx_i = x0 + col * 16
+            ty_i = y0 + row * 16
+            tw_i = 16
+            th_i = 16
+            if si == 0 { mask = 1 }
+            else if si == 1 { mask = 2 }
+            else if si == 2 { mask = 8 }
+            else { mask = 4 }
+        }
+        bh := mx >= tx_i && mx < tx_i + tw_i && my >= ty_i && my < ty_i + th_i
+        $fill := 0x71717A
+        $fg := 0x18181B
+        if kind == hplat.WIN_BTN_PIN && pinned {
+            fill = hcore.aq_sel_i(bh, 0x1D4ED8, 0x2563EB)
+            fg = 0xFFFFFF
+        } else if bh {
+            if kind == hplat.WIN_BTN_CLOSE {
+                fill = 0xFF5F57
+                fg = 0x4D0000
+            } else if kind == hplat.WIN_BTN_MIN {
+                fill = 0xFEBC2E
+                fg = 0x6B4400
+            } else if kind == hplat.WIN_BTN_MAX {
+                fill = 0x28C840
+                fg = 0x064E18
+            } else if kind == hplat.WIN_BTN_PIN {
+                fill = 0x38BDF8
+                fg = 0x082F49
+            }
+        }
+        aq_fill_quad_tile(base, f64(tx_i), f64(ty_i), f64(tw_i), f64(th_i), 8.0, mask, fill)
+        cx := f64(tx_i) + f64(tw_i) * 0.5
+        by_c := f64(ty_i) + f64(th_i) * 0.5
+        if kind == hplat.WIN_BTN_PIN {
+            aq_fill_rrect(base, cx - 1.8, by_c - 3.0, 3.6, 2.4, 0.6, fg, 245)
+            aq_draw_seg(base, cx - 3.2, by_c, cx + 3.2, by_c, 1.3, fg, 245)
+            aq_draw_seg(base, cx, by_c + 0.2, cx, by_c + 3.2, 1.25, fg, 245)
+        } else if kind == hplat.WIN_BTN_CLOSE {
+            cr := hcore.aq_sel_f(n <= 1, 5.0, 3.0)
+            aq_draw_seg(base, cx - cr, by_c - cr, cx + cr, by_c + cr, 1.4, fg, 240)
+            aq_draw_seg(base, cx + cr, by_c - cr, cx - cr, by_c + cr, 1.4, fg, 240)
+        } else if kind == hplat.WIN_BTN_MIN {
+            aq_draw_seg(base, cx - 3.0, by_c, cx + 3.0, by_c, 1.4, fg, 240)
+        } else if kind == hplat.WIN_BTN_MAX {
+            if maximized {
+                aq_stroke_rrect(base, cx - 3.2, by_c - 1.4, 4.8, 4.8, 0.6, 1.15, fg, 240)
+                aq_draw_seg(base, cx - 1.4, by_c - 3.0, cx + 3.2, by_c - 3.0, 1.15, fg, 240)
+                aq_draw_seg(base, cx + 3.2, by_c - 3.0, cx + 3.2, by_c + 1.5, 1.15, fg, 240)
+            } else {
+                pr := 3.0
+                aq_draw_seg(base, cx - pr, by_c, cx + pr, by_c, 1.35, fg, 240)
+                aq_draw_seg(base, cx, by_c - pr, cx, by_c + pr, 1.35, fg, 240)
+            }
+        }
+    }
+}
+
+pub fn aq_draw_traffic_lights(base *raw u32, wx int, wy int, cy_off int, active bool, mx int, my int) {
+    pol := hplat.win_ctrl_policy_default()
+    empty_logo := hplat.app_logo_empty()
+    aq_draw_win_controls_policy(base, wx, wy, cy_off, active, mx, my, &pol, false, false, &empty_logo)
 }
 
 fn aq_blur_rect(base *raw u32, tmp $&[]u32, rx int, ry int, rw int, rh int, rad int) {
@@ -1454,7 +1620,7 @@ fn aq_draw_seg_clipped(base *raw u32, x0_l f64, y0_l f64, x1_l f64, y1_l f64, lw
     }
 }
 
-fn aq_draw_seg(base *raw u32, x0 f64, y0 f64, x1 f64, y1 f64, lw f64, rgb int, alpha int) {
+pub fn aq_draw_seg(base *raw u32, x0 f64, y0 f64, x1 f64, y1 f64, lw f64, rgb int, alpha int) {
     aq_draw_seg_clipped(base, x0, y0, x1, y1, lw, rgb, alpha, 0, 0, hplat.aq_fb_w(), hplat.aq_fb_h())
 }
 
