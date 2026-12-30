@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | `macos-arm64` / `macos-x64` | `#window`（纯 Xu AppKit/Metal） | `#audio/stream` | `~/Library/Application Support/Horizon`、`~/Library/Caches/Horizon` | `Cmd` | 已编译、单元测试、原生 GUI/无头冒烟测试 + `.app` 打包 |
 | `linux-x64` | `#window`（纯 Xu X11）/ 无头模式 | `#audio/stream` | `$XDG_DATA_HOME/horizon` / `~/.local/share/horizon` | `Ctrl` | 6 目标交叉校验、`horizon.desktop` 打包、CI 验证 |
-| `windows-x64` | `#window`（纯 Xu Win32）/ 无头模式 | `#audio/stream` | `%LOCALAPPDATA%\Horizon`、`%USERPROFILE%\Downloads` | `Ctrl` | 6 目标交叉校验、`.zip` 打包、CI 验证 |
+| `windows-x64` | `#window`（纯 Xu Win32）/ 无头模式 | `#audio/stream` | `%LOCALAPPDATA%\Horizon`、`%USERPROFILE%\Downloads` | `Ctrl` | 6 目标交叉校验、`Horizon-*-windows-*-setup.exe`（`xu setup` / `XUPACK02`）+ `.zip` 打包、CI 验证 |
 | `xuos-x64` / `xuos-arm64` | Ring-3 `XuosRingHeader` + 帧缓冲 VMO | `SYS_SOUND_PLAY` ABI | `/tmp` + VFS `/etc/*.ttf` | `Ctrl` | 已编译为 `.xex`，零外部 `../xuos` 依赖 |
 | Headless / 移动端 / 平板 / 嵌入式 | 软件光栅化器 + PNG 导出（`--viewport-only`） | 可选（`--no-audio`） | 默认或 `--profile-dir <dir>` | 统一鼠标/触摸/按键 | 完整自动化测试 + 可运行 `examples/*.xu` |
 

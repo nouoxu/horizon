@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +75,16 @@ def find_xu_compiler() -> str:
     raise SystemExit("Xu compiler not found; set XU or add xu to PATH")
 
 
+def xu_build_env() -> dict[str, str]:
+    env = os.environ.copy()
+    local_xu_root = ROOT.parent / "xu"
+    if local_xu_root.is_dir() and "XU_ROOT" not in env:
+        env["XU_ROOT"] = str(local_xu_root)
+        env["XU_STDLIB_ROOT"] = str(local_xu_root / "src")
+        env["XUPATH"] = str(local_xu_root / "src")
+    return env
+
+
 def ensure_binary(target: str, explicit_bin: Path | None) -> Path:
     if explicit_bin is not None:
         if not explicit_bin.is_file():
@@ -85,13 +96,7 @@ def ensure_binary(target: str, explicit_bin: Path | None) -> Path:
         return ROOT / "build" / ("horizon.exe" if target.startswith("windows-") else "horizon")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     xu_bin = find_xu_compiler()
-    env = os.environ.copy()
-    local_xu_root = ROOT.parent / "xu"
-    if local_xu_root.is_dir() and "XU_ROOT" not in env:
-        env["XU_ROOT"] = str(local_xu_root)
-        env["XU_STDLIB_ROOT"] = str(local_xu_root / "src")
-        env["XUPATH"] = str(local_xu_root / "src")
-    subprocess.run([xu_bin, "build", f"--target={target}", ".", "-o", str(out_path)], cwd=ROOT, env=env, check=True)
+    subprocess.run([xu_bin, "build", f"--target={target}", ".", "-o", str(out_path)], cwd=ROOT, env=xu_build_env(), check=True)
     return out_path
 
 
@@ -121,6 +126,96 @@ def archive_name_for_target(version: str, target: str) -> str:
 
 def macos_app_archive_name(version: str, target: str) -> str:
     return f"horizon-{version}-{target}-app.tar.gz"
+
+
+def windows_installer_name(version: str, target: str) -> str:
+    return f"Horizon-{version}-{target}-setup.exe"
+
+
+def set_pe_gui_subsystem(exe_path: Path) -> None:
+    """Switch a PE32/PE32+ GUI executable from WINDOWS_CUI (3) to WINDOWS_GUI (2)."""
+    buf = bytearray(exe_path.read_bytes())
+    if len(buf) < 0x40 or buf[:2] != b"MZ":
+        raise SystemExit(f"Not a valid PE/MZ executable: {exe_path}")
+    pe_off = int.from_bytes(buf[0x3C:0x40], "little")
+    if pe_off + 24 + 70 > len(buf) or buf[pe_off:pe_off + 4] != b"PE\x00\x00":
+        raise SystemExit(f"Invalid PE header in {exe_path}")
+    opt_off = pe_off + 24
+    magic = int.from_bytes(buf[opt_off:opt_off + 2], "little")
+    if magic not in (0x10B, 0x20B):
+        raise SystemExit(f"Unsupported PE optional header magic {hex(magic)} in {exe_path}")
+    buf[opt_off + 64:opt_off + 68] = b"\x00\x00\x00\x00"
+    buf[opt_off + 68:opt_off + 70] = (2).to_bytes(2, "little")
+    exe_path.write_bytes(bytes(buf))
+
+
+def verify_pe_xupack_installer(setup_exe: Path, target: str, xu_bin: str, env: dict[str, str]) -> None:
+    if not setup_exe.is_file() or setup_exe.stat().st_size <= 0:
+        raise SystemExit(f"Expected Windows installer not produced: {setup_exe}")
+    data = setup_exe.read_bytes()
+    if len(data) < 0x80 or data[:2] != b"MZ":
+        raise SystemExit(f"Windows installer is not a valid PE/MZ executable: {setup_exe}")
+    pe_off = int.from_bytes(data[0x3C:0x40], "little")
+    if pe_off + 6 > len(data) or data[pe_off:pe_off + 4] != b"PE\x00\x00":
+        raise SystemExit(f"Invalid PE header in Windows installer: {setup_exe}")
+    machine = int.from_bytes(data[pe_off + 4:pe_off + 6], "little")
+    exp_machine = 0xAA64 if target == "windows-arm64" else 0x8664
+    if machine != exp_machine:
+        raise SystemExit(f"Unexpected PE machine {hex(machine)} for {target} (expected {hex(exp_machine)}) in {setup_exe}")
+    if not data.endswith(b"XUPACK02"):
+        raise SystemExit(f"Windows installer missing XUPACK02 trailer: {setup_exe}")
+    res = subprocess.run(
+        [xu_bin, "setup", "inspect", str(setup_exe.resolve()), "--verify", "--json"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise SystemExit(
+            f"xu setup inspect --verify failed (rc={res.returncode}) for {setup_exe}:\n"
+            f"{res.stdout}\n{res.stderr}"
+        )
+    stdout = res.stdout.strip()
+    if stdout.startswith("{"):
+        info = json.loads(stdout)
+        verify_msg = str(info.get("verify", ""))
+        if not verify_msg.startswith("OK"):
+            raise SystemExit(f"xu setup inspect verification failed for {setup_exe}: {verify_msg!r}")
+
+
+def build_windows_installer(
+    out_dir: Path,
+    target: str,
+    version: str,
+    stage_dir: Path,
+    make_archive: bool,
+    stub_path: Path | None = None,
+) -> Path:
+    """Pack a single-file Windows XUPACK02 installer via `xu setup pack`."""
+    xu_bin = find_xu_compiler()
+    env = xu_build_env()
+    setup_exe = (out_dir / windows_installer_name(version, target)).resolve()
+    cmd = [
+        xu_bin, "setup", "pack", str((ROOT / "setup.xun").resolve()),
+        "--version", version,
+        "--target", target,
+        "--format", "exe",
+        "--source", str(stage_dir.resolve()),
+        "--icon", str((ROOT / "assets" / "logo.png").resolve()),
+        "--license", str((ROOT / "LICENSE").resolve()),
+        "--path-dir", "",
+        "--bin", "horizon.exe",
+        "-o", str(setup_exe),
+    ]
+    if stub_path is not None:
+        cmd.extend(["--stub", str(stub_path.resolve())])
+    subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+    verify_pe_xupack_installer(setup_exe, target, xu_bin, env)
+    if make_archive:
+        write_sha256_entry(out_dir / "SHA256SUMS.txt", setup_exe)
+    print(f"PASS: Created Windows XUPACK02 installer {setup_exe.name}")
+    return setup_exe
 
 
 def file_sha256(artifact: Path) -> str:
@@ -209,7 +304,9 @@ def build_portable_dist(out_dir: Path, target: str, version: str, bin_path: Path
 
     dst_bin = stage / bin_name
     shutil.copy2(bin_path, dst_bin)
-    if not target.startswith("windows-"):
+    if target.startswith("windows-"):
+        set_pe_gui_subsystem(dst_bin)
+    else:
         dst_bin.chmod(0o755)
 
     copy_assets(stage / "assets")
@@ -275,7 +372,7 @@ def assemble_release(
     for p in sorted(staged_dir.rglob("*")):
         if not p.is_file() or p.is_symlink():
             continue
-        if p.name.endswith(".tar.gz") or p.suffix == ".zip":
+        if p.name.endswith((".tar.gz", ".zip", "-setup.exe")):
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", p.name):
                 raise SystemExit(f"Unsafe archive name: {p.name!r}")
             if p.stat().st_size <= 0:
@@ -289,6 +386,8 @@ def assemble_release(
         expected_archives.append((TARGET_LABELS[t], archive_name_for_target(version, t)))
         if t.startswith("macos-"):
             expected_archives.append((f"{TARGET_LABELS[t]} App Bundle", macos_app_archive_name(version, t)))
+        elif t.startswith("windows-"):
+            expected_archives.append((f"{TARGET_LABELS[t]} Installer", windows_installer_name(version, t)))
 
     missing = [name for _, name in expected_archives if name not in discovered]
     if missing:
@@ -365,6 +464,8 @@ def main() -> int:
     parser.add_argument("--bin", type=Path, default=None, help="Path to prebuilt binary")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "build" / "dist", help="Output distribution directory")
     parser.add_argument("--macos-app", action="store_true", help="Build Horizon.app macOS bundle")
+    parser.add_argument("--windows-installer", action="store_true", help="Build Windows XUPACK02 setup.exe installer via xu setup pack")
+    parser.add_argument("--stub", type=Path, default=None, help="Optional explicit xu-setup stub path for --windows-installer")
     parser.add_argument("--archive", action="store_true", help="Create .tar.gz/.zip archive and SHA256SUMS.txt")
     parser.add_argument("--assemble", action="store_true", help="Assemble staged release archives, SHA256SUMS.txt, notes, and receipt")
     parser.add_argument("--staged-dir", type=Path, default=None, help="Input directory containing staged release archives")
@@ -409,11 +510,22 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     bin_path = ensure_binary(target, args.bin.resolve() if args.bin else None)
 
-    build_portable_dist(out_dir, target, version, bin_path, args.archive)
+    stage_dir = build_portable_dist(out_dir, target, version, bin_path, args.archive)
     if args.macos_app:
         if not target.startswith("macos-"):
             raise SystemExit("--macos-app requires a macos-* target")
         build_macos_app(out_dir, target, version, bin_path, args.archive)
+    if args.windows_installer:
+        if not target.startswith("windows-"):
+            raise SystemExit("--windows-installer requires a windows-* target")
+        build_windows_installer(
+            out_dir,
+            target,
+            version,
+            stage_dir,
+            args.archive,
+            stub_path=args.stub.resolve() if args.stub else None,
+        )
     return 0
 
 

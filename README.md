@@ -10,7 +10,7 @@ Standalone pure-Xu web browser and embeddable WebView engine (`github.com/nouoxu
 |---|---|---|---|---|---|
 | `macos-arm64` / `macos-x64` | `#window` (pure-Xu AppKit/Metal) | `#audio/stream` | `~/Library/Application Support/Horizon`, `~/Library/Caches/Horizon` | `Cmd` | Compiled, unit-tested, native GUI/headless smoke + `.app` bundle |
 | `linux-x64` | `#window` (pure-Xu X11) / headless | `#audio/stream` | `$XDG_DATA_HOME/horizon` / `~/.local/share/horizon` | `Ctrl` | 6-target cross-checked, `horizon.desktop` packaging, CI verified |
-| `windows-x64` | `#window` (pure-Xu Win32) / headless | `#audio/stream` | `%LOCALAPPDATA%\Horizon`, `%USERPROFILE%\Downloads` | `Ctrl` | 6-target cross-checked, `.zip` packaging, CI verified |
+| `windows-x64` | `#window` (pure-Xu Win32) / headless | `#audio/stream` | `%LOCALAPPDATA%\Horizon`, `%USERPROFILE%\Downloads` | `Ctrl` | 6-target cross-checked, `Horizon-*-windows-*-setup.exe` (`xu setup` / `XUPACK02`) + `.zip`, CI verified |
 | `xuos-x64` / `xuos-arm64` | Ring-3 `XuosRingHeader` + framebuffer VMO | `SYS_SOUND_PLAY` ABI | `/tmp` + VFS `/etc/*.ttf` | `Ctrl` | Compiled to `.xex`, zero external `../xuos` dependency |
 | Headless / Mobile / Tablet / Embedded | Software rasterizer + PNG export (`--viewport-only`) | Optional (`--no-audio`) | Default or `--profile-dir <dir>` | Unified mouse/touch/key | Full automated tests + runnable `examples/*.xu` |
 
