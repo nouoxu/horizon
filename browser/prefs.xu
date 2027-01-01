@@ -459,60 +459,69 @@ pub fn br_prefs_load() BrowserPrefs {
         hz_keys: []string{}, hz_vals: []int{}
     }
     raw := hplat.try_read(hnet.br_tmp_path("horizon_prefs.txt"), "")
-    if raw.len == 0 { << p }
-    if hcore.br_index_of(&raw, "restore_session=1", 0) >= 0 { p.restore_session = true }
-    if hcore.br_index_of(&raw, "status_bar=1", 0) >= 0 { p.status_bar = true }
-    if hcore.br_index_of(&raw, "theme=light", 0) >= 0 { p.theme_mode = "light" }
-    else if hcore.br_index_of(&raw, "theme=dark", 0) >= 0 { p.theme_mode = "dark" }
-    if hcore.br_index_of(&raw, "locale=zh-CN", 0) >= 0 { p.locale = "zh-CN" }
-    else if hcore.br_index_of(&raw, "locale=ja-JP", 0) >= 0 { p.locale = "ja-JP" }
-    else if hcore.br_index_of(&raw, "locale=en-US", 0) >= 0 { p.locale = "en-US" }
-    bm_s := br_pref_parse_word(&raw, &"bookmarks_bar=")
-    if bm_s == "always" { p.bm_mode = HZ_BM_MODE_ALWAYS }
-    else if bm_s == "never" { p.bm_mode = HZ_BM_MODE_NEVER }
-    ua_s := br_pref_parse_word(&raw, &"ua_preset=")
-    if ua_s == "chrome" || ua_s == "safari" || ua_s == "mobile" || ua_s == "horizon" { p.ua_preset = ua_s }
-    se_s := br_pref_parse_word(&raw, &"search_engine=")
-    if se_s == "google" || se_s == "bing" || se_s == "baidu" || se_s == "ddg" { p.search_engine = se_s }
-    zpos := hcore.br_index_of(&raw, "zoom_pct=", 0)
-    if zpos >= 0 {
-        $zi := zpos + 9
-        $zval := 0
-        $digits := 0
-        while zi < raw.len {
-            ch := raw[zi] & 255
-            if ch >= 48 && ch <= 57 {
-                zval = zval * 10 + (ch - 48)
-                digits += 1
-                zi += 1
-            } else {
-                <-
+    if raw.len > 0 {
+        if hcore.br_index_of(&raw, "restore_session=1", 0) >= 0 { p.restore_session = true }
+        if hcore.br_index_of(&raw, "status_bar=1", 0) >= 0 { p.status_bar = true }
+        if hcore.br_index_of(&raw, "theme=light", 0) >= 0 { p.theme_mode = "light" }
+        else if hcore.br_index_of(&raw, "theme=dark", 0) >= 0 { p.theme_mode = "dark" }
+        if hcore.br_index_of(&raw, "locale=zh-CN", 0) >= 0 { p.locale = "zh-CN" }
+        else if hcore.br_index_of(&raw, "locale=ja-JP", 0) >= 0 { p.locale = "ja-JP" }
+        else if hcore.br_index_of(&raw, "locale=en-US", 0) >= 0 { p.locale = "en-US" }
+        bm_s := br_pref_parse_word(&raw, &"bookmarks_bar=")
+        if bm_s == "always" { p.bm_mode = HZ_BM_MODE_ALWAYS }
+        else if bm_s == "never" { p.bm_mode = HZ_BM_MODE_NEVER }
+        ua_s := br_pref_parse_word(&raw, &"ua_preset=")
+        if ua_s == "chrome" || ua_s == "safari" || ua_s == "mobile" || ua_s == "horizon" { p.ua_preset = ua_s }
+        se_s := br_pref_parse_word(&raw, &"search_engine=")
+        if se_s == "google" || se_s == "bing" || se_s == "baidu" || se_s == "ddg" { p.search_engine = se_s }
+        zpos := hcore.br_index_of(&raw, "zoom_pct=", 0)
+        if zpos >= 0 {
+            $zi := zpos + 9
+            $zval := 0
+            $digits := 0
+            while zi < raw.len {
+                ch := raw[zi] & 255
+                if ch >= 48 && ch <= 57 {
+                    zval = zval * 10 + (ch - 48)
+                    digits += 1
+                    zi += 1
+                } else {
+                    <-
+                }
+            }
+            if digits > 0 { p.zoom_pct = hcore.aq_clamp_i(zval, 75, 150) }
+        }
+        if hcore.br_index_of(&raw, "auto_check_updates=1", 0) >= 0 { p.auto_check_updates = true }
+        lines := strings.split(&raw, "\n")
+        for i in 0:lines.len {
+            tr := strings.trim_space(&lines[i])
+            if hcore.aq_starts_with(&tr, "update_mirror=") {
+                p.update_mirror = strings.trim_space(&tr[14:tr.len])
+                ->
+            }
+            if !hcore.aq_starts_with(&tr, "host_zoom=") { -> }
+            rest := tr[10:tr.len]
+            $last_col := -1
+            for ci in 0:rest.len {
+                if (rest[ci] & 255) == 58 { last_col = ci }
+            }
+            if last_col > 0 && last_col + 1 < rest.len && p.hz_keys.len < 64 {
+                hk := hcore.br_to_lower_ascii(&rest[0:last_col])
+                zv := hcore.aq_clamp_i(hcore.aq_parse_int(&rest[last_col + 1 : rest.len]), 75, 150)
+                if hk.len > 0 {
+                    p.hz_keys.push(hk)
+                    p.hz_vals.push(zv)
+                }
             }
         }
-        if digits > 0 { p.zoom_pct = hcore.aq_clamp_i(zval, 75, 150) }
     }
-    if hcore.br_index_of(&raw, "auto_check_updates=1", 0) >= 0 { p.auto_check_updates = true }
-    lines := strings.split(&raw, "\n")
-    for i in 0:lines.len {
-        tr := strings.trim_space(&lines[i])
-        if hcore.aq_starts_with(&tr, "update_mirror=") {
-            p.update_mirror = strings.trim_space(&tr[14:tr.len])
-            ->
-        }
-        if !hcore.aq_starts_with(&tr, "host_zoom=") { -> }
-        rest := tr[10:tr.len]
-        $last_col := -1
-        for ci in 0:rest.len {
-            if (rest[ci] & 255) == 58 { last_col = ci }
-        }
-        if last_col > 0 && last_col + 1 < rest.len && p.hz_keys.len < 64 {
-            hk := hcore.br_to_lower_ascii(&rest[0:last_col])
-            zv := hcore.aq_clamp_i(hcore.aq_parse_int(&rest[last_col + 1 : rest.len]), 75, 150)
-            if hk.len > 0 {
-                p.hz_keys.push(hk)
-                p.hz_vals.push(zv)
-            }
-        }
+    if p.theme_mode.len == 0 {
+        sys_th := hcore.br_to_lower_ascii(&hplat.platform_read_system_config_kv(&"theme"))
+        if sys_th == "dark" || sys_th == "light" { p.theme_mode = sys_th }
+    }
+    if p.locale.len == 0 {
+        sys_loc := hplat.platform_read_system_config_kv(&"locale")
+        if sys_loc == "zh-CN" || sys_loc == "ja-JP" || sys_loc == "en-US" { p.locale = sys_loc }
     }
     << p
 }

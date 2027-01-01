@@ -1,0 +1,49 @@
+@"github.com/nouoxu/horizon/browser"
+
+hcore #"github.com/nouoxu/horizon/core"
+hplat #"github.com/nouoxu/horizon/platform"
+
+pub const HORIZON_SUPPORT_EMAIL = "support@ripetap.com"
+pub const HORIZON_SPONSOR_KOFI_URL = "https://ko-fi.com/ripetap"
+
+pub fn aq_default_about_html(show_sponsor bool, locale &string) string {
+    ver := hplat.HORIZON_VERSION
+    is_zh := hcore.aq_starts_with(locale, "zh")
+    email_lnk := "<a href=\"mailto:" + HORIZON_SUPPORT_EMAIL + "\" style=\"color:#38BDF8;font-weight:600;\">" + HORIZON_SUPPORT_EMAIL + "</a>"
+    kofi_btn := "<a href=\"" + HORIZON_SPONSOR_KOFI_URL + "\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:8px;padding:6px 14px;font-weight:600;text-decoration:none;margin-right:8px;\">Sponsor on Ko-fi</a>"
+    kofi_sub_btn := "<a href=\"" + HORIZON_SPONSOR_KOFI_URL + "\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:8px;padding:6px 14px;font-weight:600;text-decoration:none;margin-right:8px;\">海外赞赏 · Ko-fi</a>"
+    qr_btn := "<a href=\"horizon://about?sponsor=1\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:8px;padding:6px 14px;font-weight:600;text-decoration:none;margin-right:8px;\">赞赏支持 / Sponsor</a>"
+    $sp_btn := kofi_btn + hz_act_link("horizon://about?sponsor=1", "WeChat QR (CN)", false)
+    if is_zh {
+        sp_btn = qr_btn
+    }
+    sys_btn := hz_act_link("horizon://settings?system_settings=1", "系统设置 (assets)", false)
+    st_btn := hz_act_link("horizon://settings?store=1", "锐派应用商店", false)
+    info_card := hcore.br_tag_cls("div", "hz-panel-tight",
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", "版本 / Version") + hcore.br_tag_cls("div", "hz-set-ctrl",
+            hcore.br_tag_cls("span", "hz-mono", "Horizon 观澜 v" + ver) +
+            hcore.br_tag_cls("span", "hz-badge", "org.xulang.horizon") +
+            hcore.br_tag_cls("span", "hz-muted", "MIT License")
+        )) +
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", "客户反馈 / Feedback") + hcore.br_tag_cls("div", "hz-set-ctrl", email_lnk)) +
+        hcore.br_tag_cls("div", "hz-set-row-last", hcore.br_tag_cls("span", "hz-set-lbl", "生态入口 / Ecosystem") + hcore.br_tag_cls("div", "hz-set-ctrl", sp_btn + sys_btn + st_btn))
+    )
+    $sp_card := ""
+    if show_sponsor {
+        b64 := hplat.platform_read_asset_base64("sponsor_qr.png")
+        $qr_html := hcore.br_tag_cls("p", "hz-muted", "未找到共享资源 brand/sponsor_qr.png，请先安装或更新 assets。")
+        if b64.len > 0 {
+            qr_html = "<img src=\"data:image/png;base64," + b64 + "\" width=\"200\" height=\"200\" alt=\"锐派 的赞赏码\" style=\"display:block;margin:8px auto;background:#FFFFFF;padding:8px;border-radius:12px;border:1px solid #F59E0B;\">"
+        }
+        sp_card = hcore.br_tag("h2", "赞赏支持 · 锐派 (RipeTap)") +
+            hcore.br_tag_cls("div", "hz-panel",
+                "<div style=\"text-align:center;\">" +
+                qr_html +
+                "<p style=\"color:#F59E0B;font-size:12px;margin:4px 0 12px;\">" + HORIZON_SUPPORT_EMAIL + "</p>" +
+                kofi_sub_btn +
+                hz_act_link("horizon://about", "返回关于", false) +
+                "</div>"
+            )
+    }
+    << hz_render_app_shell("关于 Horizon", "about", "Horizon 观澜 v" + ver, "Pure-Xu Web Browser & Embeddable WebView Engine", "", info_card + "\n" + sp_card, "")
+}

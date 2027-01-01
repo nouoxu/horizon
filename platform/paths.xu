@@ -198,3 +198,41 @@ pub fn platform_host_locale_set(loc &string) bool {
     }
     << true
 }
+
+pub fn platform_read_system_config_kv(key &string) string {
+    $cands := []string{}
+    if xu_target_os() == PLAT_XUOS {
+        cands.push("/tmp/xu/system.xun")
+        cands.push("/etc/xu/system.xun")
+    } else {
+        cands.push(platform_system_config_path())
+    }
+    target_k := hcore.br_to_lower_ascii(key)
+    for ci in 0:cands.len {
+        raw := try_read(cands[ci] + "", "")
+        if raw.len == 0 { -> }
+        lines := strings.split(&raw, "\n")
+        for li in 0:lines.len {
+            ln := strings.trim_space(&lines[li])
+            if ln.len == 0 || (ln[0] & 255) == 35 { -> }
+            $sep := -1
+            for i in 0:ln.len {
+                c := ln[i] & 255
+                if c == 58 || c == 61 {
+                    sep = i
+                    <-
+                }
+            }
+            if sep <= 0 { -> }
+            k := hcore.br_to_lower_ascii(&strings.trim_space(&ln[0:sep]))
+            if k != target_k { -> }
+            $v := strings.trim_space(&ln[sep + 1 : ln.len])
+            if hcore.aq_starts_with(&v, "!b ") { v = strings.trim_space(&v[3:v.len]) }
+            if v.len >= 2 && (v[0] & 255) == 34 && (v[v.len - 1] & 255) == 34 {
+                v = v[1 : v.len - 1]
+            }
+            << v
+        }
+    }
+    << ""
+}

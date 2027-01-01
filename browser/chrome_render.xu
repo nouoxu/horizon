@@ -26,7 +26,7 @@ pub fn br_tab_left_inset() int {
 }
 
 pub fn br_tab_width_for(ww int, n_tabs int, left_inset int) int {
-    right_inset := hcore.aq_sel_i(br_has_window_controls(), 56, 138)
+    right_inset := hcore.aq_sel_i(br_has_window_controls(), 84, 172)
     avail := hcore.aq_max_i(180, ww - (left_inset + right_inset))
     $n := hcore.aq_clamp_i(n_tabs, 1, hcore.BR_MAX_TABS)
     if n <= 0 { n = 1 }
@@ -45,7 +45,7 @@ pub fn br_tab_rect_for(tabs &[]AqBrowserTab, wx int, ww int, ti int, left_inset 
         else { n_reg += 1 }
     }
     pin_w := 44
-    right_inset := hcore.aq_sel_i(br_has_window_controls(), 56, 138)
+    right_inset := hcore.aq_sel_i(br_has_window_controls(), 84, 172)
     avail := hcore.aq_max_i(120, ww - (left_inset + right_inset))
     rem_w := hcore.aq_max_i(88, avail - n_pin * (pin_w + 4))
     $reg_w := 220
@@ -303,6 +303,22 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
         plus_s := hcore.br_encode_utf8(0xEA63)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 5), f64(wy + 13), 13.5, hcore.aq_sel_i(hov_p, fg, sub), 245, false, &plus_s, px, wy, px + 26, wy + 36)
     }
+
+    // Top-right About button (unified across Xu ecosystem)
+    ab_x := lay.b_about_x
+    ab_y := wy + 7
+    ab_act := false
+    $ab_is_act := ab_act
+    if has_tab {
+        ti_ab := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        ab_is_act = hcore.aq_starts_with(&d.br.tabs[ti_ab].url, "horizon://about")
+    }
+    hov_ab := mx >= ab_x && mx <= ab_x + 28 && my >= wy + 6 && my <= wy + 35
+    if ab_is_act || hov_ab {
+        hgfx.aq_fill_rrect(base, f64(ab_x), f64(ab_y), 28.0, 24.0, 6.0, hov_pill, 225)
+    }
+    ab_s := hcore.br_encode_utf8(0xEA28)
+    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ab_x + 7), f64(ab_y + 5), 14.0, hcore.aq_sel_i(ab_is_act, th.accent_brand, hcore.aq_sel_i(hov_ab, fg, sub)), 245, false, &ab_s, ab_x, ab_y, ab_x + 28, ab_y + 24)
 
     hgfx.aq_fill_rrect(base, f64(wx + 1), f64(lay.nav_y), f64(ww - 2), f64(lay.nav_h), 0.0, bar_bg, 255)
     hgfx.aq_fill_rrect(base, f64(wx), f64(lay.nav_y), f64(ww), 1.0, 0.0, line_c, 195)
@@ -1425,6 +1441,9 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
             px_t := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, tt_left_inset) + 2
             if d.br.tabs.len < hcore.BR_MAX_TABS && mx >= px_t && mx <= px_t + 26 && my >= wy + 8 && my <= wy + 32 {
                 hgfx.aq_draw_tooltip(base, fstack, atl, px_t + 12, wy + 40, hi18n.br_i18n_tr(&tt_loc, "m.new_tab") + " (" + hplat.platform_shortcut("T") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+            } else if mx >= lay.b_about_x && mx <= lay.b_about_x + 28 && my >= wy + 6 && my <= wy + 35 {
+                ab_tt := hcore.aq_sel_s(hcore.aq_starts_with(&tt_loc, "zh"), "关于 Horizon", "About Horizon")
+                hgfx.aq_draw_tooltip(base, fstack, atl, lay.b_about_x + 14, wy + 40, ab_tt, wx + 8, wx + ww - 8, d.dark_mode)
             }
         } else if my >= lay.nav_btn_y && my <= lay.nav_btn_y + lay.nav_btn_h {
             tt_y := lay.nav_y + lay.nav_h - 4

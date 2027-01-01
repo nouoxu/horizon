@@ -222,6 +222,14 @@ fn br_fetch_url_content_cookies_ha_meta(
         *out_title = hi18n.br_i18n_tr(&sloc, "bm.settings")
         << aq_default_settings_html_ex(cookies, cache_cnt)
     }
+    if base_in == "horizon://about" || base_in == "horizon://about?sponsor=1" {
+        raw_aloc := hplat.locale_native_get()
+        aloc := hi18n.br_i18n_normalize_locale(&raw_aloc)
+        *out_status = 200
+        *out_ip = "horizon-internal"
+        *out_title = "About Horizon"
+        << aq_default_about_html(base_in == "horizon://about?sponsor=1", &aloc)
+    }
     if hcore.aq_starts_with(&base_in, "horizon://") {
         raw_eloc := hplat.locale_native_get()
         eloc := hi18n.br_i18n_normalize_locale(&raw_eloc)
@@ -1771,6 +1779,22 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
         br_pref_set_update_mirror("")
         d.show_hud("Update mirror cleared (using GitHub Releases)")
         url = "horizon://settings"
+        use_cache_eff = false
+    } else if url == "horizon://settings?system_settings=1" {
+        if hplat.platform_open_system_settings() {
+            d.show_hud("Opened Xu System Settings (assets)")
+        } else {
+            d.show_hud("Run: assets --settings")
+        }
+        url = "horizon://about"
+        use_cache_eff = false
+    } else if url == "horizon://settings?store=1" {
+        if hplat.platform_open_app_store() {
+            d.show_hud("Opened Xu App Store (assets)")
+        } else {
+            d.show_hud("Run: assets --store")
+        }
+        url = "horizon://about"
         use_cache_eff = false
     } else if url == "horizon://net?offline=1" {
         d.br_set_offline(true)
