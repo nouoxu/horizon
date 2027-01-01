@@ -2,6 +2,7 @@
 $xuos
 
 hcore #"github.com/nouoxu/horizon/core"
+#image/png
 
 pub struct HostDesktopAudio {
     pub active bool
@@ -359,5 +360,20 @@ pub fn host_stdio_write(data string) bool {
 }
 
 pub fn platform_load_logo_image() AppLogoImage {
-    << app_logo_empty()
+    raw := try_read(platform_find_asset("logo.png"), "")
+    if raw.len < 24 { << app_logo_empty() }
+    img := png.decode_rgba8_string(&raw) >>> (err) {
+        _ := err
+        << app_logo_empty()
+    }
+    w := img.rect.max.x - img.rect.min.x
+    h := img.rect.max.y - img.rect.min.y
+    need := w * h * 4
+    if w <= 0 || h <= 0 || img.pix.len < need { << app_logo_empty() }
+    $pix := []u8{}
+    pix.resize_zero(need)
+    for i in 0:need {
+        pix[i] = img.pix[i]
+    }
+    << AppLogoImage{width: w, height: h, rgba: pix}
 }
