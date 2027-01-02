@@ -7,43 +7,96 @@ pub const HORIZON_SUPPORT_EMAIL = "nouoxu@gmail.com"
 pub const HORIZON_SPONSOR_KOFI_URL = "https://ko-fi.com/ripetap"
 
 pub fn aq_default_about_html(show_sponsor bool, locale &string) string {
+    _ := show_sponsor
     ver := hplat.HORIZON_VERSION
     is_zh := hcore.aq_starts_with(locale, "zh")
-    email_lnk := "<a href=\"mailto:" + HORIZON_SUPPORT_EMAIL + "\" style=\"color:#38BDF8;font-weight:600;\">" + HORIZON_SUPPORT_EMAIL + "</a>"
-    kofi_btn := "<a href=\"" + HORIZON_SPONSOR_KOFI_URL + "\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:8px;padding:6px 14px;font-weight:600;text-decoration:none;margin-right:8px;\">Sponsor on Ko-fi</a>"
-    kofi_sub_btn := "<a href=\"" + HORIZON_SPONSOR_KOFI_URL + "\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:8px;padding:6px 14px;font-weight:600;text-decoration:none;margin-right:8px;\">海外赞赏 · Ko-fi</a>"
-    qr_btn := "<a href=\"horizon://about?sponsor=1\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:8px;padding:6px 14px;font-weight:600;text-decoration:none;margin-right:8px;\">赞赏支持 / Sponsor</a>"
-    $sp_btn := kofi_btn + hz_act_link("horizon://about?sponsor=1", "WeChat QR (CN)", false)
-    if is_zh {
-        sp_btn = qr_btn
+
+    extra_css := ".hz-about-card { max-width: 660px; margin: 12px auto 0; background: var(--hz-elevated); border: 1px solid var(--hz-border); border-radius: 14px; overflow: hidden; display: flex; flex-direction: row; }\n" +
+        ".hz-about-left { flex: 1; padding: 22px; min-width: 0; }\n" +
+        ".hz-about-div { width: 1px; background: var(--hz-border); }\n" +
+        ".hz-about-right { width: 228px; padding: 22px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }\n" +
+        ".hz-about-id { display: flex; flex-direction: row; align-items: center; gap: 12px; margin-bottom: 16px; }\n" +
+        ".hz-about-logo { width: 48px; height: 48px; border-radius: 12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; background: var(--hz-brand); color: #FFFFFF; overflow: hidden; }\n" +
+        ".hz-about-title-row { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }\n" +
+        ".hz-about-name { font-size: 16px; font-weight: 700; color: var(--hz-ink); }\n" +
+        ".hz-about-ver { font-size: 11px; font-family: monospace; color: var(--hz-muted); background: var(--hz-subtle); border: 1px solid var(--hz-border); border-radius: 5px; padding: 1px 7px; }\n" +
+        ".hz-about-sub { font-size: 11.2px; color: var(--hz-muted); margin-top: 3px; }\n" +
+        ".hz-about-box { background: var(--hz-subtle); border: 1px solid var(--hz-border); border-radius: 10px; padding: 13px 14px; margin-bottom: 12px; }\n" +
+        ".hz-about-box-last { margin-bottom: 0; }\n" +
+        ".hz-about-row { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 8px; }\n" +
+        ".hz-about-box-lbl { font-size: 12.5px; font-weight: 600; color: var(--hz-ink); }\n" +
+        ".hz-about-status { font-size: 11px; color: var(--hz-muted); }\n" +
+        ".hz-about-detail { font-size: 11.2px; color: var(--hz-muted); margin: 6px 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n" +
+        ".hz-about-btns { display: flex; flex-direction: row; gap: 8px; flex-wrap: wrap; }\n" +
+        ".hz-about-pri { display: inline-block; padding: 6px 14px; border-radius: 7px; background: var(--hz-brand); color: #FFFFFF; font-size: 12px; font-weight: 600; text-decoration: none; border: 1px solid var(--hz-brand); }\n" +
+        ".hz-about-sec { display: inline-block; padding: 6px 12px; border-radius: 7px; background: var(--hz-elevated); color: var(--hz-ink); font-size: 12px; font-weight: 600; text-decoration: none; border: 1px solid var(--hz-border-strong); }\n" +
+        ".hz-about-copy { display: inline-block; padding: 5px 12px; border-radius: 6px; background: var(--hz-elevated); color: var(--hz-ink); font-size: 12px; font-weight: 600; border: 1px solid var(--hz-border-strong); cursor: pointer; }\n" +
+        ".hz-about-mail { font-family: monospace; font-size: 13px; font-weight: 600; color: var(--hz-info); text-decoration: none; }\n" +
+        ".hz-about-sp-ttl { font-size: 13.5px; font-weight: 700; color: var(--hz-ink); margin: 0; }\n" +
+        ".hz-about-sp-sub { font-size: 11px; color: var(--hz-muted); margin: 3px 0 10px; }\n" +
+        ".hz-about-qr { width: 156px; height: 156px; background: #FFFFFF; border-radius: 10px; padding: 6px; margin: 0 auto 8px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border: 1px solid var(--hz-border); }\n" +
+        ".hz-about-qr img { width: 144px; height: 144px; display: block; }\n" +
+        ".hz-about-cap { font-size: 11px; color: var(--hz-muted); margin: 0 0 10px; }\n" +
+        ".hz-about-kofi-zh { display: block; width: 100%; box-sizing: border-box; padding: 7px 12px; border-radius: 7px; background: var(--hz-subtle); border: 1px solid var(--hz-border-strong); color: var(--hz-ink); font-size: 12px; font-weight: 600; text-decoration: none; }\n" +
+        ".hz-about-kofi-en { display: block; width: 100%; box-sizing: border-box; padding: 7px 12px; border-radius: 7px; background: #D97706; border: 1px solid #D97706; color: #FFFFFF; font-size: 12px; font-weight: 600; text-decoration: none; }\n" +
+        ".hz-about-foot { font-size: 11px; color: var(--hz-muted); margin: 10px 0 0; }\n" +
+        "@media (max-width: 680px) { .hz-about-card { flex-direction: column; } .hz-about-div { width: auto; height: 1px; } .hz-about-right { width: auto; } }\n"
+
+    logo_b64 := hplat.platform_read_asset_base64("logo.png")
+    $logo_html := "<div class=\"hz-about-logo\">H</div>"
+    if logo_b64.len > 0 {
+        logo_html = "<div class=\"hz-about-logo\" style=\"background:transparent;\"><img src=\"data:image/png;base64," + logo_b64 + "\" width=\"48\" height=\"48\" alt=\"Horizon\"></div>"
     }
-    sys_btn := hz_act_link("horizon://settings?system_settings=1", "系统设置 (assets)", false)
-    st_btn := hz_act_link("horizon://settings?store=1", "锐派应用商店", false)
-    info_card := hcore.br_tag_cls("div", "hz-panel-tight",
-        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", "版本 / Version") + hcore.br_tag_cls("div", "hz-set-ctrl",
-            hcore.br_tag_cls("span", "hz-mono", "Horizon 观澜 v" + ver) +
-            hcore.br_tag_cls("span", "hz-badge", "org.xulang.horizon") +
-            hcore.br_tag_cls("span", "hz-muted", "MIT License")
-        )) +
-        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", "客户反馈 / Feedback") + hcore.br_tag_cls("div", "hz-set-ctrl", email_lnk)) +
-        hcore.br_tag_cls("div", "hz-set-row-last", hcore.br_tag_cls("span", "hz-set-lbl", "生态入口 / Ecosystem") + hcore.br_tag_cls("div", "hz-set-ctrl", sp_btn + sys_btn + st_btn))
-    )
-    $sp_card := ""
-    if show_sponsor {
-        b64 := hplat.platform_read_asset_base64("sponsor_qr.png")
-        $qr_html := hcore.br_tag_cls("p", "hz-muted", "未找到共享资源 brand/sponsor_qr.png，请先安装或更新 assets。")
-        if b64.len > 0 {
-            qr_html = "<img src=\"data:image/png;base64," + b64 + "\" width=\"200\" height=\"200\" alt=\"锐派 的赞赏码\" style=\"display:block;margin:8px auto;background:#FFFFFF;padding:8px;border-radius:12px;border:1px solid #F59E0B;\">"
-        }
-        sp_card = hcore.br_tag("h2", "赞赏支持 · 锐派 (RipeTap)") +
-            hcore.br_tag_cls("div", "hz-panel",
-                "<div style=\"text-align:center;\">" +
-                qr_html +
-                "<p style=\"color:#F59E0B;font-size:12px;margin:4px 0 12px;\">" + HORIZON_SUPPORT_EMAIL + "</p>" +
-                kofi_sub_btn +
-                hz_act_link("horizon://about", "返回关于", false) +
-                "</div>"
-            )
+    app_name := hcore.aq_sel_s(is_zh, "观澜 · Horizon", "Horizon")
+    upd_lbl := hcore.aq_sel_s(is_zh, "软件更新", "Software Update")
+    upd_stat := hcore.aq_sel_s(is_zh, "当前 v" + ver, "Current v" + ver)
+    upd_det := hcore.aq_sel_s(is_zh, "通过 GitHub Releases 或锐派应用商店更新", "Updates via GitHub Releases or Xu App Store")
+    chk_lbl := hcore.aq_sel_s(is_zh, "检查更新", "Check Updates")
+    st_lbl := hcore.aq_sel_s(is_zh, "应用商店", "App Store")
+    empty_s := ""
+    $sec_btn := "<a class=\"hz-about-sec\" href=\"horizon://settings?store=1\">" + st_lbl + "</a>"
+    if hplat.updater_has_rollback_backup(&empty_s) {
+        rb_lbl := hcore.aq_sel_s(is_zh, "回滚", "Rollback")
+        sec_btn = "<a class=\"hz-about-sec\" href=\"horizon://settings?update=rollback\">" + rb_lbl + "</a>"
     }
-    << hz_render_app_shell("关于 Horizon", "about", "Horizon 观澜 v" + ver, "Pure-Xu Web Browser & Embeddable WebView Engine", "", info_card + "\n" + sp_card, "")
+    fb_lbl := hcore.aq_sel_s(is_zh, "反馈与支持", "Feedback & Support")
+    cp_lbl := hcore.aq_sel_s(is_zh, "复制", "Copy")
+    sp_ttl := hcore.aq_sel_s(is_zh, "赞赏支持", "Support RipeTap")
+    sp_sub := hcore.aq_sel_s(is_zh, "支持锐派持续开源迭代", "Back independent Xu tools")
+    qr_cap := hcore.aq_sel_s(is_zh, "微信扫一扫赞赏", "WeChat Sponsor QR")
+    sp_foot := hcore.aq_sel_s(is_zh, "感谢您的支持", "Thank you for your support")
+
+    qr_b64 := hplat.platform_read_asset_base64("sponsor_qr.png")
+    $qr_inner := "<span class=\"hz-muted\">sponsor_qr.png</span>"
+    if qr_b64.len > 0 {
+        qr_inner = "<img src=\"data:image/png;base64," + qr_b64 + "\" width=\"144\" height=\"144\" alt=\"WeChat Sponsor QR\">"
+    }
+    kofi_cls := hcore.aq_sel_s(is_zh, "hz-about-kofi-zh", "hz-about-kofi-en")
+    kofi_lbl := hcore.aq_sel_s(is_zh, "海外赞赏 · Ko-fi", "Support on Ko-fi")
+    kofi_btn := "<a class=\"" + kofi_cls + "\" href=\"" + HORIZON_SPONSOR_KOFI_URL + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + kofi_lbl + "</a>"
+
+    copy_btn := "<button type=\"button\" class=\"hz-about-copy\" onclick=\"navigator.clipboard&&navigator.clipboard.writeText('" + HORIZON_SUPPORT_EMAIL + "')\">" + cp_lbl + "</button>"
+    left_col := "<div class=\"hz-about-left\">" +
+        "<div class=\"hz-about-id\">" + logo_html +
+        "<div><div class=\"hz-about-title-row\"><span class=\"hz-about-name\">" + app_name + "</span><span class=\"hz-about-ver\">v" + ver + "</span></div>" +
+        "<div class=\"hz-about-sub\">org.xulang.horizon · MIT · horizon.xulang.org</div></div></div>" +
+        "<div class=\"hz-about-box\">" +
+        "<div class=\"hz-about-row\"><span class=\"hz-about-box-lbl\">" + upd_lbl + "</span><span class=\"hz-about-status\">" + upd_stat + "</span></div>" +
+        "<div class=\"hz-about-detail\">" + upd_det + "</div>" +
+        "<div class=\"hz-about-btns\"><a class=\"hz-about-pri\" href=\"horizon://settings?update=check\">" + chk_lbl + "</a>" + sec_btn + "</div>" +
+        "</div>" +
+        "<div class=\"hz-about-box hz-about-box-last\">" +
+        "<div class=\"hz-about-row\" style=\"margin-bottom:8px;\"><span class=\"hz-muted\" style=\"font-size:11.6px;\">" + fb_lbl + "</span></div>" +
+        "<div class=\"hz-about-row\"><a class=\"hz-about-mail\" href=\"mailto:" + HORIZON_SUPPORT_EMAIL + "\">" + HORIZON_SUPPORT_EMAIL + "</a>" + copy_btn + "</div>" +
+        "</div></div>"
+
+    right_col := "<div class=\"hz-about-right\">" +
+        "<div><div class=\"hz-about-sp-ttl\">" + sp_ttl + "</div><div class=\"hz-about-sp-sub\">" + sp_sub + "</div>" +
+        "<div class=\"hz-about-qr\">" + qr_inner + "</div>" +
+        "<div class=\"hz-about-cap\">" + qr_cap + "</div></div>" +
+        "<div style=\"width:100%;\">" + kofi_btn + "<div class=\"hz-about-foot\">" + sp_foot + "</div></div></div>"
+
+    card := "<div class=\"hz-about-card\">" + left_col + "<div class=\"hz-about-div\"></div>" + right_col + "</div>"
+    page_title := hcore.aq_sel_s(is_zh, "关于 Horizon", "About Horizon")
+    << hz_render_app_shell(page_title, "about", app_name + " v" + ver, "Pure-Xu Web Browser & Embeddable WebView Engine", "", card, extra_css)
 }
