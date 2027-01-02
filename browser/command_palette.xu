@@ -24,6 +24,7 @@ pub const HZ_PAL_ACT_TAB int = 14
 pub const HZ_PAL_ACT_UPDATE_CHECK int = 15
 pub const HZ_PAL_ACT_UPDATE_INSTALL int = 16
 pub const HZ_PAL_ACT_UPDATE_ROLLBACK int = 17
+pub const HZ_PAL_ACT_REOPEN_CLOSED int = 18
 
 pub struct PaletteItem {
     pub kind int
@@ -136,6 +137,20 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
         br_internal_icon_for_url(&tb.url, tb.is_private, tb.is_source, tb.is_reader, d.dark_mode, $&ic_t, $&ic_c)
         tt_t := hcore.aq_sel_s(tb.title.len > 0, tb.title + "", tb.url + "")
         br_palette_push_if_match($&out, &ql, 1, ic_t, tt_t, cat_tabs + " " + str(ti + 1), "", HZ_PAL_ACT_TAB, tb.url + "", ti)
+    }
+
+    // 2.5. Recently Closed Tabs (up to 4 most recent)
+    $rc_cnt := 0
+    $rci := d.br.closed_tab_entries.len - 1
+    while rci >= 0 && rc_cnt < 4 && out.len < 24 {
+        ce := &d.br.closed_tab_entries[rci]
+        ce_lbl := hcore.aq_sel_s(ce.title.len > 0, ce.title + "", br_short_bm_label(&ce.url))
+        ce_sub := hi18n.br_i18n_tr(&loc, "hist.closed_hdr") + " · " + ce.url
+        ce_sc := hcore.aq_sel_s(rci == d.br.closed_tab_entries.len - 1, hplat.platform_shortcut("Shift+T"), "")
+        before_n := out.len
+        br_palette_push_if_match($&out, &ql, 1, 0xEA2E, ce_lbl, ce_sub, ce_sc, HZ_PAL_ACT_REOPEN_CLOSED, "reopen closed restore " + ce.url, rci)
+        if out.len > before_n { rc_cnt += 1 }
+        rci -= 1
     }
 
     // 3. Built-in horizon:// Pages
@@ -298,6 +313,10 @@ pub fn (d $&AqDesktop) br_palette_exec(item &PaletteItem) {
     }
     if aid == HZ_PAL_ACT_UPDATE_ROLLBACK {
         d.br_start_update_rollback()
+        <<
+    }
+    if aid == HZ_PAL_ACT_REOPEN_CLOSED {
+        _ := d.browser_reopen_closed_tab_idx(item.tab_idx)
         <<
     }
     if aid == HZ_PAL_ACT_TAB {

@@ -954,6 +954,20 @@ fn (d $&AqDesktop) br_key_chrome_inputs(key int, mods int, has_cmd bool, handled
     }
 
     if d.br.find_open {
+        if (mods & hcore.AQ_MOD_ALT) != 0 && !has_cmd {
+            if key == 119 || key == 87 {
+                d.br.find_whole_word = !d.br.find_whole_word
+                d.browser_update_find_matches()
+                d.invalidate_win_content(5)
+                << true
+            }
+            if key == 99 || key == 67 {
+                d.br.find_case_sens = !d.br.find_case_sens
+                d.browser_update_find_matches()
+                d.invalidate_win_content(5)
+                << true
+            }
+        }
         if key == 27 {
             d.br.find_open = false
             d.invalidate_win_content(5)
@@ -993,6 +1007,9 @@ fn (d $&AqDesktop) br_key_chrome_inputs(key int, mods int, has_cmd bool, handled
 }
 
 fn (d $&AqDesktop) br_key_viewport_dom(key int, mods int, has_cmd bool) bool {
+    if d.br.devtools_open && !d.br.devtools_focused && !d.br.url_focused && !d.br.find_open && d.br.dom_input_nid < 0 && !has_cmd && d.br_devtools_dom_on_key(key) {
+        << true
+    }
     ti_if_k := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
     if d.br.tabs.len > 0 && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 && key != 27 {
         ai_k := d.br.tabs[ti_if_k].active_iframe

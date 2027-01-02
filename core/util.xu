@@ -224,6 +224,32 @@ pub fn br_index_of_ci(s &string, sub_low string, from_idx int) int {
     << -1
 }
 
+pub fn br_is_word_byte(c int) bool {
+    << (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128
+}
+
+pub fn br_index_of_find(hay &string, needle &string, needle_low &string, start int, case_sens bool, whole_word bool) int {
+    nlen := needle.len
+    if nlen == 0 || hay.len < nlen || start >= hay.len { << -1 }
+    $pos := aq_max_i(0, start)
+    while pos <= hay.len - nlen {
+        $m0 := -1
+        if case_sens {
+            m0 = br_index_of(hay, *needle + "", pos)
+        } else {
+            m0 = br_index_of_ci(hay, *needle_low + "", pos)
+        }
+        if m0 < 0 { << -1 }
+        if !whole_word { << m0 }
+        left_ok := m0 == 0 || !br_is_word_byte((*hay)[m0 - 1] & 255)
+        m1 := m0 + nlen
+        right_ok := m1 >= hay.len || !br_is_word_byte((*hay)[m1] & 255)
+        if left_ok && right_ok { << m0 }
+        pos = m0 + 1
+    }
+    << -1
+}
+
 pub fn br_hex_nibble(c int) int {
     if c >= 48 && c <= 57 { << c - 48 }
     if c >= 97 && c <= 102 { << c - 87 }

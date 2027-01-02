@@ -817,6 +817,7 @@ fn (d $&AqDesktop) br_draw_viewport_content(ctx &BrRenderCtx, base *raw u32, fst
                 page_dark: page_dark, page_bg: page_bg, page_fg: page_fg, page_bdr: page_bdr, page_link: page_link,
                 anim_ms: anim_ms_now,
                 find_active: find_active, find_idx: d.br.find_idx,
+                find_case_sens: d.br.find_case_sens, find_whole_word: d.br.find_whole_word,
                 sel_active: d.br.sel_active, sel_r0: d.br.sel_r0, sel_c0: d.br.sel_c0, sel_r1: d.br.sel_r1, sel_c1: d.br.sel_c1,
                 draw_canvas_bg: false
             }
@@ -879,7 +880,7 @@ fn (d $&AqDesktop) br_draw_viewport_content(ctx &BrRenderCtx, base *raw u32, fst
                         scroll_y: d.br.tabs[vti].iframes[ifi].wv.scroll_y,
                         page_dark: if_dark, page_bg: if_bg, page_fg: if_fg, page_bdr: if_bdr, page_link: if_link,
                         anim_ms: anim_ms_now,
-                        find_active: false, find_idx: 0,
+                        find_active: false, find_idx: 0, find_case_sens: false, find_whole_word: false,
                         sel_active: false, sel_r0: 0, sel_c0: 0, sel_r1: 0, sel_c1: 0,
                         draw_canvas_bg: false
                     }
@@ -1083,40 +1084,47 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         $fh := 0
         d.br_find_bar_rect_ex($&fx, $&fy, $&fw, $&fh)
         ui_draw_surface_card(base, fx, fy, fw, fh, 9.0, th.bg_elevated, th.border_strong, th.popover_alpha, th.shadow_alpha)
-        hgfx.aq_fill_rrect(base, f64(fx + 5), f64(fy + 4), f64(fw - 154), f64(fh - 8), 6.0, th.bg_frame, 235)
+        hgfx.aq_fill_rrect(base, f64(fx + 5), f64(fy + 4), f64(fw - 178), f64(fh - 8), 6.0, th.bg_frame, 235)
         f_srch := hcore.br_encode_utf8(0xEA34)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + 10), f64(fy + 9), 12.0, th.ink_muted, 235, false, &f_srch, fx + 6, fy, fx + 26, fy + fh)
         $fq_disp := d.br.find_q + ""
         if d.br.ime_composing && d.br.ime_preedit.len > 0 {
             $fx_p := f64(fx + 27)
             if fq_disp.len > 0 {
-                fx_p = hgfx.aq_draw_text_span_clipped(base, fstack, atl, fx_p, f64(fy + 8), 11.5, fg, 255, false, &fq_disp, fx + 25, fy, fx + fw - 150, fy + fh)
+                fx_p = hgfx.aq_draw_text_span_clipped(base, fstack, atl, fx_p, f64(fy + 8), 11.5, fg, 255, false, &fq_disp, fx + 25, fy, fx + fw - 174, fy + fh)
             }
             ime_f := d.br.ime_preedit + ""
             ime_fx0 := fx_p
-            fx_p = hgfx.aq_draw_text_span_clipped(base, fstack, atl, fx_p, f64(fy + 8), 11.5, fg, 255, false, &ime_f, fx + 25, fy, fx + fw - 150, fy + fh)
+            fx_p = hgfx.aq_draw_text_span_clipped(base, fstack, atl, fx_p, f64(fy + 8), 11.5, fg, 255, false, &ime_f, fx + 25, fy, fx + fw - 174, fy + fh)
             if fx_p > ime_fx0 {
                 ful0 := hcore.aq_max_i(fx + 25, int(ime_fx0))
-                ful1 := hcore.aq_min_i(fx + fw - 150, int(fx_p + 0.5))
+                ful1 := hcore.aq_min_i(fx + fw - 174, int(fx_p + 0.5))
                 if ful1 > ful0 {
                     hgfx.aq_fill_rrect(base, f64(ful0), f64(fy + 22), f64(ful1 - ful0), 1.5, 0.5, th.accent_brand, 240)
                 }
             }
-            fcx := hcore.aq_clamp_i(int(fx_p + 0.5), fx + 27, fx + fw - 151)
+            fcx := hcore.aq_clamp_i(int(fx_p + 0.5), fx + 27, fx + fw - 175)
             hgfx.aq_fill_rrect(base, f64(fcx), f64(fy + 8), 1.5, 14.0, 0.5, th.accent_brand, 245)
         } else {
             if fq_disp.len == 0 { fq_disp = hi18n.br_i18n_tr(&fn_loc, "find.placeholder") }
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + 27), f64(fy + 8), 11.5, hcore.aq_sel_i(d.br.find_q.len > 0, fg, th.ink_muted), 255, false, &fq_disp, fx + 25, fy, fx + fw - 150, fy + fh)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + 27), f64(fy + 8), 11.5, hcore.aq_sel_i(d.br.find_q.len > 0, fg, th.ink_muted), 255, false, &fq_disp, fx + 25, fy, fx + fw - 174, fy + fh)
         }
         cnt_s := hcore.aq_sel_s(d.br.find_matches.len > 0, str(d.br.find_idx + 1) + "/" + str(d.br.find_matches.len), "0/0")
         cnt_c := hcore.aq_sel_i(d.br.find_matches.len > 0, th.sem_ok, hcore.aq_sel_i(d.br.find_q.len > 0, th.sem_warn, sub))
         cnt_tw := int(hgfx.aq_text_width(fstack, atl, 10.5, &cnt_s) + 0.5)
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + fw - 144 + hcore.aq_max_i(0, (40 - cnt_tw) / 2)), f64(fy + 8), 10.5, cnt_c, 245, d.br.find_matches.len > 0, &cnt_s, fx + fw - 146, fy, fx + fw - 102, fy + fh)
-        hgfx.aq_fill_rrect(base, f64(fx + fw - 101), f64(fy + 7), 1.0, f64(fh - 14), 0.0, th.border_hairline, 210)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + fw - 168 + hcore.aq_max_i(0, (40 - cnt_tw) / 2)), f64(fy + 8), 10.5, cnt_c, 245, d.br.find_matches.len > 0, &cnt_s, fx + fw - 170, fy, fx + fw - 126, fy + fh)
+        hgfx.aq_fill_rrect(base, f64(fx + fw - 125), f64(fy + 7), 1.0, f64(fh - 14), 0.0, th.border_hairline, 210)
+        hov_ww := my >= fy && my <= fy + fh && mx >= fx + fw - 122 && mx < fx + fw - 98
         hov_aa := my >= fy && my <= fy + fh && mx >= fx + fw - 98 && mx < fx + fw - 74
         hov_pv := my >= fy && my <= fy + fh && mx >= fx + fw - 72 && mx < fx + fw - 48
         hov_nx := my >= fy && my <= fy + fh && mx >= fx + fw - 48 && mx < fx + fw - 24
         hov_cl := my >= fy && my <= fy + fh && mx >= fx + fw - 24 && mx <= fx + fw
+        if d.br.find_whole_word {
+            hgfx.aq_fill_rrect(base, f64(fx + fw - 122), f64(fy + 5), 22.0, 22.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(fx + fw - 122), f64(fy + 5), 22.0, 22.0, 5.0, 1.0, th.accent_brand, 150)
+        } else if hov_ww {
+            hgfx.aq_fill_rrect(base, f64(fx + fw - 122), f64(fy + 5), 22.0, 22.0, 5.0, th.bg_hover, 235)
+        }
         if d.br.find_case_sens {
             hgfx.aq_fill_rrect(base, f64(fx + fw - 98), f64(fy + 5), 22.0, 22.0, 5.0, th.accent_soft, 240)
             hgfx.aq_stroke_rrect(base, f64(fx + fw - 98), f64(fy + 5), 22.0, 22.0, 5.0, 1.0, th.accent_brand, 150)
@@ -1126,6 +1134,9 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         if hov_pv { hgfx.aq_fill_rrect(base, f64(fx + fw - 71), f64(fy + 5), 21.0, 22.0, 5.0, th.bg_hover, 235) }
         if hov_nx { hgfx.aq_fill_rrect(base, f64(fx + fw - 47), f64(fy + 5), 21.0, 22.0, 5.0, th.bg_hover, 235) }
         if hov_cl { hgfx.aq_fill_rrect(base, f64(fx + fw - 24), f64(fy + 5), 20.0, 22.0, 5.0, th.bg_hover, 235) }
+        ww_lbl := "W"
+        ww_tw := int(hgfx.aq_text_width(fstack, atl, 10.5, &ww_lbl) + 0.5)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + fw - 122 + hcore.aq_max_i(2, (22 - ww_tw) / 2)), f64(fy + 9), 10.5, hcore.aq_sel_i(d.br.find_whole_word, th.accent_brand, hcore.aq_sel_i(hov_ww, fg, sub)), 250, d.br.find_whole_word, &ww_lbl, fx + fw - 122, fy, fx + fw - 98, fy + fh)
         aa_lbl := "Aa"
         aa_tw := int(hgfx.aq_text_width(fstack, atl, 10.5, &aa_lbl) + 0.5)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + fw - 98 + hcore.aq_max_i(2, (22 - aa_tw) / 2)), f64(fy + 9), 10.5, hcore.aq_sel_i(d.br.find_case_sens, th.accent_brand, hcore.aq_sel_i(hov_aa, fg, sub)), 250, d.br.find_case_sens, &aa_lbl, fx + fw - 98, fy, fx + fw - 74, fy + fh)
@@ -1136,7 +1147,9 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + fw - 42), f64(fy + 9), 13.0, hcore.aq_sel_i(hov_nx, fg, sub), 255, false, &b_next, fx + fw - 48, fy, fx + fw - 24, fy + fh)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + fw - 20), f64(fy + 9), 13.0, hcore.aq_sel_i(hov_cl, th.accent_brand, sub), 255, false, &b_cls, fx + fw - 24, fy, fx + fw, fy + fh)
         if my >= fy && my <= fy + fh {
-            if mx >= fx + fw - 98 && mx < fx + fw - 74 {
+            if mx >= fx + fw - 122 && mx < fx + fw - 98 {
+                hgfx.aq_draw_tooltip(base, fstack, atl, fx + fw - 110, fy + fh + 4, hi18n.br_i18n_tr(&fn_loc, "find.word"), wx + 8, wx + ww - 8, d.dark_mode)
+            } else if mx >= fx + fw - 98 && mx < fx + fw - 74 {
                 hgfx.aq_draw_tooltip(base, fstack, atl, fx + fw - 86, fy + fh + 4, hi18n.br_i18n_tr(&fn_loc, "find.case"), wx + 8, wx + ww - 8, d.dark_mode)
             } else if mx >= fx + fw - 72 && mx < fx + fw - 48 {
                 hgfx.aq_draw_tooltip(base, fstack, atl, fx + fw - 60, fy + fh + 4, hi18n.br_i18n_tr(&fn_loc, "find.prev"), wx + 8, wx + ww - 8, d.dark_mode)

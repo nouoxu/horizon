@@ -186,7 +186,8 @@ fn br_devtools_max_scroll(d &AqDesktop) int {
             }
         }
         ls_n := d.br.tabs[ti].js_vm.ls_keys.len
-        << hcore.aq_max_i(0, hcore.aq_max_i(ck_n, ls_n) - vis_rows)
+        ss_n := d.br.tabs[ti].js_vm.ss_keys.len
+        << hcore.aq_max_i(0, hcore.aq_max_i(ck_n, ls_n + ss_n) - vis_rows)
     }
     if d.br.devtools_tab == 3 {
         << hcore.aq_max_i(0, d.br.net_log.len - hcore.aq_max_i(3, vis_rows - 1))
@@ -220,6 +221,114 @@ pub fn (d $&AqDesktop) br_devtools_scroll_to_nid(ti int, target_nid int) {
     d.br.devtools_scroll = hcore.aq_max_i(0, row - 2)
 }
 
+pub fn br_devtools_format_curl(ne &hcore.AqNetLogEntry) string {
+    $m := ""
+    for i in 0:ne.method.len {
+        c := ne.method[i] & 255
+        if c != 10 && c != 13 { m.push_byte(c) }
+    }
+    if m.len == 0 { m = "GET" }
+    $esc_u := ""
+    for i in 0:ne.url.len {
+        c := ne.url[i] & 255
+        if c == 10 || c == 13 { -> }
+        if c == 39 {
+            esc_u.push_str("'\\''")
+        } else {
+            esc_u.push_byte(c)
+        }
+    }
+    << "curl -i -X " + m + " '" + esc_u + "'"
+}
+
+pub fn (d $&AqDesktop) br_devtools_dom_on_key(key int) bool {
+    if !d.br.devtools_open || d.br.devtools_focused || d.br.devtools_tab != 1 || d.br.tabs.len == 0 {
+        << false
+    }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    vis_nids := br_devtools_visible_dom_nids(&d.br.tabs[ti].js_vm.dom, &d.br.devtools_collapsed)
+    if vis_nids.len == 0 { << false }
+    $cur_vi := -1
+    for vi in 0:vis_nids.len {
+        if vis_nids[vi] == d.br.devtools_inspect_nid {
+            cur_vi = vi
+            <-
+        }
+    }
+    vis_r := d.br_devtools_vis_rows()
+    if key == hcore.AQ_KEY_UP || key == hcore.AQ_KEY_DOWN {
+        $next_vi := 0
+        if cur_vi >= 0 {
+            step := hcore.aq_sel_i(key == hcore.AQ_KEY_DOWN, 1, -1)
+            next_vi = hcore.aq_clamp_i(cur_vi + step, 0, vis_nids.len - 1)
+        }
+        d.br.devtools_inspect_nid = vis_nids[next_vi]
+        if next_vi < d.br.devtools_scroll {
+            d.br.devtools_scroll = next_vi
+        } else if next_vi >= d.br.devtools_scroll + vis_r {
+            d.br.devtools_scroll = hcore.aq_max_i(0, next_vi - vis_r + 1)
+        }
+        d.br_devtools_refresh_computed()
+        d.invalidate_win_content(5)
+        << true
+    }
+    if key == hcore.AQ_KEY_LEFT {
+        if cur_vi >= 0 {
+            nid := vis_nids[cur_vi]
+            has_ec := br_devtools_node_has_elem_child(&d.br.tabs[ti].js_vm.dom, nid)
+            $par_nid := 0
+            if nid < d.br.tabs[ti].js_vm.dom.nodes.len {
+                par_nid = d.br.tabs[ti].js_vm.dom.nodes[nid].parent
+            }
+            if has_ec && !br_devtools_is_collapsed(&d.br.devtools_collapsed, nid) {
+                br_devtools_toggle_collapse($&d.br.devtools_collapsed, nid)
+            } else if par_nid > 0 {
+                d.br.devtools_inspect_nid = par_nid
+                d.br_devtools_scroll_to_nid(ti, par_nid)
+                d.br_devtools_refresh_computed()
+            }
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if key == hcore.AQ_KEY_RIGHT {
+        if cur_vi >= 0 {
+            nid := vis_nids[cur_vi]
+            has_ec := br_devtools_node_has_elem_child(&d.br.tabs[ti].js_vm.dom, nid)
+            $first_cid := -1
+            if nid < d.br.tabs[ti].js_vm.dom.nodes.len {
+                for ci in 0:d.br.tabs[ti].js_vm.dom.nodes[nid].children.len {
+                    cid := d.br.tabs[ti].js_vm.dom.nodes[nid].children[ci]
+                    if cid > 0 && cid < d.br.tabs[ti].js_vm.dom.nodes.len && !d.br.tabs[ti].js_vm.dom.nodes[cid].is_text && d.br.tabs[ti].js_vm.dom.nodes[cid].tag.len > 0 {
+                        first_cid = cid
+                        <-
+                    }
+                }
+            }
+            if has_ec && br_devtools_is_collapsed(&d.br.devtools_collapsed, nid) {
+                br_devtools_toggle_collapse($&d.br.devtools_collapsed, nid)
+            } else if first_cid > 0 {
+                d.br.devtools_inspect_nid = first_cid
+                d.br_devtools_scroll_to_nid(ti, first_cid)
+                d.br_devtools_refresh_computed()
+            }
+            d.invalidate_win_content(5)
+        }
+        << true
+    }
+    if key == 13 || key == 10 {
+        if d.br.devtools_inspect_nid > 0 {
+            d.br.devtools_tab = 4
+            d.br.devtools_scroll = 0
+            d.br.devtools_focused = true
+            d.br_devtools_refresh_computed()
+            d.invalidate_win_content(5)
+            << true
+        }
+    }
+    << false
+}
+
 fn br_devtools_tab_complete(src &string) string {
     if src.len == 0 { << "document." }
     $start := src.len
@@ -232,7 +341,7 @@ fn br_devtools_tab_complete(src &string) string {
     tok := (*src)[start : src.len]
     if tok.len == 0 { << *src + "" }
     cands := [
-        "$0", "$(", "$$(", "copy(", "clear()",
+        "$0", "$(", "$$(", "copy(", "copyCurl()", "clear()",
         "document.", "document.title", "document.cookie", "document.body",
         "document.getElementById(", "document.querySelector(", "document.querySelectorAll(",
         "window.", "window.location",
@@ -267,6 +376,21 @@ pub fn (d $&AqDesktop) browser_devtools_eval(code_raw string) {
         d.br.tabs[ti].js_vm.console_logs = []string{}
         d.br.tabs[ti].js_vm.last_err = ""
         d.br.devtools_scroll = 0
+        d.invalidate_win_content(5)
+        <<
+    }
+    if code == "copyCurl()" {
+        d.br.tabs[ti].js_vm.console_logs.push("> copyCurl()")
+        if d.br.net_log.len == 0 {
+            d.br.tabs[ti].js_vm.console_logs.push("(no network requests)")
+        } else {
+            sel_ni := hcore.aq_sel_i(d.br.devtools_net_sel >= 0 && d.br.devtools_net_sel < d.br.net_log.len, d.br.devtools_net_sel, d.br.net_log.len - 1)
+            cmd_c := br_devtools_format_curl(&d.br.net_log[sel_ni])
+            d.ed_clip = cmd_c + ""
+            _ := hplat.host_clipboard_set(&d.ed_clip)
+            d.br.tabs[ti].js_vm.console_logs.push(cmd_c)
+            d.show_hud("Copied request as cURL")
+        }
         d.invalidate_win_content(5)
         <<
     }
@@ -578,7 +702,14 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                 hgfx.aq_fill_rrect(base, f64(dt_x + 8), f64(det_y - 2), f64(dt_w - 16), 1.0, 0.0, line_c, 180)
                 sel_e := &d.br.net_log[sel_ni]
                 det_s := "[#" + str(sel_ni) + "] " + sel_e.method + " " + str(sel_e.status) + " · " + str(sel_e.bytes) + " bytes · hops=" + str(sel_e.hops) + " · TLS=" + hcore.aq_sel_s(sel_e.tls_verified, "verified", "plain") + " · IP=" + sel_e.remote_ip + " · " + sel_e.url
-                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(det_y + 1), 10.0, fg, 240, false, &det_s, dt_x + 8, det_y, dt_x + dt_w - 10, det_y + 18)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(det_y + 1), 10.0, fg, 240, false, &det_s, dt_x + 8, det_y, dt_x + dt_w - 68, det_y + 18)
+                curl_x := dt_x + dt_w - 62
+                curl_y := det_y - 1
+                hgfx.aq_fill_rrect(base, f64(curl_x), f64(curl_y), 52.0, 16.0, 4.0, th.accent_soft, 240)
+                hgfx.aq_stroke_rrect(base, f64(curl_x), f64(curl_y), 52.0, 16.0, 4.0, 1.0, th.accent_brand, 175)
+                curl_lbl := "cURL"
+                curl_tw := int(hgfx.aq_text_width(fstack, atl, 9.5, &curl_lbl) + 0.5)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(curl_x + hcore.aq_max_i(2, (52 - curl_tw) / 2)), f64(curl_y + 2), 9.5, th.accent_brand, 255, true, &curl_lbl, curl_x, curl_y, curl_x + 52, curl_y + 16)
             }
         } else if d.br.devtools_tab == 1 {
             insp_nid := d.br.devtools_inspect_nid
@@ -659,7 +790,9 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
         } else if d.br.devtools_tab == 2 {
             ck_lbl := "Session Cookies (" + str(ck_n) + ")"
             ls_len_dt := d.br.tabs[vti_dt].js_vm.ls_keys.len
-            ls_lbl := "Origin localStorage (" + str(ls_len_dt) + ")"
+            ss_len_dt := d.br.tabs[vti_dt].js_vm.ss_keys.len
+            st_tot_dt := ls_len_dt + ss_len_dt
+            ls_lbl := "Web Storage (" + str(ls_len_dt) + " LS · " + str(ss_len_dt) + " SS)"
             hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &ck_lbl, dt_x + 8, dt_y + 26, split_x - 6, dt_y + 44)
             hgfx.aq_draw_text_clipped(base, fstack, atl, f64(split_x + 8), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &ls_lbl, split_x + 6, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
             if ck_n == 0 {
@@ -701,16 +834,22 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                     }
                 }
             }
-            if ls_len_dt == 0 {
+            if st_tot_dt == 0 {
                 empty_ls := hi18n.br_i18n_tr(&loc_dt, "dt.no_ls")
                 hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, sub, 210, false, &empty_ls, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + dt_h - 32)
             } else {
                 $ly_dt := dt_y + 46
-                ls_st := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, ls_len_dt - vis_rows))
-                ls_end := hcore.aq_min_i(ls_len_dt, ls_st + vis_rows)
-                for lsi in ls_st:ls_end {
-                    ls_s := d.br.tabs[vti_dt].js_vm.ls_keys[lsi] + " = " + d.br.tabs[vti_dt].js_vm.ls_vals[lsi]
-                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(ly_dt), 10.0, th.sem_ok, 240, false, &ls_s, split_x + 6, ly_dt - 2, dt_x + dt_w - 8, ly_dt + 16)
+                st_start := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, st_tot_dt - vis_rows))
+                st_end := hcore.aq_min_i(st_tot_dt, st_start + vis_rows)
+                for sti in st_start:st_end {
+                    if sti < ls_len_dt {
+                        ls_s := "[LS] " + d.br.tabs[vti_dt].js_vm.ls_keys[sti] + " = " + d.br.tabs[vti_dt].js_vm.ls_vals[sti]
+                        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(ly_dt), 10.0, th.sem_ok, 240, false, &ls_s, split_x + 6, ly_dt - 2, dt_x + dt_w - 8, ly_dt + 16)
+                    } else {
+                        ssi := sti - ls_len_dt
+                        ss_s := "[SS] " + d.br.tabs[vti_dt].js_vm.ss_keys[ssi] + " = " + d.br.tabs[vti_dt].js_vm.ss_vals[ssi]
+                        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(ly_dt), 10.0, th.sem_info, 240, false, &ss_s, split_x + 6, ly_dt - 2, dt_x + dt_w - 8, ly_dt + 16)
+                    }
                     ly_dt += 17
                 }
             }

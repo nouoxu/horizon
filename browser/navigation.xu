@@ -2031,10 +2031,18 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
         use_cache_eff = false
     } else if url == "horizon://history?clear=1" {
         _ := br_try_write_file(hnet.br_tmp_path("history.txt"), "")
+        d.br.closed_tabs = []string{}
+        d.br.closed_tab_entries = []BrClosedTab{}
         d.br_refresh_history_cache()
         d.show_hud("Cleared browsing history")
         url = "horizon://history"
         use_cache_eff = false
+    } else if hcore.aq_starts_with(&url, "horizon://history?reopen=") {
+        r_idx := hcore.aq_parse_int(&url[25 : url.len])
+        if !d.browser_reopen_closed_tab_idx(r_idx) {
+            d.show_hud("Closed tab entry unavailable")
+        }
+        <<
     } else if hcore.aq_starts_with(&url, "horizon://history?del=") {
         del_idx := hcore.aq_parse_int(&url[22 : url.len])
         hp_f := hnet.br_tmp_path("history.txt")
@@ -2171,12 +2179,19 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
             $net_override := ""
             $ext_override := ""
             $dl_override := ""
+            $hist_override := ""
             if base_nav == "horizon://net" {
                 net_override = aq_default_net_html_ex(&d.br.net_log, &d.br.cookies, d.br.img_cache.len, &d.br.http_cache, d.br.net_rules.len, &d.br.tabs, d.br.offline_mode)
             } else if base_nav == "horizon://extensions" {
                 ext_override = aq_default_extensions_html(&d.br.extensions, &d.br.net_rules, &d.br.user_scripts, &d.br.user_styles, &d.br.routes)
             } else if base_nav == "horizon://downloads" {
                 dl_override = aq_default_downloads_html_ex(&d.br.dl_items)
+            } else if base_nav == "horizon://history" || hcore.aq_starts_with(&base_nav, "horizon://history?q=") {
+                $hq_ov := ""
+                if hcore.aq_starts_with(&base_nav, "horizon://history?q=") {
+                    hq_ov = base_nav[20 : base_nav.len]
+                }
+                hist_override = aq_default_history_html_with_closed(&hq_ov, &d.br.closed_tab_entries)
             }
             is_s := d.br.tabs[ti].is_source
             next_host := hcore.br_host_from_url(&url)
@@ -2215,11 +2230,11 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
             off_nav := br_ref.offline_mode
             cua_nav := br_ref.custom_ua + ""
             $vm := hjs.js_vm_new_ex(url + "", &"", dm_nav, is_priv_nav)
-            if net_override.len > 0 || ext_override.len > 0 || dl_override.len > 0 {
+            if net_override.len > 0 || ext_override.len > 0 || dl_override.len > 0 || hist_override.len > 0 {
                 st = 200
                 ip = "xuos-internal"
-                fb_ttl = hcore.aq_sel_s(net_override.len > 0, "Network Diagnostics", hcore.aq_sel_s(ext_override.len > 0, "Extensions & Policies", "Horizon Downloads"))
-                raw = hcore.aq_sel_s(net_override.len > 0, net_override, hcore.aq_sel_s(ext_override.len > 0, ext_override, dl_override))
+                fb_ttl = hcore.aq_sel_s(net_override.len > 0, "Network Diagnostics", hcore.aq_sel_s(ext_override.len > 0, "Extensions & Policies", hcore.aq_sel_s(dl_override.len > 0, "Horizon Downloads", "Horizon History")))
+                raw = hcore.aq_sel_s(net_override.len > 0, net_override, hcore.aq_sel_s(ext_override.len > 0, ext_override, hcore.aq_sel_s(dl_override.len > 0, dl_override, hist_override)))
                 pdark = hcore.br_detect_page_dark(&raw, &url, dm_nav)
                 dom_h = "__LIVE_DOM__"
                 $carry_u_n := []string{}

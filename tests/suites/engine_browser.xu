@@ -9093,3 +9093,183 @@ pub fn suite_v025_paint_devtools_omni_extpopover(fails $&int) {
 
     hbrowser.br_close_all_tabs_rtc($&d)
 }
+
+pub fn suite_v026_typography_closedtabs_findword_devtools5(fails $&int) {
+    // 1. Span tab-stop advance parity & world-script non-spacing combining marks
+    comb_ok := hgfx.aq_is_combining_mark(0x05B8) &&
+        hgfx.aq_is_combining_mark(0x064E) &&
+        hgfx.aq_is_combining_mark(0x093C) &&
+        hgfx.aq_is_combining_mark(0x0E31) &&
+        hgfx.aq_is_combining_mark(0x3099) &&
+        hgfx.aq_is_combining_mark(0x1F3FB) &&
+        !hgfx.aq_is_combining_mark(0x0041)
+
+    $fs_p := font.new_font_stack()
+    _ := fs_p.ensure_builtin_fallback(2) >>> (err) { _ := err }
+    $atl_g := font.new_glyph_atlas(512, 512, 1024, 1024) >>> (err) {
+        _ := err
+        t_check("v026.span_tab_advance_and_world_combining_marks", false, fails)
+        <<
+    }
+    s_plain := "AB"
+    s_tab := "A\tB"
+    prev_fw := hplat.aq_fb_w()
+    prev_fh := hplat.aq_fb_h()
+    hplat.aq_set_fb_size(hcore.AQ_W, hcore.AQ_H)
+    $ras := hplat.sw_raster_new(hplat.aq_fb_phys_w(), hplat.aq_fb_phys_h())
+    base_ptr := ras.pix_ptr()
+    x_plain := hgfx.aq_draw_text_span_clipped(base_ptr, &fs_p, $&atl_g, 0.0, 4.0, 14.0, 0xFFFFFF, 255, false, &s_plain, 0, 0, 400, 40)
+    x_tab := hgfx.aq_draw_text_span_clipped(base_ptr, &fs_p, $&atl_g, 0.0, 4.0, 14.0, 0xFFFFFF, 255, false, &s_tab, 0, 0, 400, 40)
+    ax_plain := hgfx.aq_draw_text_span_affine_clipped(base_ptr, &fs_p, &fs_p, $&atl_g, 0.0, 4.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 14.0, 0xFFFFFF, 255, false, false, 0.0, &s_plain, 0, 0, 400, 40)
+    ax_tab := hgfx.aq_draw_text_span_affine_clipped(base_ptr, &fs_p, &fs_p, $&atl_g, 0.0, 4.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 14.0, 0xFFFFFF, 255, false, false, 0.0, &s_tab, 0, 0, 400, 40)
+    hplat.aq_set_fb_size(prev_fw, prev_fh)
+    tab_adv_ok := x_tab > x_plain + 8.0 && ax_tab > ax_plain + 8.0
+    if !tab_adv_ok {
+        println("[DIAG v026.tab] xp=" + str(x_plain) + " xt=" + str(x_tab) + " axp=" + str(ax_plain) + " axt=" + str(ax_tab))
+    }
+    t_check("v026.span_tab_advance_and_world_combining_marks", comb_ok && tab_adv_ok, fails)
+
+    // 2. Session-preserving recently closed tabs (hist/scroll/mute), horizon://history & Command Palette
+    $d := hbrowser.br_host_new_ex(true, "horizon://home", true, 1280, 800)
+    $tall_html := "<html><body style='margin:0;padding:12px;'>"
+    for pi in 0:60 {
+        tall_html = tall_html + "<p style='height:30px;margin:6px 0;'>Row " + str(pi) + " cat scatter Cat alpha</p>"
+    }
+    tall_html = tall_html + "</body></html>"
+    empty_js := ""
+    d.browser_navigate("horizon://html5test", false)
+    d.br.tabs[0].title = "Saved Cat Page"
+    d.br.tabs[0].hist = ["horizon://home", "horizon://html5test"]
+    d.br.tabs[0].hist_pos = 1
+    d.br.tabs[0].scroll_y = 240
+    d.br.tabs[0].is_muted = true
+
+    d.browser_new_tab("horizon://home")
+    d.browser_close_tab(0)
+    rec_ok := d.br.closed_tab_entries.len == 1 &&
+        d.br.closed_tab_entries[0].title == "Saved Cat Page" &&
+        d.br.closed_tab_entries[0].hist.len == 2 &&
+        d.br.closed_tab_entries[0].scroll_y == 240 &&
+        d.br.closed_tab_entries[0].is_muted
+
+    d.browser_navigate("horizon://history", false)
+    hist_ok := strings.contains(&d.br.tabs[0].raw_html, "horizon://history?reopen=0") &&
+        strings.contains(&d.br.tabs[0].raw_html, "Saved Cat Page")
+
+    pal_q := "reopen"
+    pal_items := d.br_palette_items(&pal_q)
+    $pal_found := false
+    for pi in 0:pal_items.len {
+        if pal_items[pi].action_id == hbrowser.HZ_PAL_ACT_REOPEN_CLOSED && pal_items[pi].tab_idx == 0 {
+            pal_found = true
+        }
+    }
+
+    reopened := d.browser_reopen_closed_tab_idx(0)
+    act_r := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    restored_ok := reopened && d.br.closed_tab_entries.len == 0 &&
+        d.br.tabs[act_r].url == "horizon://html5test" &&
+        d.br.tabs[act_r].hist.len == 2 &&
+        d.br.tabs[act_r].hist_pos == 1 &&
+        d.br.tabs[act_r].scroll_y == 240 &&
+        d.br.tabs[act_r].is_muted
+    closed_ok := rec_ok && hist_ok && pal_found && restored_ok
+    if !closed_ok {
+        println("[DIAG v026.closed] rec=" + str(rec_ok) + " hist=" + str(hist_ok) + " pal=" + str(pal_found) + " rest=" + str(restored_ok) + " url=" + d.br.tabs[act_r].url)
+    }
+    t_check("v026.closed_tabs_history_scroll_restore_and_palette", closed_ok, fails)
+
+    // 3. Find-in-Page 2.0: Whole-Word ([W] / Alt+W) & Case-Sensitive (Alt+C) matching
+    d.browser_switch_tab(0)
+    test_set_desktop_page($&d, &tall_html, &empty_js)
+    d.br.tabs[0].raw_html = tall_html + ""
+    d.br.tabs[0].dom_html = ""
+    d.br.tabs[0].layout_w = -1
+    d.browser_ensure_layout()
+    d.br.find_open = true
+    d.br.find_q = "cat"
+    d.br.find_case_sens = false
+    d.br.find_whole_word = false
+    d.browser_update_find_matches()
+    m_all := d.br.find_matches.len
+
+    _ := d.browser_on_key(119, hcore.AQ_MOD_ALT, false)
+    ww_on := d.br.find_whole_word
+    m_ww := d.br.find_matches.len
+
+    _ := d.browser_on_key(99, hcore.AQ_MOD_ALT, false)
+    cs_on := d.br.find_case_sens
+    m_cs := d.br.find_matches.len
+
+    q_sub := "cat"
+    q_low := "cat"
+    sample_t := "scatter Cat cat"
+    pos_any := hcore.br_index_of_find(&sample_t, &q_sub, &q_low, 0, false, false)
+    pos_ww := hcore.br_index_of_find(&sample_t, &q_sub, &q_low, 0, false, true)
+    pos_wc := hcore.br_index_of_find(&sample_t, &q_sub, &q_low, 0, true, true)
+    find_ok := ww_on && cs_on && m_all >= 60 && m_ww == m_all && m_cs == m_all &&
+        pos_any == 1 && pos_ww == 8 && pos_wc == 12
+    if !find_ok {
+        println("[DIAG v026.find] ww=" + str(ww_on) + " cs=" + str(cs_on) + " m=" + str(m_all) + "," + str(m_ww) + "," + str(m_cs) + " pos=" + str(pos_any) + "," + str(pos_ww) + "," + str(pos_wc))
+    }
+    t_check("v026.find_whole_word_and_case_highlight", find_ok, fails)
+
+    // 4. DevTools 5.0: DOM keyboard navigation, sessionStorage + click-to-copy, Network [cURL] / copyCurl()
+    d.br.find_open = false
+    d.br.devtools_open = true
+    d.br.devtools_focused = false
+    d.br.devtools_tab = 1
+    body_nid := d.br.tabs[0].js_vm.dom.body_id
+    d.br.devtools_inspect_nid = body_nid
+    d.br.devtools_collapsed = []int{}
+    k_dn := d.br_devtools_dom_on_key(hcore.AQ_KEY_DOWN)
+    sel_after_dn := d.br.devtools_inspect_nid
+    d.br.devtools_inspect_nid = body_nid
+    k_left_col := d.br_devtools_dom_on_key(hcore.AQ_KEY_LEFT)
+    col_ok := hbrowser.br_devtools_is_collapsed(&d.br.devtools_collapsed, body_nid)
+    k_right_exp := d.br_devtools_dom_on_key(hcore.AQ_KEY_RIGHT)
+    exp_ok := !hbrowser.br_devtools_is_collapsed(&d.br.devtools_collapsed, body_nid)
+    k_enter := d.br_devtools_dom_on_key(13)
+    enter_ok := d.br.devtools_tab == 4 && d.br.devtools_focused
+
+    d.br.tabs[0].js_vm.ls_keys = ["theme"]
+    d.br.tabs[0].js_vm.ls_vals = ["dark"]
+    d.br.tabs[0].js_vm.ss_keys = ["draft"]
+    d.br.tabs[0].js_vm.ss_vals = ["hello"]
+    d.br.devtools_tab = 2
+    d.br.devtools_scroll = 0
+    $dx := 0
+    $dy := 0
+    $dw := 0
+    $dh := 0
+    d.br_devtools_rect_ex($&dx, $&dy, $&dw, $&dh)
+    split_x := dx + (dw * 56) / 100
+    d.ed_clip = ""
+    _ := d.browser_on_mouse_down_btn(split_x + 20, dy + 46 + 17 + 4, false, 0, 0, 1)
+    ss_copy_ok := d.ed_clip == "draft=hello"
+
+    d.br.net_log.push(hcore.AqNetLogEntry{
+        method: "POST", url: "https://example.com/a?x='1'", status: 200,
+        remote_ip: "127.0.0.1", bytes: 42, hops: 0, set_ck_cnt: 0, has_auth: false, tls_verified: true
+    })
+    d.br.devtools_net_sel = d.br.net_log.len - 1
+    d.br.devtools_tab = 3
+    d.ed_clip = ""
+    _ := d.browser_on_mouse_down_btn(dx + dw - 30, dy + dh - 40, false, 0, 0, 1)
+    want_curl := "curl -i -X POST 'https://example.com/a?x='\\''1'\\'''"
+    btn_curl_ok := d.ed_clip == want_curl
+
+    d.ed_clip = ""
+    d.browser_devtools_eval("copyCurl()")
+    eval_curl_ok := d.ed_clip == want_curl
+
+    dt5_ok := k_dn && sel_after_dn != body_nid && k_left_col && col_ok && k_right_exp && exp_ok &&
+        k_enter && enter_ok && ss_copy_ok && btn_curl_ok && eval_curl_ok
+    if !dt5_ok {
+        println("[DIAG v026.dt5] dn=" + str(k_dn) + " col=" + str(col_ok) + " exp=" + str(exp_ok) + " ent=" + str(enter_ok) +
+            " ss=" + str(ss_copy_ok) + " bcurl=" + str(btn_curl_ok) + " ecurl=" + str(eval_curl_ok) + " clip=" + d.ed_clip)
+    }
+    t_check("v026.devtools_dom_keynav_session_storage_and_curl", dt5_ok, fails)
+
+    hbrowser.br_close_all_tabs_rtc($&d)
+}

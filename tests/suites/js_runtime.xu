@@ -2118,3 +2118,72 @@ pub fn suite_v025_bc_finally_args_newtarget_tagged(fails $&int) {
     }
     t_check("v025.bc_finally_args_newtarget_tagged", ok, fails)
 }
+
+pub fn suite_v026_bc_fndecl_hoist_and_catch_destructure(fails $&int) {
+    src := "function testHoistAndMutual() {\n" +
+        "  const pre = greet('Xu');\n" +
+        "  function greet(nm) { return 'hi:' + nm; }\n" +
+        "  function isEven(n) { return n === 0 ? true : isOdd(n - 1); }\n" +
+        "  function isOdd(n) { return n === 0 ? false : isEven(n - 1); }\n" +
+        "  function makeAdder(base) {\n" +
+        "    function add(x) { return base + x; }\n" +
+        "    return add;\n" +
+        "  }\n" +
+        "  return pre + '|' + isEven(6) + '|' + isOdd(5) + '|' + makeAdder(10)(7);\n" +
+        "}\n" +
+        "function testStrictBlockFn() {\n" +
+        "  'use strict';\n" +
+        "  let out = '';\n" +
+        "  {\n" +
+        "    out += pick();\n" +
+        "    function pick() { return 'inner'; }\n" +
+        "  }\n" +
+        "  return out + ':' + (typeof pick);\n" +
+        "}\n" +
+        "function testCatchDestructure() {\n" +
+        "  let log = [];\n" +
+        "  let res = '';\n" +
+        "  try {\n" +
+        "    throw { message: 'oops', items: [10, 20, 30] };\n" +
+        "  } catch ({ message, code = 500, items: [x, ...rest] }) {\n" +
+        "    res = message + ':' + code + ':' + x + ':' + rest.join(',');\n" +
+        "    log.push('c');\n" +
+        "  } finally {\n" +
+        "    log.push('f');\n" +
+        "  }\n" +
+        "  let res2 = '';\n" +
+        "  try {\n" +
+        "    throw { ok: true };\n" +
+        "  } catch ({ ok, tag = 'def' }) {\n" +
+        "    res2 = ok + ':' + tag;\n" +
+        "  }\n" +
+        "  return res + '|' + res2 + '|' + log.join('');\n" +
+        "}\n" +
+        "[testHoistAndMutual(), testStrictBlockFn(), testCatchDestructure()].join(' || ');"
+
+    $vm_bc := hjs.js_vm_new("https://v026.test/bc", &"", false)
+    r_bc := hjs.js_to_str(&vm_bc, &hjs.js_eval_script($&vm_bc, &src))
+    $f1 := false
+    $f2 := false
+    $f3 := false
+    for fi in 0:vm_bc.funcs.len {
+        fn_n := &vm_bc.funcs[fi].name
+        if *fn_n == "testHoistAndMutual" { f1 = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testStrictBlockFn" { f2 = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testCatchDestructure" { f3 = vm_bc.funcs[fi].bc_state == 1 }
+    }
+    bc_exec := vm_bc.bc_exec_cnt
+    hjs.js_vm_release($&vm_bc)
+
+    $vm_ast := hjs.js_vm_new("https://v026.test/ast", &"", false)
+    vm_ast.bc_enabled = false
+    r_ast := hjs.js_to_str(&vm_ast, &hjs.js_eval_script($&vm_ast, &src))
+    hjs.js_vm_release($&vm_ast)
+
+    want := "hi:Xu|true|true|17 || inner:undefined || oops:500:10:20,30|true:def|cf"
+    ok := r_bc == want && r_ast == want && f1 && f2 && f3 && bc_exec >= 3
+    if !ok {
+        println("[DIAG v026.bc] bc=" + r_bc + " ast=" + r_ast + " f=" + str(f1) + "," + str(f2) + "," + str(f3) + " exec=" + str(bc_exec))
+    }
+    t_check("v026.bc_fndecl_hoist_and_catch_destructure", ok, fails)
+}

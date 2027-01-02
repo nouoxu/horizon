@@ -791,7 +791,7 @@ fn aq_default_webrtc_html() string {
     << hz_render_app_shell("WebRTC Live", "docs", "WebRTC 1.0 Live Loopback", "ICE/STUN + DTLS 1.2 + SRTP + SCTP DataChannel verification.", actions, row + "\n" + stat + "\n" + sc_open + js_code + sc_close, "")
 }
 
-fn aq_default_history_html_ex(filter_raw &string) string {
+pub fn aq_default_history_html_with_closed(filter_raw &string, closed &[]BrClosedTab) string {
     lt := hcore.aq_ascii_char(60)
     gt := hcore.aq_ascii_char(62)
     raw_loc := hplat.locale_native_get()
@@ -806,6 +806,36 @@ fn aq_default_history_html_ex(filter_raw &string) string {
         lt + "input type=\"text\" name=\"q\" class=\"hz-form-input\" value=\"" + hcore.br_html_escape(&fq) + "\" placeholder=\"" + hcore.br_html_escape(&hi18n.br_i18n_tr(&loc, "hist.filter_ph")) + "\"" + gt +
         " " + lt + "button type=\"submit\" class=\"hz-btn-pri\"" + gt + hi18n.br_i18n_tr(&loc, "hist.filter") + lt + "/button" + gt + reset_lk +
         lt + "/form" + gt + lt + "/div" + gt
+    $closed_sec := ""
+    if closed.len > 0 {
+        $c_rows := hcore.br_tag("tr",
+            hcore.br_tag("th", "#") +
+            hcore.br_tag("th", hi18n.br_i18n_tr(&loc, "tbl.title")) +
+            hcore.br_tag("th", hi18n.br_i18n_tr(&loc, "tbl.url")) +
+            hcore.br_tag("th", hi18n.br_i18n_tr(&loc, "tbl.action"))
+        )
+        $c_cnt := 0
+        $ci := closed.len - 1
+        while ci >= 0 {
+            ce := &closed[ci]
+            if fq_low.len == 0 || hcore.br_index_of_ci(&ce.url, fq_low + "", 0) >= 0 || hcore.br_index_of_ci(&ce.title, fq_low + "", 0) >= 0 {
+                c_cnt += 1
+                lbl_c := hcore.aq_sel_s(ce.title.len > 0, ce.title + "", hcore.br_host_from_url(&ce.url))
+                h_badge := hcore.aq_sel_s(ce.hist.len > 1, " (" + str(ce.hist.len) + ")", "")
+                re_act := hz_act_link("horizon://history?reopen=" + str(ci), hi18n.br_i18n_tr(&loc, "hist.reopen"), false)
+                c_rows = c_rows + hcore.br_tag("tr",
+                    hcore.br_tag("td", str(c_cnt)) +
+                    hcore.br_tag("td", hcore.br_html_escape(&(lbl_c + h_badge))) +
+                    hcore.br_tag("td", hcore.br_tag_cls("span", "hz-url", hcore.br_html_escape(&ce.url))) +
+                    hcore.br_tag("td", re_act)
+                )
+            }
+            ci -= 1
+        }
+        if c_cnt > 0 {
+            closed_sec = hcore.br_tag("h2", hi18n.br_i18n_tr(&loc, "hist.closed_hdr")) + "\n" + hcore.br_tag("table", c_rows) + "\n"
+        }
+    }
     raw := hplat.try_read(hnet.br_tmp_path("history.txt"), "")
     $rows := hcore.br_tag("tr",
         hcore.br_tag("th", "#") +
@@ -853,11 +883,16 @@ fn aq_default_history_html_ex(filter_raw &string) string {
     $hist_body := ""
     if cnt == 0 {
         empty_msg := hcore.aq_sel_s(fq.len > 0, "'" + hcore.br_html_escape(&fq) + "' — 0", hi18n.br_i18n_tr(&loc, "hist.empty"))
-        hist_body = filter_form + "\n" + hz_empty_state(0xEA2E, empty_msg)
+        hist_body = filter_form + "\n" + closed_sec + hz_empty_state(0xEA2E, empty_msg)
     } else {
-        hist_body = filter_form + "\n" + hcore.br_tag("table", rows) + foot_h
+        hist_body = filter_form + "\n" + closed_sec + hcore.br_tag("table", rows) + foot_h
     }
     << hz_render_app_shell(hi18n.br_i18n_tr(&loc, "hist.title"), "history", hi18n.br_i18n_tr(&loc, "hist.h1"), hi18n.br_i18n_tr(&loc, "hist.lead"), actions, hist_body, "")
+}
+
+fn aq_default_history_html_ex(filter_raw &string) string {
+    empty := []BrClosedTab{}
+    << aq_default_history_html_with_closed(filter_raw, &empty)
 }
 
 pub fn br_format_dl_bytes(n int) string {

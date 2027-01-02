@@ -114,20 +114,11 @@ pub fn (d $&AqDesktop) browser_update_find_matches() {
         <<
     }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-    if d.br.find_case_sens {
-        for li in 0:d.br.tabs[ti].lines.len {
-            txt := d.br.tabs[ti].lines[li].text + ""
-            if hcore.br_index_of(&txt, d.br.find_q + "", 0) >= 0 {
-                d.br.find_matches.push(li)
-            }
-        }
-    } else {
-        ql := hcore.br_to_lower_ascii(&d.br.find_q)
-        for li in 0:d.br.tabs[ti].lines.len {
-            txt := d.br.tabs[ti].lines[li].text + ""
-            if hcore.br_index_of_ci(&txt, ql + "", 0) >= 0 {
-                d.br.find_matches.push(li)
-            }
+    ql := hcore.br_to_lower_ascii(&d.br.find_q)
+    for li in 0:d.br.tabs[ti].lines.len {
+        txt := d.br.tabs[ti].lines[li].text + ""
+        if hcore.br_index_of_find(&txt, &d.br.find_q, &ql, 0, d.br.find_case_sens, d.br.find_whole_word) >= 0 {
+            d.br.find_matches.push(li)
         }
     }
     if d.br.find_matches.len == 0 {
@@ -185,7 +176,7 @@ fn aq_browser_state_init_base(
         play_last_src: "", play_last_out: "", play_last_meta: "",
         chrome_menu_open: false, overlay_pointer_down: false, user_bms: br_load_user_bookmarks(), bm_ipc_req: "",
         find_open: false, find_q: "", find_matches: []int{}, find_idx: 0,
-        find_case_sens: false, ctx_menu_open: false, ctx_menu_kind: 0, ctx_menu_x: 0, ctx_menu_y: 0,
+        find_case_sens: false, find_whole_word: false, ctx_menu_open: false, ctx_menu_kind: 0, ctx_menu_x: 0, ctx_menu_y: 0,
         ctx_menu_tab: -1, ctx_menu_href: "", ctx_menu_nid: -1, devtools_inspect_nid: -1, devtools_pick_mode: false, devtools_cs_nid: -1, devtools_cs_lines: []string{}, devtools_collapsed: []int{}, alert_msg: "", alert_open: false, ua_preset: prefs.ua_preset,
         sb_drag: false, sb_drag_off: 0, site_info_open: false, ext_menu_open: false, ctx_menu_img_src: "", search_engine: prefs.search_engine,
         hist_ipc_req: "", omni_sel: -1,
@@ -208,6 +199,7 @@ fn aq_browser_state_init_base(
         tab_drag_start_x: 0,
         ctx_menu_bm_idx: -1,
         closed_tabs: []string{},
+        closed_tab_entries: []BrClosedTab{},
         css_cache: css_c,
         cookies: cookies,
         net_log: net_log,
@@ -1075,10 +1067,108 @@ pub fn (d $&AqDesktop) browser_duplicate_tab() {
     d.show_hud("Duplicated tab: " + br_short_bm_label(&cur_u))
 }
 
-pub fn (d $&AqDesktop) browser_reopen_closed_tab() {
+fn br_record_closed_tab(br $&AqBrowserState, idx int) {
+    if idx < 0 || idx >= br.tabs.len { << }
+    if br.tabs[idx].is_private || br.tabs[idx].url.len == 0 || br.tabs[idx].url == "about:blank" { << }
+    t_url := br.tabs[idx].url + ""
+    t_title := br.tabs[idx].title + ""
+    t_scroll := hcore.aq_max_i(0, br.tabs[idx].scroll_y)
+    t_muted := br.tabs[idx].is_muted
+    t_hp_raw := br.tabs[idx].hist_pos
+    $h_cp := []string{}
+    for hi in 0:br.tabs[idx].hist.len { h_cp.push(br.tabs[idx].hist[hi] + "") }
+    hp := hcore.aq_clamp_i(t_hp_raw, 0, hcore.aq_max_i(0, h_cp.len - 1))
+    entry := BrClosedTab{
+        url: t_url + "", title: t_title,
+        scroll_y: t_scroll,
+        hist: h_cp, hist_pos: hp, is_muted: t_muted
+    }
+    if br.closed_tabs.len >= 16 {
+        $nc := []string{}
+        for ci in 1:br.closed_tabs.len { nc.push(br.closed_tabs[ci] + "") }
+        br.closed_tabs = nc
+    }
+    br.closed_tabs.push(t_url)
+    if br.closed_tab_entries.len >= 16 {
+        $ne := []BrClosedTab{}
+        for ci in 1:br.closed_tab_entries.len {
+            e0 := &br.closed_tab_entries[ci]
+            $hc0 := []string{}
+            for hi in 0:e0.hist.len { hc0.push(e0.hist[hi] + "") }
+            ne.push(BrClosedTab{
+                url: e0.url + "", title: e0.title + "",
+                scroll_y: e0.scroll_y, hist: hc0, hist_pos: e0.hist_pos, is_muted: e0.is_muted
+            })
+        }
+        br.closed_tab_entries = ne
+    }
+    br.closed_tab_entries.push(entry)
+}
+
+pub fn (d $&AqDesktop) browser_reopen_closed_tab_idx(idx int) bool {
+    if d.br.closed_tab_entries.len > 0 {
+        if idx < 0 || idx >= d.br.closed_tab_entries.len { << false }
+        src_e := &d.br.closed_tab_entries[idx]
+        $e_hist := []string{}
+        for hi in 0:src_e.hist.len { e_hist.push(src_e.hist[hi] + "") }
+        entry := BrClosedTab{
+            url: src_e.url + "", title: src_e.title + "",
+            scroll_y: src_e.scroll_y, hist: e_hist, hist_pos: src_e.hist_pos, is_muted: src_e.is_muted
+        }
+        $next_e := []BrClosedTab{}
+        for ci in 0:d.br.closed_tab_entries.len {
+            if ci == idx { -> }
+            e0 := &d.br.closed_tab_entries[ci]
+            $hc0 := []string{}
+            for hi in 0:e0.hist.len { hc0.push(e0.hist[hi] + "") }
+            next_e.push(BrClosedTab{
+                url: e0.url + "", title: e0.title + "",
+                scroll_y: e0.scroll_y, hist: hc0, hist_pos: e0.hist_pos, is_muted: e0.is_muted
+            })
+        }
+        d.br.closed_tab_entries = next_e
+        $next_u := []string{}
+        for ci in 0:d.br.closed_tabs.len {
+            if ci != idx { next_u.push(d.br.closed_tabs[ci] + "") }
+        }
+        d.br.closed_tabs = next_u
+        open_u := entry.url + ""
+        d.browser_new_tab(open_u)
+        if d.br.tabs.len > 0 {
+            ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            if entry.hist.len > 0 {
+                $nh := []string{}
+                for hi in 0:entry.hist.len { nh.push(entry.hist[hi] + "") }
+                d.br.tabs[ti].hist = nh
+                d.br.tabs[ti].hist_pos = hcore.aq_clamp_i(entry.hist_pos, 0, d.br.tabs[ti].hist.len - 1)
+            }
+            if entry.is_muted {
+                d.br.tabs[ti].is_muted = true
+                for mi in 0:d.br.tabs[ti].js_vm.media_players.len {
+                    d.br.tabs[ti].js_vm.media_players[mi].muted = true
+                }
+            }
+            if entry.scroll_y > 0 {
+                d.browser_ensure_layout()
+                max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - d.br_vp_h())
+                ns := hcore.aq_clamp_i(entry.scroll_y, 0, max_sc)
+                d.br.tabs[ti].scroll_y = ns
+                scx := d.br.tabs[ti].js_vm.scroll_x
+                hjs.js_set_scroll_pos($&d.br.tabs[ti].js_vm, scx, ns)
+            }
+        }
+        d.br.url_focused = false
+        d.br.url_sel_anchor = -1
+        d.br.url_drag = false
+        d.br.url_scroll_x = 0
+        lbl := hcore.aq_sel_s(entry.title.len > 0, entry.title + "", br_short_bm_label(&entry.url))
+        d.show_hud("Reopened tab: " + lbl)
+        d.invalidate_win_content(5)
+        << true
+    }
     if d.br.closed_tabs.len == 0 {
         d.show_hud("No recently closed tabs")
-        <<
+        << false
     }
     last_u := d.br.closed_tabs[d.br.closed_tabs.len - 1] + ""
     $nc := []string{}
@@ -1092,6 +1182,15 @@ pub fn (d $&AqDesktop) browser_reopen_closed_tab() {
     d.br.url_drag = false
     d.br.url_scroll_x = 0
     d.show_hud("Reopened tab: " + br_short_bm_label(&last_u))
+    << true
+}
+
+pub fn (d $&AqDesktop) browser_reopen_closed_tab() {
+    if d.br.closed_tab_entries.len > 0 {
+        _ := d.browser_reopen_closed_tab_idx(d.br.closed_tab_entries.len - 1)
+        <<
+    }
+    _ := d.browser_reopen_closed_tab_idx(-1)
 }
 
 pub fn br_tab_is_playing_audio(tab &AqBrowserTab) bool {
@@ -1123,17 +1222,8 @@ pub fn (d $&AqDesktop) browser_close_tab(idx int) {
             d.show_hud("Tab is pinned — unpin to close")
             <<
         }
-        cu := d.br.tabs[idx].url + ""
-        was_priv := d.br.tabs[idx].is_private
+        br_record_closed_tab($&d.br, idx)
         br_release_tab_resources($&d.br.tabs[idx])
-        if cu.len > 0 && !was_priv {
-            if d.br.closed_tabs.len >= 12 {
-                $nc := []string{}
-                for ci in 1:d.br.closed_tabs.len { nc.push(d.br.closed_tabs[ci] + "") }
-                d.br.closed_tabs = nc
-            }
-            d.br.closed_tabs.push(cu)
-        }
     }
     if d.br.tabs.len <= 1 {
         if d.br.tabs.len == 1 {
@@ -1313,17 +1403,8 @@ pub fn (d $&AqDesktop) browser_close_other_tabs(keep_idx int) {
         k := i == ki || d.br.tabs[i].pinned
         keep.push(k)
         if !k {
-            cu := d.br.tabs[i].url + ""
-            was_p_o := d.br.tabs[i].is_private
+            br_record_closed_tab($&d.br, i)
             br_release_tab_resources($&d.br.tabs[i])
-            if cu.len > 0 && !was_p_o {
-                if d.br.closed_tabs.len >= 12 {
-                    $nc := []string{}
-                    for ci in 1:d.br.closed_tabs.len { nc.push(d.br.closed_tabs[ci] + "") }
-                    d.br.closed_tabs = nc
-                }
-                d.br.closed_tabs.push(cu)
-            }
             closed_n += 1
         }
     }
@@ -1368,17 +1449,8 @@ pub fn (d $&AqDesktop) browser_close_tabs_to_right(idx int) {
         k := i <= ki || d.br.tabs[i].pinned
         keep.push(k)
         if !k {
-            cu := d.br.tabs[i].url + ""
-            was_p_r := d.br.tabs[i].is_private
+            br_record_closed_tab($&d.br, i)
             br_release_tab_resources($&d.br.tabs[i])
-            if cu.len > 0 && !was_p_r {
-                if d.br.closed_tabs.len >= 12 {
-                    $nc := []string{}
-                    for ci in 1:d.br.closed_tabs.len { nc.push(d.br.closed_tabs[ci] + "") }
-                    d.br.closed_tabs = nc
-                }
-                d.br.closed_tabs.push(cu)
-            }
             closed_n += 1
         }
     }

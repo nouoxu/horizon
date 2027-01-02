@@ -13,10 +13,16 @@ pub fn aq_utf8_cp(text &string, pos int) int {
 
 pub fn aq_is_combining_mark(cp int) bool {
     << (cp >= 0x0300 && cp <= 0x036F) ||
+       (cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF || cp == 0x05C1 || cp == 0x05C2 || cp == 0x05C4 || cp == 0x05C5 || cp == 0x05C7 ||
+       (cp >= 0x0610 && cp <= 0x061A) || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670 || (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4) || cp == 0x06E7 || cp == 0x06E8 || (cp >= 0x06EA && cp <= 0x06ED) ||
+       cp == 0x0901 || cp == 0x0902 || cp == 0x093C || (cp >= 0x0941 && cp <= 0x0948) || cp == 0x094D || (cp >= 0x0951 && cp <= 0x0957) || cp == 0x0962 || cp == 0x0963 ||
+       cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E3A) || (cp >= 0x0E47 && cp <= 0x0E4E) ||
        (cp >= 0x1AB0 && cp <= 0x1AFF) ||
        (cp >= 0x1DC0 && cp <= 0x1DFF) ||
        (cp >= 0x20D0 && cp <= 0x20FF) ||
-       (cp >= 0xFE20 && cp <= 0xFE2F)
+       (cp >= 0x302A && cp <= 0x302D) || cp == 0x3099 || cp == 0x309A ||
+       (cp >= 0xFE20 && cp <= 0xFE2F) ||
+       (cp >= 0x1F3FB && cp <= 0x1F3FF)
 }
 
 pub fn aq_norm_text_cp(cp int) int {
@@ -1134,13 +1140,6 @@ pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, f
             cp = aq_utf8_cp(text, pos)
             step = aq_utf8_w(text, pos)
             if step < 1 { step = 1 }
-            if cp == 9 {
-                pen_x = x_p + aq_tab_advance(fallback, atl, size, (pen_x - x_p) / dpr_f) * dpr_f
-                prev_src = 0
-                last_base_adv = 0.0
-                pos += step
-                ->
-            }
             cp = aq_norm_text_cp(cp)
             if cp < 0 {
                 pos += step
@@ -1596,6 +1595,9 @@ pub fn aq_draw_text_span_affine_clipped(
                 ->
             }
         } else if b0 < 32 || b0 == 127 {
+            if b0 == 9 {
+                pen_x = local_x + aq_tab_advance(fallback, atl, size, pen_x - local_x)
+            }
             prev_src = 0
             last_base_adv = 0.0
             pos += 1

@@ -173,6 +173,7 @@ struct BcCompiler {
     nt_slot int
     var_end int
     cap_names []string
+    cap_kinds []int
     cap_this bool
     cap_args bool
     cap_nt bool
@@ -257,6 +258,31 @@ fn js_bc_collect_bound_names_rec(ast &JsAst, nid int, out $&[]string, depth int)
         }
         <<
     }
+    if k == JSN_BLOCK || k == JSN_PROG {
+        for i in 0:nd.kids.len {
+            cid := nd.kids[i]
+            if cid >= 0 && cid < ast.nodes.len {
+                cnd := &ast.nodes[cid]
+                if cnd.kind == JSN_FUNC && (cnd.flag & 1) == 0 && cnd.text.len > 0 {
+                    if !js_bc_name_in(out, &cnd.text) { out.push(cnd.text + "") }
+                } else {
+                    js_bc_collect_bound_names_rec(ast, cid, out, depth + 1)
+                }
+            }
+        }
+        <<
+    }
+    if k == JSN_TRY {
+        if nd.text == "__pat__" && nd.kids.len >= 4 && nd.kids[3] >= 0 {
+            js_bc_collect_pat_names(ast, nd.kids[3], out, 0)
+        } else if nd.text.len > 0 && !js_bc_name_in(out, &nd.text) {
+            out.push(nd.text + "")
+        }
+        for i in 0:hcore.aq_min_i(3, nd.kids.len) {
+            js_bc_collect_bound_names_rec(ast, nd.kids[i], out, depth + 1)
+        }
+        <<
+    }
     for i in 0:nd.kids.len {
         js_bc_collect_bound_names_rec(ast, nd.kids[i], out, depth + 1)
     }
@@ -306,7 +332,8 @@ fn js_bc_collect_free_refs_in_nested(
         }
     }
     if k == JSN_FUNC {
-        if (nd.flag & 1) == 0 || (nd.flag & 2) != 0 || (nd.flag & 8) != 0 {
+        if (nd.flag & 2) != 0 || (nd.flag & 8) != 0 ||
+           ((nd.flag & 1) == 0 && (nd.text.len == 0 || nd.text == "eval" || nd.text == "arguments")) {
             *out_bad = true
             <<
         }
@@ -416,16 +443,41 @@ fn js_bc_collect_block_deep_lex(
         if nd.kids.len >= 1 {
             js_bc_collect_block_deep_lex(ast, nd.kids[0], in_loop, out_loop_lex, out_subblock_lex, block_depth + 1, depth + 1)
         }
-        if nd.text.len > 0 && !js_bc_name_in(out_subblock_lex, &nd.text) {
+        if nd.text == "__pat__" && nd.kids.len >= 4 && nd.kids[3] >= 0 {
+            $cpns := []string{}
+            js_bc_collect_pat_names(ast, nd.kids[3], $&cpns, 0)
+            for cpi in 0:cpns.len {
+                if !js_bc_name_in(out_subblock_lex, &cpns[cpi]) {
+                    out_subblock_lex.push(cpns[cpi] + "")
+                }
+            }
+        } else if nd.text.len > 0 && !js_bc_name_in(out_subblock_lex, &nd.text) {
             out_subblock_lex.push(nd.text + "")
         }
         if nd.kids.len >= 2 {
             js_bc_collect_block_deep_lex(ast, nd.kids[1], in_loop, out_loop_lex, out_subblock_lex, block_depth + 1, depth + 1)
         }
+        if nd.kids.len >= 3 {
+            js_bc_collect_block_deep_lex(ast, nd.kids[2], in_loop, out_loop_lex, out_subblock_lex, block_depth + 1, depth + 1)
+        }
         <<
     }
     next_loop := in_loop || k == JSN_WHILE || k == JSN_DO_WHILE || k == JSN_FOR
     next_bd := hcore.aq_sel_i(k == JSN_BLOCK || k == JSN_PROG || k == JSN_FOR, block_depth + 1, block_depth)
+    if k == JSN_BLOCK || k == JSN_PROG {
+        for i in 0:nd.kids.len {
+            cid := nd.kids[i]
+            if cid >= 0 && cid < ast.nodes.len && ast.nodes[cid].kind == JSN_FUNC && (ast.nodes[cid].flag & 1) == 0 && ast.nodes[cid].text.len > 0 {
+                nm := ast.nodes[cid].text + ""
+                if in_loop && !js_bc_name_in(out_loop_lex, &nm) {
+                    out_loop_lex.push(nm + "")
+                }
+                if next_bd > 1 && !js_bc_name_in(out_subblock_lex, &nm) {
+                    out_subblock_lex.push(nm + "")
+                }
+            }
+        }
+    }
     for i in 0:nd.kids.len {
         js_bc_collect_block_deep_lex(ast, nd.kids[i], next_loop, out_loop_lex, out_subblock_lex, next_bd, depth + 1)
     }
@@ -437,7 +489,13 @@ fn js_bc_collect_top_lex(ast &JsAst, f_body int, out_names $&[]string, out_const
     if nd.kind != JSN_BLOCK && nd.kind != JSN_PROG { << }
     for i in 0:nd.kids.len {
         cid := nd.kids[i]
-        if cid >= 0 && cid < ast.nodes.len && ast.nodes[cid].kind == JSN_VAR && ast.nodes[cid].flag != 2 {
+        if cid >= 0 && cid < ast.nodes.len && ast.nodes[cid].kind == JSN_FUNC && (ast.nodes[cid].flag & 1) == 0 && ast.nodes[cid].text.len > 0 {
+            nm := ast.nodes[cid].text + ""
+            if !js_bc_name_in(out_names, &nm) {
+                out_names.push(nm)
+                out_consts.push(false)
+            }
+        } else if cid >= 0 && cid < ast.nodes.len && ast.nodes[cid].kind == JSN_VAR && ast.nodes[cid].flag != 2 {
             cnd := &ast.nodes[cid]
             is_c := cnd.flag == 1
             for ni in 0:cnd.names.len {
@@ -613,6 +671,47 @@ fn js_bc_pat_ok(ast &JsAst, pat_id int, depth int, outer_names &[]string) bool {
     << false
 }
 
+fn js_bc_has_sloppy_subblock_fn_decl(ast &JsAst, nid int, is_top bool, depth int) bool {
+    if nid < 0 || nid >= ast.nodes.len || depth > 96 { << false }
+    nd := &ast.nodes[nid]
+    k := nd.kind
+    if !is_top && k == JSN_CLASS { << false }
+    if !is_top && k == JSN_FUNC {
+        << (nd.flag & 1) == 0
+    }
+    if is_top && (k == JSN_BLOCK || k == JSN_PROG) {
+        for i in 0:nd.kids.len {
+            cid := nd.kids[i]
+            if cid >= 0 && cid < ast.nodes.len {
+                ck := ast.nodes[cid].kind
+                if ck == JSN_FUNC && (ast.nodes[cid].flag & 1) == 0 {
+                    ->
+                }
+                if js_bc_has_sloppy_subblock_fn_decl(ast, cid, false, depth + 1) { << true }
+            }
+        }
+        << false
+    }
+    for i in 0:nd.kids.len {
+        if js_bc_has_sloppy_subblock_fn_decl(ast, nd.kids[i], false, depth + 1) { << true }
+    }
+    << false
+}
+
+fn js_bc_fn_decl_ok(ast &JsAst, nid int, depth int) bool {
+    if nid < 0 || nid >= ast.nodes.len || depth > 96 { << false }
+    nd := &ast.nodes[nid]
+    if nd.kind != JSN_FUNC || (nd.flag & 1) != 0 || (nd.flag & 10) != 0 { << false }
+    if nd.text.len == 0 || nd.text == "eval" || nd.text == "arguments" || js_is_priv_key(&nd.text) { << false }
+    $refs_t := []string{}
+    $arr_th := false
+    $arr_nt := false
+    $bad_t := false
+    $sh_t := []string{}
+    js_bc_collect_free_refs_in_nested(ast, nid, &sh_t, false, false, $&refs_t, $&arr_th, $&arr_nt, $&bad_t, depth)
+    << !bad_t
+}
+
 fn js_bc_ast_node_ok_ex(ast &JsAst, nid int, depth int, outer_names &[]string) bool {
     if nid < 0 || nid >= ast.nodes.len { << true }
     if depth > 96 { << false }
@@ -710,7 +809,26 @@ fn js_bc_ast_node_ok_ex(ast &JsAst, nid int, depth int, outer_names &[]string) b
     }
     if k == JSN_TRY {
         if nd.kids.len < 3 { << false }
-        if nd.kids.len >= 4 && nd.kids[3] >= 0 { << false }
+        if nd.kids.len >= 4 && nd.kids[3] >= 0 {
+            if nd.text != "__pat__" || !js_bc_pat_ok(ast, nd.kids[3], depth + 1, outer_names) { << false }
+        } else if nd.text == "eval" || nd.text == "arguments" {
+            << false
+        }
+        for i in 0:3 {
+            if !js_bc_ast_node_ok_ex(ast, nd.kids[i], depth + 1, outer_names) { << false }
+        }
+        << true
+    }
+    if k == JSN_BLOCK || k == JSN_PROG {
+        for i in 0:nd.kids.len {
+            cid := nd.kids[i]
+            if cid >= 0 && cid < ast.nodes.len && ast.nodes[cid].kind == JSN_FUNC && (ast.nodes[cid].flag & 1) == 0 {
+                if !js_bc_fn_decl_ok(ast, cid, depth + 1) { << false }
+            } else if !js_bc_ast_node_ok_ex(ast, cid, depth + 1, outer_names) {
+                << false
+            }
+        }
+        << true
     }
     if k == JSN_UNARY {
         if nd.text == "delete" && nd.kids.len > 0 {
@@ -987,6 +1105,60 @@ fn js_bc_prebind_block_lex(comp $&BcCompiler, chunk $&JsBcChunk, ast &JsAst, nid
     }
     if tdz_cnt > 0 {
         _ := js_bc_emit(comp, chunk, BC_SET_TDZ, first_slot, tdz_cnt, 0, 0)
+    }
+    if k == JSN_BLOCK || k == JSN_PROG {
+        for i in 0:nd.kids.len {
+            cid := nd.kids[i]
+            if cid >= 0 && cid < ast.nodes.len && ast.nodes[cid].kind == JSN_FUNC && (ast.nodes[cid].flag & 1) == 0 && ast.nodes[cid].text.len > 0 {
+                fn_nm := ast.nodes[cid].text + ""
+                $cap_i := -1
+                if comp.scope_depth == 2 {
+                    for ci_f in 0:comp.cap_names.len {
+                        if comp.cap_names[ci_f] == fn_nm {
+                            cap_i = ci_f
+                            <-
+                        }
+                    }
+                }
+                if cap_i >= 0 && comp.cap_kinds[cap_i] != 3 {
+                    if comp.cap_kinds[cap_i] == 2 { << false }
+                    _ := js_bc_emit(comp, chunk, BC_MAKE_FUNC, cid, 0, 0, 1)
+                    if comp.cap_kinds[cap_i] == 1 {
+                        nidx_f := js_bc_add_name(chunk, &fn_nm)
+                        _ := js_bc_emit(comp, chunk, BC_INIT_CAPTURE, nidx_f, 0, 0, -1)
+                    } else {
+                        js_bc_emit_set_ident_keep(comp, chunk, &fn_nm)
+                        _ := js_bc_emit(comp, chunk, BC_POP, 0, 0, 0, -1)
+                    }
+                } else {
+                    $s0_idx := -1
+                    if comp.scope_depth == 2 {
+                        s0_idx = js_bc_scope_find(&comp.scopes[0], &fn_nm)
+                    }
+                    if s0_idx >= 0 && comp.scopes[0].kinds[s0_idx] != BC_VAR_SELF_RO {
+                        s0_sl := comp.scopes[0].slots[s0_idx]
+                        _ := js_bc_emit(comp, chunk, BC_MAKE_FUNC, cid, 0, 0, 1)
+                        _ := js_bc_emit(comp, chunk, BC_INIT_LOCAL_POP, s0_sl, 0, 0, -1)
+                    } else {
+                        top_sc := comp.scope_stk[comp.scope_depth - 1]
+                        $idx_f := js_bc_scope_find(&comp.scopes[top_sc], &fn_nm)
+                        if idx_f < 0 {
+                            sl_f := comp.num_locals
+                            comp.num_locals += 1
+                            comp.scopes[top_sc].names.push(fn_nm)
+                            comp.scopes[top_sc].slots.push(sl_f)
+                            comp.scopes[top_sc].kinds.push(BC_VAR_LET)
+                            comp.scopes[top_sc].needs_tdz.push(false)
+                            idx_f = comp.scopes[top_sc].names.len - 1
+                        }
+                        comp.scopes[top_sc].needs_tdz[idx_f] = false
+                        sl_f := comp.scopes[top_sc].slots[idx_f]
+                        _ := js_bc_emit(comp, chunk, BC_MAKE_FUNC, cid, 0, 0, 1)
+                        _ := js_bc_emit(comp, chunk, BC_INIT_LOCAL_POP, sl_f, 0, 0, -1)
+                    }
+                }
+            }
+        }
     }
     << true
 }
@@ -2067,6 +2239,7 @@ fn js_bc_compile_stmt(comp $&BcCompiler, chunk $&JsBcChunk, ast &JsAst, nid int,
     nd := &ast.nodes[nid]
     k := nd.kind
     if k == JSN_EMPTY { << }
+    if k == JSN_FUNC && (nd.flag & 1) == 0 { << }
     if k == JSN_PROG || k == JSN_BLOCK {
         entered := !is_fn_body && k == JSN_BLOCK
         if entered { js_bc_push_scope(comp) }
@@ -2422,6 +2595,7 @@ fn js_bc_compile_stmt(comp $&BcCompiler, chunk $&JsBcChunk, ast &JsAst, nid int,
         cb := nd.kids[1]
         fb := hcore.aq_sel_i(nd.kids.len >= 3, nd.kids[2], -1)
         cvar := nd.text + ""
+        has_cpat := cvar == "__pat__" && nd.kids.len >= 4 && nd.kids[3] >= 0
         stk_d := comp.cur_stk
         if fb < 0 {
             try_start := chunk.op.len
@@ -2432,7 +2606,18 @@ fn js_bc_compile_stmt(comp $&BcCompiler, chunk $&JsBcChunk, ast &JsAst, nid int,
             $catch_sl := -1
             if cb >= 0 {
                 js_bc_push_scope(comp)
-                if cvar.len > 0 {
+                if has_cpat {
+                    catch_sl = comp.num_locals
+                    comp.num_locals += 1
+                    $c_tdz := 0
+                    if !js_bc_alloc_pat_lex_in_top(comp, ast, nd.kids[3], false, $&c_tdz) {
+                        comp.has_ok = false
+                        js_bc_pop_scope(comp)
+                        <<
+                    }
+                    _ := js_bc_emit(comp, chunk, BC_GET_LOCAL_SAFE, catch_sl, 0, 0, 1)
+                    js_bc_compile_destructure(comp, chunk, ast, nd.kids[3], 2)
+                } else if cvar.len > 0 {
                     if !js_bc_alloc_lex_in_top(comp, cvar, false) {
                         comp.has_ok = false
                         js_bc_pop_scope(comp)
@@ -2475,7 +2660,18 @@ fn js_bc_compile_stmt(comp $&BcCompiler, chunk $&JsBcChunk, ast &JsAst, nid int,
         if cb >= 0 {
             catch_pc = chunk.op.len
             js_bc_push_scope(comp)
-            if cvar.len > 0 {
+            if has_cpat {
+                catch_sl = comp.num_locals
+                comp.num_locals += 1
+                $c_tdz := 0
+                if !js_bc_alloc_pat_lex_in_top(comp, ast, nd.kids[3], false, $&c_tdz) {
+                    comp.has_ok = false
+                    js_bc_pop_scope(comp)
+                    <<
+                }
+                _ := js_bc_emit(comp, chunk, BC_GET_LOCAL_SAFE, catch_sl, 0, 0, 1)
+                js_bc_compile_destructure(comp, chunk, ast, nd.kids[3], 2)
+            } else if cvar.len > 0 {
                 if !js_bc_alloc_lex_in_top(comp, cvar, false) {
                     comp.has_ok = false
                     js_bc_pop_scope(comp)
@@ -2687,6 +2883,10 @@ fn js_bc_compile_func(vm $&JsVm, fid int) {
             }
         }
     }
+    if !vm.funcs[fid].is_strict && js_bc_has_sloppy_subblock_fn_decl(&vm.asts[f_ast], f_body, true, 0) {
+        vm.funcs[fid].bc_state = 2
+        <<
+    }
     if !js_bc_ast_node_ok_ex(&vm.asts[f_ast], f_body, 0, &outer_names) {
         vm.funcs[fid].bc_state = 2
         <<
@@ -2789,6 +2989,8 @@ fn js_bc_compile_func(vm $&JsVm, fid int) {
 
     $chunk_cap_names := []string{}
     for cni in 0:cap_names.len { chunk_cap_names.push(cap_names[cni] + "") }
+    $comp_cap_kinds := []int{}
+    for cki in 0:cap_kinds.len { comp_cap_kinds.push(cap_kinds[cki]) }
     $comp := BcCompiler{
         ast_idx: f_ast, is_strict: is_st, is_arrow: is_arw, has_ok: true,
         num_locals: 0, max_stk: 4, cur_stk: 0,
@@ -2798,7 +3000,7 @@ fn js_bc_compile_func(vm $&JsVm, fid int) {
         opt_stk: [][]int{}, opt_depth: 0,
         ic_base: vm.bc_ics.len, ic_keys: []string{},
         this_slot: -1, self_slot: -1, args_slot: -1, nt_slot: -1, var_end: 0,
-        cap_names: cap_names, cap_this: cap_this, cap_args: cap_args, cap_nt: cap_nt,
+        cap_names: cap_names, cap_kinds: comp_cap_kinds, cap_this: cap_this, cap_args: cap_args, cap_nt: cap_nt,
         rest_param_idx: rest_pidx, rest_slot: -1
     }
     $chunk := JsBcChunk{

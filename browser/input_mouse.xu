@@ -1348,7 +1348,9 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
                         _ := d.br_clear_tab_cookies(ti_dt, &ch_dt)
                         d.br.tabs[ti_dt].js_vm.ls_keys = []string{}
                         d.br.tabs[ti_dt].js_vm.ls_vals = []string{}
-                        d.show_hud("Cleared site cookies & localStorage")
+                        d.br.tabs[ti_dt].js_vm.ss_keys = []string{}
+                        d.br.tabs[ti_dt].js_vm.ss_vals = []string{}
+                        d.show_hud("Cleared cookies, localStorage & sessionStorage")
                     } else if d.br.devtools_tab == 3 {
                         d.br.net_log = []hcore.AqNetLogEntry{}
                         d.br.devtools_net_sel = -1
@@ -1438,9 +1440,78 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
                         }
                     }
                 }
-            } else if d.br.devtools_tab == 3 && my >= dt_y + 44 && my < dt_y + dt_h - 30 {
+            } else if d.br.devtools_tab == 2 && my >= dt_y + 46 && my < dt_y + dt_h - 30 {
+                split_x_c := dt_x + (dt_w * 56) / 100
+                ti_st := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+                row_st := (my - (dt_y + 46)) / 17
+                vis_rows_st := d.br_devtools_vis_rows()
+                if row_st >= 0 && row_st < vis_rows_st {
+                    sc_st := hcore.aq_max_i(0, d.br.devtools_scroll)
+                    if mx < split_x_c {
+                        $seen_c2 := 0
+                        if d.br.tabs[ti_st].is_private {
+                            for cki in 0:d.br.tabs[ti_st].private_cookies.len {
+                                if d.br.tabs[ti_st].private_cookies[cki].domain.len > 0 && d.br.tabs[ti_st].private_cookies[cki].name.len > 0 {
+                                    if seen_c2 == sc_st + row_st {
+                                        ck_nm := d.br.tabs[ti_st].private_cookies[cki].name + ""
+                                        ck_vl := d.br.tabs[ti_st].private_cookies[cki].val + ""
+                                        d.ed_clip = ck_nm + "=" + ck_vl
+                                        _ := hplat.host_clipboard_set(&d.ed_clip)
+                                        d.show_hud("Copied cookie: " + ck_nm)
+                                        <-
+                                    }
+                                    seen_c2 += 1
+                                }
+                            }
+                        } else {
+                            for cki in 0:d.br.cookies.len {
+                                if d.br.cookies[cki].domain.len > 0 && d.br.cookies[cki].name.len > 0 {
+                                    if seen_c2 == sc_st + row_st {
+                                        ck_nm := d.br.cookies[cki].name + ""
+                                        ck_vl := d.br.cookies[cki].val + ""
+                                        d.ed_clip = ck_nm + "=" + ck_vl
+                                        _ := hplat.host_clipboard_set(&d.ed_clip)
+                                        d.show_hud("Copied cookie: " + ck_nm)
+                                        <-
+                                    }
+                                    seen_c2 += 1
+                                }
+                            }
+                        }
+                    } else {
+                        ls_n_c := d.br.tabs[ti_st].js_vm.ls_keys.len
+                        ss_n_c := d.br.tabs[ti_st].js_vm.ss_keys.len
+                        st_tot_c := ls_n_c + ss_n_c
+                        if st_tot_c > 0 {
+                            st_base_c := hcore.aq_clamp_i(sc_st, 0, hcore.aq_max_i(0, st_tot_c - vis_rows_st))
+                            idx_st := st_base_c + row_st
+                            if idx_st >= 0 && idx_st < ls_n_c {
+                                sk_c := d.br.tabs[ti_st].js_vm.ls_keys[idx_st] + ""
+                                d.ed_clip = sk_c + "=" + d.br.tabs[ti_st].js_vm.ls_vals[idx_st]
+                                _ := hplat.host_clipboard_set(&d.ed_clip)
+                                d.show_hud("Copied storage: " + sk_c)
+                            } else if idx_st >= ls_n_c && idx_st < st_tot_c {
+                                ssi_c := idx_st - ls_n_c
+                                sk_c := d.br.tabs[ti_st].js_vm.ss_keys[ssi_c] + ""
+                                d.ed_clip = sk_c + "=" + d.br.tabs[ti_st].js_vm.ss_vals[ssi_c]
+                                _ := hplat.host_clipboard_set(&d.ed_clip)
+                                d.show_hud("Copied storage: " + sk_c)
+                            }
+                        }
+                    }
+                    d.invalidate_win_content(5)
+                }
+            } else if d.br.devtools_tab == 3 && my >= dt_y + 44 && my < dt_y + dt_h - 28 {
                 nl_n_c := d.br.net_log.len
                 if nl_n_c > 0 {
+                    sel_ni_cur := hcore.aq_sel_i(d.br.devtools_net_sel >= 0 && d.br.devtools_net_sel < nl_n_c, d.br.devtools_net_sel, nl_n_c - 1)
+                    if my >= dt_y + dt_h - 47 && mx >= dt_x + dt_w - 62 && mx <= dt_x + dt_w - 10 {
+                        d.ed_clip = br_devtools_format_curl(&d.br.net_log[sel_ni_cur])
+                        _ := hplat.host_clipboard_set(&d.ed_clip)
+                        d.show_hud("Copied request as cURL")
+                        d.invalidate_win_content(5)
+                        << 1
+                    }
                     net_rows_c := hcore.aq_max_i(3, d.br_devtools_vis_rows() - 1)
                     nl_sc_c := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, nl_n_c - net_rows_c))
                     row_nc := (my - (dt_y + 46)) / 17
@@ -1469,7 +1540,11 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
             d.br.overlay_pointer_down = true
             d.br.dom_canvas_drag = false
             d.br.drag_sel = false
-            if mx >= fx + fw - 98 && mx < fx + fw - 74 {
+            if mx >= fx + fw - 122 && mx < fx + fw - 98 {
+                d.br.find_whole_word = !d.br.find_whole_word
+                d.browser_update_find_matches()
+                d.invalidate_win_content(5)
+            } else if mx >= fx + fw - 98 && mx < fx + fw - 74 {
                 d.br.find_case_sens = !d.br.find_case_sens
                 d.browser_update_find_matches()
                 d.invalidate_win_content(5)
