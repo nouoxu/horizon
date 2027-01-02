@@ -462,11 +462,6 @@ pub fn br_prefs_load() BrowserPrefs {
     if raw.len > 0 {
         if hcore.br_index_of(&raw, "restore_session=1", 0) >= 0 { p.restore_session = true }
         if hcore.br_index_of(&raw, "status_bar=1", 0) >= 0 { p.status_bar = true }
-        if hcore.br_index_of(&raw, "theme=light", 0) >= 0 { p.theme_mode = "light" }
-        else if hcore.br_index_of(&raw, "theme=dark", 0) >= 0 { p.theme_mode = "dark" }
-        if hcore.br_index_of(&raw, "locale=zh-CN", 0) >= 0 { p.locale = "zh-CN" }
-        else if hcore.br_index_of(&raw, "locale=ja-JP", 0) >= 0 { p.locale = "ja-JP" }
-        else if hcore.br_index_of(&raw, "locale=en-US", 0) >= 0 { p.locale = "en-US" }
         bm_s := br_pref_parse_word(&raw, &"bookmarks_bar=")
         if bm_s == "always" { p.bm_mode = HZ_BM_MODE_ALWAYS }
         else if bm_s == "never" { p.bm_mode = HZ_BM_MODE_NEVER }
@@ -491,14 +486,9 @@ pub fn br_prefs_load() BrowserPrefs {
             }
             if digits > 0 { p.zoom_pct = hcore.aq_clamp_i(zval, 75, 150) }
         }
-        if hcore.br_index_of(&raw, "auto_check_updates=1", 0) >= 0 { p.auto_check_updates = true }
         lines := strings.split(&raw, "\n")
         for i in 0:lines.len {
             tr := strings.trim_space(&lines[i])
-            if hcore.aq_starts_with(&tr, "update_mirror=") {
-                p.update_mirror = strings.trim_space(&tr[14:tr.len])
-                ->
-            }
             if !hcore.aq_starts_with(&tr, "host_zoom=") { -> }
             rest := tr[10:tr.len]
             $last_col := -1
@@ -515,13 +505,19 @@ pub fn br_prefs_load() BrowserPrefs {
             }
         }
     }
-    if p.theme_mode.len == 0 {
-        sys_th := hcore.br_to_lower_ascii(&hplat.platform_read_system_config_kv(&"theme"))
-        if sys_th == "dark" || sys_th == "light" { p.theme_mode = sys_th }
-    }
-    if p.locale.len == 0 {
-        sys_loc := hplat.platform_read_system_config_kv(&"locale")
-        if sys_loc == "zh-CN" || sys_loc == "ja-JP" || sys_loc == "en-US" { p.locale = sys_loc }
+    sys_th := hcore.br_to_lower_ascii(&hplat.platform_read_system_config_kv(&"theme"))
+    if sys_th == "dark" || sys_th == "light" { p.theme_mode = sys_th }
+    sys_loc := hplat.platform_read_system_config_kv(&"locale")
+    if sys_loc.len >= 2 { p.locale = hi18n.br_i18n_normalize_locale(&sys_loc) }
+    host_loc_ov := hplat.platform_host_locale_override()
+    if host_loc_ov.len >= 2 { p.locale = hi18n.br_i18n_normalize_locale(&host_loc_ov) }
+    sys_mir := strings.trim_space(&hplat.platform_read_system_config_kv(&"update_mirror"))
+    if sys_mir.len > 0 { p.update_mirror = sys_mir }
+    sys_auto := hcore.br_to_lower_ascii(&hplat.platform_read_system_config_kv(&"auto_check_updates"))
+    if sys_auto == "true" || sys_auto == "1" {
+        p.auto_check_updates = true
+    } else if sys_auto == "false" || sys_auto == "0" {
+        p.auto_check_updates = false
     }
     << p
 }
@@ -536,27 +532,12 @@ pub fn br_prefs_save_struct(p &BrowserPrefs) {
     if p.bm_mode == HZ_BM_MODE_ALWAYS { bm_s = "always" }
     else if p.bm_mode == HZ_BM_MODE_NEVER { bm_s = "never" }
     $sb_s := hcore.aq_sel_s(p.status_bar, "1", "0")
-    $th_line := ""
-    if p.theme_mode == "dark" || p.theme_mode == "light" {
-        th_line = "theme=" + p.theme_mode + "\n"
-    }
-    $loc_line := ""
-    if p.locale == "en-US" || p.locale == "zh-CN" || p.locale == "ja-JP" {
-        loc_line = "locale=" + p.locale + "\n"
-    }
-    $upd_lines := hcore.aq_sel_s(p.auto_check_updates, "auto_check_updates=1\n", "auto_check_updates=0\n")
-    if p.update_mirror.len > 0 {
-        upd_lines = upd_lines + "update_mirror=" + p.update_mirror + "\n"
-    }
     $body := hcore.aq_sel_s(p.restore_session, "restore_session=1\n", "restore_session=0\n") +
         "zoom_pct=" + str(zp) + "\n" +
         "search_engine=" + use_e + "\n" +
         "ua_preset=" + use_u + "\n" +
         "bookmarks_bar=" + bm_s + "\n" +
-        "status_bar=" + sb_s + "\n" +
-        th_line +
-        loc_line +
-        upd_lines
+        "status_bar=" + sb_s + "\n"
     n := hcore.aq_min_i(p.hz_keys.len, p.hz_vals.len)
     for i in 0:n {
         if p.hz_keys[i].len > 0 {

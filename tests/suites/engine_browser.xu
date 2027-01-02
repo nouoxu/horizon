@@ -6313,9 +6313,12 @@ pub fn suite_m11_ui_architecture_and_theme(fails $&int) {
     sb_off := !d.br.show_status_bar && !hbrowser.br_pref_show_status_bar() && d.br_vp_bot() == d.wins[5].y + d.wins[5].h
 
     d.browser_navigate("horizon://settings?theme=light", true)
-    light_ok := !d.dark_mode && !d.br.tabs[0].page_dark && hbrowser.br_pref_theme_mode() == "light"
+    raw_p := hplat.try_read(hnet.br_tmp_path("horizon_prefs.txt"), "")
+    no_local_uni := !strings.contains(&raw_p, "theme=") && !strings.contains(&raw_p, "locale=") &&
+        !strings.contains(&raw_p, "update_mirror=") && !strings.contains(&raw_p, "auto_check_updates=")
+    light_ok := !d.dark_mode && !d.br.tabs[0].page_dark && no_local_uni
     d.browser_navigate("horizon://settings?theme=dark", true)
-    dark_ok := d.dark_mode && d.br.tabs[0].page_dark && hbrowser.br_pref_theme_mode() == "dark"
+    dark_ok := d.dark_mode && d.br.tabs[0].page_dark
     t_check("m11.settings_theme_and_status_bar_persistence", sb_on && sb_off && light_ok && dark_ok, fails)
 
     // 3. HorizonTheme dual-mode palette + XuIcons internal page mapping
@@ -6536,7 +6539,7 @@ pub fn suite_m15_complete_dual_mode_i18n_and_chrome(fails $&int) {
     zh_set_h := d.br.tabs[0].raw_html + ""
     zh_set_ok := strings.contains(&zh_set_h, "界面语言") &&
         strings.contains(&zh_set_h, "起始页") &&
-        strings.contains(&zh_set_h, "horizon://settings?theme=light")
+        strings.contains(&zh_set_h, "horizon://settings?system_settings=1")
     d.browser_navigate("horizon://home", true)
     zh_home_h := d.br.tabs[0].raw_html + ""
     zh_home_ok := strings.contains(&zh_home_h, "命令面板") && strings.contains(&zh_home_h, "观澜 · Horizon")
@@ -6621,7 +6624,7 @@ pub fn suite_m13_unified_pages_and_start_search(fails $&int) {
     set_ok := strings.contains(&set_h, "prefers-color-scheme: light") &&
         strings.contains(&set_h, "hz-shell") &&
         strings.contains(&set_h, "Appearance & Interface") &&
-        strings.contains(&set_h, "horizon://settings?theme=light") &&
+        strings.contains(&set_h, "horizon://settings?system_settings=1") &&
         (strings.contains(&set_h, "Native Host Sockets") || strings.contains(&set_h, "XU_SYS_NET_TCP_"))
 
     d.browser_navigate("horizon://extensions", true)

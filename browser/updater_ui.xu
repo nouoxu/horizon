@@ -107,7 +107,9 @@ pub fn br_update_card_html(loc &string) string {
     if prefs.update_mirror.len > 0 { src_lbl = prefs.update_mirror + "" }
     empty := ""
     has_bak := hplat.updater_has_rollback_backup(&empty)
-    auto_ctrl := hz_pill_link("horizon://settings?update=auto_toggle", hi18n.br_i18n_tr(loc, "upd.auto_check"), prefs.auto_check_updates)
+    $sys_ch := hplat.platform_read_system_config_kv(&"update_channel")
+    if sys_ch.len == 0 { sys_ch = "stable" }
+    auto_lbl := hcore.aq_sel_s(prefs.auto_check_updates, "ON", "OFF")
     $act_row := hz_act_link("horizon://settings?update=check", hi18n.br_i18n_tr(loc, "upd.btn_check"), false) +
         hz_act_link("horizon://settings?update=install", hi18n.br_i18n_tr(loc, "upd.btn_install"), false)
     if has_bak {
@@ -115,10 +117,7 @@ pub fn br_update_card_html(loc &string) string {
     }
     mir_val := hcore.br_html_escape(&src_lbl)
     cli_val := "horizon self-update --check  |  horizon self-update --rollback"
-    $mir_clear := ""
-    if prefs.update_mirror.len > 0 {
-        mir_clear = hz_act_link("horizon://settings?update=mirror_clear", hi18n.br_i18n_tr(loc, "upd.btn_clear_mirror"), true)
-    }
+    sys_cfg_link := hz_act_link("horizon://settings?system_settings=1", hcore.aq_sel_s(*loc == "zh-CN", "在系统设置中配置", "Configure in System Settings"), false)
     << hcore.br_tag("h2", hi18n.br_i18n_tr(loc, "upd.sec_title")) + hcore.br_tag_cls("div", "hz-panel-tight",
         hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_version")) + hcore.br_tag_cls("div", "hz-set-ctrl",
             hcore.br_tag_cls("span", "hz-mono", "Horizon v" + ver) +
@@ -127,13 +126,15 @@ pub fn br_update_card_html(loc &string) string {
         )) +
         hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_actions")) + hcore.br_tag_cls("div", "hz-set-ctrl", act_row)) +
         hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_source")) + hcore.br_tag_cls("div", "hz-set-ctrl",
-            hcore.br_tag_cls("span", "hz-mono", mir_val) + auto_ctrl + mir_clear
+            hcore.br_tag_cls("span", "hz-mono", mir_val) +
+            hcore.br_tag_cls("span", "hz-badge", hcore.br_html_escape(&sys_ch)) +
+            hcore.br_tag_cls("span", "hz-badge", hi18n.br_i18n_tr(loc, "upd.auto_check") + ": " + auto_lbl) +
+            sys_cfg_link
         )) +
         hcore.br_tag_cls("div", "hz-set-row-last", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(loc, "upd.lbl_cli")) + hcore.br_tag_cls("div", "hz-set-ctrl",
             hcore.br_tag_cls("span", "hz-mono", cli_val) +
-            hz_act_link("horizon://about", "关于 · 反馈", false) +
-            "<a href=\"horizon://about?sponsor=1\" style=\"display:inline-block;background:#D97706;color:#FFFFFF;border:1px solid #F59E0B;border-radius:6px;padding:3px 10px;font-weight:600;text-decoration:none;margin-left:6px;\">赞赏支持</a>" +
-            hz_act_link("horizon://settings?store=1", "应用商店", false)
+            hz_act_link("horizon://about", hcore.aq_sel_s(*loc == "zh-CN", "关于 · 反馈 · 赞赏", "About · Feedback · Sponsor"), false) +
+            hz_act_link("horizon://settings?store=1", hcore.aq_sel_s(*loc == "zh-CN", "应用商店", "App Store"), false)
         ))
     )
 }

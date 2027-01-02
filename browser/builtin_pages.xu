@@ -408,7 +408,7 @@ fn aq_default_settings_html_with_theme(cookies &[]hcore.AqHttpCookie, cache_cnt 
         else { host_os = "Hosted Desktop (Native OS)" }
         net_val = "Native Host Sockets (#net/tcp) + HTTP Keep-Alive Pool"
         caps_val = host_os + " · #window Window/Clipboard/Cursors · PCM16 Audio · Host FS"
-        loc_src = loc + " (Host Environment)"
+        loc_src = loc + " (assets/system.xun)"
         sub_val = hi18n.br_i18n_tr(&loc, "set.sub_hosted") + host_os + "."
         note_val = hi18n.br_i18n_tr(&loc, "portal.cmd_pal") + ": " + hplat.platform_shortcut("K") + " · " + hi18n.br_i18n_tr(&loc, "dt.title") + ": " + hplat.platform_shortcut("Shift+J") + " · " + hi18n.br_i18n_tr(&loc, "cm.find") + " " + hplat.platform_shortcut("F")
     }
@@ -424,11 +424,18 @@ fn aq_default_settings_html_with_theme(cookies &[]hcore.AqHttpCookie, cache_cnt 
     auto_r := prefs.restore_session
     ls_cnt := hnet.br_ls_count_all()
 
-    th_ctrl := hz_pill_link("horizon://settings?theme=dark", hi18n.br_i18n_tr(&loc, "set.theme_dark"), !is_light_pref) +
-        hz_pill_link("horizon://settings?theme=light", hi18n.br_i18n_tr(&loc, "set.theme_light"), is_light_pref)
-    loc_ctrl := hz_pill_link("horizon://settings?locale=en-US", "English", loc == "en-US") +
-        hz_pill_link("horizon://settings?locale=zh-CN", "简体中文", loc == "zh-CN") +
-        hz_pill_link("horizon://settings?locale=ja-JP", "日本語", loc == "ja-JP")
+    $sys_font := hplat.platform_read_system_config_kv(&"ui_font")
+    if sys_font.len == 0 { sys_font = "system" }
+    $sys_fsize := hplat.platform_read_system_config_kv(&"font_size")
+    if sys_fsize.len == 0 { sys_fsize = "14" }
+    th_name := hcore.aq_sel_s(is_light_pref, hi18n.br_i18n_tr(&loc, "set.theme_light"), hi18n.br_i18n_tr(&loc, "set.theme_dark"))
+    th_ctrl := hcore.br_tag_cls("span", "hz-badge", th_name) +
+        hcore.br_tag_cls("span", "hz-muted", hcore.aq_sel_s(loc == "zh-CN", "由系统设置统一管理", "Managed by Xu System Settings")) +
+        hz_act_link("horizon://settings?system_settings=1", hcore.aq_sel_s(loc == "zh-CN", "打开系统设置 (Assets)", "Open System Settings (Assets)"), false)
+    loc_ctrl := hcore.br_tag_cls("span", "hz-badge", loc + "") +
+        hcore.br_tag_cls("span", "hz-muted", "assets/system.xun")
+    font_ctrl := hcore.br_tag_cls("span", "hz-badge", hcore.br_html_escape(&sys_font) + " · " + hcore.br_html_escape(&sys_fsize) + "px") +
+        hz_act_link("horizon://settings?system_settings=1", hcore.aq_sel_s(loc == "zh-CN", "在系统设置中修改", "Edit in System Settings"), false)
     bm_ctrl := hz_pill_link("horizon://settings?bmbar=auto", hi18n.br_i18n_tr(&loc, "set.bm_auto"), bm_mode == HZ_BM_MODE_AUTO) +
         hz_pill_link("horizon://settings?bmbar=always", hi18n.br_i18n_tr(&loc, "set.bm_always"), bm_mode == HZ_BM_MODE_ALWAYS) +
         hz_pill_link("horizon://settings?bmbar=never", hi18n.br_i18n_tr(&loc, "set.bm_never"), bm_mode == HZ_BM_MODE_NEVER)
@@ -439,8 +446,9 @@ fn aq_default_settings_html_with_theme(cookies &[]hcore.AqHttpCookie, cache_cnt 
         hz_pill_link("horizon://settings?zoom=inc", "+10%", false)
 
     app_tbl := hcore.br_tag_cls("h2", "hz-main-first-h2", hi18n.br_i18n_tr(&loc, "set.sec_appear")) + hcore.br_tag_cls("div", "hz-panel-tight",
-        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.theme")) + hcore.br_tag_cls("div", "hz-set-ctrl", hcore.br_tag_cls("div", "hz-seg", th_ctrl))) +
-        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.lang")) + hcore.br_tag_cls("div", "hz-set-ctrl", hcore.br_tag_cls("div", "hz-seg", loc_ctrl))) +
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.theme")) + hcore.br_tag_cls("div", "hz-set-ctrl", th_ctrl)) +
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.lang")) + hcore.br_tag_cls("div", "hz-set-ctrl", loc_ctrl)) +
+        hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hcore.aq_sel_s(loc == "zh-CN", "字体与字号", "Fonts & Size")) + hcore.br_tag_cls("div", "hz-set-ctrl", font_ctrl)) +
         hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.bmbar")) + hcore.br_tag_cls("div", "hz-set-ctrl", hcore.br_tag_cls("div", "hz-seg", bm_ctrl))) +
         hcore.br_tag_cls("div", "hz-set-row", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.statusbar")) + hcore.br_tag_cls("div", "hz-set-ctrl", hcore.br_tag_cls("div", "hz-seg", sb_ctrl))) +
         hcore.br_tag_cls("div", "hz-set-row-last", hcore.br_tag_cls("span", "hz-set-lbl", hi18n.br_i18n_tr(&loc, "set.zoom")) + hcore.br_tag_cls("div", "hz-set-ctrl", hcore.br_tag_cls("div", "hz-seg", zm_ctrl)))
