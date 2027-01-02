@@ -6,6 +6,7 @@ hdom #"github.com/nouoxu/horizon/dom"
 himg #"github.com/nouoxu/horizon/img"
 hnet #"github.com/nouoxu/horizon/net"
 #math
+#strings
 #time
 
 fn br_lay_emit_rec_ex(
@@ -421,7 +422,7 @@ fn br_lay_emit_rec_ex(
                     <-
                 }
             }
-            if bg_is_cached || ctx.ext_img_cnt < 96 {
+            if bg_is_cached || br_lay_can_fetch_img(ctx, &res_bg_u, false) {
                 burl := ctx.base_url + ""
                 bg_u_c := ctx.boxes[bid].rule.bg_img_url + ""
                 bg_cidx := br_load_img_cached(ctx.img_cache, &burl, &bg_u_c, &"", req_bw, req_bh, bg_col)
@@ -795,6 +796,25 @@ fn br_lay_emit_rec(ctx $&BrLayCtx, bid int, depth int) {
     br_lay_emit_rec_ex(ctx, bid, depth, false, -1000000, -1000000, 10000000, 10000000, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, -1, false)
 }
 
+fn br_lay_can_fetch_img(ctx $&BrLayCtx, res_u &string, is_lazy bool) bool {
+    if res_u.len == 0 { << false }
+    ul := hcore.br_to_lower_ascii(res_u)
+    is_rem := hcore.aq_starts_with(&ul, "http://") || hcore.aq_starts_with(&ul, "https://")
+    if !is_rem { << ctx.ext_img_cnt < 96 }
+    rk := "raw:" + *res_u
+    if br_lay_cache_find(ctx.img_cache, &rk) >= 0 {
+        << ctx.ext_img_cnt < 96
+    }
+    if is_lazy { << false }
+    max_rem := hcore.aq_sel_i(xu_target_os() == 6, 16, 36)
+    max_us := hcore.aq_sel_i(xu_target_os() == 6, 4000000, 8000000)
+    if ctx.ext_img_cnt >= 96 || ctx.remote_img_fetches >= max_rem || (int(time.now() / 1000) - ctx.layout_start_us) >= max_us {
+        << false
+    }
+    ctx.remote_img_fetches += 1
+    << true
+}
+
 fn br_layout_run_stages(
     rules &[]AqCssRule,
     vars &[]AqCssVar,
@@ -816,8 +836,10 @@ fn br_layout_run_stages(
     out_page_bg $&int,
     out_kfs $&[]BrKeyframeRule,
     out_motions $&[]BrMotionNode,
-    is_iframe bool
+    lay_flags int
 ) int {
+    is_iframe := (lay_flags & 1) != 0
+    skip_remote_imgs := (lay_flags & 2) != 0
     $styles := []BrComputedStyle{}
     styles.reserve(hcore.aq_min_i(doc.nodes.len, 1600))
     $style_map := []int{}
@@ -908,7 +930,7 @@ fn br_layout_run_stages(
         pal_card: hcore.aq_sel_i(dark, 0x16151E, 0xFFFFFF),
         pal_brand: hcore.aq_sel_i(dark, hcore.XU_BRAND_GLOW, hcore.XU_BRAND_500),
         ext_img_cnt: 0,
-        remote_img_fetches: 0,
+        remote_img_fetches: hcore.aq_sel_i(skip_remote_imgs, 999999, 0),
         layout_start_us: int(time.now() / 1000),
         kfs: kfs,
         motions: []BrMotionNode{},
@@ -983,37 +1005,147 @@ fn br_layout_run_stages(
             root_rule.height_px = eh
         }
     }
-    if xu_target_os() != 6 {
+    if xu_target_os() != 6 && !skip_remote_imgs && (hcore.aq_starts_with(&eff_base, "http://") || hcore.aq_starts_with(&eff_base, "https://")) {
+        base_host_lay := hcore.br_host_from_url(&eff_base)
+        is_rem_pub_lay := !hcore.br_is_private_or_loopback_host(&base_host_lay)
+        max_lay_batch := hcore.aq_sel_i(is_rem_pub_lay, 14, 24)
         $lay_batch := []string{}
-        for ni in 0:ctx.doc.nodes.len {
-            if lay_batch.len >= 48 { <- }
-            nd := &ctx.doc.nodes[ni]
-            if nd.is_text || nd.tag != "img" { -> }
-            if ni < ctx.style_map.len && ctx.style_map[ni] >= 0 && ctx.styles[ctx.style_map[ni]].rule.display_none { -> }
-            src := hdom.js_dom_get_attr(ctx.doc, ni, "src")
-            if src.len == 0 { -> }
-            res_u := hcore.br_resolve_url(&ctx.base_url, &src)
-            if !(hcore.aq_starts_with(&res_u, "http://") || hcore.aq_starts_with(&res_u, "https://")) { -> }
-            raw_ik := "raw:" + res_u
-            if br_lay_cache_find(ctx.img_cache, &raw_ik) >= 0 { -> }
-            $dup_l := false
-            for bi in 0:lay_batch.len {
-                if lay_batch[bi] == res_u {
-                    dup_l = true
-                    <-
+        $fav_href := ""
+        $fav_pri := 0
+        fav_lim := hcore.aq_min_i(ctx.doc.nodes.len, 256)
+        for fi in 0:fav_lim {
+            if ctx.doc.nodes[fi].is_text || ctx.doc.nodes[fi].tag != "link" { -> }
+            f_rel := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, fi, "rel")))
+            if f_rel.len == 0 { -> }
+            f_href := strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, fi, "href"))
+            if f_href.len == 0 { -> }
+            $pri_f := 0
+            if f_rel == "icon" || f_rel == "shortcut icon" || strings.contains(&f_rel, " icon") {
+                f_typ := hcore.br_to_lower_ascii(&hdom.js_dom_get_attr(ctx.doc, fi, "type"))
+                f_hl := hcore.br_to_lower_ascii(&f_href)
+                if strings.contains(&f_typ, "svg") || hcore.aq_ends_with(&f_hl, ".svg") {
+                    pri_f = 3
+                } else {
+                    pri_f = 2
+                }
+            } else if f_rel == "apple-touch-icon" {
+                pri_f = 1
+            }
+            if pri_f > fav_pri {
+                fav_pri = pri_f
+                fav_href = f_href
+            }
+        }
+        if fav_href.len > 0 {
+            res_fav := hcore.br_resolve_url(&ctx.base_url, &fav_href)
+            if hcore.aq_starts_with(&res_fav, "http://") || hcore.aq_starts_with(&res_fav, "https://") {
+                raw_fk := "raw:" + res_fav
+                if br_lay_cache_find(ctx.img_cache, &raw_fk) < 0 {
+                    lay_batch.push(res_fav)
                 }
             }
-            if !dup_l { lay_batch.push(res_u) }
         }
-        if lay_batch.len >= 2 {
+        lay_dpr_b := f64(hplat.aq_fb_dpr())
+        for ni in 0:ctx.doc.nodes.len {
+            if lay_batch.len >= max_lay_batch { <- }
+            nd := &ctx.doc.nodes[ni]
+            if nd.is_text { -> }
+            if ni >= ctx.style_map.len || ctx.style_map[ni] < 0 { -> }
+            si_b := ctx.style_map[ni]
+            if ctx.styles[si_b].rule.display_none { -> }
+            if nd.tag == "img" {
+                ld_a := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, ni, "loading")))
+                if ld_a == "lazy" { -> }
+                $src := hdom.js_dom_get_attr(ctx.doc, ni, "src")
+                $picked_pic := false
+                n_par_b := nd.parent
+                if n_par_b >= 0 && n_par_b < ctx.doc.nodes.len && ctx.doc.nodes[n_par_b].tag == "picture" {
+                    for pci in 0:ctx.doc.nodes[n_par_b].children.len {
+                        scid := ctx.doc.nodes[n_par_b].children[pci]
+                        if scid == ni { <- }
+                        if scid >= 0 && scid < ctx.doc.nodes.len && ctx.doc.nodes[scid].tag == "source" {
+                            typ_s := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, scid, "type")))
+                            typ_ok := typ_s.len == 0 || typ_s == "image/png" || typ_s == "image/jpeg" || typ_s == "image/jpg" || typ_s == "image/gif" || typ_s == "image/webp" || typ_s == "image/svg+xml" || typ_s == "image/bmp" || typ_s == "image/x-icon" || typ_s == "image/vnd.microsoft.icon"
+                            mq_s := hdom.js_dom_get_attr(ctx.doc, scid, "media")
+                            mq_ok := typ_ok && (mq_s.len == 0 || br_eval_media_query_vh(&hcore.br_to_lower_ascii(&mq_s), ctx.dark, ctx.vw, ctx.vh))
+                            if mq_ok {
+                                ss := hdom.js_dom_get_attr(ctx.doc, scid, "srcset")
+                                sz_s := hdom.js_dom_get_attr(ctx.doc, scid, "sizes")
+                                cand_u := hcore.aq_sel_s(ss.len > 0, br_pick_srcset_url_ex(&ss, &sz_s, ctx.vw, lay_dpr_b), hdom.js_dom_get_attr(ctx.doc, scid, "src"))
+                                if cand_u.len > 0 {
+                                    src = cand_u
+                                    picked_pic = true
+                                    <-
+                                }
+                            }
+                        }
+                    }
+                }
+                if !picked_pic {
+                    img_ss := hdom.js_dom_get_attr(ctx.doc, ni, "srcset")
+                    if img_ss.len > 0 {
+                        img_sz := hdom.js_dom_get_attr(ctx.doc, ni, "sizes")
+                        picked := br_pick_srcset_url_ex(&img_ss, &img_sz, ctx.vw, lay_dpr_b)
+                        if picked.len > 0 { src = picked }
+                    }
+                }
+                if src.len > 0 {
+                    res_u := hcore.br_resolve_url(&ctx.base_url, &src)
+                    if hcore.aq_starts_with(&res_u, "http://") || hcore.aq_starts_with(&res_u, "https://") {
+                        raw_ik := "raw:" + res_u
+                        if br_lay_cache_find(ctx.img_cache, &raw_ik) < 0 {
+                            $dup_l := false
+                            for bi in 0:lay_batch.len {
+                                if lay_batch[bi] == res_u {
+                                    dup_l = true
+                                    <-
+                                }
+                            }
+                            if !dup_l { lay_batch.push(res_u) }
+                        }
+                    }
+                }
+            }
+            if lay_batch.len < max_lay_batch && ctx.styles[si_b].rule.bg_img_url.len > 0 {
+                bg_raw := ctx.styles[si_b].rule.bg_img_url + ""
+                bg_l := hcore.br_to_lower_ascii(&bg_raw)
+                if !hcore.aq_starts_with(&bg_l, "data:") && !hcore.aq_starts_with(&bg_l, "paint://") {
+                    res_bg := hcore.br_resolve_url(&ctx.base_url, &bg_raw)
+                    if hcore.aq_starts_with(&res_bg, "http://") || hcore.aq_starts_with(&res_bg, "https://") {
+                        raw_bk := "raw:" + res_bg
+                        if br_lay_cache_find(ctx.img_cache, &raw_bk) < 0 {
+                            $dup_b := false
+                            for bi in 0:lay_batch.len {
+                                if lay_batch[bi] == res_bg {
+                                    dup_b = true
+                                    <-
+                                }
+                            }
+                            if !dup_b { lay_batch.push(res_bg) }
+                        }
+                    }
+                }
+            }
+        }
+        if lay_batch.len >= 1 {
             $p_urls := []string{}
             $p_bodies := []string{}
-            _ := hnet.br_fetch_batch_parallel(&ctx.base_url, &lay_batch, 6, $&p_urls, $&p_bodies)
-            for pi in 0:p_urls.len {
-                if pi < p_bodies.len && p_bodies[pi].len > 0 {
+            _ := hnet.br_fetch_batch_parallel_budget(&ctx.base_url, &lay_batch, 6, false, true, hcore.aq_sel_i(is_rem_pub_lay, 2800, 10000), $&p_urls, $&p_bodies)
+            for pi in 0:hcore.aq_min_i(p_urls.len, p_bodies.len) {
+                if p_bodies[pi].len > 0 {
                     himg.br_cache_store_raw(ctx.img_cache, "raw:" + p_urls[pi], p_bodies[pi] + "")
                 }
             }
+            for bi in 0:lay_batch.len {
+                rk_miss := "raw:" + lay_batch[bi]
+                if br_lay_cache_find(ctx.img_cache, &rk_miss) < 0 {
+                    himg.br_cache_store_raw(ctx.img_cache, rk_miss, "")
+                }
+            }
+            ctx.layout_start_us = int(time.now() / 1000)
+        }
+        if is_rem_pub_lay {
+            ctx.remote_img_fetches = 999
         }
     }
 

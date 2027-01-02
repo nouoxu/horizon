@@ -11,6 +11,10 @@ pub struct BrParallelFetchRes {
 }
 
 pub fn br_fetch_batch_coroutines(doc_url &string, urls &[]string, max_workers int) []BrParallelFetchRes {
+    << br_fetch_batch_coroutines_budget(doc_url, urls, max_workers, 0)
+}
+
+pub fn br_fetch_batch_coroutines_budget(doc_url &string, urls &[]string, max_workers int, budget_ms int) []BrParallelFetchRes {
     n := urls.len
     $results := []BrParallelFetchRes{}
     if n == 0 { << results }
@@ -20,7 +24,7 @@ pub fn br_fetch_batch_coroutines(doc_url &string, urls &[]string, max_workers in
         results.push(BrParallelFetchRes{idx: i, url: u + "", body: "", status: 0, err: ""})
         if u.len == 0 { -> }
         if hcore.aq_starts_with(&u, "http://") || hcore.aq_starts_with(&u, "https://") {
-            if xu_target_os() != 6 && n > 1 && max_workers > 1 {
+            if xu_target_os() != 6 && max_workers > 1 {
                 http_urls.push(u + "")
                 ->
             }
@@ -35,7 +39,7 @@ pub fn br_fetch_batch_coroutines(doc_url &string, urls &[]string, max_workers in
     if http_urls.len > 0 {
         $out_u := []string{}
         $out_b := []string{}
-        _ := br_fetch_batch_parallel_sandbox(doc_url, &http_urls, max_workers, false, true, $&out_u, $&out_b)
+        _ := br_fetch_batch_parallel_budget(doc_url, &http_urls, max_workers, false, true, budget_ms, $&out_u, $&out_b)
         for j in 0:hcore.aq_min_i(out_u.len, out_b.len) {
             for i in 0:n {
                 if results[i].url == out_u[j] && results[i].status == 0 {

@@ -1353,21 +1353,15 @@ fn br_lay_build_boxes_rec(
             obj_typ := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "type")))
             obj_dl := hcore.br_to_lower_ascii(&obj_data)
             try_obj_img := obj_data.len > 0 && (hcore.aq_starts_with(&obj_typ, "image/") || (obj_typ.len == 0 && !hcore.aq_ends_with(&obj_dl, ".html") && !hcore.aq_ends_with(&obj_dl, ".htm") && !hcore.aq_ends_with(&obj_dl, ".pdf") && !hcore.aq_starts_with(&obj_dl, "javascript:")))
-            if try_obj_img && ctx.ext_img_cnt < 96 {
+            if try_obj_img {
                 res_iu := hcore.aq_sel_s(hcore.aq_starts_with(&obj_dl, "data:"), obj_data + "", hcore.br_resolve_url(&ctx.base_url, &obj_data))
-                raw_ik := "raw:" + res_iu
-                has_raw := br_lay_cache_find(ctx.img_cache, &raw_ik) >= 0
-                is_rem_i := hcore.aq_starts_with(&res_iu, "http://") || hcore.aq_starts_with(&res_iu, "https://")
-                max_rem_imgs := hcore.aq_sel_i(xu_target_os() == 6, 16, 48)
-                max_rem_us := hcore.aq_sel_i(xu_target_os() == 6, 4000000, 12000000)
-                if has_raw || !is_rem_i || (ctx.remote_img_fetches < max_rem_imgs && (int(time.now() / 1000) - ctx.layout_start_us) < max_rem_us) {
+                if br_lay_can_fetch_img(ctx, &res_iu, false) {
                     col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
                     load_w := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, hcore.aq_sel_i(attr_w > 0, attr_w, 0)))
                     load_h := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, hcore.aq_sel_i(attr_h > 0 && !r.height_cleared, attr_h, 0)))
                     burl := ctx.base_url + ""
                     cidx = br_load_img_cached(ctx.img_cache, &burl, &obj_data, &"", load_w, load_h, col)
                     ctx.ext_img_cnt += 1
-                    if !has_raw && is_rem_i { ctx.remote_img_fetches += 1 }
                 }
             }
         } else {
@@ -1409,22 +1403,17 @@ fn br_lay_build_boxes_rec(
                     if picked.len > 0 { src = picked }
                 }
             }
-            if src.len > 0 && ctx.ext_img_cnt < 96 {
+            if src.len > 0 {
                 src_l := hcore.br_to_lower_ascii(&src)
                 res_iu := hcore.aq_sel_s(hcore.aq_starts_with(&src_l, "data:"), src + "", hcore.br_resolve_url(&ctx.base_url, &src))
-                raw_ik := "raw:" + res_iu
-                has_raw := br_lay_cache_find(ctx.img_cache, &raw_ik) >= 0
-                is_rem_i := hcore.aq_starts_with(&res_iu, "http://") || hcore.aq_starts_with(&res_iu, "https://")
-                max_rem_imgs := hcore.aq_sel_i(xu_target_os() == 6, 16, 48)
-                max_rem_us := hcore.aq_sel_i(xu_target_os() == 6, 4000000, 12000000)
-                if has_raw || !is_rem_i || (ctx.remote_img_fetches < max_rem_imgs && (int(time.now() / 1000) - ctx.layout_start_us) < max_rem_us) {
+                is_lazy_img := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(ctx.doc, nid, "loading"))) == "lazy"
+                if br_lay_can_fetch_img(ctx, &res_iu, is_lazy_img) {
                     col := hcore.aq_sel_i(r.has_fg, r.fg, ctx.pal_fg)
                     load_w := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_width && r.width_px > 0 && r.width_pct == 0.0, r.width_px, hcore.aq_sel_i(attr_w > 0, attr_w, 0)))
                     load_h := hcore.aq_sel_i(r.object_fit != 0, 0, hcore.aq_sel_i(r.has_height && r.height_px > 0 && r.height_pct == 0.0, r.height_px, hcore.aq_sel_i(attr_h > 0 && !r.height_cleared, attr_h, 0)))
                     burl := ctx.base_url + ""
                     cidx = br_load_img_cached(ctx.img_cache, &burl, &src, &"", load_w, load_h, col)
                     ctx.ext_img_cnt += 1
-                    if !has_raw && is_rem_i { ctx.remote_img_fetches += 1 }
                 }
             }
         }

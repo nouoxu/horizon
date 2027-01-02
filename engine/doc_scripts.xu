@@ -242,13 +242,20 @@ fn eng_prefetch_script_urls(
         }
     }
     if batch_js.len == 0 { << }
-    if xu_target_os() != 6 && batch_js.len >= 2 {
+    if xu_target_os() != 6 && batch_js.len >= 1 {
+        js_b_ms := hcore.aq_sel_i(only_all, 2200, 4500)
         $b_urls := []string{}
         $b_bodies := []string{}
-        _ := hnet.br_fetch_batch_parallel_sandbox(base_url, &batch_js, 6, opts.block_private_net, opts.allow_file_urls, $&b_urls, $&b_bodies)
+        _ := hnet.br_fetch_batch_parallel_budget(base_url, &batch_js, 6, opts.block_private_net, opts.allow_file_urls, js_b_ms, $&b_urls, $&b_bodies)
         for bi in 0:hcore.aq_min_i(b_urls.len, b_bodies.len) {
             if b_bodies[bi].len > 0 {
                 himg.br_cache_store_raw(img_cache, "raw:" + b_urls[bi], b_bodies[bi] + "")
+            }
+        }
+        for bj in 0:batch_js.len {
+            ck_miss := "raw:" + batch_js[bj]
+            if himg.br_cache_find(img_cache, &ck_miss) < 0 {
+                himg.br_cache_store_raw(img_cache, ck_miss, "")
             }
         }
     } else if only_all {
@@ -281,9 +288,11 @@ pub fn eng_run_doc_scripts(
     $sc_defers := []bool{}
     $sc_asyncs := []bool{}
     $has_ext_defer := false
+    is_remote_doc := hcore.br_is_remote_url(base_url)
     for i in 0:vm.dom.scripts.len {
         sc := &vm.dom.scripts[i]
-        if sc.is_defer && sc.src.len > 0 && hcore.js_should_fetch_script(&sc.src, base_url) {
+        eff_defer := sc.is_defer || (opts.defer_post_paint && is_remote_doc && sc.src.len > 0 && (sc.is_async || sc.typ == "module"))
+        if eff_defer && sc.src.len > 0 && hcore.js_should_fetch_script(&sc.src, base_url) {
             if sc.typ.len == 0 || sc.typ == "text/javascript" || sc.typ == "application/javascript" || sc.typ == "module" {
                 has_ext_defer = true
             }
@@ -292,7 +301,7 @@ pub fn eng_run_doc_scripts(
         sc_srcs.push(sc.src + "")
         sc_bodies.push(sc.body + "")
         sc_typs.push(sc.typ + "")
-        sc_defers.push(sc.is_defer)
+        sc_defers.push(eff_defer)
         sc_asyncs.push(sc.is_async)
     }
     vm.dom.scripts = []hdom.JsScriptItem{}

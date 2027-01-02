@@ -166,10 +166,16 @@ pub fn br_is_retryable_net_error(method &string, status int, err &string) bool {
         << true
     }
     if status == 0 && err.len > 0 {
+        if *err == "batch_deadline" {
+            << false
+        }
         if *err == "-4" || *err == "empty_response" || *err == "proxy_eof" || *err == "proxy_write" {
             << true
         }
         e_low := hcore.br_to_lower_ascii(err)
+        if hcore.aq_starts_with(&e_low, "tls:") {
+            << hcore.br_index_of(&e_low, "timeout", 0) >= 0
+        }
         if hcore.br_index_of(&e_low, "reset", 0) >= 0 ||
             hcore.br_index_of(&e_low, "eof", 0) >= 0 ||
             hcore.br_index_of(&e_low, "timeout", 0) >= 0 ||

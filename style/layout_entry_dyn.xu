@@ -192,13 +192,19 @@ fn br_lay_compile_sheets_to_cache(
                 }
             }
         }
-        if batch_css.len >= 2 {
+        if batch_css.len >= 1 {
             $b_urls := []string{}
             $b_bodies := []string{}
-            _ := hnet.br_fetch_batch_parallel(eff_base, &batch_css, 6, $&b_urls, $&b_bodies)
+            _ := hnet.br_fetch_batch_parallel_budget(eff_base, &batch_css, 10, false, true, 6500, $&b_urls, $&b_bodies)
             for bi in 0:b_urls.len {
                 if bi < b_bodies.len && b_bodies[bi].len > 0 {
                     himg.br_cache_store_raw(img_cache, "raw:" + b_urls[bi], b_bodies[bi] + "")
+                }
+            }
+            for bc in 0:batch_css.len {
+                ck_miss := "raw:" + batch_css[bc]
+                if himg.br_cache_find(img_cache, &ck_miss) < 0 {
+                    himg.br_cache_store_raw(img_cache, ck_miss, "")
                 }
             }
         }
@@ -291,7 +297,7 @@ fn br_lay_compile_sheets_to_cache(
     $c_act := false
     $c_foc := false
     $c_trunc := false
-    rules = br_parse_stylesheet_quota(&css_buf, dark, viewport_w, viewport_h, css_cache.max_rules, 2097152, $&css_vars, $&kfs, $&c_hov, $&c_act, $&c_foc, $&c_trunc)
+    rules = br_parse_stylesheet_quota(&css_buf, dark, viewport_w, viewport_h, css_cache.max_rules, max_css_bytes, $&css_vars, $&kfs, $&c_hov, $&c_act, $&c_foc, $&c_trunc)
     css_cache.soft_truncated = c_trunc
     if has_base_url && rules.len > 0 {
         css_cache.key = *fast_css_sig + ""
@@ -506,7 +512,8 @@ pub fn br_layout_live_dom_vh(
     out_kfs $&[]BrKeyframeRule,
     out_motions $&[]BrMotionNode
 ) int {
-    *out_title = fallback_title
+    is_pre_seed := fallback_title == "__PRE_JS_SEED__"
+    *out_title = hcore.aq_sel_s(is_pre_seed, "", fallback_title)
     *out_page_bg = -1
     *out_base_href = *base_url + ""
     if doc.nodes.len == 0 { << 0 }
@@ -566,7 +573,7 @@ pub fn br_layout_live_dom_vh(
         << br_layout_run_stages(
             &css_cache.rules, &css_cache.vars, &css_cache.ridx, doc, &css_cache.keyframes,
             eff_base, viewport_w, eff_vh, dark, zoom_pct, img_cache,
-            out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, false
+            out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, hcore.aq_sel_i(is_pre_seed, 2, 0)
         )
     }
 
@@ -598,7 +605,7 @@ pub fn br_layout_live_dom_vh(
     << br_layout_run_stages(
         &css_cache.rules, &css_cache.vars, &css_cache.ridx, doc, &css_cache.keyframes,
         eff_base, viewport_w, eff_vh, dark, zoom_pct, img_cache,
-        out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, false
+        out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, hcore.aq_sel_i(is_pre_seed, 2, 0)
     )
 }
 
@@ -721,7 +728,7 @@ pub fn br_layout_document_vh(
         << br_layout_run_stages(
             &css_cache.rules, &css_cache.vars, &css_cache.ridx, $&css_cache.dom, &css_cache.keyframes,
             eff_base, viewport_w, eff_vh, dark, zoom_pct, img_cache,
-            out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, is_if_doc
+            out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, hcore.aq_sel_i(is_if_doc, 1, 0)
         )
     }
 
@@ -812,7 +819,7 @@ pub fn br_layout_document_vh(
     << br_layout_run_stages(
         &css_cache.rules, &css_cache.vars, &css_cache.ridx, $&css_cache.dom, &css_cache.keyframes,
         eff_base, viewport_w, eff_vh, dark, zoom_pct, img_cache,
-        out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, is_if_doc
+        out_lines, out_boxes, out_imgs, out_bars, out_anchor_ids, out_anchor_ys, out_page_bg, out_kfs, out_motions, hcore.aq_sel_i(is_if_doc, 1, 0)
     )
 }
 

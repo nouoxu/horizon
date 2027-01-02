@@ -185,6 +185,10 @@ fn js_load_module_source(vm $&JsVm, res_u &string, out_ok $&bool) string {
     }
     for ri in 0:vm.mod_route_urls.len {
         if vm.mod_route_urls[ri] == *res_u && ri < vm.mod_route_bodies.len {
+            if vm.mod_route_bodies[ri] == "__HORIZON_MOD_ERR__" {
+                *out_ok = false
+                << ""
+            }
             *out_ok = true
             << vm.mod_route_bodies[ri] + ""
         }
@@ -207,14 +211,26 @@ fn js_load_module_source(vm $&JsVm, res_u &string, out_ok $&bool) string {
     if hcore.br_is_allowed_target_url(&vm.url, res_u) && js_vm_csp_allows_url(vm, "script-src", res_u) {
         if vm.mod_start_us == 0 { vm.mod_start_us = time.now() / 1000 }
         elapsed_m := (time.now() / 1000) - vm.mod_start_us
-        if vm.mod_fetch_cnt < 300 && elapsed_m < 60000000 {
+        r_host := hcore.br_host_from_url(res_u)
+        is_rem_pub_mod := (hcore.aq_starts_with(&low, "http://") || hcore.aq_starts_with(&low, "https://")) && !hcore.br_is_private_or_loopback_host(&r_host)
+        max_m_cnt := hcore.aq_sel_i(is_rem_pub_mod, 10, 300)
+        max_m_us := i64(hcore.aq_sel_i(is_rem_pub_mod, 1000000, 60000000))
+        if vm.mod_fetch_cnt < max_m_cnt && elapsed_m < max_m_us {
             $mst := 0
             $merr := ""
             mcode := hnet.br_fetch_binary_asset_for(&vm.url, res_u, $&mst, $&merr)
             vm.mod_fetch_cnt += 1
             if mst >= 200 && mst < 400 {
+                if is_rem_pub_mod {
+                    vm.mod_route_urls.push(*res_u + "")
+                    vm.mod_route_bodies.push(mcode + "")
+                }
                 *out_ok = true
                 << mcode
+            }
+            if is_rem_pub_mod {
+                vm.mod_route_urls.push(*res_u + "")
+                vm.mod_route_bodies.push("__HORIZON_MOD_ERR__")
             }
         }
     }
@@ -614,6 +630,84 @@ fn js_mod_preregister_exports(vm $&JsVm, ast_idx int, root int, menv int, exp_oi
     }
 }
 
+fn js_mod_prefetch_direct_imports(vm $&JsVm, ast_idx int, root int) {
+    if xu_target_os() == 6 || ast_idx < 0 || ast_idx >= vm.asts.len || root < 0 || root >= vm.asts[ast_idx].nodes.len {
+        <<
+    }
+    if vm.mod_start_us == 0 { vm.mod_start_us = time.now() / 1000 }
+    if vm.mod_fetch_cnt >= 10 || (time.now() / 1000 - vm.mod_start_us) >= 1000000 {
+        <<
+    }
+    $batch_m := []string{}
+    nk := vm.asts[ast_idx].nodes[root].kids.len
+    for i in 0:nk {
+        if batch_m.len >= 8 { <- }
+        cid := vm.asts[ast_idx].nodes[root].kids[i]
+        if cid < 0 || cid >= vm.asts[ast_idx].nodes.len { -> }
+        ck := vm.asts[ast_idx].nodes[cid].kind
+        if !(ck == JSN_IMPORT || ck == JSN_EXPORT_ALL || (ck == JSN_EXPORT_LIST && vm.asts[ast_idx].nodes[cid].text.len > 0)) {
+            ->
+        }
+        spec := vm.asts[ast_idx].nodes[cid].text + ""
+        if spec.len == 0 { -> }
+        res_u := js_mod_resolve_url(vm, &spec)
+        if res_u.len == 0 { -> }
+        rl := hcore.br_to_lower_ascii(&res_u)
+        if !(hcore.aq_starts_with(&rl, "http://") || hcore.aq_starts_with(&rl, "https://")) { -> }
+        rh := hcore.br_host_from_url(&res_u)
+        if hcore.br_is_private_or_loopback_host(&rh) { -> }
+        if !hcore.br_is_allowed_target_url(&vm.url, &res_u) || !js_vm_csp_allows_url(vm, "script-src", &res_u) { -> }
+        $seen_m := false
+        for mi in 0:vm.mod_urls.len {
+            if vm.mod_urls[mi] == res_u {
+                seen_m = true
+                <-
+            }
+        }
+        if !seen_m {
+            for ri in 0:vm.mod_route_urls.len {
+                if vm.mod_route_urls[ri] == res_u {
+                    seen_m = true
+                    <-
+                }
+            }
+        }
+        if !seen_m {
+            for bi in 0:batch_m.len {
+                if batch_m[bi] == res_u {
+                    seen_m = true
+                    <-
+                }
+            }
+        }
+        if !seen_m { batch_m.push(res_u) }
+    }
+    if batch_m.len == 0 { << }
+    $m_u := []string{}
+    $m_b := []string{}
+    _ := hnet.br_fetch_batch_parallel_budget(&vm.url, &batch_m, 6, vm.block_private_net, vm.allow_file_urls, 1000, $&m_u, $&m_b)
+    vm.mod_fetch_cnt += batch_m.len
+    for hi in 0:hcore.aq_min_i(m_u.len, m_b.len) {
+        if m_b[hi].len > 0 {
+            vm.mod_route_urls.push(m_u[hi] + "")
+            vm.mod_route_bodies.push(m_b[hi] + "")
+        }
+    }
+    for bi in 0:batch_m.len {
+        $found_b := false
+        for ri in 0:vm.mod_route_urls.len {
+            if vm.mod_route_urls[ri] == batch_m[bi] {
+                found_b = true
+                <-
+            }
+        }
+        if !found_b {
+            vm.mod_route_urls.push(batch_m[bi] + "")
+            vm.mod_route_bodies.push("__HORIZON_MOD_ERR__")
+        }
+    }
+}
+
 pub fn js_eval_module_ast_ex(vm $&JsVm, ast JsAst, src_url string, out_idx $&int) int {
     exp_oid := js_new_obj(vm, -1)
     if ast.err.len > 0 {
@@ -652,6 +746,7 @@ pub fn js_eval_module_ast_ex(vm $&JsVm, ast JsAst, src_url string, out_idx $&int
     if eff_u.len > 0 {
         vm.cur_script_url = eff_u + ""
     }
+    js_mod_prefetch_direct_imports(vm, ast_idx, root)
     vm.cur_mod_export_oid = exp_oid
     vm.sig = JS_SIG_NONE
     vm.sig_val = jv_undef()

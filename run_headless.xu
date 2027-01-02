@@ -122,14 +122,22 @@ fn run_viewport_headless(cli &CliArgs, fonts $&hengine.EngineFonts, start_url &s
     if cli.wait_selector.len > 0 {
         _ := wv.wait_for_selector(&cli.wait_selector, cli.shot_ticks, 30)
     } else {
-        for _ in 0:cli.shot_ticks {
+        t_settle0 := int(time.now() / 1000000)
+        for step in 0:cli.shot_ticks {
+            if !cli.has_ticks_cli && ((step >= 3 && !hjs.js_has_pending_async_net(&wv.js_vm)) || (step >= 2 && int(time.now() / 1000000) - t_settle0 >= 750)) {
+                <-
+            }
             if hjs.js_has_pending_async_net(&wv.js_vm) {
                 time.sleep(8 * time.millisecond())
             }
             _ := wv.tick(30)
         }
+        wv_host := hcore.br_host_from_url(&wv.url)
+        wv_rem_pub := !cli.has_ticks_cli && cli.eval_js_expr.len == 0 && hcore.br_is_remote_url(&wv.url) && !hcore.br_is_private_or_loopback_host(&wv_host)
+        t_extra_net0 := int(time.now() / 1000000)
         $extra_net := 0
         while extra_net < 40 && hjs.js_has_pending_async_net(&wv.js_vm) {
+            if wv_rem_pub && int(time.now() / 1000000) - t_extra_net0 >= 450 { <- }
             time.sleep(8 * time.millisecond())
             _ := wv.tick(16)
             extra_net += 1
@@ -286,9 +294,11 @@ fn run_smoke_mode(
     << 0
 }
 
-fn headless_drain_async_net(d $&hbrowser.AqDesktop, ti int) {
+fn headless_drain_async_net(d $&hbrowser.AqDesktop, ti int, bounded_remote bool) {
+    t_drain0 := int(time.now() / 1000000)
     $iter := 0
     while iter < 40 {
+        if bounded_remote && int(time.now() / 1000000) - t_drain0 >= 450 { <- }
         $any_net := hjs.js_has_pending_async_net(&d.br.tabs[ti].js_vm)
         if !any_net {
             for ifi in 0:d.br.tabs[ti].iframes.len {
@@ -331,8 +341,11 @@ fn run_browser_headless(
             _ := d.browser_run_deferred_js()
         }
         d.browser_ensure_layout()
+        t_settle0 := int(time.now() / 1000000)
         for step in 0:cli.shot_ticks {
-            _ := step
+            if !cli.has_ticks_cli && ((step >= 3 && !hjs.js_has_pending_async_net(&d.br.tabs[ti0].js_vm)) || (step >= 2 && int(time.now() / 1000000) - t_settle0 >= 750)) {
+                <-
+            }
             if d.br.tabs[ti0].health.status == hengine.ENG_HEALTH_TRIPPED {
                 <-
             }
@@ -354,7 +367,10 @@ fn run_browser_headless(
                 _ := d.br.tabs[ti0].iframes[ifi].wv.tick(16)
             }
         }
-        headless_drain_async_net(d, ti0)
+        tab_u0 := d.br.tabs[ti0].url + ""
+        tab_h0 := hcore.br_host_from_url(&tab_u0)
+        bound_rem_net := !cli.has_ticks_cli && cli.eval_js_expr.len == 0 && hcore.br_is_remote_url(&tab_u0) && !hcore.br_is_private_or_loopback_host(&tab_h0)
+        headless_drain_async_net(d, ti0, bound_rem_net)
         if cli.eval_js_expr.len > 0 {
             br_ref_pre := $&d.br
             br_ref_pre.sync_tab_canvases(ti0)
@@ -376,7 +392,7 @@ fn run_browser_headless(
             for ifi in 0:d.br.tabs[ti0].iframes.len {
                 _ := d.br.tabs[ti0].iframes[ifi].wv.tick(16)
             }
-            headless_drain_async_net(d, ti0)
+            headless_drain_async_net(d, ti0, false)
             if d.br.tabs[ti0].js_vm.url.len > 0 && d.br.tabs[ti0].js_vm.url != d.br.tabs[ti0].url {
                 d.br.tabs[ti0].url = d.br.tabs[ti0].js_vm.url + ""
             }
@@ -398,6 +414,7 @@ fn run_browser_headless(
                 }
             }
         }
+        $need_relayout := d.br.tabs[ti0].layout_w <= 0 || cli.eval_js_expr.len > 0 || d.br.tabs[ti0].js_vm.dom.dirty || !d.br.tab_canvases_all_bound(ti0)
         br_ref_s2 := $&d.br
         br_ref_s2.sync_tab_canvases(ti0)
         if d.br.tabs[ti0].js_vm.dom.dirty {
@@ -405,8 +422,11 @@ fn run_browser_headless(
                 d.br.tabs[ti0].dom_html = hdom.js_dom_serialize(&d.br.tabs[ti0].js_vm.dom)
             }
             d.br.tabs[ti0].js_vm.dom.dirty = false
+            need_relayout = true
         }
-        d.br.tabs[ti0].layout_w = -1
+        if need_relayout {
+            d.br.tabs[ti0].layout_w = -1
+        }
     }
     d.browser_ensure_layout()
     if cli.eval_js_expr.len > 0 && d.br.tabs.len > 0 {

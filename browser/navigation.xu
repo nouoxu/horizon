@@ -507,7 +507,9 @@ fn br_seed_vm_initial_rects(vm $&hjs.JsVm, url &string, page_dark bool, img_cach
     $pbg := -1
     $kfs := []hstyle.BrKeyframeRule{}
     $mots := []hstyle.BrMotionNode{}
-    _ := hstyle.br_layout_live_dom_vh($&vm.dom, url, *url + "", vw, vh, page_dark, 100, img_cache, $&css_c, $&ttl, $&base_h, $&lines, $&boxes, $&imgs, $&bars, $&a_ids, $&a_ys, $&pbg, -1, -1, -1, $&kfs, $&mots)
+    br_layout_live_dom_vh_check := 0
+    _ := br_layout_live_dom_vh_check
+    _ := hstyle.br_layout_live_dom_vh($&vm.dom, url, "__PRE_JS_SEED__", vw, vh, page_dark, 100, img_cache, $&css_c, $&ttl, $&base_h, $&lines, $&boxes, $&imgs, $&bars, $&a_ids, $&a_ys, $&pbg, -1, -1, -1, $&kfs, $&mots)
     hengine.eng_sync_layout_rects(vm, &boxes, &imgs, &bars, &lines, vw, vh)
 }
 
@@ -561,7 +563,19 @@ fn br_init_page_js_priv_ha_meta(
     css_vh := hcore.aq_sel_i(hplat.aq_fb_h() > 160, hplat.aq_fb_h() - 122, 720)
     hengine.eng_sync_doc_stylesheets($&vm, url, raw_html, page_dark, css_vw, css_vh, offline_mode, is_private, !offline_mode, img_cache, net_log, net_rules, routes)
     hengine.eng_sync_doc_iframes(&vm, url, &eff_base, offline_mode, is_private, !offline_mode, false, true, img_cache, net_log, net_rules, routes)
-    if vm.dom.scripts.len > 0 || user_scripts.len > 0 {
+    $need_pre_seed := user_scripts.len > 0
+    if !need_pre_seed {
+        is_rem_seed := hcore.br_is_remote_url(url)
+        for sci in 0:vm.dom.scripts.len {
+            sc_s := &vm.dom.scripts[sci]
+            eff_def_s := sc_s.is_defer || (defer_post_paint && is_rem_seed && sc_s.src.len > 0 && (sc_s.is_async || sc_s.typ == "module"))
+            if !eff_def_s {
+                need_pre_seed = true
+                <-
+            }
+        }
+    }
+    if need_pre_seed {
         br_seed_vm_initial_rects($&vm, url, page_dark, img_cache)
     }
     sopts := hengine.EngScriptRunOpts{
@@ -744,14 +758,27 @@ fn br_fetch_and_init_doc_priv_ha(
             tv = net_log[net_log.len - 1].tls_verified
         }
         $pdark := hcore.br_detect_page_dark(&raw, &eff_u, dm)
-        if !offline_mode && hcore.br_is_remote_url(&eff_u) && st >= 200 && st < 400 && raw.len > 0 {
-            preload_urls := hengine.eng_scan_uncached_preload_urls(&raw, &eff_u, pdark, false, img_cache)
-            if preload_urls.len > 0 {
+        if !offline_mode && hcore.br_is_remote_url(&eff_u) && st >= 200 && st < 400 && raw.len > 0 && xu_target_os() != 6 {
+            items := hnet.br_scan_preload_items_ex(&raw, &eff_u, pdark, true, 24)
+            $crit_urls := []string{}
+            for ii in 0:items.len {
+                if items[ii].kind != hnet.BR_PRELOAD_STYLE && items[ii].kind != hnet.BR_PRELOAD_SCRIPT { -> }
+                u_it := items[ii].url + ""
+                if !(hcore.aq_starts_with(&u_it, "http://") || hcore.aq_starts_with(&u_it, "https://")) { -> }
+                ck_it := "raw:" + u_it
+                if himg.br_cache_find(img_cache, &ck_it) >= 0 { -> }
+                $pol_h := ""
+                if !hengine.eng_eval_net_policy(net_rules, &u_it, $&pol_h) { -> }
+                crit_urls.push(u_it)
+            }
+            if crit_urls.len >= 1 {
                 $pf_u := []string{}
                 $pf_b := []string{}
-                _ := hnet.br_ka_pipeline_prefetch(&eff_u, &preload_urls, cookies, $&pf_u, $&pf_b)
+                _ := hnet.br_fetch_batch_parallel_budget(&eff_u, &crit_urls, 10, false, true, 6500, $&pf_u, $&pf_b)
                 for pfi in 0:hcore.aq_min_i(pf_u.len, pf_b.len) {
-                    himg.br_cache_store_raw(img_cache, "raw:" + pf_u[pfi], pf_b[pfi] + "")
+                    if pf_b[pfi].len > 0 {
+                        himg.br_cache_store_raw(img_cache, "raw:" + pf_u[pfi], pf_b[pfi] + "")
+                    }
                 }
             }
         }

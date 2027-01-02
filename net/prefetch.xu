@@ -14,6 +14,8 @@ pub const BR_PRELOAD_FONT   = 3
 
 pub const BR_PRELOAD_IMAGE  = 4
 
+pub const BR_PRELOAD_DEFER_SCRIPT = 5
+
 pub struct BrPreloadItem {
     pub url string
     pub kind int
@@ -290,7 +292,7 @@ pub fn br_scan_preload_items_ex(
     $pos := 0
     n := html.len
     for _ in 0:4096 {
-        if pos >= n || (hi_prio.len + lo_prio.len) >= cap * 2 { <- }
+        if pos >= n || hi_prio.len >= cap { <- }
         lo := hcore.br_simd_find_byte(html, 60, pos)
         if lo < 0 || lo + 2 >= n { <- }
         // Skip HTML comments <!-- ... -->
@@ -348,9 +350,11 @@ pub fn br_scan_preload_items_ex(
                     s_typ := hcore.br_to_lower_ascii(&strings.trim_space(&hcore.br_extract_attr(&tbody, "type")))
                     if s_typ.len == 0 || s_typ == "text/javascript" || s_typ == "application/javascript" || s_typ == "module" {
                         res_s := hcore.br_resolve_url(&eff_base, &s_src)
-                        is_def := br_tag_has_bool_attr(&tbody, &"defer") || br_tag_has_bool_attr(&tbody, &"async")
+                        is_def := s_typ == "module" || br_tag_has_bool_attr(&tbody, &"defer") || br_tag_has_bool_attr(&tbody, &"async")
                         if is_def {
-                            br_preload_push_uniq($&lo_prio, $&seen, res_s, BR_PRELOAD_SCRIPT)
+                            if lo_prio.len < cap {
+                                br_preload_push_uniq($&lo_prio, $&seen, res_s, BR_PRELOAD_DEFER_SCRIPT)
+                            }
                         } else {
                             br_preload_push_uniq($&hi_prio, $&seen, res_s, BR_PRELOAD_SCRIPT)
                         }
@@ -392,10 +396,6 @@ pub fn br_scan_preload_items_ex(
                 if !skip_alt {
                     br_preload_push_uniq($&hi_prio, $&seen, hcore.br_resolve_url(&eff_base, &lhref), BR_PRELOAD_STYLE)
                 }
-            } else if hcore.br_index_of(&lrel, "modulepreload", 0) >= 0 {
-                if collect_scripts {
-                    br_preload_push_uniq($&hi_prio, $&seen, hcore.br_resolve_url(&eff_base, &lhref), BR_PRELOAD_SCRIPT)
-                }
             } else if hcore.br_index_of(&lrel, "preload", 0) >= 0 {
                 las := hcore.br_to_lower_ascii(&strings.trim_space(&hcore.br_extract_attr(&tbody, "as")))
                 res_l := hcore.br_resolve_url(&eff_base, &lhref)
@@ -405,7 +405,7 @@ pub fn br_scan_preload_items_ex(
                     br_preload_push_uniq($&hi_prio, $&seen, res_l, BR_PRELOAD_FONT)
                 } else if las == "scr" + "ipt" && collect_scripts {
                     br_preload_push_uniq($&hi_prio, $&seen, res_l, BR_PRELOAD_SCRIPT)
-                } else if las == "image" {
+                } else if las == "image" && lo_prio.len < cap {
                     br_preload_push_uniq($&lo_prio, $&seen, res_l, BR_PRELOAD_IMAGE)
                 }
             }
@@ -419,7 +419,7 @@ pub fn br_scan_preload_items_ex(
                 ss := hcore.br_extract_attr(&tbody, "srcset")
                 if ss.len > 0 { isrc = br_preload_first_srcset_url(&ss) }
             }
-            if isrc.len > 0 {
+            if isrc.len > 0 && lo_prio.len < cap {
                 br_preload_push_uniq($&lo_prio, $&seen, hcore.br_resolve_url(&eff_base, &isrc), BR_PRELOAD_IMAGE)
             }
         }
@@ -657,7 +657,7 @@ fn br_fetch_binary_asset_with_pool(pool_va u64, base_url &string, block_private 
             << ""
         }
         host_low := hcore.br_to_lower_ascii(&host)
-        if block_private && br_host_resolves_to_private(&host_low) {
+        if block_private && hop > 0 && br_host_resolves_to_private(&host_low) {
             *out_status = 0
             *out_err = "blocked_private_ip"
             << ""
@@ -689,14 +689,19 @@ struct BrBatchFetchItem {
     body string
 }
 
-fn br_batch_fetch_worker(base_url string, block_private bool, urls []string, roots x509.CertPool, has_roots bool, ch chan BrBatchFetchItem) {
+fn br_batch_fetch_worker(base_url string, block_private bool, urls []string, roots x509.CertPool, has_roots bool, batch_dl_ns int, ch chan BrBatchFetchItem) {
     $wpool := br_ka_pool_new()
     wpool.cached_roots = roots
     wpool.cached_has_roots = has_roots
     wpool.roots_inited = true
+    wpool.deadline_ns = batch_dl_ns
     $wva := u64(0)
     unsafe { wva = (($&wpool) as *raw BrKeepAlivePool) as u64 }
     for i in 0:urls.len {
+        if batch_dl_ns > 0 && now_ns() >= batch_dl_ns {
+            ch <- BrBatchFetchItem{url: urls[i] + "", body: ""}
+            ->
+        }
         $st := 0
         $err_s := ""
         body := br_fetch_binary_asset_with_pool(wva, &base_url, block_private, &urls[i], $&st, $&err_s)
@@ -723,6 +728,19 @@ pub fn br_fetch_batch_parallel_sandbox(
     out_urls $&[]string,
     out_bodies $&[]string
 ) int {
+    << br_fetch_batch_parallel_budget(base_url, urls, max_workers, block_private_net, allow_file_urls, 0, out_urls, out_bodies)
+}
+
+pub fn br_fetch_batch_parallel_budget(
+    base_url &string,
+    urls &[]string,
+    max_workers int,
+    block_private_net bool,
+    allow_file_urls bool,
+    budget_ms int,
+    out_urls $&[]string,
+    out_bodies $&[]string
+) int {
     if urls.len == 0 { << 0 }
     base_host := hcore.br_host_from_url(base_url)
     is_remote_pub_page := hcore.br_is_remote_url(base_url) && !hcore.br_is_private_or_loopback_host(&base_host)
@@ -730,6 +748,8 @@ pub fn br_fetch_batch_parallel_sandbox(
     $cand := []string{}
     $hosts := []string{}
     $uniq_hosts := []string{}
+    $priv_checked_h := []string{}
+    $priv_checked_v := []bool{}
     for i in 0:urls.len {
         if cand.len >= 48 { <- }
         u := &urls[i]
@@ -759,7 +779,24 @@ pub fn br_fetch_batch_parallel_sandbox(
         $pq := "/"
         if !hcore.br_parse_net_url(u, $&t, $&h, $&p, $&pq) { -> }
         hl := hcore.br_to_lower_ascii(&h)
-        if eff_block_priv && br_host_resolves_to_private(&hl) { -> }
+        if eff_block_priv {
+            $p_idx := -1
+            for pi in 0:priv_checked_h.len {
+                if priv_checked_h[pi] == hl {
+                    p_idx = pi
+                    <-
+                }
+            }
+            $is_priv_h := false
+            if p_idx >= 0 {
+                is_priv_h = priv_checked_v[p_idx]
+            } else {
+                is_priv_h = br_host_resolves_to_private(&hl)
+                priv_checked_h.push(hl + "")
+                priv_checked_v.push(is_priv_h)
+            }
+            if is_priv_h { -> }
+        }
         cand.push(*u + "")
         hosts.push(hl + "")
         $h_seen := false
@@ -772,7 +809,7 @@ pub fn br_fetch_batch_parallel_sandbox(
         if !h_seen { uniq_hosts.push(hl) }
     }
     if cand.len == 0 { << out_urls.len }
-    if xu_target_os() == 6 || cand.len == 1 {
+    if xu_target_os() == 6 || (!eff_block_priv && cand.len == 1) {
         $fetched_s := out_urls.len
         for ci in 0:cand.len {
             $sst := 0
@@ -786,7 +823,7 @@ pub fn br_fetch_batch_parallel_sandbox(
         }
         << fetched_s
     }
-    nw := hcore.aq_min_i(hcore.aq_clamp_i(max_workers, 2, 6), cand.len)
+    nw := hcore.aq_min_i(hcore.aq_clamp_i(max_workers, 1, 10), cand.len)
     $has_roots := false
     $base_roots := x509.new_cert_pool()
     pool_va := hplat.br_ka_pool_va_get()
@@ -804,18 +841,32 @@ pub fn br_fetch_batch_parallel_sandbox(
     if nw_d <= 0 { nw_d = 1 }
     $buckets := [][]string{}
     for wi in 0:nw { buckets.push([]string{}) }
+    max_per_b := (cand.len + nw_d - 1) / nw_d
+    $host_rr := []int{}
+    for _ in 0:uniq_hosts.len { host_rr.push(0) }
     for ci in 0:cand.len {
-        $bi := ci % nw_d
-        if uniq_hosts.len >= 2 {
-            for hi in 0:uniq_hosts.len {
-                if uniq_hosts[hi] == hosts[ci] {
-                    bi = hi % nw_d
+        $hi_found := 0
+        for hi in 0:uniq_hosts.len {
+            if uniq_hosts[hi] == hosts[ci] {
+                hi_found = hi
+                <-
+            }
+        }
+        $bi := (hi_found + host_rr[hi_found]) % nw_d
+        host_rr[hi_found] += 1
+        if buckets[bi].len >= max_per_b {
+            for probe in 0:nw_d {
+                cand_b := (bi + probe) % nw_d
+                if buckets[cand_b].len < max_per_b {
+                    bi = cand_b
                     <-
                 }
             }
         }
         buckets[bi].push(cand[ci] + "")
     }
+    eff_budget_ms := hcore.aq_sel_i(budget_ms > 0, budget_ms, hcore.aq_sel_i(eff_block_priv, 5500, 10000))
+    batch_dl_ns := now_ns() + eff_budget_ms * time.millisecond()
     ch := chan BrBatchFetchItem{cap: cand.len}
     $total_sent := 0
     for wi in 0:nw {
@@ -823,18 +874,29 @@ pub fn br_fetch_batch_parallel_sandbox(
             total_sent += buckets[wi].len
             $w_urls := []string{}
             for ui in 0:buckets[wi].len { w_urls.push(buckets[wi][ui] + "") }
-            xu br_batch_fetch_worker(*base_url + "", eff_block_priv, w_urls, base_roots.clone(), has_roots, ch)
+            xu br_batch_fetch_worker(*base_url + "", eff_block_priv, w_urls, base_roots.clone(), has_roots, batch_dl_ns, ch)
         }
     }
     $fetched := out_urls.len
-    for _ in 0:total_sent {
-        item := <-ch
-        if item.body.len > 0 {
-            out_urls.push(item.url)
-            out_bodies.push(item.body)
-            fetched += 1
+    timer := time.new_timer((eff_budget_ms + 250) * time.millisecond())
+    $got_cnt := 0
+    $timed_out := false
+    while got_cnt < total_sent && !timed_out {
+        select {
+            item := <-ch {
+                got_cnt += 1
+                if item.body.len > 0 {
+                    out_urls.push(item.url)
+                    out_bodies.push(item.body)
+                    fetched += 1
+                }
+            }
+            _ := <-timer.c {
+                timed_out = true
+            }
         }
     }
+    timer.stop()
     << fetched
 }
 

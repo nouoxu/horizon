@@ -186,6 +186,16 @@ pub fn br_try_zstd(src &string) string {
     << zstd.decompress_limit(src, 16 * 1024 * 1024, 8 * 1024 * 1024) >>> (err) { << "" }
 }
 
+fn br_looks_like_binary_compressed(s &string) bool {
+    if s.len >= 2 && ((*s)[0] & 255) == 31 && ((*s)[1] & 255) == 139 { << true }
+    if s.len >= 4 && ((*s)[0] & 255) == 40 && ((*s)[1] & 255) == 181 && ((*s)[2] & 255) == 47 && ((*s)[3] & 255) == 253 { << true }
+    lim := hcore.aq_min_i(s.len, 256)
+    for i in 0:lim {
+        if ((*s)[i] & 255) == 0 { << true }
+    }
+    << false
+}
+
 pub fn br_http_decompress_body(body_in &string, content_enc_list &string) string {
     if content_enc_list.len == 0 || body_in.len == 0 { << *body_in + "" }
     toks := strings.split(content_enc_list, ",")
@@ -195,16 +205,24 @@ pub fn br_http_decompress_body(body_in &string, content_enc_list &string) string
         tk := hcore.br_to_lower_ascii(&strings.trim_space(&toks[ti]))
         if tk == "br" {
             u := br_try_brotli(&cur)
-            if u.len > 0 { cur = u } else { << cur }
+            if u.len > 0 { cur = u }
+            else if br_looks_like_binary_compressed(&cur) || (cur.len >= 2 && (cur[0] & 255) > 127) { << "" }
+            else { << cur }
         } else if tk == "zstd" {
             u := br_try_zstd(&cur)
-            if u.len > 0 { cur = u } else { << cur }
+            if u.len > 0 { cur = u }
+            else if br_looks_like_binary_compressed(&cur) || (cur.len >= 2 && (cur[0] & 255) > 127) { << "" }
+            else { << cur }
         } else if tk == "deflate" {
             u := br_try_inflate_deflate(&cur)
-            if u.len > 0 { cur = u } else { << cur }
+            if u.len > 0 { cur = u }
+            else if br_looks_like_binary_compressed(&cur) { << "" }
+            else { << cur }
         } else if tk == "gzip" || tk == "x-gzip" {
             u := br_try_gunzip(&cur)
-            if u.len > 0 { cur = u } else { << cur }
+            if u.len > 0 { cur = u }
+            else if br_looks_like_binary_compressed(&cur) { << "" }
+            else { << cur }
         }
         ti -= 1
     }
@@ -483,7 +501,17 @@ pub fn br_http_decode_raw_response(
     } else if clen >= 0 && body.len > clen {
         body = body[0:clen]
     }
-    << br_http_decompress_body(&body, &content_enc)
+    if content_enc.len > 0 && body.len > 0 {
+        dec := br_http_decompress_body(&body, &content_enc)
+        if dec.len == 0 {
+            *out_status = 0
+            *out_location = ""
+            *out_resp_hdrs = ""
+            << ""
+        }
+        << dec
+    }
+    << body
 }
 
 pub fn br_http_pipeline_split_next(buf &string, out_conn_close $&bool) int {

@@ -346,10 +346,16 @@ fn br_async_nav_worker(
     if fr.ok && fr.status >= 200 && fr.status < 400 && fr.body.len > 0 && !fr.is_wasm {
         pdark = hcore.br_detect_page_dark(&fr.body, &fr.final_url, dm_nav)
         if !offline_mode && hcore.br_is_remote_url(&fr.final_url) {
-            cands := hnet.br_scan_preload_same_origin_urls(&fr.body, &fr.final_url, pdark, false)
+            items := hnet.br_scan_preload_items_ex(&fr.body, &fr.final_url, pdark, true, 16)
             $cap_cands := []string{}
-            for ci in 0:hcore.aq_min_i(cands.len, 12) {
-                cap_cands.push(cands[ci] + "")
+            for ci in 0:items.len {
+                if cap_cands.len >= 12 { <- }
+                if items[ci].kind != hnet.BR_PRELOAD_STYLE && items[ci].kind != hnet.BR_PRELOAD_SCRIPT { -> }
+                u_it := items[ci].url + ""
+                if !(hcore.aq_starts_with(&u_it, "http://") || hcore.aq_starts_with(&u_it, "https://")) { -> }
+                $pol_h := ""
+                if !hengine.eng_eval_net_policy(&net_rules, &u_it, $&pol_h) { -> }
+                cap_cands.push(u_it)
             }
             if cap_cands.len > 0 {
                 res_pf := hnet.br_fetch_batch_coroutines(&fr.final_url, &cap_cands, 6)
@@ -412,8 +418,11 @@ fn br_async_download_worker(
     }
 }
 
-pub fn (d $&AqDesktop) br_start_async_nav(ti int, url string, push_hist bool, use_cache bool) {
+pub fn (d $&AqDesktop) br_start_async_nav_ex(ti int, url string, push_hist bool, use_cache bool, keep_hops bool) {
     if ti < 0 || ti >= d.br.tabs.len { << }
+    if !keep_hops {
+        d.br.tabs[ti].async_redir_hops = 0
+    }
     if d.br.tabs[ti].tab_uid <= 0 {
         d.br.next_tab_uid += 1
         d.br.tabs[ti].tab_uid = d.br.next_tab_uid
@@ -450,6 +459,10 @@ pub fn (d $&AqDesktop) br_start_async_nav(ti int, url string, push_hist bool, us
     cua_nav := d.br.custom_ua + ""
     xu br_async_nav_worker(req_id, tab_uid, push_hist, url + "", dm_nav, use_cache, is_priv, off_nav, cua_nav, cks_copy, rules_copy, d.br.nav_ev_ch)
     d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) br_start_async_nav(ti int, url string, push_hist bool, use_cache bool) {
+    d.br_start_async_nav_ex(ti, url, push_hist, use_cache, false)
 }
 
 pub fn (d $&AqDesktop) browser_stop_loading() bool {
@@ -637,6 +650,21 @@ pub fn (d $&AqDesktop) br_apply_async_nav_event(ev &BrAsyncNavEvent) bool {
             hcore.wasm_swap_desc((&d.br.net_log) as *raw u64, (&nlog_nav) as *raw u64)
         }
     }
+    $next_nav := vm.pending_nav + ""
+    vm.pending_nav = ""
+    if next_nav.len == 0 && raw.len < 8192 {
+        next_nav = hengine.eng_extract_meta_refresh(&raw, &final_u)
+    }
+    if next_nav.len > 0 && d.br.tabs[ti].async_redir_hops < 3 {
+        res_u := hcore.br_resolve_url(&final_u, &next_nav)
+        if res_u.len > 0 && res_u != final_u && hcore.br_is_allowed_target_url(&final_u, &res_u) {
+            hjs.js_vm_release($&vm)
+            d.br.tabs[ti].async_redir_hops += 1
+            d.br_start_async_nav_ex(ti, res_u, ev.push_hist, true, true)
+            << true
+        }
+    }
+    d.br.tabs[ti].async_redir_hops = 0
     if vm.dom.html_id >= 0 {
         dt := hdom.js_dom_get_attr(&vm.dom, vm.dom.html_id, "data-theme")
         if dt == "dark" { pdark = true }

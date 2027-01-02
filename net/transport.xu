@@ -37,6 +37,8 @@ pub struct BrKeepAlivePool {
     pub cached_has_roots bool
     pub reused_hits int
     pub fresh_dials int
+    pub deadline_ns int
+    pub no_keepalive bool
     pub slots []BrKeepAliveSlot
 }
 
@@ -71,6 +73,7 @@ pub fn br_ka_pool_new() BrKeepAlivePool {
         tls_conns: []tls.Conn{}, tcp_conns: []net.Conn{},
         roots_inited: false, cached_roots: x509.new_cert_pool(), cached_has_roots: false,
         reused_hits: 0, fresh_dials: 0,
+        deadline_ns: 0, no_keepalive: false,
         slots: []BrKeepAliveSlot{}
     }
 }
@@ -410,6 +413,24 @@ pub fn br_js_http_request_ex_sandbox(
     $last_ip := "0.0.0.0"
     $last_tls_v := false
     $hop_ck_ovr := *doc_cookie + ""
+    $async_pool := br_ka_pool_new()
+    if !use_pool && xu_target_os() != 6 {
+        async_pool.no_keepalive = true
+        g_pva := hplat.br_ka_pool_va_get()
+        if g_pva != u64(0) {
+            unsafe {
+                gp := (g_pva as *raw BrKeepAlivePool) as &BrKeepAlivePool
+                if gp.roots_inited {
+                    async_pool.cached_roots = gp.cached_roots.clone()
+                    async_pool.cached_has_roots = gp.cached_has_roots
+                    async_pool.roots_inited = true
+                }
+            }
+        }
+        if is_remote_pub_page {
+            async_pool.deadline_ns = now_ns() + 2800 * time.millisecond()
+        }
+    }
     for hop in 0:10 {
         if !hcore.br_is_allowed_target_url_sandbox(page_url, &cur_u, block_private_net, allow_file_urls) {
             *out_status = 403
@@ -466,6 +487,9 @@ pub fn br_js_http_request_ex_sandbox(
             $pf_sc := []string{}
             $pool_va := u64(0)
             if use_pool { pool_va = hplat.br_ka_pool_va_get() }
+            else if xu_target_os() != 6 && !hcore.br_is_private_or_loopback_host(&host_low) {
+                unsafe { pool_va = (($&async_pool) as *raw BrKeepAlivePool) as u64 }
+            }
             _ := br_tcp_request_with_pool_orig(pool_va, "OPTIONS", is_tls, &host, port, &path_q, &"", &"", &use_auth, &pf_hdrs, &hop_origin, $&pf_sc, $&pf_rh, $&pf_st, $&pf_ip, $&pf_loc, $&pf_err, $&pf_tv)
             $has_pf_acao := false
             pf_acao := strings.trim_space(&br_http_hdr_lookup(&pf_rh, &"access-control-allow-origin", $&has_pf_acao))
@@ -502,6 +526,9 @@ pub fn br_js_http_request_ex_sandbox(
         $set_cks := []string{}
         $pool_va := u64(0)
         if use_pool { pool_va = hplat.br_ka_pool_va_get() }
+        else if xu_target_os() != 6 && !hcore.br_is_private_or_loopback_host(&host_low) {
+            unsafe { pool_va = (($&async_pool) as *raw BrKeepAlivePool) as u64 }
+        }
         body := br_tcp_request_with_pool_orig(pool_va, cur_m, is_tls, &host, port, &path_q, &cur_b, &ck_hdr, &use_auth, &cur_hdrs, &hop_origin, $&set_cks, $&resp_h, $&st, $&ip_s, $&loc, $&err_s, $&tls_v)
         last_tls_v = tls_v
         hops_done += 1
@@ -597,6 +624,29 @@ fn br_tcp_fetch_single(
     << br_tcp_request_single("GET", is_tls, host, port, path_q, &empty_b, &empty_ck, &empty_auth, $&drop_sc, out_status, out_ip, out_location, out_err, $&drop_tv)
 }
 
+fn br_pool_rem_timeout_ns(pool_va u64, def_dur_ns int, out_expired $&bool) int {
+    *out_expired = false
+    if pool_va == u64(0) { << def_dur_ns }
+    $dl := 0
+    unsafe {
+        p := (pool_va as *raw BrKeepAlivePool) as &BrKeepAlivePool
+        dl = p.deadline_ns
+    }
+    if dl <= 0 { << def_dur_ns }
+    rem := dl - now_ns()
+    if rem <= 20 * time.millisecond() {
+        *out_expired = true
+        << 1
+    }
+    if rem < def_dur_ns { << rem }
+    << def_dur_ns
+}
+
+fn br_pool_abs_deadline_ns(pool_va u64, def_dur_ns int, out_expired $&bool) int {
+    rem := br_pool_rem_timeout_ns(pool_va, def_dur_ns, out_expired)
+    << now_ns() + rem
+}
+
 fn br_tls_set_deadline_quiet(tc $&tls.Conn, t_ns int) {
     _ := tc.set_deadline(t_ns) >>> (err) {
         _ := err
@@ -617,7 +667,7 @@ fn br_tls_do_h2_req_raw(
     out_resp_hdrs $&string,
     out_err $&string
 ) string {
-    $h2c := http2.from_tls_conn(tconn, http2.default_client_config()) >>> (err) {
+    $h2c := http2.from_tls_conn(tconn, http2.ClientConfig{dial_timeout_ns: 8 * time.second(), io_timeout_ns: 12 * time.second()}) >>> (err) {
         *out_err = "h2_init:" + err.msg()
         << ""
     }
@@ -694,7 +744,15 @@ fn br_tls_fetch_fresh(
 ) bool {
     *out_h2_done = false
     $nc_tls := nc_in
-    _ := nc_tls.set_deadline(now_ns() + 15 * time.second()) >>> (err) { _ := err }
+    $hs_exp := false
+    hs_dl := br_pool_abs_deadline_ns(pool_va, 8 * time.second(), $&hs_exp)
+    if hs_exp {
+        br_close_tcp($&nc_tls)
+        _ := hplat.net_native_tcp_close()
+        *out_err = "batch_deadline"
+        << false
+    }
+    _ := nc_tls.set_deadline(hs_dl) >>> (err) { _ := err }
     $cfg := tls.new_config(*clean_host + "")
     $has_roots := false
     if has_pool {
@@ -717,17 +775,63 @@ fn br_tls_fetch_fresh(
         cfg.insecure_skip_verify = false
         *out_tls_verified = false
     }
-    if xu_target_os() != 6 {
-        cfg.set_next_protos(["h2", "http/1.1"])
-    } else {
-        cfg.set_next_protos(["http/1.1"])
-    }
+    cfg.set_next_protos(["http/1.1"])
     $tconn := tls.client(nc_tls, &cfg) >>> (err) {
         _ := hplat.net_native_tcp_close()
-        *out_err = "tls:" + err.msg()
+        e_msg := err.msg()
+        e_low := hcore.br_to_lower_ascii(&e_msg)
+        if xu_target_os() != 6 && (hcore.br_index_of(&e_low, "no_application_protocol", 0) >= 0 || hcore.br_index_of(&e_low, "alpn", 0) >= 0) {
+            $fb_exp := false
+            fb_dial_ns := br_pool_rem_timeout_ns(pool_va, 5 * time.second(), $&fb_exp)
+            if fb_exp {
+                *out_err = "batch_deadline"
+                << false
+            }
+            fb_target := *clean_host + ":" + str(port)
+            $nc_fb := net.dial_timeout("tcp", fb_target, fb_dial_ns) >>> (err2) {
+                *out_err = "tls:" + e_msg + ";fb:" + err2.msg()
+                << false
+            }
+            $fb_hs_exp := false
+            fb_hs_dl := br_pool_abs_deadline_ns(pool_va, 8 * time.second(), $&fb_hs_exp)
+            if fb_hs_exp {
+                br_close_tcp($&nc_fb)
+                *out_err = "batch_deadline"
+                << false
+            }
+            _ := nc_fb.set_deadline(fb_hs_dl) >>> (err2) { _ := err2 }
+            cfg.set_next_protos(["h2", "http/1.1"])
+            $tc_fb := tls.client(nc_fb, &cfg) >>> (err2) {
+                *out_err = "tls_fb:" + err2.msg()
+                << false
+            }
+            $fb_io_exp := false
+            fb_io_dl := br_pool_abs_deadline_ns(pool_va, 15 * time.second(), $&fb_io_exp)
+            if fb_io_exp {
+                br_close_tls($&tc_fb)
+                *out_err = "batch_deadline"
+                << false
+            }
+            br_tls_set_deadline_quiet($&tc_fb, fb_io_dl)
+            if tc_fb.negotiated_protocol == "h2" {
+                *out_h2_done = true
+                *out_h2_body = br_tls_do_h2_req_raw(tc_fb, method, host_hdr, path_q, req, post_body, out_h2_status, out_h2_loc, out_h2_set_cks, out_h2_resp_hdrs, out_err)
+                << *out_h2_status > 0
+            }
+            br_close_tls($&tc_fb)
+        }
+        *out_err = "tls:" + e_msg
         << false
     }
-    br_tls_set_deadline_quiet($&tconn, now_ns() + 30 * time.second())
+    $io_exp := false
+    io_dl := br_pool_abs_deadline_ns(pool_va, 15 * time.second(), $&io_exp)
+    if io_exp {
+        br_close_tls($&tconn)
+        _ := hplat.net_native_tcp_close()
+        *out_err = "batch_deadline"
+        << false
+    }
+    br_tls_set_deadline_quiet($&tconn, io_dl)
     if xu_target_os() != 6 && tconn.negotiated_protocol == "h2" {
         *out_h2_done = true
         *out_h2_body = br_tls_do_h2_req_raw(tconn, method, host_hdr, path_q, req, post_body, out_h2_status, out_h2_loc, out_h2_set_cks, out_h2_resp_hdrs, out_err)
@@ -769,6 +873,14 @@ fn br_tls_fetch_fresh(
     if !framed_exact && exp_chunked {
         framed_exact = br_http_chunked_end_pos(out_raw, body_off_p) == out_raw.len
     }
+    is_truncated_err := tls_read_err.len > 0 && (!hdr_parsed || (exp_clen > 0 && out_raw.len < body_off_p + exp_clen) || (exp_chunked && !framed_exact))
+    if is_truncated_err {
+        *out_err = tls_read_err
+        *out_raw = ""
+        br_close_tls($&tconn)
+        _ := hplat.net_native_tcp_close()
+        << false
+    }
     if !(use_ka && framed_exact && !resp_conn_close && !got_eof && out_raw.len < max_resp) {
         br_close_tls($&tconn)
         _ := hplat.net_native_tcp_close()
@@ -805,7 +917,15 @@ fn br_raw_tcp_fetch_fresh(
     out_err $&string
 ) bool {
     $nc := nc_in
-    _ := nc.set_deadline(now_ns() + 30 * time.second()) >>> (err) { _ := err }
+    $dl_exp := false
+    io_dl := br_pool_abs_deadline_ns(pool_va, 15 * time.second(), $&dl_exp)
+    if dl_exp {
+        br_close_tcp($&nc)
+        _ := hplat.net_native_tcp_close()
+        *out_err = "batch_deadline"
+        << false
+    }
+    _ := nc.set_deadline(io_dl) >>> (err) { _ := err }
     $w_err2 := ""
     write_ok := br_tcp_write_ok($&nc, req, $&w_err2)
     if !write_ok {
@@ -820,8 +940,10 @@ fn br_raw_tcp_fetch_fresh(
     $exp_chunked := false
     $resp_conn_close := false
     $got_eof := false
+    $tcp_read_err := ""
     for rg in 0:16384 {
         chunk := nc.read(32768) >>> (err) {
+            tcp_read_err = "tcp_read:" + err.msg()
             got_eof = true
             <-
         }
@@ -835,6 +957,14 @@ fn br_raw_tcp_fetch_fresh(
     $framed_exact := (exp_clen >= 0 && out_raw.len == body_off_p + exp_clen)
     if !framed_exact && exp_chunked {
         framed_exact = br_http_chunked_end_pos(out_raw, body_off_p) == out_raw.len
+    }
+    is_truncated_err := tcp_read_err.len > 0 && (!hdr_parsed || (exp_clen > 0 && out_raw.len < body_off_p + exp_clen) || (exp_chunked && !framed_exact))
+    if is_truncated_err {
+        *out_err = tcp_read_err
+        *out_raw = ""
+        br_close_tcp($&nc)
+        _ := hplat.net_native_tcp_close()
+        << false
     }
     if !(use_ka && framed_exact && !resp_conn_close && !got_eof && out_raw.len < max_resp) {
         br_close_tcp($&nc)
@@ -1109,8 +1239,21 @@ fn br_tcp_request_with_pool_orig(
     proxy := br_resolve_proxy_for(is_tls, &clean_host)
     use_proxy := proxy.enabled && xu_target_os() != 6
     has_pool := pool_va != u64(0)
+    $pool_no_ka := false
+    $dl_exp0 := false
+    _ := br_pool_rem_timeout_ns(pool_va, 5 * time.second(), $&dl_exp0)
+    if has_pool {
+        unsafe {
+            p := (pool_va as *raw BrKeepAlivePool) as &BrKeepAlivePool
+            pool_no_ka = p.no_keepalive
+        }
+    }
+    if dl_exp0 {
+        *out_err = "batch_deadline"
+        << ""
+    }
     is_idemp := method == "GET" || method == "HEAD"
-    use_ka := has_pool && is_idemp && !use_proxy && xu_target_os() != 6
+    use_ka := has_pool && !pool_no_ka && is_idemp && !use_proxy && xu_target_os() != 6
     is_head_req := method == "HEAD"
 
     $host_hdr := clean_host + ""
@@ -1247,12 +1390,24 @@ fn br_tcp_request_with_pool_orig(
                     if raw.len == 0 { stale_retry = true }
                 }
             } else if is_tls {
+                $dl_exp_r := false
+                r_dl := br_pool_abs_deadline_ns(pool_va, 15 * time.second(), $&dl_exp_r)
+                if dl_exp_r {
+                    unsafe {
+                        p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
+                        br_ka_close_primary(p)
+                    }
+                    *out_err = "batch_deadline"
+                    << ""
+                }
+                $reuse_read_err := ""
+                $reuse_dl_hit := false
                 unsafe {
                     p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
                     *out_ip = p.remote_ip + ""
                     *out_tls_verified = p.tls_verified
                     tc := $&p.tls_conns[0]
-                    br_tls_set_deadline_quiet(tc, now_ns() + 30 * time.second())
+                    br_tls_set_deadline_quiet(tc, r_dl)
                     $w_err := ""
                     if !br_tls_write_ok(tc, &req, $&w_err) {
                         stale_retry = true
@@ -1260,6 +1415,7 @@ fn br_tcp_request_with_pool_orig(
                     if !stale_retry {
                         for rg in 0:16384 {
                             chunk := tc.read(32768) >>> (err) {
+                                reuse_read_err = "tls_read:" + err.msg()
                                 got_eof = true
                                 <-
                             }
@@ -1270,15 +1426,42 @@ fn br_tcp_request_with_pool_orig(
                             raw.push_str(chunk)
                             if raw.len >= max_resp || br_http_check_done_ex(&raw, $&hdr_parsed, $&body_off_p, $&exp_clen, $&exp_chunked, is_head_req, $&resp_conn_close) { <- }
                         }
-                        if raw.len == 0 { stale_retry = true }
+                        if raw.len == 0 || (reuse_read_err.len > 0 && (!hdr_parsed || (exp_clen > 0 && raw.len < body_off_p + exp_clen) || (exp_chunked && br_http_chunked_end_pos(&raw, body_off_p) != raw.len))) {
+                            raw = ""
+                            if p.deadline_ns > 0 && now_ns() >= p.deadline_ns {
+                                reuse_dl_hit = true
+                            } else {
+                                stale_retry = true
+                            }
+                        }
                     }
                 }
+                if reuse_dl_hit {
+                    unsafe {
+                        p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
+                        br_ka_close_primary(p)
+                    }
+                    *out_err = "batch_deadline"
+                    << ""
+                }
             } else {
+                $dl_exp_rt := false
+                rt_dl := br_pool_abs_deadline_ns(pool_va, 15 * time.second(), $&dl_exp_rt)
+                if dl_exp_rt {
+                    unsafe {
+                        p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
+                        br_ka_close_primary(p)
+                    }
+                    *out_err = "batch_deadline"
+                    << ""
+                }
+                $reuse_read_err_t := ""
+                $reuse_dl_hit_t := false
                 unsafe {
                     p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
                     *out_ip = p.remote_ip + ""
                     nc := $&p.tcp_conns[0]
-                    _ := nc.set_deadline(now_ns() + 30 * time.second()) >>> (err) { _ := err }
+                    _ := nc.set_deadline(rt_dl) >>> (err) { _ := err }
                     $w_err := ""
                     if !br_tcp_write_ok(nc, &req, $&w_err) {
                         stale_retry = true
@@ -1286,6 +1469,7 @@ fn br_tcp_request_with_pool_orig(
                     if !stale_retry {
                         for rg in 0:16384 {
                             chunk := nc.read(32768) >>> (err) {
+                                reuse_read_err_t = "tcp_read:" + err.msg()
                                 got_eof = true
                                 <-
                             }
@@ -1296,8 +1480,23 @@ fn br_tcp_request_with_pool_orig(
                             raw.push_str(chunk)
                             if raw.len >= max_resp || br_http_check_done_ex(&raw, $&hdr_parsed, $&body_off_p, $&exp_clen, $&exp_chunked, is_head_req, $&resp_conn_close) { <- }
                         }
-                        if raw.len == 0 { stale_retry = true }
+                        if raw.len == 0 || (reuse_read_err_t.len > 0 && (!hdr_parsed || (exp_clen > 0 && raw.len < body_off_p + exp_clen) || (exp_chunked && br_http_chunked_end_pos(&raw, body_off_p) != raw.len))) {
+                            raw = ""
+                            if p.deadline_ns > 0 && now_ns() >= p.deadline_ns {
+                                reuse_dl_hit_t = true
+                            } else {
+                                stale_retry = true
+                            }
+                        }
                     }
+                }
+                if reuse_dl_hit_t {
+                    unsafe {
+                        p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
+                        br_ka_close_primary(p)
+                    }
+                    *out_err = "batch_deadline"
+                    << ""
                 }
             }
             if stale_retry {
@@ -1387,6 +1586,12 @@ fn br_tcp_request_with_pool_orig(
                 }
             }
         } else if use_proxy {
+            $pdial_exp := false
+            pdial_ns := br_pool_rem_timeout_ns(pool_va, 5 * time.second(), $&pdial_exp)
+            if pdial_exp {
+                *out_err = "batch_deadline"
+                << ""
+            }
             proxy_target := proxy.host + ":" + str(proxy.port)
             *out_ip = proxy.host + ""
             if is_tls {
@@ -1394,7 +1599,7 @@ fn br_tcp_request_with_pool_orig(
                     *out_err = "https_proxy_tls_nest_unsupported"
                     << ""
                 }
-                $dc_p := net.dial_timeout("tcp", proxy_target, 10 * time.second()) >>> (err) {
+                $dc_p := net.dial_timeout("tcp", proxy_target, pdial_ns) >>> (err) {
                     _ := err
                     *out_ip = "0.0.0.0"
                     *out_err = "-4"
@@ -1408,7 +1613,7 @@ fn br_tcp_request_with_pool_orig(
                     << ""
                 }
             } else if proxy.scheme == "https" {
-                $dc_rs := net.dial_timeout("tcp", proxy_target, 10 * time.second()) >>> (err) {
+                $dc_rs := net.dial_timeout("tcp", proxy_target, pdial_ns) >>> (err) {
                     _ := err
                     *out_ip = "0.0.0.0"
                     *out_err = "-4"
@@ -1418,7 +1623,7 @@ fn br_tcp_request_with_pool_orig(
                     << ""
                 }
             } else {
-                $dc_r := net.dial_timeout("tcp", proxy_target, 10 * time.second()) >>> (err) {
+                $dc_r := net.dial_timeout("tcp", proxy_target, pdial_ns) >>> (err) {
                     _ := err
                     *out_ip = "0.0.0.0"
                     *out_err = "-4"
@@ -1429,9 +1634,15 @@ fn br_tcp_request_with_pool_orig(
                 }
             }
         } else {
+            $ddial_exp := false
+            ddial_ns := br_pool_rem_timeout_ns(pool_va, 5 * time.second(), $&ddial_exp)
+            if ddial_exp {
+                *out_err = "batch_deadline"
+                << ""
+            }
             *out_ip = hcore.aq_sel_s(clean_host == "127.0.0.1" || clean_host == "localhost", "127.0.0.1", clean_host + "")
             if is_tls {
-                dc := net.dial_timeout("tcp", target + "", 10 * time.second()) >>> (err) {
+                dc := net.dial_timeout("tcp", target + "", ddial_ns) >>> (err) {
                     _ := err
                     *out_ip = "0.0.0.0"
                     *out_err = "-4"
@@ -1441,7 +1652,7 @@ fn br_tcp_request_with_pool_orig(
                     << ""
                 }
             } else {
-                dc := net.dial_timeout("tcp", target + "", 10 * time.second()) >>> (err) {
+                dc := net.dial_timeout("tcp", target + "", ddial_ns) >>> (err) {
                     _ := err
                     *out_ip = "0.0.0.0"
                     *out_err = "-4"
@@ -1528,13 +1739,13 @@ fn br_ka_conn_write(p $&BrKeepAlivePool, data &string) bool {
     if p.is_tls {
         if p.tls_conns.len != 1 { << false }
         tc := $&p.tls_conns[0]
-        br_tls_set_deadline_quiet(tc, now_ns() + 30 * time.second())
+        br_tls_set_deadline_quiet(tc, now_ns() + 10 * time.second())
         $w_err := ""
         << br_tls_write_ok(tc, data, $&w_err)
     }
     if p.tcp_conns.len != 1 { << false }
     nc := $&p.tcp_conns[0]
-    _ := nc.set_deadline(now_ns() + 30 * time.second()) >>> (err) { _ := err }
+    _ := nc.set_deadline(now_ns() + 12 * time.second()) >>> (err) { _ := err }
     $w_err := ""
     << br_tcp_write_ok(nc, data, $&w_err)
 }

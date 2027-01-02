@@ -1159,6 +1159,11 @@ fn xuos_ring_tcp_open(host_port &string, out_ip $&u32) int {
         *out_ip = u32(0)
         << -1
     }
+    unsafe {
+        if g_netd_sid != u16(0) {
+            _ := xuos_ring_tcp_close()
+        }
+    }
     $rc := -1
     if xuos_ensure_ring() {
         unsafe {
@@ -1231,7 +1236,7 @@ fn xuos_ring_tcp_read(max_len int, out_data $&string) int {
         if g_netd_sid != u16(0) {
             if !xuos_ensure_tcp_vmo() { << -1 }
             $attempt := 0
-            while attempt < 300 {
+            while attempt < 2000 {
                 dh := arch.syscall2(XU_SYS_HANDLE_DUP, u64(g_tcp_vmo_h), RIGHT_READ | RIGHT_WRITE | RIGHT_MAP | RIGHT_TRANSFER)
                 if dh == u64(0) || dh >= 0xFFFFFFFFFFFF0000u64 { << -1 }
                 $rep := [128]u8{}

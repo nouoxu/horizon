@@ -9271,5 +9271,123 @@ pub fn suite_v026_typography_closedtabs_findword_devtools5(fails $&int) {
     }
     t_check("v026.devtools_dom_keynav_session_storage_and_curl", dt5_ok, fails)
 
+    // 5. Translucent linear/radial gradient vertical y1 clip safety & TLS handshake fast-fail
+    prev_gw := hplat.aq_fb_w()
+    prev_gh := hplat.aq_fb_h()
+    prev_gd := hplat.aq_fb_dpr()
+    hplat.aq_set_fb_size(320, 120)
+    hplat.aq_set_fb_dpr(1)
+    $ras_g := hplat.sw_raster_new(320, 120)
+    hgfx.aq_fill_rrect_grad_rgba_clipped(ras_g.pix_ptr(), 8.0, 10.0, 300.0, 900.0, 12.0, 0x38BDF8, 0x6366F1, 0xEC4899, true, 135, 0x32C8DCFF, 220, 0, 0, 320, 120)
+    hgfx.aq_fill_rrect_radial_grad_rgba_clipped(ras_g.pix_ptr(), 8.0, 10.0, 300.0, 900.0, 12.0, 0x38BDF8, 0x6366F1, 0xEC4899, true, 0x32C8DCFF, 220, 0, 0, 320, 120)
+    g_hash := ras_g.pixel_sample_hash()
+    hplat.aq_set_fb_size(prev_gw, prev_gh)
+    hplat.aq_set_fb_dpr(prev_gd)
+    $trunc_gz := ""
+    trunc_gz.push_byte(31)
+    trunc_gz.push_byte(139)
+    trunc_gz.push_byte(8)
+    trunc_gz.push_byte(0)
+    trunc_gz.push_str("trunc")
+    trunc_gz_ok := hnet.br_http_decompress_body(&trunc_gz, &"gzip").len == 0
+    tls_ff_ok := trunc_gz_ok &&
+        !hnet.br_is_retryable_net_error(&"GET", 0, &"tls: eof") &&
+        !hnet.br_is_retryable_net_error(&"GET", 0, &"batch_deadline") &&
+        hnet.br_is_retryable_net_error(&"GET", 0, &"tls:i/o timeout") &&
+        hnet.br_is_retryable_net_error(&"GET", 0, &"empty_response")
+    t_check("v026.translucent_grad_y_clip_and_tls_fast_fail", g_hash != 0 && tls_ff_ok, fails)
+
+    // 6. Inline data: webfont priority over remote .ttf, paused preload=metadata media deferral, and GUI async_nav JS redirect
+    $wf_ic := []himg.AqImgCacheEntry{}
+    wf_css := "@font-face { font-family: 'InlinePri'; src: url('https://example.invalid/font.ttf') format('truetype'), url('data:font/woff;charset=utf-8;base64,d09GRgABAAAA') format('woff'); }"
+    hstyle.br_extract_and_fetch_webfonts(&wf_css, &"https://example.invalid/", $&wf_ic)
+    $wf_picked_data := false
+    $wf_tried_remote := false
+    for wfi in 0:wf_ic.len {
+        if hcore.aq_starts_with(&wf_ic[wfi].key, "wf:inlinepri|data:") { wf_picked_data = true }
+        if hcore.br_index_of(&wf_ic[wfi].key, "example.invalid/font.ttf", 0) >= 0 { wf_tried_remote = true }
+    }
+    $vm_mp := hjs.js_vm_new("https://example.com/", &"<video id='v' preload='metadata' src='https://example.invalid/hero.mp4'></video>", false)
+    $mp_ic := []himg.AqImgCacheEntry{}
+    $mp_nr := []hengine.EngineNetPolicyRule{}
+    $mp_rt := []hengine.EngineRouteRule{}
+    _ := hengine.eng_sync_vm_media($&vm_mp, $&mp_ic, false, false, 0, &mp_nr, &mp_rt)
+    mp_defer_ok := vm_mp.media_players.len == 1 && vm_mp.media_players[0].loaded_src.len == 0 && vm_mp.media_players[0].error_code == 0
+    hjs.js_vm_release($&vm_mp)
+
+    d.br.offline_mode = true
+    d.br.tabs[0].tab_uid = 777
+    d.br.tabs[0].is_loading = true
+    d.br.tabs[0].load_req_id = 42
+    d.br.tabs[0].async_redir_hops = 0
+    ev_rd := hbrowser.BrAsyncNavEvent{
+        req_id: 42,
+        tab_uid: 777,
+        push_hist: true,
+        req_url: "https://xulang.org/",
+        is_post: false,
+        pdark: true,
+        fr: hengine.EngFetchResult{
+            ok: true, status: 200, final_url: "https://xulang.org/",
+            remote_ip: "xulang.org", tls_verified: true,
+            body: "<!doctype html><html><head><script>window.location.replace('/zh/');</script></head><body>redir</body></html>",
+            resp_hdrs: "", content_type: "text/html", charset: "UTF-8", csp: "",
+            is_wasm: false, err_code: "", hops: 0, blocked_kind: 0, set_ck_cnt: 0, has_auth: false
+        },
+        cookies: []hcore.AqHttpCookie{},
+        net_log: []hcore.AqNetLogEntry{},
+        preload_urls: []string{},
+        preload_bodies: []string{}
+    }
+    applied_rd := d.br_apply_async_nav_event(&ev_rd)
+    rd_ok := applied_rd && d.br.tabs[0].is_loading &&
+        d.br.tabs[0].load_pending_url == "https://xulang.org/zh/" &&
+        d.br.tabs[0].async_redir_hops == 1
+    _ := d.browser_stop_loading()
+    d.br.offline_mode = false
+
+    // Preload scanner skips modulepreload, keeps stylesheets & sync scripts ahead of defer/module scripts
+    // and never lets lo_prio items crowd out later stylesheets.
+    $pl_html := "<html><head>"
+    for mpi in 0:30 {
+        pl_html = pl_html + "<link rel='modulepreload' href='https://cdn.example/chunk" + str(mpi) + ".js'>"
+    }
+    pl_html = pl_html + "<script defer src='https://cdn.example/def.js'></script>" +
+        "<script type='module' src='https://cdn.example/mod.js'></script>" +
+        "<script src='https://cdn.example/sync.js'></script>" +
+        "<link rel='stylesheet' href='https://cdn.example/app.css'>" +
+        "</head><body><img src='https://cdn.example/a.png'></body></html>"
+    pl_items := hnet.br_scan_preload_items_ex(&pl_html, &"https://cdn.example/", false, true, 4)
+    $saw_mp := false
+    $saw_css_hi := false
+    $saw_sync_hi := false
+    $saw_def_lo := false
+    $saw_mod_lo := false
+    for pi in 0:pl_items.len {
+        pu := &pl_items[pi].url
+        pk := pl_items[pi].kind
+        if hcore.br_index_of(pu, "chunk", 0) >= 0 { saw_mp = true }
+        if *pu == "https://cdn.example/app.css" && pk == hnet.BR_PRELOAD_STYLE { saw_css_hi = true }
+        if *pu == "https://cdn.example/sync.js" && pk == hnet.BR_PRELOAD_SCRIPT { saw_sync_hi = true }
+        if *pu == "https://cdn.example/def.js" && pk == hnet.BR_PRELOAD_DEFER_SCRIPT { saw_def_lo = true }
+        if *pu == "https://cdn.example/mod.js" && pk == hnet.BR_PRELOAD_DEFER_SCRIPT { saw_mod_lo = true }
+    }
+    pl_prio_ok := !saw_mp && saw_css_hi && saw_sync_hi && saw_def_lo && saw_mod_lo
+
+    // Uncached remote public @font-face is skipped non-blockingly while data: decodes immediately
+    $wf_rem_ic := []himg.AqImgCacheEntry{}
+    wf_rem_css := "@font-face { font-family: 'RemSkip'; src: url('https://example.invalid/remote.woff2') format('woff2'); }"
+    hstyle.br_extract_and_fetch_webfonts(&wf_rem_css, &"https://example.invalid/", $&wf_rem_ic)
+    wf_rem_skip_ok := wf_rem_ic.len == 0
+
+    v261_ok := wf_picked_data && !wf_tried_remote && mp_defer_ok && rd_ok && pl_prio_ok && wf_rem_skip_ok
+    if !v261_ok {
+        println("[DIAG v026.1] wf_data=" + str(wf_picked_data) + " wf_rem=" + str(wf_tried_remote) +
+            " mp_def=" + str(mp_defer_ok) + " rd=" + str(rd_ok) +
+            " pl=" + str(pl_prio_ok) + " wf_skip=" + str(wf_rem_skip_ok) +
+            " pend=" + d.br.tabs[0].load_pending_url + " hops=" + str(d.br.tabs[0].async_redir_hops))
+    }
+    t_check("v026.inline_webfont_preload_meta_and_async_js_redirect", v261_ok, fails)
+
     hbrowser.br_close_all_tabs_rtc($&d)
 }

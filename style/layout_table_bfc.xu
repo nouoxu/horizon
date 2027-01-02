@@ -400,7 +400,7 @@ fn br_lay_table(ctx $&BrLayCtx, bid int, rel_x int, rel_y int, iw int) int {
                             <-
                         }
                     }
-                    if is_cached || ctx.ext_img_cnt < 96 {
+                    if is_cached || br_lay_can_fetch_img(ctx, &res_cu, false) {
                         burl := ctx.base_url + ""
                         tcidx = br_load_img_cached(ctx.img_cache, &burl, &cimg_u, &"", iw_c, ih_c, img_fg)
                         if !is_cached { ctx.ext_img_cnt += 1 }
@@ -861,9 +861,11 @@ fn br_lay_replaced(ctx $&BrLayCtx, bid int, rel_x int, rel_y int, iw int, bw int
     $ctrl_bg_iw := ctrl_w
     $ctrl_bg_ih := ctrl_h
     $ctrl_bg_rep := 1
-    if b_rule.bg_img_url.len > 0 && ctrl_w > 0 && ctrl_h > 0 && ctx.ext_img_cnt < 96 {
+    if b_rule.bg_img_url.len > 0 && ctrl_w > 0 && ctrl_h > 0 {
         bg_u_l := hcore.br_to_lower_ascii(&b_rule.bg_img_url)
         is_paint_bg := hcore.aq_starts_with(&bg_u_l, "paint://")
+        res_bg_cu := hcore.aq_sel_s(hcore.aq_starts_with(&bg_u_l, "data:") || is_paint_bg, b_rule.bg_img_url + "", hcore.br_resolve_url(&ctx.base_url, &b_rule.bg_img_url))
+        if br_lay_can_fetch_img(ctx, &res_bg_cu, false) {
         is_svg_bg := hcore.aq_ends_with(&bg_u_l, ".svg") || hcore.br_index_of(&bg_u_l, "image/svg", 0) >= 0
         eff_rep := hcore.aq_sel_i(b_rule.bg_repeat != 0, b_rule.bg_repeat, hcore.aq_sel_i(b_rule.bg_no_repeat, 1, hcore.aq_sel_i(is_svg_bg || is_paint_bg || b_rule.bg_img_size != 0, 1, 4)))
         nat_bg_mode := b_rule.bg_img_size == 0 && !is_svg_bg && !is_paint_bg && (eff_rep == 1 || eff_rep == 2 || eff_rep == 3 || eff_rep == 4)
@@ -906,6 +908,7 @@ fn br_lay_replaced(ctx $&BrLayCtx, bid int, rel_x int, rel_y int, iw int, bw int
                     }
                 }
             }
+        }
         }
     }
     has_ctrl_bg := !b_rule.bg_cleared && (!b_rule.has_bg || ctrl_bg_a > 0)

@@ -333,6 +333,10 @@ fn gui_tick_active_tab(
     $gif_dirty := false
     $canvases_bound := true
     $cv_band_ok := false
+    $pending_open_u := ""
+    $pending_open_base := ""
+    $pending_nav_u := ""
+    $pending_nav_base := ""
     $cv_y0 := d.wins[5].y + d.wins[5].h
     $cv_y1 := d.wins[5].y
     w_va := d.wins[5]
@@ -426,6 +430,28 @@ fn gui_tick_active_tab(
             if has_media {
                 _ := br_r.tick_tab_media(ti_r, dt_w)
             }
+            if true {
+                tab_p := $&br_r.tabs[ti_r]
+                if tab_p.js_vm.has_pending_scroll {
+                    psy_g := tab_p.js_vm.pending_scroll_y
+                    psx_g := tab_p.js_vm.pending_scroll_x
+                    tab_p.js_vm.has_pending_scroll = false
+                    tab_p.scroll_y = hcore.aq_max_i(0, psy_g)
+                    sy_g := tab_p.scroll_y
+                    hjs.js_set_scroll_pos($&tab_p.js_vm, psx_g, sy_g)
+                    dom_dirty = true
+                }
+                if tab_p.js_vm.pending_open_url.len > 0 {
+                    pending_open_u = tab_p.js_vm.pending_open_url + ""
+                    pending_open_base = tab_p.url + ""
+                    tab_p.js_vm.pending_open_url = ""
+                }
+                if tab_p.js_vm.pending_nav.len > 0 {
+                    pending_nav_u = tab_p.js_vm.pending_nav + ""
+                    pending_nav_base = tab_p.url + ""
+                    tab_p.js_vm.pending_nav = ""
+                }
+            }
             for ci_d in 0:br_r.tabs[ti_r].js_vm.canvases.len {
                 if br_r.tabs[ti_r].js_vm.canvases[ci_d].dirty {
                     canvas_dirty = true
@@ -492,6 +518,20 @@ fn gui_tick_active_tab(
                 dom_dirty = false
             }
         }
+        if pending_open_u.len > 0 {
+            res_oug := hcore.br_resolve_url(&pending_open_base, &pending_open_u)
+            if res_oug.len > 0 && hcore.br_is_allowed_target_url(&pending_open_base, &res_oug) {
+                d.browser_open_url(res_oug, true)
+                dom_dirty = true
+            }
+        }
+        if pending_nav_u.len > 0 {
+            res_ng := hcore.br_resolve_url(&pending_nav_base, &pending_nav_u)
+            if res_ng.len > 0 && res_ng != pending_nav_base && hcore.br_is_allowed_target_url(&pending_nav_base, &res_ng) {
+                d.browser_navigate(res_ng, false)
+                <<
+            }
+        }
         if dom_dirty || d.br.tabs[ti_r].layout_w < 0 { d.browser_ensure_layout() }
     }
     if d.br.has_vis_anim || dom_dirty || paint_fast_ok || canvas_dirty || has_media || has_webrtc || gif_dirty {
@@ -527,7 +567,8 @@ fn run_gui_loop(
     is_xuos bool,
     win_w int,
     win_h int,
-    cb_lbl_cached &string
+    cb_lbl_cached &string,
+    start_url &string
 ) int {
     $raster := raster_in
     _ := cb_lbl_cached
@@ -548,6 +589,9 @@ fn run_gui_loop(
         sync_desktop_hit_test($&dwin, d)
         if !cli.no_audio {
             _ := hplat.host_desktop_audio_open($&daudio)
+        }
+        if start_url.len > 0 && *start_url != "horizon://home" {
+            d.browser_open_url(*start_url + "", false)
         }
     }
 

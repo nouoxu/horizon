@@ -254,8 +254,8 @@ pub fn eng_sync_doc_stylesheets(
             }
             if !dup_p { pref_urls.push(css_u + "") }
         }
-        if pref_urls.len >= 2 {
-            pf_res := hnet.br_fetch_batch_coroutines(doc_url, &pref_urls, 6)
+        if pref_urls.len >= 1 {
+            pf_res := hnet.br_fetch_batch_coroutines_budget(doc_url, &pref_urls, 10, 6500)
             for ri in 0:pf_res.len {
                 himg.br_cache_store_raw(img_cache, "raw:" + pf_res[ri].url, pf_res[ri].body + "")
                 css_fetched += 1
@@ -566,8 +566,20 @@ pub fn eng_sync_vm_media_ex(
             if mres_u.len == 0 && eng_match_route(routes, &need_net_src) >= 0 {
                 mres_u = need_net_src + ""
             }
-            $m_body := ""
             ri_m := eng_match_route(routes, &mres_u)
+            ck_m_pre := "raw:" + mres_u
+            hm_pre := himg.br_cache_find(img_cache, &ck_m_pre)
+            mres_low := hcore.br_to_lower_ascii(&mres_u)
+            is_rem_m := hcore.aq_starts_with(&mres_low, "http://") || hcore.aq_starts_with(&mres_low, "https://")
+            if ri_m < 0 && hm_pre < 0 && is_rem_m && vm.media_players[i].paused && cur_nid >= 0 && cur_nid < n_nodes {
+                has_auto := hdom.js_dom_has_attr(&vm.dom, cur_nid, "autoplay")
+                pre_a := hcore.br_to_lower_ascii(&strings.trim_space(&hdom.js_dom_get_attr(&vm.dom, cur_nid, "preload")))
+                if !has_auto && (pre_a == "none" || pre_a == "metadata") {
+                    need_net_src = ""
+                }
+            }
+            if need_net_src.len > 0 {
+            $m_body := ""
             if ri_m >= 0 {
                 m_body = routes[ri_m].body + ""
             } else if !offline_mode && mres_u.len > 0 && hcore.br_is_allowed_target_url_sandbox(&base_u, &mres_u, vm.block_private_net, vm.allow_file_urls) {
@@ -645,6 +657,7 @@ pub fn eng_sync_vm_media_ex(
                 } else if bst == 0 {
                     *xum_bridge_down = true
                 }
+            }
             }
         }
         if vm.media_players[i].hls_need_next && vm.media_players[i].hls_next_url.len > 0 {

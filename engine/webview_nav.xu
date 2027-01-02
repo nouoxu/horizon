@@ -79,7 +79,7 @@ fn eng_run_scripts(v $&WebView, base_url &string) {
 
 fn eng_preload_csp_dir(kind int) string {
     if kind == hnet.BR_PRELOAD_STYLE { << "style-src" }
-    if kind == hnet.BR_PRELOAD_SCRIPT { << "script-src" }
+    if kind == hnet.BR_PRELOAD_SCRIPT || kind == hnet.BR_PRELOAD_DEFER_SCRIPT { << "script-src" }
     if kind == hnet.BR_PRELOAD_FONT { << "font-src" }
     << "img-src"
 }
@@ -106,6 +106,10 @@ pub fn eng_preload_scan_html(v $&WebView, base_url &string, html &string) int {
         if !eng_eval_net_policy(&v.net_rules, &u, $&pol_h) { -> }
         if !hcore.br_is_allowed_target_url_sandbox(base_url, &u, v.cfg.block_private_net, v.cfg.allow_file_urls) { -> }
         if v.cfg.enable_net {
+            if items[i].kind == hnet.BR_PRELOAD_FONT && (hcore.aq_starts_with(&u, "http://") || hcore.aq_starts_with(&u, "https://")) {
+                f_host := hcore.br_host_from_url(&u)
+                if !hcore.br_is_private_or_loopback_host(&f_host) { -> }
+            }
             fetch_urls.push(u)
         }
     }
