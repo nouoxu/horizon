@@ -3,17 +3,38 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
 import zipfile
+
+LINUX_ARCH_MAP = {
+    "linux-x64": ("amd64", "x86_64"),
+    "linux-arm64": ("arm64", "aarch64"),
+    "linux-riscv64": ("riscv64", "riscv64"),
+    "linux-loongarch64": ("loong64", "loongarch64"),
+}
+
+ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+ICNS_PNG_TYPES = (
+    (16, b"icp4"),
+    (32, b"icp5"),
+    (64, b"icp6"),
+    (128, b"ic07"),
+    (256, b"ic08"),
+    (512, b"ic09"),
+    (1024, b"ic10"),
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -251,7 +272,59 @@ def write_sha256_entry(sums_file: Path, artifact: Path) -> None:
     sums_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def build_macos_app(out_dir: Path, target: str, version: str, bin_path: Path, make_archive: bool) -> Path:
+def ensure_macos_icon(dest_icns: Path) -> bool:
+    svg = ROOT / "site/assets/horizon_mark.svg"
+    rsvg = shutil.which("rsvg-convert")
+    if rsvg and svg.is_file():
+        chunks = bytearray()
+        with tempfile.TemporaryDirectory(prefix="horizon-icns-") as tmp:
+            for size, ostype in ICNS_PNG_TYPES:
+                p = Path(tmp) / f"icon_{size}.png"
+                subprocess.run([rsvg, "-w", str(size), "-h", str(size), str(svg), "-o", str(p)], check=True)
+                data = p.read_bytes()
+                chunks += ostype + struct.pack(">I", 8 + len(data)) + data
+        dest_icns.parent.mkdir(parents=True, exist_ok=True)
+        dest_icns.write_bytes(b"icns" + struct.pack(">I", 8 + len(chunks)) + bytes(chunks))
+        return True
+    fallback = ROOT / "assets/Horizon.icns"
+    if fallback.is_file():
+        dest_icns.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fallback, dest_icns)
+        return True
+    return False
+
+
+def ensure_windows_icon(dest_ico: Path) -> bool:
+    svg = ROOT / "site/assets/horizon_mark.svg"
+    rsvg = shutil.which("rsvg-convert")
+    if rsvg and svg.is_file():
+        images: list[tuple[int, bytes]] = []
+        with tempfile.TemporaryDirectory(prefix="horizon-ico-") as tmp:
+            for size in ICO_SIZES:
+                p = Path(tmp) / f"icon_{size}.png"
+                subprocess.run([rsvg, "-w", str(size), "-h", str(size), str(svg), "-o", str(p)], check=True)
+                images.append((size, p.read_bytes()))
+        header = struct.pack("<HHH", 0, 1, len(images))
+        entries = bytearray()
+        payload = bytearray()
+        offset = 6 + 16 * len(images)
+        for size, data in images:
+            dim = 0 if size >= 256 else size
+            entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset)
+            payload += data
+            offset += len(data)
+        dest_ico.parent.mkdir(parents=True, exist_ok=True)
+        dest_ico.write_bytes(header + bytes(entries) + bytes(payload))
+        return True
+    fallback = ROOT / "assets/Horizon.ico"
+    if fallback.is_file():
+        dest_ico.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fallback, dest_ico)
+        return True
+    return False
+
+
+def build_macos_app(out_dir: Path, target: str, version: str, bin_path: Path, make_archive: bool, keep_app: Path | None = None) -> Path:
     app_dir = out_dir / "Horizon.app"
     if app_dir.exists():
         shutil.rmtree(app_dir)
@@ -265,6 +338,9 @@ def build_macos_app(out_dir: Path, target: str, version: str, bin_path: Path, ma
     shutil.copy2(bin_path, dst_bin)
     dst_bin.chmod(0o755)
     copy_assets(res_dir / "assets")
+    icon_entry = ""
+    if ensure_macos_icon(res_dir / "Horizon.icns"):
+        icon_entry = "    <key>CFBundleIconFile</key>\n    <string>Horizon</string>\n"
 
     plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -276,7 +352,7 @@ def build_macos_app(out_dir: Path, target: str, version: str, bin_path: Path, ma
     <string>Horizon</string>
     <key>CFBundleExecutable</key>
     <string>horizon</string>
-    <key>CFBundleIdentifier</key>
+{icon_entry}    <key>CFBundleIdentifier</key>
     <string>org.xulang.horizon</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
@@ -288,6 +364,8 @@ def build_macos_app(out_dir: Path, target: str, version: str, bin_path: Path, ma
     <string>{version}</string>
     <key>CFBundleVersion</key>
     <string>{version}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -296,14 +374,40 @@ def build_macos_app(out_dir: Path, target: str, version: str, bin_path: Path, ma
     (contents / "Info.plist").write_text(plist, encoding="utf-8")
     if platform.system() == "Darwin" and shutil.which("codesign"):
         subprocess.run(["codesign", "--force", "--sign", "-", "--deep", str(app_dir)], check=True)
+    if keep_app is not None:
+        if keep_app.exists():
+            shutil.rmtree(keep_app)
+        keep_app.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(app_dir, keep_app, symlinks=True)
     print(f"PASS: Built macOS app bundle at {app_dir}")
+    sums_file = out_dir / "SHA256SUMS.txt"
     if make_archive:
-        sums_file = out_dir / "SHA256SUMS.txt"
         arch = out_dir / macos_app_archive_name(version, target)
         with tarfile.open(arch, "w:gz") as tf:
             tf.add(app_dir, arcname=app_dir.name)
         write_sha256_entry(sums_file, arch)
         print(f"PASS: Created app bundle archive {arch} (checksum recorded in {sums_file})")
+    if platform.system() == "Darwin" and shutil.which("hdiutil"):
+        with tempfile.TemporaryDirectory(prefix="horizon-dmg-") as tmp:
+            stage = Path(tmp) / "dmg"
+            stage.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(app_dir, stage / "Horizon.app", symlinks=True)
+            (stage / "Applications").symlink_to("/Applications")
+            dmg = out_dir / f"Horizon-{version}-{target}.dmg"
+            if dmg.exists():
+                dmg.unlink()
+            subprocess.run(["hdiutil", "create", "-volname", "Horizon", "-srcfolder", str(stage), "-ov", "-format", "UDZO", str(dmg)], check=True, stdout=subprocess.DEVNULL)
+            if make_archive:
+                write_sha256_entry(sums_file, dmg)
+            print(f"PASS: Created {dmg.name}")
+    if platform.system() == "Darwin" and shutil.which("pkgbuild"):
+        pkg = out_dir / f"Horizon-{version}-{target}.pkg"
+        if pkg.exists():
+            pkg.unlink()
+        subprocess.run(["pkgbuild", "--component", str(app_dir), "--install-location", "/Applications", "--identifier", "org.xulang.horizon", "--version", version, str(pkg)], check=True, stdout=subprocess.DEVNULL)
+        if make_archive:
+            write_sha256_entry(sums_file, pkg)
+        print(f"PASS: Created {pkg.name}")
     return app_dir
 
 
@@ -322,13 +426,18 @@ def build_portable_dist(out_dir: Path, target: str, version: str, bin_path: Path
         dst_bin.chmod(0o755)
 
     copy_assets(stage / "assets")
-    for doc in ("LICENSE", "README.md", "ARCHITECTURE.md"):
+    for doc in ("LICENSE", "README.md", "README.zh-CN.md", "ARCHITECTURE.md", "REFERENCES.md"):
         p = ROOT / doc
         if p.is_file():
             shutil.copy2(p, stage / doc)
+    if target.startswith("windows-"):
+        ensure_windows_icon(stage / "Horizon.ico")
     if target.startswith("xuos-"):
         shutil.copy2(ROOT / "manifest.xun", stage / "manifest.xun")
     if target.startswith("linux-"):
+        svg = ROOT / "site/assets/horizon_mark.svg"
+        if svg.is_file():
+            shutil.copy2(svg, stage / "horizon.svg")
         desktop = (
             "[Desktop Entry]\n"
             "Type=Application\n"
@@ -336,10 +445,30 @@ def build_portable_dist(out_dir: Path, target: str, version: str, bin_path: Path
             "GenericName=Web Browser\n"
             "Comment=Standalone Pure-Xu Web Browser & Engine\n"
             "Exec=horizon %U\n"
+            "Icon=horizon\n"
             "Terminal=false\n"
             "Categories=Network;WebBrowser;\n"
         )
         (stage / "horizon.desktop").write_text(desktop, encoding="utf-8")
+        inst = """#!/bin/sh
+set -eu
+SRC_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+APP_DIR="$HOME/.local/opt/horizon"
+BIN_DIR="$HOME/.local/bin"
+ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+APPS_DIR="$HOME/.local/share/applications"
+mkdir -p "$APP_DIR" "$BIN_DIR" "$ICON_DIR" "$APPS_DIR"
+rm -rf "$APP_DIR"/*
+cp -R "$SRC_DIR"/* "$APP_DIR/"
+ln -sf "$APP_DIR/horizon" "$BIN_DIR/horizon"
+[ -f "$APP_DIR/horizon.svg" ] && cp "$APP_DIR/horizon.svg" "$ICON_DIR/horizon.svg" || true
+sed "s|^Exec=.*|Exec=$APP_DIR/horizon %U|" "$APP_DIR/horizon.desktop" > "$APPS_DIR/horizon.desktop"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS_DIR" || true
+echo "Installed Horizon to $APP_DIR"
+"""
+        inst_p = stage / "install-desktop.sh"
+        inst_p.write_text(inst, encoding="utf-8")
+        inst_p.chmod(0o755)
 
     print(f"PASS: Staged portable package at {stage}")
     if make_archive:
@@ -357,6 +486,209 @@ def build_portable_dist(out_dir: Path, target: str, version: str, bin_path: Path
         write_sha256_entry(sums_file, arch)
         print(f"PASS: Created archive {arch} (checksum recorded in {sums_file})")
     return stage
+
+
+def _write_ar_archive(out_path: Path, members: list[tuple[str, bytes]]) -> None:
+    chunks = [b"!<arch>\n"]
+    for name, data in members:
+        header = f"{name:<16}{0:<12}{0:<6}{0:<6}{0o100644:<8o}{len(data):<10}`\n".encode("ascii")
+        chunks.append(header)
+        chunks.append(data)
+        if len(data) % 2 == 1:
+            chunks.append(b"\n")
+    out_path.write_bytes(b"".join(chunks))
+
+
+def _tar_gz_root_dir(src_dir: Path, skip_top: set[str] | None = None) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tf:
+        for p in sorted(src_dir.rglob("*")):
+            rel = p.relative_to(src_dir)
+            if skip_top and rel.parts[0] in skip_top:
+                continue
+            arc = "./" + rel.as_posix()
+            st = p.lstat()
+            ti = tarfile.TarInfo(name=arc)
+            ti.uid = 0
+            ti.gid = 0
+            ti.uname = "root"
+            ti.gname = "root"
+            ti.mtime = 0
+            if p.is_symlink():
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = os.readlink(p)
+                ti.mode = 0o777
+                tf.addfile(ti)
+            elif p.is_dir():
+                ti.type = tarfile.DIRTYPE
+                ti.mode = 0o755
+                tf.addfile(ti)
+            elif p.is_file():
+                data = p.read_bytes()
+                ti.type = tarfile.REGTYPE
+                ti.size = len(data)
+                ti.mode = 0o755 if (st.st_mode & 0o111) else 0o644
+                tf.addfile(ti, io.BytesIO(data))
+    out = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0) as gz:
+        gz.write(buf.getvalue())
+    return out.getvalue()
+
+
+def _populate_linux_fhs(stage_dir: Path, pkg_root: Path) -> None:
+    if pkg_root.exists():
+        shutil.rmtree(pkg_root)
+    lib_dir = pkg_root / "usr/lib/horizon"
+    usr_bin = pkg_root / "usr/bin"
+    apps_dir = pkg_root / "usr/share/applications"
+    icon_svg_dir = pkg_root / "usr/share/icons/hicolor/scalable/apps"
+    icon_png_dir = pkg_root / "usr/share/icons/hicolor/256x256/apps"
+    doc_dir = pkg_root / "usr/share/doc/horizon"
+    for d in (lib_dir, usr_bin, apps_dir, icon_svg_dir, icon_png_dir, doc_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    dst_bin = lib_dir / "horizon"
+    shutil.copy2(stage_dir / "horizon", dst_bin)
+    dst_bin.chmod(0o755)
+    (usr_bin / "horizon").symlink_to("../lib/horizon/horizon")
+    if (stage_dir / "assets").is_dir():
+        shutil.copytree(stage_dir / "assets", lib_dir / "assets")
+    svg = ROOT / "site/assets/horizon_mark.svg"
+    if svg.is_file():
+        shutil.copy2(svg, icon_svg_dir / "org.xulang.horizon.svg")
+    png = ROOT / "assets/logo.png"
+    if png.is_file():
+        shutil.copy2(png, icon_png_dir / "org.xulang.horizon.png")
+    desktop = (
+        "[Desktop Entry]\nType=Application\nName=Horizon\nGenericName=Web Browser\n"
+        "Comment=Standalone Pure-Xu Web Browser & Engine\n"
+        "Exec=/usr/bin/horizon %U\nIcon=org.xulang.horizon\nTerminal=false\n"
+        "Categories=Network;WebBrowser;\n"
+    )
+    (apps_dir / "org.xulang.horizon.desktop").write_text(desktop, encoding="utf-8")
+    for doc in ("LICENSE", "README.md", "README.zh-CN.md", "ARCHITECTURE.md", "REFERENCES.md"):
+        p = ROOT / doc
+        if p.is_file():
+            shutil.copy2(p, doc_dir / doc)
+
+
+def build_linux_installer(out_dir: Path, target: str, version: str, stage_dir: Path, make_archive: bool) -> Path:
+    xu_bin = find_xu_compiler()
+    env = xu_build_env()
+    setup_bin = (out_dir / f"Horizon-{version}-{target}-setup").resolve()
+    with tempfile.TemporaryDirectory(prefix="horizon-linux-setup-") as tmp:
+        payload_dir = Path(tmp) / "payload"
+        shutil.copytree(stage_dir, payload_dir, ignore=shutil.ignore_patterns("install-desktop.sh", "horizon.desktop"))
+        subprocess.run([
+            xu_bin, "setup", "pack", str((ROOT / "setup.xun").resolve()),
+            "--version", version, "--target", target, "--format", "bin",
+            "--source", str(payload_dir.resolve()),
+            "--icon", str((ROOT / "assets/logo.png").resolve()),
+            "--license", str((ROOT / "LICENSE").resolve()),
+            "--path-dir", "", "--bin", "horizon",
+            "-o", str(setup_bin),
+        ], cwd=ROOT, env=env, check=True)
+    setup_bin.chmod(0o755)
+    res = subprocess.run([xu_bin, "setup", "inspect", str(setup_bin), "--verify", "--json"], cwd=ROOT, env=env, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise SystemExit(f"xu setup inspect --verify failed:\n{res.stdout}\n{res.stderr}")
+    if make_archive:
+        write_sha256_entry(out_dir / "SHA256SUMS.txt", setup_bin)
+    print(f"PASS: Created Linux installer {setup_bin.name}")
+    return setup_bin
+
+
+def build_deb(out_dir: Path, target: str, version: str, stage_dir: Path, make_archive: bool) -> Path:
+    deb_arch, _ = LINUX_ARCH_MAP[target]
+    deb_path = out_dir / f"horizon_{version}_{deb_arch}.deb"
+    with tempfile.TemporaryDirectory(prefix="horizon-deb-") as tmp:
+        pkg_root = Path(tmp) / "pkg"
+        _populate_linux_fhs(stage_dir, pkg_root)
+        total_bytes = sum(p.stat().st_size for p in pkg_root.rglob("*") if p.is_file() and not p.is_symlink())
+        installed_kb = max(1, (total_bytes + 1023) // 1024)
+        debian_dir = pkg_root / "DEBIAN"
+        debian_dir.mkdir(parents=True, exist_ok=True)
+        control = (
+            "Package: horizon\n"
+            f"Version: {version}\n"
+            "Section: web\n"
+            "Priority: optional\n"
+            f"Architecture: {deb_arch}\n"
+            f"Installed-Size: {installed_kb}\n"
+            "Recommends: xu-assets\n"
+            "Maintainer: Xu Language Project <nouoxu@gmail.com>\n"
+            "Homepage: https://horizon.xulang.org\n"
+            "Description: Standalone Pure-Xu Web Browser & Embeddable WebView Engine\n"
+            " Lightweight native web browser built in pure Xu with HTML5/CSS/JS,\n"
+            " WebAssembly, WebGL2 software rasterization, and sandboxed MV3 extensions.\n"
+        )
+        (debian_dir / "control").write_text(control, encoding="utf-8")
+        if shutil.which("dpkg-deb"):
+            subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(pkg_root), str(deb_path)], check=True)
+        else:
+            ctrl_tgz = _tar_gz_root_dir(debian_dir)
+            data_tgz = _tar_gz_root_dir(pkg_root, skip_top={"DEBIAN"})
+            _write_ar_archive(deb_path, [
+                ("debian-binary", b"2.0\n"),
+                ("control.tar.gz", ctrl_tgz),
+                ("data.tar.gz", data_tgz),
+            ])
+    if make_archive:
+        write_sha256_entry(out_dir / "SHA256SUMS.txt", deb_path)
+    print(f"PASS: Created Debian package {deb_path.name}")
+    return deb_path
+
+
+def build_rpm(out_dir: Path, target: str, version: str, stage_dir: Path, make_archive: bool) -> Path:
+    if not shutil.which("rpmbuild"):
+        raise SystemExit("rpmbuild not found; install rpm package first")
+    _, rpm_arch = LINUX_ARCH_MAP[target]
+    rpm_path = out_dir / f"horizon-{version}-1.{rpm_arch}.rpm"
+    with tempfile.TemporaryDirectory(prefix="horizon-rpm-") as tmp:
+        topdir = Path(tmp) / "rpmbuild"
+        for sub in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
+            (topdir / sub).mkdir(parents=True, exist_ok=True)
+        pkg_root = topdir / "SOURCES/root"
+        _populate_linux_fhs(stage_dir, pkg_root)
+        file_lines = ["/" + p.relative_to(pkg_root).as_posix() for p in sorted(pkg_root.rglob("*")) if p.is_file() or p.is_symlink()]
+        spec_lines = [
+            "%global debug_package %{nil}",
+            "%define __os_install_post %{nil}",
+            "%define _binaries_in_noarch_packages_terminate_build 0",
+            "AutoReqProv: no",
+            "Name: horizon",
+            f"Version: {version}",
+            "Release: 1",
+            "Summary: Standalone Pure-Xu Web Browser & Embeddable WebView Engine",
+            "License: MIT",
+            "URL: https://horizon.xulang.org",
+            "Recommends: xu-assets",
+            "",
+            "%description",
+            "Lightweight native web browser built in pure Xu with HTML5/CSS/JS,",
+            "WebAssembly, WebGL2 software rasterization, and sandboxed MV3 extensions.",
+            "",
+            "%install",
+            f"cp -a {pkg_root}/. %{{buildroot}}/",
+            "",
+            "%files",
+            "%dir /usr/lib/horizon",
+            "%dir /usr/share/doc/horizon",
+            *file_lines,
+        ]
+        spec_path = topdir / "SPECS/horizon.spec"
+        spec_path.write_text("\n".join(spec_lines) + "\n", encoding="utf-8")
+        subprocess.run(
+            ["rpmbuild", "--define", f"_topdir {topdir}", "--target", f"{rpm_arch}-linux", "-bb", str(spec_path)],
+            check=True,
+        )
+        built = sorted((topdir / "RPMS").rglob("*.rpm"))
+        if not built:
+            raise SystemExit("rpmbuild produced no .rpm output")
+        shutil.copy2(built[0], rpm_path)
+    if make_archive:
+        write_sha256_entry(out_dir / "SHA256SUMS.txt", rpm_path)
+    print(f"PASS: Created RPM package {rpm_path.name}")
+    return rpm_path
 
 
 def assemble_release(
@@ -384,7 +716,7 @@ def assemble_release(
     for p in sorted(staged_dir.rglob("*")):
         if not p.is_file() or p.is_symlink():
             continue
-        if p.name.endswith((".tar.gz", ".zip", "-setup.exe")):
+        if p.name.endswith((".tar.gz", ".zip", ".dmg", ".pkg", ".deb", ".rpm", "-setup.exe", "-setup")):
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", p.name):
                 raise SystemExit(f"Unsafe archive name: {p.name!r}")
             if p.stat().st_size <= 0:
@@ -398,8 +730,15 @@ def assemble_release(
         expected_archives.append((TARGET_LABELS[t], archive_name_for_target(version, t)))
         if t.startswith("macos-"):
             expected_archives.append((f"{TARGET_LABELS[t]} App Bundle", macos_app_archive_name(version, t)))
+            expected_archives.append((f"{TARGET_LABELS[t]} DMG", f"Horizon-{version}-{t}.dmg"))
+            expected_archives.append((f"{TARGET_LABELS[t]} PKG", f"Horizon-{version}-{t}.pkg"))
         elif t.startswith("windows-"):
             expected_archives.append((f"{TARGET_LABELS[t]} Installer", windows_installer_name(version, t)))
+        elif t.startswith("linux-"):
+            deb_arch, rpm_arch = LINUX_ARCH_MAP[t]
+            expected_archives.append((f"{TARGET_LABELS[t]} Setup Installer", f"Horizon-{version}-{t}-setup"))
+            expected_archives.append((f"{TARGET_LABELS[t]} Debian Package", f"horizon_{version}_{deb_arch}.deb"))
+            expected_archives.append((f"{TARGET_LABELS[t]} RPM Package", f"horizon-{version}-1.{rpm_arch}.rpm"))
 
     missing = [name for _, name in expected_archives if name not in discovered]
     if missing:
@@ -475,8 +814,13 @@ def main() -> int:
     parser.add_argument("--target", default="host", help="Target name or 'host'")
     parser.add_argument("--bin", type=Path, default=None, help="Path to prebuilt binary")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "build" / "dist", help="Output distribution directory")
-    parser.add_argument("--macos-app", action="store_true", help="Build Horizon.app macOS bundle")
+    parser.add_argument("--macos-app", action="store_true", help="Build Horizon.app, .dmg, .pkg, and -app.tar.gz")
+    parser.add_argument("--install-app", type=Path, default=None, help="Optional local path to preserve Horizon.app copy")
     parser.add_argument("--windows-installer", action="store_true", help="Build Windows XUPACK02 setup.exe installer via xu setup pack")
+    parser.add_argument("--linux-installer", action="store_true", help="Build single-file Linux XUPACK02 setup installer via xu setup pack")
+    parser.add_argument("--deb", action="store_true", help="Build Linux Debian (.deb) package")
+    parser.add_argument("--rpm", action="store_true", help="Build Linux RPM (.rpm) package")
+    parser.add_argument("--linux-packages", action="store_true", help="Build Linux setup installer, .deb, and .rpm")
     parser.add_argument("--stub", type=Path, default=None, help="Optional explicit xu-setup stub path for --windows-installer")
     parser.add_argument("--archive", action="store_true", help="Create .tar.gz/.zip archive and SHA256SUMS.txt")
     parser.add_argument("--assemble", action="store_true", help="Assemble staged release archives, SHA256SUMS.txt, notes, and receipt")
@@ -529,7 +873,7 @@ def main() -> int:
     if args.macos_app:
         if not target.startswith("macos-"):
             raise SystemExit("--macos-app requires a macos-* target")
-        build_macos_app(out_dir, target, version, bin_path, args.archive)
+        build_macos_app(out_dir, target, version, bin_path, args.archive, args.install_app.resolve() if args.install_app else None)
     if args.windows_installer:
         if not target.startswith("windows-"):
             raise SystemExit("--windows-installer requires a windows-* target")
@@ -541,6 +885,13 @@ def main() -> int:
             args.archive,
             stub_path=args.stub.resolve() if args.stub else None,
         )
+    if target.startswith("linux-"):
+        if args.linux_installer or args.linux_packages:
+            build_linux_installer(out_dir, target, version, stage_dir, args.archive)
+        if args.deb or args.linux_packages:
+            build_deb(out_dir, target, version, stage_dir, args.archive)
+        if args.rpm or args.linux_packages:
+            build_rpm(out_dir, target, version, stage_dir, args.archive)
     return 0
 
 
