@@ -1019,9 +1019,10 @@ fn br_sync_tab_iframes(d $&AqDesktop, ti int) {
     $want_c0y := []int{}
     $want_c1x := []int{}
     $want_c1y := []int{}
+    max_iframes := hcore.aq_sel_i(xu_target_os() == 6, 4, 12)
     n_bx := d.br.tabs[ti].boxes.len
     for bi in 0:n_bx {
-        if want_nids.len >= 4 { <- }
+        if want_nids.len >= max_iframes { <- }
         b := &d.br.tabs[ti].boxes[bi]
         if b.w < 16 || b.h < 16 { -> }
         if !hcore.aq_starts_with(&b.href, "xjs-iframe:") { -> }
@@ -1036,14 +1037,25 @@ fn br_sync_tab_iframes(d $&AqDesktop, ti int) {
         } else {
             src_raw := strings.trim_space(&hdom.js_dom_get_attr(&d.br.tabs[ti].js_vm.dom, if_nid, "src"))
             src_low := hcore.br_to_lower_ascii(&src_raw)
-            if src_raw.len == 0 || src_low == "about:blank" || hcore.aq_starts_with(&src_low, "javascript:") { -> }
-            if hcore.aq_starts_with(&src_low, "data:") || hcore.aq_starts_with(&src_low, "app://") {
-                if_key = src_raw
+            if src_raw.len == 0 || src_low == "about:blank" {
+                if d.br.tabs[ti].js_vm.dom.nodes[if_nid].children.len > 0 {
+                    dyn_html := hdom.js_dom_inner_html(&d.br.tabs[ti].js_vm.dom, if_nid)
+                    if dyn_html.len > 0 {
+                        if_key = dyn_html
+                        is_sd = true
+                    } else { -> }
+                } else { -> }
+            } else if hcore.aq_starts_with(&src_low, "javascript:") {
+                ->
             } else {
-                if_key = hcore.br_resolve_url(&base_u, &src_raw)
+                if hcore.aq_starts_with(&src_low, "data:") || hcore.aq_starts_with(&src_low, "app://") || hcore.aq_starts_with(&src_low, "chrome-extension://") {
+                    if_key = src_raw
+                } else {
+                    if_key = hcore.br_resolve_url(&base_u, &src_raw)
+                }
+                if if_key.len == 0 { -> }
+                if !hcore.aq_starts_with(&src_low, "app://") && !hcore.aq_starts_with(&src_low, "chrome-extension://") && !hcore.br_is_allowed_target_url(&base_u, &if_key) { -> }
             }
-            if if_key.len == 0 { -> }
-            if !hcore.aq_starts_with(&src_low, "app://") && !hcore.br_is_allowed_target_url(&base_u, &if_key) { -> }
         }
         $dup := false
         for wi in 0:want_nids.len {
@@ -1330,6 +1342,7 @@ fn br_apply_tab_layout(d $&AqDesktop, ti int, vw int, vp_h int, is_new_nav bool,
     br_ref.tabs[ti].has_active_rules = has_act_r
     br_ref.tabs[ti].has_focus_rules = has_foc_r
     br_ref.tabs[ti].anim_nav_seq = nav_seq_now
+    hdom.js_dom_clear_dirty($&br_ref.tabs[ti].js_vm.dom)
     br_ref.tabs[ti].js_vm.dom.dirty = false
     hjs.js_set_scroll_pos($&d.br.tabs[ti].js_vm, 0, sc_now)
     hjs.js_set_dpr($&d.br.tabs[ti].js_vm, f64(hplat.aq_fb_dpr()))
@@ -1352,6 +1365,166 @@ fn br_apply_tab_layout(d $&AqDesktop, ti int, vw int, vp_h int, is_new_nav bool,
     br_sync_tab_iframes(d, ti)
 }
 
+pub fn (d $&AqDesktop) br_try_patch_paint_only(ti int) bool {
+    d.br.paint_fast_y0 = 0
+    d.br.paint_fast_y1 = 0
+    if ti < 0 || ti >= d.br.tabs.len { << false }
+    if !br_tab_use_live_dom(&d.br.tabs[ti]) { << false }
+    lay := d.br_chrome_layout()
+    vw := hcore.aq_max_i(320, d.wins[5].w - 16)
+    vp_h := lay.vp_bot - lay.vp_top
+    if d.br.tabs[ti].layout_w != vw || d.br.tabs[ti].layout_h != vp_h || d.br.tabs[ti].boxes.len == 0 {
+        << false
+    }
+    if !d.br.tabs[ti].js_vm.dom.dirty || d.br.tabs[ti].js_vm.dom.doc_dirty_mask != hdom.DOM_DIRTY_PAINT {
+        << false
+    }
+    sc_y := d.br.tabs[ti].scroll_y
+    $dy0 := 1000000000
+    $dy1 := -1000000000
+    dn_n := hcore.aq_min_i(d.br.tabs[ti].js_vm.dom.nodes.len, d.br.tabs[ti].js_vm.dom.node_dirty.len)
+    $patched_nodes := 0
+    for nid in 0:dn_n {
+        if (d.br.tabs[ti].js_vm.dom.node_dirty[nid] & hdom.DOM_DIRTY_PAINT) == 0 { -> }
+        hdom.js_dom_flush_node_inline_style($&d.br.tabs[ti].js_vm.dom, nid)
+        bg_s := hdom.js_dom_style_get(&d.br.tabs[ti].js_vm.dom, nid, "background-color")
+        bd_s := hdom.js_dom_style_get(&d.br.tabs[ti].js_vm.dom, nid, "border-color")
+        op_s := hdom.js_dom_style_get(&d.br.tabs[ti].js_vm.dom, nid, "opacity")
+        br_s := hdom.js_dom_style_get(&d.br.tabs[ti].js_vm.dom, nid, "border-radius")
+        fg_s := hdom.js_dom_style_get(&d.br.tabs[ti].js_vm.dom, nid, "color")
+        sh_s := hdom.js_dom_style_get(&d.br.tabs[ti].js_vm.dom, nid, "box-shadow")
+        if bg_s.len == 0 && bd_s.len == 0 && op_s.len == 0 && br_s.len == 0 && fg_s.len == 0 && sh_s.len == 0 { << false }
+        $bg_rgb := 0
+        $bg_a := 255
+        if bg_s.len > 0 && !hcore.br_parse_css_rgba_raw(&bg_s, $&bg_rgb, $&bg_a) { << false }
+        $bd_rgb := 0
+        $bd_a := 255
+        if bd_s.len > 0 && !hcore.br_parse_css_rgba_raw(&bd_s, $&bd_rgb, $&bd_a) { << false }
+        $op_a := 255
+        if op_s.len > 0 && !hdom.js_dom_parse_opacity_u8(&op_s, $&op_a) { << false }
+        $rad_px := 0
+        if br_s.len > 0 && !hdom.js_dom_parse_single_radius_px(&br_s, $&rad_px) { << false }
+        $fg_rgb := 0
+        $fg_a := 255
+        if fg_s.len > 0 {
+            if !hdom.js_dom_has_no_elem_children(&d.br.tabs[ti].js_vm.dom, nid) { << false }
+            if !hcore.br_parse_css_rgba_raw(&fg_s, $&fg_rgb, $&fg_a) || fg_a < 250 { << false }
+        }
+        $sh_has := false
+        $sh_dx := 0
+        $sh_dy := 0
+        $sh_blur := 0
+        $sh_spread := 0
+        $sh_rgb := 0
+        $sh_alpha := 0
+        if sh_s.len > 0 {
+            if !hdom.js_dom_is_concrete_box_shadow(&sh_s) { << false }
+            sh_low := hcore.br_to_lower_ascii(&strings.trim_space(&sh_s))
+            if sh_low != "none" {
+                hstyle.br_parse_box_shadow(&sh_s, 0x000000, $&sh_dx, $&sh_dy, $&sh_blur, $&sh_spread, $&sh_rgb, $&sh_alpha)
+                sh_has = sh_alpha > 0
+            }
+        }
+        $fg_lines_ok := 0
+        if fg_s.len > 0 {
+            for li in 0:d.br.tabs[ti].lines.len {
+                if d.br.tabs[ti].lines[li].dom_nid != nid { -> }
+                sp_n := d.br.tabs[ti].lines[li].spans.len
+                if sp_n > 1 { << false }
+                if sp_n == 1 && (d.br.tabs[ti].lines[li].spans[0].x0 != 0 || d.br.tabs[ti].lines[li].spans[0].x1 != d.br.tabs[ti].lines[li].text.len) {
+                    << false
+                }
+                fg_lines_ok += 1
+            }
+        }
+        $matched_boxes := 0
+        for bi in 0:d.br.tabs[ti].boxes.len {
+            if d.br.tabs[ti].boxes[bi].dom_nid != nid { -> }
+            if bg_s.len > 0 && d.br.tabs[ti].boxes[bi].has_grad2 { << false }
+            if bd_s.len > 0 {
+                b := &d.br.tabs[ti].boxes[bi]
+                if !(b.has_border || b.has_border_t || b.has_border_l || b.has_border_b || b.has_border_r) { << false }
+            }
+            matched_boxes += 1
+        }
+        if matched_boxes == 0 && !(fg_s.len > 0 && fg_lines_ok > 0) { << false }
+        for bi in 0:d.br.tabs[ti].boxes.len {
+            if d.br.tabs[ti].boxes[bi].dom_nid != nid { -> }
+            $b_pad := 4
+            if bg_s.len > 0 {
+                d.br.tabs[ti].boxes[bi].bg = bg_rgb
+                d.br.tabs[ti].boxes[bi].bg_alpha = bg_a
+                d.br.tabs[ti].boxes[bi].has_bg = bg_a > 0
+            }
+            if bd_s.len > 0 {
+                b := $&d.br.tabs[ti].boxes[bi]
+                if b.has_border { b.border = bd_rgb }
+                if b.has_border_t { b.border_t = bd_rgb }
+                if b.has_border_l { b.border_l = bd_rgb }
+                if b.has_border_b { b.border_b = bd_rgb }
+                if b.has_border_r { b.border_r = bd_rgb }
+            }
+            if op_s.len > 0 {
+                d.br.tabs[ti].boxes[bi].alpha = op_a
+            }
+            if br_s.len > 0 {
+                d.br.tabs[ti].boxes[bi].radius = rad_px
+            }
+            if sh_s.len > 0 {
+                b := $&d.br.tabs[ti].boxes[bi]
+                old_pad := hcore.aq_sel_i(b.has_shadow, hcore.aq_abs_i(b.sh_dy) + b.sh_blur + hcore.aq_max_i(0, b.sh_spread) + 12, 4)
+                new_pad := hcore.aq_sel_i(sh_has, hcore.aq_abs_i(sh_dy) + sh_blur + hcore.aq_max_i(0, sh_spread) + 12, 4)
+                b_pad = hcore.aq_max_i(b_pad, hcore.aq_max_i(old_pad, new_pad))
+                b.has_shadow = sh_has
+                b.sh_dx = sh_dx
+                b.sh_dy = sh_dy
+                b.sh_blur = sh_blur
+                b.sh_spread = sh_spread
+                b.sh_rgb = sh_rgb
+                b.sh_alpha = sh_alpha
+            }
+            by0 := lay.vp_top + d.br.tabs[ti].boxes[bi].y - sc_y - b_pad
+            by1 := lay.vp_top + d.br.tabs[ti].boxes[bi].y + d.br.tabs[ti].boxes[bi].h - sc_y + b_pad
+            if by0 < dy0 { dy0 = by0 }
+            if by1 > dy1 { dy1 = by1 }
+        }
+        if fg_s.len > 0 {
+            for li in 0:d.br.tabs[ti].lines.len {
+                if d.br.tabs[ti].lines[li].dom_nid != nid { -> }
+                d.br.tabs[ti].lines[li].fg = fg_rgb
+                d.br.tabs[ti].lines[li].has_fg = true
+                if d.br.tabs[ti].lines[li].spans.len == 1 {
+                    d.br.tabs[ti].lines[li].spans[0].fg = fg_rgb
+                    d.br.tabs[ti].lines[li].spans[0].has_fg = true
+                }
+                ly0 := lay.vp_top + d.br.tabs[ti].lines[li].y - sc_y - 2
+                ly1 := lay.vp_top + d.br.tabs[ti].lines[li].y + d.br.tabs[ti].lines[li].h - sc_y + 2
+                if ly0 < dy0 { dy0 = ly0 }
+                if ly1 > dy1 { dy1 = ly1 }
+            }
+        }
+        patched_nodes += 1
+    }
+    if patched_nodes == 0 { << false }
+    if d.br.tabs[ti].dom_html.len > 0 && d.br.tabs[ti].dom_html != "__LIVE_DOM__" {
+        d.br.tabs[ti].dom_html = hdom.js_dom_serialize(&d.br.tabs[ti].js_vm.dom)
+    }
+    br_build_tab_display_list($&d.br.tabs[ti])
+    hdom.js_dom_clear_dirty($&d.br.tabs[ti].js_vm.dom)
+    d.br.tabs[ti].js_vm.dom.dirty = false
+    d.br.paint_fast_hits += 1
+    if dy0 < dy1 {
+        cy0 := hcore.aq_clamp_i(dy0, lay.vp_top, lay.vp_bot)
+        cy1 := hcore.aq_clamp_i(dy1, lay.vp_top, lay.vp_bot)
+        if cy0 < cy1 {
+            d.br.paint_fast_y0 = cy0
+            d.br.paint_fast_y1 = cy1
+        }
+    }
+    if d.br.devtools_open { d.br_devtools_refresh_computed() }
+    << true
+}
+
 pub fn (d $&AqDesktop) browser_ensure_layout() {
     if d.br.tabs.len == 0 { << }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
@@ -1365,6 +1538,7 @@ pub fn (d $&AqDesktop) browser_ensure_layout() {
     vp_h := d.br_vp_h()
     if d.br.tabs[ti].layout_w != vw || d.br.tabs[ti].layout_h != vp_h || d.br.tabs[ti].layout_dark != dk || d.br.tabs[ti].layout_zoom != zp {
         br_apply_tab_layout(d, ti, vw, vp_h, false, false)
+        if d.br.devtools_open { d.br_devtools_refresh_computed() }
     }
 }
 
@@ -1817,7 +1991,22 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
         use_cache_eff = false
     } else if url == "horizon://downloads?clear=1" {
         _ := br_try_write_file(hnet.br_tmp_path("downloads.txt"), "")
+        $active_dl := []BrDownloadItem{}
+        for di in 0:d.br.dl_items.len {
+            it := &d.br.dl_items[di]
+            if it.status == 0 {
+                active_dl.push(BrDownloadItem{id: it.id, url: it.url + "", path: it.path + "", status: 0, bytes: it.bytes, err: it.err + ""})
+            }
+        }
+        d.br.dl_items = active_dl
         d.show_hud("Cleared downloads history")
+        url = "horizon://downloads"
+        use_cache_eff = false
+    } else if hcore.aq_starts_with(&url, "horizon://downloads?retry=") {
+        retry_u := br_decode_query_param(&url[26 : url.len])
+        if retry_u.len > 0 {
+            _ := d.browser_download_url(retry_u, "")
+        }
         url = "horizon://downloads"
         use_cache_eff = false
     } else if hcore.aq_starts_with(&url, "horizon://downloads?del=") {
@@ -1885,7 +2074,7 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
         if dec_add.len > 0 {
             norm_bm := hnet.br_normalize_input_url(&dec_add)
             if !d.br_is_bookmarked(&norm_bm) {
-                if d.br.user_bms.len >= 16 {
+                if d.br.user_bms.len >= 256 {
                     $nb := []string{}
                     for bi in 1:d.br.user_bms.len { nb.push(d.br.user_bms[bi] + "") }
                     d.br.user_bms = nb
@@ -1971,12 +2160,23 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
         } else {
             $nav_f := ""
             base_nav := hcore.br_split_frag(&url, $&nav_f)
+            if br_should_async_nav(d, &url) {
+                d.br_start_async_nav(ti, url + "", push_hist, use_cache_eff)
+                <<
+            }
+            d.br.tabs[ti].is_loading = false
+            d.br.tabs[ti].load_req_id = -1
+            d.br.tabs[ti].load_pending_url = ""
+            d.browser_stop_kinetic_scroll()
             $net_override := ""
             $ext_override := ""
+            $dl_override := ""
             if base_nav == "horizon://net" {
                 net_override = aq_default_net_html_ex(&d.br.net_log, &d.br.cookies, d.br.img_cache.len, &d.br.http_cache, d.br.net_rules.len, &d.br.tabs, d.br.offline_mode)
             } else if base_nav == "horizon://extensions" {
                 ext_override = aq_default_extensions_html(&d.br.extensions, &d.br.net_rules, &d.br.user_scripts, &d.br.user_styles, &d.br.routes)
+            } else if base_nav == "horizon://downloads" {
+                dl_override = aq_default_downloads_html_ex(&d.br.dl_items)
             }
             is_s := d.br.tabs[ti].is_source
             next_host := hcore.br_host_from_url(&url)
@@ -2015,11 +2215,11 @@ pub fn (d $&AqDesktop) browser_navigate_ex(raw_url string, push_hist bool, use_c
             off_nav := br_ref.offline_mode
             cua_nav := br_ref.custom_ua + ""
             $vm := hjs.js_vm_new_ex(url + "", &"", dm_nav, is_priv_nav)
-            if net_override.len > 0 || ext_override.len > 0 {
+            if net_override.len > 0 || ext_override.len > 0 || dl_override.len > 0 {
                 st = 200
                 ip = "xuos-internal"
-                fb_ttl = hcore.aq_sel_s(net_override.len > 0, "Network Diagnostics", "Extensions & Policies")
-                raw = hcore.aq_sel_s(net_override.len > 0, net_override, ext_override)
+                fb_ttl = hcore.aq_sel_s(net_override.len > 0, "Network Diagnostics", hcore.aq_sel_s(ext_override.len > 0, "Extensions & Policies", "Horizon Downloads"))
+                raw = hcore.aq_sel_s(net_override.len > 0, net_override, hcore.aq_sel_s(ext_override.len > 0, ext_override, dl_override))
                 pdark = hcore.br_detect_page_dark(&raw, &url, dm_nav)
                 dom_h = "__LIVE_DOM__"
                 $carry_u_n := []string{}

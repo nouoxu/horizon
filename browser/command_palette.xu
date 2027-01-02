@@ -161,6 +161,17 @@ pub fn (d &AqDesktop) br_palette_items(q &string) []PaletteItem {
         br_palette_push_if_match($&out, &ql, 2, pic, pg_names[pi] + "", pu + "", "", HZ_PAL_ACT_NAV, pu + "", -1)
     }
 
+    // 3.5. Extension Action Popups
+    for ei in 0:d.br.extensions.len {
+        if out.len >= 24 { <- }
+        ex := &d.br.extensions[ei]
+        if ex.enabled && ex.action_popup.len > 0 {
+            ep_title := hcore.aq_sel_s(ex.action_title.len > 0, ex.action_title + "", ex.name + "")
+            ep_sub := ex.name + " · " + hi18n.br_i18n_tr(&loc, "ext.open_popup")
+            br_palette_push_if_match($&out, &ql, 2, 0xE931, ep_title, ep_sub, "", HZ_PAL_ACT_NAV, ex.action_popup + "", -1)
+        }
+    }
+
     // 4. Bookmarks
     for bi in 0:d.br.user_bms.len {
         if out.len >= 24 { <- }
@@ -189,6 +200,7 @@ pub fn (d $&AqDesktop) br_palette_toggle() {
         d.br.chrome_menu_open = false
         d.br.ctx_menu_open = false
         d.br.site_info_open = false
+        d.br.ext_menu_open = false
         d.br.select_open = false
         d.br.url_focused = false
         d.br.url_sel_anchor = -1
@@ -331,17 +343,37 @@ pub fn ui_draw_command_palette(
     sr_s := hcore.br_encode_utf8(0xEA34)
     hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 16), f64(py + 15), 14.0, th.accent_brand, 245, false, &sr_s, px + 10, py + 8, px + 36, py + 38)
     $q_disp := d.br.cmd_palette_q + ""
-    q_empty := q_disp.len == 0
-    if q_empty {
-        q_disp = hi18n.br_i18n_tr(&loc_d, "pal.placeholder")
-    }
-    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 44), f64(py + 14), 13.0, hcore.aq_sel_i(q_empty, th.ink_muted, th.ink_primary), 255, false, &q_disp, px + 40, py + 8, px + pw - 62, py + 38)
-    if q_empty {
-        hgfx.aq_fill_rrect(base, f64(px + 40), f64(py + 14), 1.6, 16.0, 0.5, th.accent_brand, 255)
-    } else {
-        qw := int(hgfx.aq_text_width(fstack, atl, 13.0, &d.br.cmd_palette_q) + 0.5)
-        cx_p := hcore.aq_clamp_i(px + 44 + qw + 1, px + 44, px + pw - 64)
+    has_ime_cp := d.br.ime_composing && d.br.ime_preedit.len > 0
+    q_empty := q_disp.len == 0 && !has_ime_cp
+    if has_ime_cp {
+        $px_cp := f64(px + 44)
+        if q_disp.len > 0 {
+            px_cp = hgfx.aq_draw_text_span_clipped(base, fstack, atl, px_cp, f64(py + 14), 13.0, th.ink_primary, 255, false, &q_disp, px + 40, py + 8, px + pw - 62, py + 38)
+        }
+        ime_cp := d.br.ime_preedit + ""
+        ime_x0 := px_cp
+        px_cp = hgfx.aq_draw_text_span_clipped(base, fstack, atl, px_cp, f64(py + 14), 13.0, th.ink_primary, 255, false, &ime_cp, px + 40, py + 8, px + pw - 62, py + 38)
+        if px_cp > ime_x0 {
+            cul0 := hcore.aq_max_i(px + 40, int(ime_x0))
+            cul1 := hcore.aq_min_i(px + pw - 62, int(px_cp + 0.5))
+            if cul1 > cul0 {
+                hgfx.aq_fill_rrect(base, f64(cul0), f64(py + 30), f64(cul1 - cul0), 1.5, 0.5, th.accent_brand, 240)
+            }
+        }
+        cx_p := hcore.aq_clamp_i(int(px_cp + 0.5) + 1, px + 44, px + pw - 64)
         hgfx.aq_fill_rrect(base, f64(cx_p), f64(py + 14), 1.6, 16.0, 0.5, th.accent_brand, 255)
+    } else {
+        if q_empty {
+            q_disp = hi18n.br_i18n_tr(&loc_d, "pal.placeholder")
+        }
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 44), f64(py + 14), 13.0, hcore.aq_sel_i(q_empty, th.ink_muted, th.ink_primary), 255, false, &q_disp, px + 40, py + 8, px + pw - 62, py + 38)
+        if q_empty {
+            hgfx.aq_fill_rrect(base, f64(px + 40), f64(py + 14), 1.6, 16.0, 0.5, th.accent_brand, 255)
+        } else {
+            qw := int(hgfx.aq_text_width(fstack, atl, 13.0, &d.br.cmd_palette_q) + 0.5)
+            cx_p := hcore.aq_clamp_i(px + 44 + qw + 1, px + 44, px + pw - 64)
+            hgfx.aq_fill_rrect(base, f64(cx_p), f64(py + 14), 1.6, 16.0, 0.5, th.accent_brand, 255)
+        }
     }
     esc_hint := "ESC"
     esc_tw := int(hgfx.aq_text_width(fstack, atl, 9.5, &esc_hint) + 0.5)

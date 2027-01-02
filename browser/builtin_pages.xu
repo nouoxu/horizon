@@ -557,7 +557,12 @@ fn aq_default_extensions_html(
             st_cls := hcore.aq_sel_s(ex.enabled, "hz-badge hz-badge-ok", "hz-badge")
             st_lbl := hcore.br_tag_cls("span", st_cls, hcore.aq_sel_s(ex.enabled, hi18n.br_i18n_tr(&loc, "ext.enabled"), hi18n.br_i18n_tr(&loc, "ext.disabled")))
             tog_lbl := hcore.aq_sel_s(ex.enabled, hi18n.br_i18n_tr(&loc, "ext.disable"), hi18n.br_i18n_tr(&loc, "ext.enable"))
-            acts_e := hz_act_link("horizon://extensions?toggle=" + str(i), tog_lbl, false) +
+            $acts_e := ""
+            if ex.enabled && ex.action_popup.len > 0 {
+                acts_e = hz_act_link(ex.action_popup + "", hi18n.br_i18n_tr(&loc, "ext.open_popup"), false)
+            }
+            acts_e = acts_e +
+                hz_act_link("horizon://extensions?toggle=" + str(i), tog_lbl, false) +
                 hz_act_link("horizon://extensions?reload=" + str(i), hi18n.br_i18n_tr(&loc, "ext.reload"), false) +
                 hz_act_link("horizon://extensions?remove=" + str(i), hi18n.br_i18n_tr(&loc, "ext.remove"), true)
             ext_rows = ext_rows + hcore.br_tag("tr",
@@ -855,7 +860,17 @@ fn aq_default_history_html_ex(filter_raw &string) string {
     << hz_render_app_shell(hi18n.br_i18n_tr(&loc, "hist.title"), "history", hi18n.br_i18n_tr(&loc, "hist.h1"), hi18n.br_i18n_tr(&loc, "hist.lead"), actions, hist_body, "")
 }
 
-fn aq_default_downloads_html() string {
+pub fn br_format_dl_bytes(n int) string {
+    if n < 1024 { << str(hcore.aq_max_i(0, n)) + " B" }
+    if n < 1048576 {
+        tenths := (n * 10) / 1024
+        << str(tenths / 10) + "." + str(tenths % 10) + " KB"
+    }
+    tenths := (n * 10) / 1048576
+    << str(tenths / 10) + "." + str(tenths % 10) + " MB"
+}
+
+pub fn aq_default_downloads_html_ex(live_items &[]BrDownloadItem) string {
     raw_loc := hplat.locale_native_get()
     loc := hi18n.br_i18n_normalize_locale(&raw_loc)
     is_xuos := xu_target_os() == 6
@@ -868,6 +883,32 @@ fn aq_default_downloads_html() string {
         hcore.br_tag("th", hi18n.br_i18n_tr(&loc, "tbl.actions"))
     )
     $cnt := 0
+    $li_i := live_items.len - 1
+    while li_i >= 0 && cnt < 24 {
+        it := &live_items[li_i]
+        if it.status == 0 || it.status == 2 {
+            $badge := "Downloading..."
+            $l_acts := "-"
+            if it.status == 2 {
+                badge = "Failed"
+                if it.url.len > 0 {
+                    l_acts = hz_act_link("horizon://downloads?retry=" + it.url, "Retry", false)
+                }
+            }
+            $fp_l := it.path + ""
+            if fp_l.len == 0 { fp_l = "(pending)" }
+            $src_l := it.url + ""
+            if src_l.len == 0 { src_l = "-" }
+            rows = rows + hcore.br_tag("tr",
+                hcore.br_tag("td", hcore.br_tag_cls("span", "hz-mono", hcore.br_html_escape(&fp_l))) +
+                hcore.br_tag("td", hcore.br_tag_cls("span", "hz-url", hcore.br_html_escape(&src_l))) +
+                hcore.br_tag("td", hcore.br_tag_cls("span", "hz-muted", badge)) +
+                hcore.br_tag("td", l_acts)
+            )
+            cnt += 1
+        }
+        li_i -= 1
+    }
     if raw.len > 0 {
         lines := strings.split(&raw, "\n")
         $non_empty := []string{}
@@ -883,8 +924,14 @@ fn aq_default_downloads_html() string {
             $src := "-"
             $sz_s := "-"
             if parts.len >= 2 && parts[1].len > 0 { src = parts[1] + "" }
-            if parts.len >= 3 && parts[2].len > 0 { sz_s = parts[2] + " B" }
+            if parts.len >= 3 && parts[2].len > 0 { sz_s = br_format_dl_bytes(hcore.aq_parse_int(&parts[2])) }
             $acts := hz_act_link("file://" + fp, hi18n.br_i18n_tr(&loc, "hist.open"), false)
+            if src != "-" {
+                src_low := hcore.br_to_lower_ascii(&src)
+                if hcore.aq_starts_with(&src_low, "http://") || hcore.aq_starts_with(&src_low, "https://") {
+                    acts = acts + hz_act_link("horizon://downloads?retry=" + src, "Retry", false)
+                }
+            }
             if is_xuos {
                 acts = acts + hz_act_link("horizon://downloads?edit=" + fp, "Edit in Forge", false)
             }
@@ -901,6 +948,11 @@ fn aq_default_downloads_html() string {
         dl_body = hcore.br_tag("table", rows)
     }
     << hz_render_app_shell(hi18n.br_i18n_tr(&loc, "dl.title"), "downloads", hi18n.br_i18n_tr(&loc, "dl.h1"), hi18n.br_i18n_tr(&loc, "dl.lead"), actions, dl_body, "")
+}
+
+fn aq_default_downloads_html() string {
+    empty := []BrDownloadItem{}
+    << aq_default_downloads_html_ex(&empty)
 }
 
 fn aq_default_bookmarks_html() string {

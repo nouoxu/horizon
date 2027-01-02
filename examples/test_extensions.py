@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,11 +13,13 @@ import tempfile
 
 
 def run_cli(binary: str, args: list[str], timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "HORIZON_LOCALE": "en-US"}
     return subprocess.run(
         [binary, *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=env,
         timeout=timeout,
     )
 
@@ -38,6 +41,7 @@ class RpcClient:
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            env={**os.environ, "HORIZON_LOCALE": "en-US"},
             bufsize=1,
         )
         self._next_id = 1

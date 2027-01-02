@@ -10,10 +10,13 @@ hnet #"github.com/nouoxu/horizon/net"
 hstyle #"github.com/nouoxu/horizon/style"
 hjs #"github.com/nouoxu/horizon/js"
 hengine #"github.com/nouoxu/horizon/engine"
+#math
 #strings
+#ui/widgets
 
 pub fn (d $&AqDesktop) browser_on_mouse_up_ex(mx int, my int, rel_btn int, mods int) bool {
     d.br.sb_drag = false
+    d.br.devtools_resize_drag = false
     d.br.tab_drag_idx = -1
     if d.br.url_drag {
         d.br.url_drag = false
@@ -28,7 +31,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_up_ex(mx int, my int, rel_btn int, mods 
         d.br.dom_iframe_idx = -1
         << false
     }
-    if d.br.cmd_palette_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.select_open || d.br.alert_open {
+    if d.br.cmd_palette_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.ext_menu_open || d.br.select_open || d.br.alert_open {
         << false
     }
     $changed := false
@@ -143,7 +146,7 @@ fn br_find_scroll_box_for_nid(t &AqBrowserTab, nid int) int {
 pub fn (d $&AqDesktop) browser_on_wheel_at(mx int, my int, dz int, mods int) bool {
     w := d.wins[5]
     // Layer 1: Top-level modal chrome popups block wheel completely
-    if d.br.alert_open || d.br.cmd_palette_open || d.br.ctx_menu_open || d.br.chrome_menu_open || d.br.site_info_open {
+    if d.br.alert_open || d.br.cmd_palette_open || d.br.ctx_menu_open || d.br.chrome_menu_open || d.br.site_info_open || d.br.ext_menu_open {
         << true
     }
     if d.br.select_open {
@@ -215,8 +218,21 @@ pub fn (d $&AqDesktop) browser_on_wheel_at(mx int, my int, dz int, mods int) boo
         }
     }
 
-    // Layer 3: Chrome strips outside the document viewport do not scroll the page
+    // Layer 3: Horizontal scroll on overflowing tab strip; other chrome strips don't scroll page
     lay_w := d.br_chrome_layout()
+    if mx >= 0 && my >= w.y && my < lay_w.nav_y {
+        li_w := br_tab_left_inset_for(&d.win_ctrl_policy)
+        max_ts := br_tab_strip_max_scroll(&d.br.tabs, w.x, w.w, li_w)
+        if max_ts > 0 {
+            next_ts := hcore.aq_clamp_i(d.br.tab_scroll_x - dz * 72, 0, max_ts)
+            if next_ts != d.br.tab_scroll_x {
+                d.br.tab_scroll_x = next_ts
+                d.invalidate_win_band(5, w.y, lay_w.nav_y + 2)
+            }
+            << true
+        }
+        << false
+    }
     vp_top := lay_w.vp_top
     vp_bot := lay_w.vp_bot
     if mx >= 0 && my >= 0 && (mx < w.x + 8 || mx >= w.x + w.w || my < vp_top || my >= vp_bot) {
@@ -395,6 +411,326 @@ pub fn (d $&AqDesktop) browser_on_wheel_at(mx int, my int, dz int, mods int) boo
 pub fn (d $&AqDesktop) browser_on_wheel(dz int) bool {
     << d.browser_on_wheel_at(d.br.last_doc_mx, d.br.last_doc_my, dz, 0)
 }
+
+pub fn (br &AqBrowserState) has_kinetic_scroll() bool {
+    << math.abs(br.scroll_vel_y) >= 0.25
+}
+
+pub fn (d $&AqDesktop) browser_stop_kinetic_scroll() {
+    d.br.scroll_vel_y = 0.0
+    d.br.scroll_frac_y = 0.0
+    d.br.scroll_target_nid = -1
+}
+
+fn (d $&AqDesktop) br_apply_scroll_px(ti int, target_nid int, step_px int, vp_top int, vp_bot int, vp_h int) bool {
+    if step_px == 0 || ti < 0 || ti >= d.br.tabs.len { << false }
+    if target_nid >= 0 {
+        use_live := br_tab_use_live_dom(&d.br.tabs[ti])
+        has_xjs_nids := !use_live && d.br.tabs[ti].css_cache.dom.body_id >= 0 && d.br.tabs[ti].css_cache.dom.body_id < d.br.tabs[ti].css_cache.dom.nodes.len && hdom.js_dom_get_attr(&d.br.tabs[ti].css_cache.dom, d.br.tabs[ti].css_cache.dom.body_id, "data-xjs-nid").len > 0
+        bi := br_find_scroll_box_for_nid(&d.br.tabs[ti], target_nid)
+        cur_vm := br_lay_to_vm_nid(&d.br.tabs[ti], use_live, has_xjs_nids, target_nid)
+        if bi >= 0 && d.br.tabs[ti].boxes[bi].scroll_y_able && d.br.tabs[ti].boxes[bi].scroll_max_y > 0 {
+            bx_max := d.br.tabs[ti].boxes[bi].scroll_max_y
+            $old_st := hcore.aq_clamp_i(d.br.tabs[ti].boxes[bi].scroll_top, 0, bx_max)
+            if cur_vm >= 0 && cur_vm < d.br.tabs[ti].js_vm.dom.nodes.len {
+                old_st = hcore.aq_clamp_i(d.br.tabs[ti].js_vm.dom.nodes[cur_vm].scroll_top, 0, bx_max)
+            }
+            new_st := hcore.aq_clamp_i(old_st + step_px, 0, bx_max)
+            if new_st != old_st {
+                if cur_vm >= 0 && cur_vm < d.br.tabs[ti].js_vm.dom.nodes.len {
+                    d.br.tabs[ti].js_vm.dom.nodes[cur_vm].scroll_top = new_st
+                }
+                if !use_live && target_nid < d.br.tabs[ti].css_cache.dom.nodes.len {
+                    d.br.tabs[ti].css_cache.dom.nodes[target_nid].scroll_top = new_st
+                }
+                $has_sc_ev := false
+                if cur_vm >= 0 && cur_vm < d.br.tabs[ti].js_vm.dom.nodes.len {
+                    for sei in 0:d.br.tabs[ti].js_vm.dom.nodes[cur_vm].ev_names.len {
+                        if d.br.tabs[ti].js_vm.dom.nodes[cur_vm].ev_names[sei] == "scroll" {
+                            has_sc_ev = true
+                            <-
+                        }
+                    }
+                }
+                _ := hengine.eng_scroll_container_inplace($&d.br.tabs[ti].boxes, bi, new_st)
+                if has_sc_ev {
+                    tab_sc := $&d.br.tabs[ti]
+                    tab_sc.js_vm.dom.dirty = false
+                    _ := hjs.js_dispatch_event($&tab_sc.js_vm, cur_vm, "scroll", "")
+                }
+                if d.br_sync_tab_after_js(ti) {
+                    d.browser_ensure_layout()
+                }
+                d.invalidate_win_band(5, vp_top, vp_bot)
+                << true
+            }
+        }
+        << false
+    }
+    if d.br_tab_has_modal_overlay(ti) { << false }
+    max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+    old_sc := d.br.tabs[ti].scroll_y
+    ns := hcore.aq_clamp_i(old_sc + step_px, 0, max_sc)
+    if ns != old_sc {
+        d.br.tabs[ti].scroll_y = ns
+        d.br.scroll_blit_dy += (ns - old_sc)
+        if true {
+            tab_ws := $&d.br.tabs[ti]
+            scx := tab_ws.js_vm.scroll_x
+            hjs.js_set_scroll_pos($&tab_ws.js_vm, scx, ns)
+            hjs.js_dispatch_scroll_event($&tab_ws.js_vm)
+        }
+        d.invalidate_win_band(5, vp_top, vp_bot)
+        << true
+    }
+    << false
+}
+
+pub fn (d $&AqDesktop) browser_on_wheel_px_at(mx int, my int, dy_q4 int, mods int) bool {
+    if dy_q4 == 0 { << false }
+    w := d.wins[5]
+    // Layer 1: Top-level modal chrome popups block wheel completely
+    if d.br.alert_open || d.br.cmd_palette_open || d.br.ctx_menu_open || d.br.chrome_menu_open || d.br.site_info_open || d.br.ext_menu_open {
+        << true
+    }
+    if d.br.select_open || d.br.url_focused || d.br.find_open || (d.br.devtools_open && d.br.tabs.len > 0) {
+        lay_ov := d.br_chrome_layout()
+        $over_ov := d.br.select_open
+        if !over_ov && d.br.url_focused {
+            $ox := 0
+            $oy := 0
+            $ow := 0
+            $oh := 0
+            if d.br_omnibox_dropdown_rect($&ox, $&oy, $&ow, $&oh) > 0 {
+                over_ov = mx < 0 || my < 0 || (mx >= ox && mx <= ox + ow && my >= w.y + 40 && my <= oy + oh)
+            }
+        }
+        if !over_ov && d.br.find_open {
+            $fx := 0
+            $fy := 0
+            $fw := 0
+            $fh := 0
+            d.br_find_bar_rect_ex($&fx, $&fy, $&fw, $&fh)
+            over_ov = mx >= fx && mx <= fx + fw && my >= fy && my <= fy + fh
+        }
+        if !over_ov && d.br.devtools_open && d.br.tabs.len > 0 {
+            $dx := 0
+            $dy := 0
+            $dw := 0
+            $dh := 0
+            d.br_devtools_rect_ex($&dx, $&dy, $&dw, $&dh)
+            over_ov = mx >= dx && mx <= dx + dw && my >= dy && my <= dy + dh
+        }
+        _ := lay_ov
+        if over_ov {
+            d.br.scroll_frac_y += f64(dy_q4) / (54.0 * 16.0)
+            dz_ov := int(d.br.scroll_frac_y)
+            if dz_ov != 0 {
+                d.br.scroll_frac_y -= f64(dz_ov)
+                << d.browser_on_wheel_at(mx, my, dz_ov, mods)
+            }
+            << true
+        }
+    }
+
+    lay_w := d.br_chrome_layout()
+    if mx >= 0 && my >= w.y && my < lay_w.nav_y {
+        li_w := br_tab_left_inset_for(&d.win_ctrl_policy)
+        max_ts := br_tab_strip_max_scroll(&d.br.tabs, w.x, w.w, li_w)
+        if max_ts > 0 {
+            next_ts := hcore.aq_clamp_i(d.br.tab_scroll_x - int(f64(dy_q4) / 16.0), 0, max_ts)
+            if next_ts != d.br.tab_scroll_x {
+                d.br.tab_scroll_x = next_ts
+                d.invalidate_win_band(5, w.y, lay_w.nav_y + 2)
+            }
+            << true
+        }
+        << false
+    }
+    vp_top := lay_w.vp_top
+    vp_bot := lay_w.vp_bot
+    if mx >= 0 && my >= 0 && (mx < w.x + 8 || mx >= w.x + w.w || my < vp_top || my >= vp_bot) {
+        << false
+    }
+    if d.br.tabs.len == 0 { << false }
+    d.browser_ensure_layout()
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    raw_px := -f64(dy_q4) / 16.0
+    if mx >= 0 && my >= 0 {
+        $wr := 0
+        $wc := 0
+        $whref := ""
+        w_hit := d.br_hit_doc_pos(mx, my, $&wr, $&wc, $&whref)
+        if w_hit && hcore.aq_starts_with(&whref, "xjs-iframe:") {
+            $nid_if_w := -1
+            $lx_if_w := 0
+            $ly_if_w := 0
+            $cw_if_w := 300
+            $ch_if_w := 150
+            br_parse_xjs_target_parts(&whref[11:whref.len], $&nid_if_w, $&lx_if_w, $&ly_if_w, $&cw_if_w, $&ch_if_w, 300, 150)
+            ifi_w := br_find_iframe_by_nid(&d.br.tabs[ti], nid_if_w)
+            if ifi_w >= 0 {
+                $ix_w := 0
+                $iy_w := 0
+                $iw_w := 0
+                $ih_w := 0
+                if br_iframe_screen_rect(&d.br.tabs[ti], w.x, vp_top, ifi_w, $&ix_w, $&iy_w, $&iw_w, $&ih_w) {
+                    _ := d.br.tabs[ti].iframes[ifi_w].wv.send_wheel(mx - ix_w, my - iy_w, 0, int(raw_px))
+                    wy0 := hcore.aq_clamp_i(iy_w - 2, vp_top, vp_bot)
+                    wy1 := hcore.aq_clamp_i(iy_w + ih_w + 2, vp_top, vp_bot)
+                    if wy1 > wy0 { d.invalidate_win_band(5, wy0, wy1) }
+                    << true
+                }
+            }
+        }
+        if w_hit && hcore.aq_starts_with(&whref, "xjs-canvas:") {
+            $nid_cv := -1
+            $lx_cv := 0
+            $ly_cv := 0
+            $cw_cv := 640
+            $ch_cv := 360
+            br_parse_xjs_target_parts(&whref[11:whref.len], $&nid_cv, $&lx_cv, $&ly_cv, $&cw_cv, $&ch_cv, 640, 360)
+            if nid_cv >= 0 {
+                $prevented_w := false
+                if true {
+                    tab_w := $&d.br.tabs[ti]
+                    tab_w.js_vm.dom.dirty = false
+                    hjs.js_set_dom_rect($&tab_w.js_vm, nid_cv, 0, 0, cw_cv, ch_cv)
+                    prevented_w = hjs.js_dispatch_wheel_event($&tab_w.js_vm, nid_cv, f64(lx_cv), f64(ly_cv), 0.0, raw_px, mods)
+                    _ := hjs.js_drain_timers_budget($&tab_w.js_vm, 16.0, 16)
+                    hjs.js_tick_raf($&tab_w.js_vm, 2)
+                }
+                $cv_dirty_w := false
+                for cci in 0:d.br.tabs[ti].js_vm.canvases.len {
+                    if d.br.tabs[ti].js_vm.canvases[cci].dirty {
+                        cv_dirty_w = true
+                        <-
+                    }
+                }
+                dom_ch_w := d.br_sync_tab_after_js(ti)
+                if dom_ch_w {
+                    d.invalidate_win_band(5, vp_top, vp_bot)
+                } else if cv_dirty_w {
+                    wy0 := hcore.aq_clamp_i(my - ly_cv - 4, vp_top, vp_bot)
+                    wy1 := hcore.aq_clamp_i(my - ly_cv + ch_cv + 4, vp_top, vp_bot)
+                    if wy1 > wy0 { d.invalidate_win_band(5, wy0, wy1) }
+                }
+                if prevented_w { << true }
+            }
+        }
+    }
+
+    dlg_top := d.br_top_open_dialog_nid(ti)
+    hit_nid := hcore.aq_sel_i(mx >= 0 && my >= 0, d.br_hit_dom_nid(mx, my), -1)
+    use_live := br_tab_use_live_dom(&d.br.tabs[ti])
+    has_xjs_nids := !use_live && d.br.tabs[ti].css_cache.dom.body_id >= 0 && d.br.tabs[ti].css_cache.dom.body_id < d.br.tabs[ti].css_cache.dom.nodes.len && hdom.js_dom_get_attr(&d.br.tabs[ti].css_cache.dom, d.br.tabs[ti].css_cache.dom.body_id, "data-xjs-nid").len > 0
+    hit_vm_nid := br_lay_to_vm_nid(&d.br.tabs[ti], use_live, has_xjs_nids, hit_nid)
+    if hjs.js_vm_has_wheel_listener(&d.br.tabs[ti].js_vm, hcore.aq_max_i(0, hit_vm_nid)) {
+        $prev_dw := false
+        vp_xw := hcore.aq_sel_f(mx >= 0, f64(mx - (w.x + 8)), 0.0)
+        vp_yw := hcore.aq_sel_f(my >= 0, f64(my - vp_top), 0.0)
+        pg_yw := vp_yw + f64(d.br.tabs[ti].scroll_y)
+        wtgt := hcore.aq_sel_i(hit_vm_nid >= 0, hit_vm_nid, 0)
+        if true {
+            tab_dw := $&d.br.tabs[ti]
+            tab_dw.js_vm.dom.dirty = false
+            prev_dw = hjs.js_dispatch_wheel_event_vp($&tab_dw.js_vm, wtgt, vp_xw, vp_yw, vp_xw, pg_yw, 0.0, raw_px, mods)
+            _ := hjs.js_drain_timers_budget($&tab_dw.js_vm, 16.0, 16)
+        }
+        if d.br_sync_tab_after_js(ti) {
+            d.browser_ensure_layout()
+            d.invalidate_win_band(5, vp_top, vp_bot)
+        }
+        if prev_dw { << true }
+    }
+
+    $target_nid := -1
+    $cur_lay := hit_nid
+    lay_nodes_len := hcore.aq_sel_i(use_live, d.br.tabs[ti].js_vm.dom.nodes.len, d.br.tabs[ti].css_cache.dom.nodes.len)
+    for _ in 0:64 {
+        if cur_lay < 0 || cur_lay >= lay_nodes_len { <- }
+        bi := br_find_scroll_box_for_nid(&d.br.tabs[ti], cur_lay)
+        cur_vm := br_lay_to_vm_nid(&d.br.tabs[ti], use_live, has_xjs_nids, cur_lay)
+        if bi >= 0 {
+            bx_able := d.br.tabs[ti].boxes[bi].scroll_y_able
+            bx_max := d.br.tabs[ti].boxes[bi].scroll_max_y
+            bx_contain := d.br.tabs[ti].boxes[bi].overscroll_contain
+            if bx_able && bx_max > 0 {
+                $cur_st := hcore.aq_clamp_i(d.br.tabs[ti].boxes[bi].scroll_top, 0, bx_max)
+                if cur_vm >= 0 && cur_vm < d.br.tabs[ti].js_vm.dom.nodes.len {
+                    cur_st = hcore.aq_clamp_i(d.br.tabs[ti].js_vm.dom.nodes[cur_vm].scroll_top, 0, bx_max)
+                }
+                can_move := (raw_px > 0.0 && cur_st < bx_max) || (raw_px < 0.0 && cur_st > 0)
+                if can_move {
+                    target_nid = cur_lay
+                    <-
+                }
+                if bx_contain { << true }
+            } else if bx_contain {
+                << true
+            }
+        }
+        if dlg_top >= 0 && cur_vm == dlg_top { << true }
+        if use_live {
+            cur_lay = d.br.tabs[ti].js_vm.dom.nodes[cur_lay].parent
+        } else {
+            cur_lay = d.br.tabs[ti].css_cache.dom.nodes[cur_lay].parent
+        }
+    }
+
+    if d.br.scroll_target_nid != target_nid || (d.br.scroll_vel_y * raw_px < 0.0) {
+        d.br.scroll_vel_y = 0.0
+        d.br.scroll_frac_y = 0.0
+        d.br.scroll_target_nid = target_nid
+    }
+    tot := raw_px + d.br.scroll_frac_y
+    step_px := int(tot)
+    d.br.scroll_frac_y = tot - f64(step_px)
+    d.br.scroll_vel_y = hcore.aq_clamp_f(d.br.scroll_vel_y * 0.55 + raw_px * 0.45, -180.0, 180.0)
+    if step_px == 0 {
+        << d.br.has_kinetic_scroll()
+    }
+    moved := d.br_apply_scroll_px(ti, target_nid, step_px, vp_top, vp_bot, lay_w.vp_h)
+    if !moved {
+        d.br.scroll_vel_y = 0.0
+        d.br.scroll_frac_y = 0.0
+    }
+    << moved || d.br.has_kinetic_scroll()
+}
+
+pub fn (d $&AqDesktop) browser_tick_kinetic_scroll(dt_ms int) bool {
+    if math.abs(d.br.scroll_vel_y) < 0.25 {
+        d.br.scroll_vel_y = 0.0
+        d.br.scroll_frac_y = 0.0
+        d.br.scroll_target_nid = -1
+        << false
+    }
+    if d.br.tabs.len == 0 || d.br.alert_open || d.br.cmd_palette_open || d.br.ctx_menu_open || d.br.chrome_menu_open || d.br.site_info_open || d.br.ext_menu_open || d.br.select_open {
+        d.browser_stop_kinetic_scroll()
+        << false
+    }
+    dt_scale := f64(hcore.aq_clamp_i(dt_ms, 1, 50)) / 16.0
+    step_f := d.br.scroll_vel_y * dt_scale + d.br.scroll_frac_y
+    step_px := int(step_f)
+    d.br.scroll_frac_y = step_f - f64(step_px)
+    $moved := false
+    if step_px != 0 {
+        lay_w := d.br_chrome_layout()
+        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        moved = d.br_apply_scroll_px(ti, d.br.scroll_target_nid, step_px, lay_w.vp_top, lay_w.vp_bot, lay_w.vp_h)
+        if !moved {
+            d.browser_stop_kinetic_scroll()
+            << false
+        }
+    }
+    d.br.scroll_vel_y *= math.pow_f64(0.90, dt_scale)
+    if math.abs(d.br.scroll_vel_y) < 0.25 {
+        d.br.scroll_vel_y = 0.0
+        d.br.scroll_frac_y = 0.0
+        d.br.scroll_target_nid = -1
+    }
+    << moved
+}
 fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int, handled $&bool) int {
     w := d.wins[5]
     wx := w.x
@@ -411,7 +747,7 @@ fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int
         d.br.dom_canvas_drag = false
         d.br.drag_sel = false
         _ := d.br_clear_page_hover(mods)
-        if (mx >= ax + 10 && mx <= ax + 32 && my >= ay + 8 && my <= ay + 30) ||
+        if widgets.modal_close_hit_ex(ax + 10, ay + 8, mx, my, d.wc_touch.is_touch_mode()) ||
            (mx >= ax + aw - 88 && mx <= ax + aw - 14 && my >= ay + ah - 36 && my <= ay + ah - 12) {
             d.br.alert_open = false
             d.invalidate_win_content(5)
@@ -533,6 +869,54 @@ fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int
         << 1
     }
 
+    if d.br.ext_menu_open {
+        $ex_x := 0
+        $ex_y := 0
+        $ex_w := 0
+        $ex_h := 0
+        d.br_ext_menu_rect_ex($&ex_x, $&ex_y, $&ex_w, $&ex_h)
+        d.br.overlay_pointer_down = true
+        d.br.dom_canvas_drag = false
+        d.br.drag_sel = false
+        _ := d.br_clear_page_hover(mods)
+        if mx >= ex_x && mx <= ex_x + ex_w && my >= ex_y && my <= ex_y + ex_h {
+            vis_n := hcore.aq_min_i(6, d.br.extensions.len)
+            for ei in 0:vis_n {
+                ry := ex_y + 38 + ei * 30
+                if my >= ry && my < ry + 26 {
+                    has_pop := d.br.extensions[ei].enabled && d.br.extensions[ei].action_popup.len > 0
+                    if has_pop && mx >= ex_x + ex_w - 108 && mx < ex_x + ex_w - 58 {
+                        pop_u := d.br.extensions[ei].action_popup + ""
+                        d.br.ext_menu_open = false
+                        d.browser_navigate(pop_u, true)
+                        << 1
+                    }
+                    if mx >= ex_x + ex_w - 52 && mx <= ex_x + ex_w - 10 {
+                        en_name := d.br.extensions[ei].name + ""
+                        en_hud := d.br.extensions[ei].name + ""
+                        next_en := !d.br.extensions[ei].enabled
+                        $ext_err := ""
+                        _ := hengine.eng_ext_set_enabled($&d.br.extensions, $&d.br.net_rules, $&d.br.user_scripts, $&d.br.user_styles, $&d.br.routes, true, $&d.br.img_cache, en_name, next_en, $&ext_err)
+                        d.show_hud(hcore.aq_sel_s(ext_err.len > 0, ext_err, en_hud + hcore.aq_sel_s(next_en, " enabled", " disabled")))
+                        d.invalidate_win_content(5)
+                        << 1
+                    }
+                }
+            }
+            fy_e := ex_y + ex_h - 32
+            if mx >= ex_x + 12 && mx <= ex_x + ex_w - 12 && my >= fy_e && my <= fy_e + 24 {
+                d.br.ext_menu_open = false
+                d.browser_navigate("horizon://extensions", true)
+                << 1
+            }
+            d.invalidate_win_content(5)
+            << 1
+        }
+        d.br.ext_menu_open = false
+        d.invalidate_win_content(5)
+        << 1
+    }
+
     if d.br.site_info_open {
         $sx := 0
         $sy := 0
@@ -648,9 +1032,10 @@ fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int
         $s_tags := []string{}
         d.br_omnibox_suggestions($&s_urls, $&s_tags)
         if s_urls.len > 0 {
-            dd_x := wx + 134
-            dd_w := hcore.aq_max_i(160, ww - 210)
-            dd_y := wy + 69
+            lay_dd := d.br_chrome_layout()
+            dd_x := lay_dd.ub_x
+            dd_w := lay_dd.ub_w
+            dd_y := lay_dd.nav_y + lay_dd.nav_h - 3
             dd_h := 8 + s_urls.len * 24
             if mx >= dd_x && mx <= dd_x + dd_w && my >= dd_y && my <= dd_y + dd_h {
                 d.br.overlay_pointer_down = true
@@ -659,12 +1044,8 @@ fn (d $&AqDesktop) br_mouse_down_overlays(mx int, my int, mods int, btn_mask int
                 si := (my - dd_y - 4) / 24
                 if my >= dd_y + 4 && si >= 0 && si < s_urls.len {
                     target := s_urls[si] + ""
-                    d.br.url_focused = false
-                    d.br.url_sel_anchor = -1
-                    d.br.url_drag = false
-                    d.br.url_scroll_x = 0
-                    d.br.omni_sel = -1
-                    d.browser_navigate(target, true)
+                    raw_q := d.br.url_buf + ""
+                    d.br_omnibox_commit(target, raw_q, false)
                 }
                 << 1
             }
@@ -680,43 +1061,54 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
     wy := w.y
     ww := w.w
     *handled = true
-    if my <= wy + 38 {
+    if my <= wy + 46 {
         lay_ab := d.br_chrome_layout()
-        if my >= wy + 6 && my <= wy + 35 && mx >= lay_ab.b_about_x && mx <= lay_ab.b_about_x + 28 {
+        if my >= wy + 8 && my <= wy + 43 && mx >= lay_ab.b_about_x && mx <= lay_ab.b_about_x + 28 {
             d.browser_navigate("horizon://about", true)
             << 1
         }
         left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
-        if (btn_mask & 2) != 0 && my >= wy + 6 && my <= wy + 35 && mx >= wx + left_inset {
+        strip_x0 := wx + left_inset
+        strip_max_r := br_tab_strip_max_r(wx, ww)
+        tab_sc := d.br.tab_scroll_x
+        if (btn_mask & 2) != 0 && my >= wy + 8 && my <= wy + 43 && mx >= strip_x0 && mx < strip_max_r {
             for ti in 0:d.br.tabs.len {
-                $tx := 0
+                $raw_tx := 0
                 $tw := 0
-                br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
-                if mx >= tx && mx <= tx + tw {
+                br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&raw_tx, $&tw)
+                tx := raw_tx - tab_sc
+                if tx + tw <= strip_x0 || tx >= strip_max_r { -> }
+                if mx >= hcore.aq_max_i(strip_x0, tx) && mx < hcore.aq_min_i(strip_max_r, tx + tw) {
                     d.br_open_ctx_menu(2, mx, my, ti, "", -1)
                     << 1
                 }
             }
         }
-        if my >= wy + 6 && my <= wy + 35 && mx >= wx + left_inset {
-            for ti in 0:d.br.tabs.len {
-                $tx := 0
-                $tw := 0
-                br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
-                if mx >= tx && mx <= tx + tw {
-                    if !d.br.tabs[ti].pinned && mx >= tx + tw - 24 {
-                        d.browser_close_tab(ti)
-                    } else {
-                        d.browser_switch_tab(ti)
-                        if (btn_mask & 1) != 0 && d.br.tabs.len > 1 {
-                            d.br.tab_drag_idx = ti
-                            d.br.tab_drag_start_x = mx
+        if my >= wy + 8 && my <= wy + 43 && mx >= strip_x0 {
+            if mx < strip_max_r {
+                for ti in 0:d.br.tabs.len {
+                    $raw_tx := 0
+                    $tw := 0
+                    br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&raw_tx, $&tw)
+                    tx := raw_tx - tab_sc
+                    if tx + tw <= strip_x0 || tx >= strip_max_r { -> }
+                    if mx >= hcore.aq_max_i(strip_x0, tx) && mx < hcore.aq_min_i(strip_max_r, tx + tw) {
+                        if !d.br.tabs[ti].pinned && tw >= 72 && (d.br.tabs[ti].is_muted || br_tab_is_playing_audio(&d.br.tabs[ti])) && mx >= tx + tw - 37 && mx < tx + tw - 23 {
+                            d.browser_toggle_mute_tab(ti)
+                        } else if !d.br.tabs[ti].pinned && mx >= tx + tw - 24 {
+                            d.browser_close_tab(ti)
+                        } else {
+                            d.browser_switch_tab(ti)
+                            if (btn_mask & 1) != 0 && d.br.tabs.len > 1 {
+                                d.br.tab_drag_idx = ti
+                                d.br.tab_drag_start_x = mx
+                            }
                         }
+                        << 1
                     }
-                    << 1
                 }
             }
-            plus_x := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, left_inset) + 2
+            plus_x := br_tab_plus_x_for(&d.br.tabs, wx, ww, left_inset, tab_sc)
             if mx >= plus_x && mx <= plus_x + 26 {
                 d.browser_new_tab("horizon://home")
                 << 1
@@ -740,8 +1132,8 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
         << 2
     }
 
-    if my < wy + 74 {
-        if my >= wy + 42 && my <= wy + 68 {
+    if my < wy + 82 {
+        if my >= wy + 50 && my <= wy + 76 {
             if mx >= wx + 10 && mx <= wx + 36 {
                 if (btn_mask & 2) != 0 {
                     if d.br.tabs.len > 0 {
@@ -791,7 +1183,11 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
                 << 1
             }
             if mx >= wx + 70 && mx <= wx + 96 {
-                d.browser_reload()
+                if d.br.tabs.len > 0 && d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].is_loading {
+                    _ := d.browser_stop_loading()
+                } else {
+                    d.browser_reload()
+                }
                 << 1
             }
             if mx >= wx + 100 && mx <= wx + 126 {
@@ -812,6 +1208,7 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
             if mx >= lay_md.badge_x0 && mx <= lay_md.badge_x1 {
                 d.br.chrome_menu_open = false
                 d.br.ctx_menu_open = false
+                d.br.ext_menu_open = false
                 d.br.url_focused = false
                 d.br.url_sel_anchor = -1
                 d.br.url_drag = false
@@ -831,6 +1228,7 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
                 d.br.chrome_menu_open = false
                 d.br.ctx_menu_open = false
                 d.br.site_info_open = false
+                d.br.ext_menu_open = false
                 d.br.select_open = false
                 d.br_refresh_history_cache()
                 d.br.url_focused = true
@@ -859,14 +1257,33 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
                 d.invalidate_win_content(5)
                 << 1
             }
+            if lay_md.has_ext_btn && mx >= lay_md.b_ext_x && mx <= lay_md.b_ext_x + lay_md.btn_w {
+                d.br.ext_menu_open = !d.br.ext_menu_open
+                d.br.chrome_menu_open = false
+                d.br.site_info_open = false
+                d.br.ctx_menu_open = false
+                d.br.select_open = false
+                d.br.url_focused = false
+                d.br.url_sel_anchor = -1
+                d.br.url_drag = false
+                d.br.url_scroll_x = 0
+                d.br.overlay_pointer_down = true
+                d.br.dom_canvas_drag = false
+                d.br.drag_sel = false
+                if d.br.ext_menu_open { _ := d.br_clear_page_hover(mods) }
+                d.invalidate_win_content(5)
+                << 1
+            }
             if mx >= lay_md.b_aux_x && mx <= lay_md.b_aux_x + lay_md.btn_w {
                 d.br.chrome_menu_open = false
+                d.br.ext_menu_open = false
                 d.br_palette_toggle()
                 << 1
             }
             if mx >= lay_md.b_menu_x && mx <= lay_md.b_menu_x + lay_md.btn_w {
                 d.br.chrome_menu_open = !d.br.chrome_menu_open
                 d.br.site_info_open = false
+                d.br.ext_menu_open = false
                 d.br.select_open = false
                 d.br.url_focused = false
                 d.br.url_sel_anchor = -1
@@ -903,6 +1320,12 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
         $dt_w := 0
         $dt_h := 0
         d.br_devtools_rect_ex($&dt_x, $&dt_y, $&dt_w, $&dt_h)
+        if mx >= dt_x && mx <= dt_x + dt_w && my >= dt_y - 3 && my <= dt_y + 4 {
+            d.br.devtools_resize_drag = true
+            d.br.dom_canvas_drag = false
+            d.br.drag_sel = false
+            << 1
+        }
         if mx >= dt_x && mx <= dt_x + dt_w && my >= dt_y && my <= dt_y + dt_h {
             d.br.overlay_pointer_down = true
             d.br.dom_canvas_drag = false
@@ -910,6 +1333,7 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
             if my <= dt_y + 24 {
                 if mx >= dt_x + dt_w - 26 {
                     d.br.devtools_open = false
+                    d.br.devtools_pick_mode = false
                     d.br.devtools_focused = false
                     d.invalidate_win_content(5)
                     << 1
@@ -938,6 +1362,12 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
                     d.br.devtools_focused = false
                     d.browser_navigate("horizon://net", true)
                     << 1
+                } else if mx >= dt_x + dt_w - 166 && mx < dt_x + dt_w - 126 {
+                    d.br.devtools_pick_mode = !d.br.devtools_pick_mode
+                    d.br.devtools_focused = false
+                    d.show_hud(hcore.aq_sel_s(d.br.devtools_pick_mode, "Element picker enabled (Esc to cancel)", "Element picker cancelled"))
+                    d.invalidate_win_content(5)
+                    << 1
                 } else if mx >= dt_x + 74 && mx < dt_x + 132 {
                     d.br.devtools_tab = 0
                     d.br.devtools_scroll = 0
@@ -958,6 +1388,12 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
                     d.br.devtools_scroll = 0
                     d.invalidate_win_content(5)
                     << 1
+                } else if mx >= dt_x + 302 && mx < dt_x + 358 {
+                    d.br.devtools_tab = 4
+                    d.br.devtools_scroll = 0
+                    d.br_devtools_refresh_computed()
+                    d.invalidate_win_content(5)
+                    << 1
                 }
             } else if my >= dt_y + dt_h - 28 {
                 d.br.devtools_focused = true
@@ -970,35 +1406,42 @@ fn (d $&AqDesktop) br_mouse_down_devtools_and_find(mx int, my int, mods int, btn
             } else if d.br.devtools_tab == 1 && my >= dt_y + 44 && my < dt_y + dt_h - 30 {
                 split_x_c := dt_x + (dt_w * 56) / 100
                 if mx < split_x_c {
+                    vis_rows_c := d.br_devtools_vis_rows()
                     row_c := (my - (dt_y + 46)) / 17
-                    if row_c >= 0 && row_c < 6 {
+                    if row_c >= 0 && row_c < vis_rows_c {
                         ti_dc := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-                        dom_n_c := d.br.tabs[ti_dc].js_vm.dom.nodes.len
-                        sc_c := hcore.aq_max_i(0, d.br.devtools_scroll)
-                        $seen_c := 0
-                        $shown_c := 0
-                        for dni in 1:dom_n_c {
-                            dn_c := &d.br.tabs[ti_dc].js_vm.dom.nodes[dni]
-                            if !dn_c.is_text && dn_c.tag.len > 0 {
-                                if seen_c >= sc_c {
-                                    if shown_c == row_c {
-                                        d.br.devtools_inspect_nid = dni
-                                        d.invalidate_win_content(5)
-                                        <-
-                                    }
-                                    shown_c += 1
-                                }
-                                seen_c += 1
+                        vis_nids := br_devtools_visible_dom_nids(&d.br.tabs[ti_dc].js_vm.dom, &d.br.devtools_collapsed)
+                        sc_c := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, vis_nids.len - vis_rows_c))
+                        idx_c := sc_c + row_c
+                        if idx_c >= 0 && idx_c < vis_nids.len {
+                            hit_nid := vis_nids[idx_c]
+                            $dep_c := 0
+                            $par_c := d.br.tabs[ti_dc].js_vm.dom.nodes[hit_nid].parent
+                            while par_c > 0 && par_c < d.br.tabs[ti_dc].js_vm.dom.nodes.len && dep_c < 8 {
+                                dep_c += 1
+                                par_c = d.br.tabs[ti_dc].js_vm.dom.nodes[par_c].parent
                             }
+                            if br_devtools_node_has_elem_child(&d.br.tabs[ti_dc].js_vm.dom, hit_nid) && mx < dt_x + 24 + dep_c * 12 {
+                                br_devtools_toggle_collapse($&d.br.devtools_collapsed, hit_nid)
+                            } else if d.br.devtools_inspect_nid == hit_nid {
+                                d.br.devtools_tab = 4
+                                d.br.devtools_scroll = 0
+                                d.br_devtools_refresh_computed()
+                            } else {
+                                d.br.devtools_inspect_nid = hit_nid
+                                d.br_devtools_refresh_computed()
+                            }
+                            d.invalidate_win_content(5)
                         }
                     }
                 }
             } else if d.br.devtools_tab == 3 && my >= dt_y + 44 && my < dt_y + dt_h - 30 {
                 nl_n_c := d.br.net_log.len
                 if nl_n_c > 0 {
-                    nl_sc_c := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, nl_n_c - 6))
+                    net_rows_c := hcore.aq_max_i(3, d.br_devtools_vis_rows() - 1)
+                    nl_sc_c := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, nl_n_c - net_rows_c))
                     row_nc := (my - (dt_y + 46)) / 17
-                    if row_nc >= 0 && row_nc < 6 {
+                    if row_nc >= 0 && row_nc < net_rows_c {
                         target_ni := nl_n_c - 1 - nl_sc_c - row_nc
                         if target_ni >= 0 && target_ni < nl_n_c {
                             d.br.devtools_net_sel = target_ni
@@ -1121,6 +1564,20 @@ fn (d $&AqDesktop) br_mouse_down_viewport(mx int, my int, raw_dbl bool, prev_tar
         if d.br.tabs.len > 0 && my >= lay_v.vp_top && mx >= wx + 8 && mx <= wx + ww - 14 {
             ti_d := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
             hit_n := d.br_hit_dom_nid(mx, my)
+            if d.br.devtools_open && d.br.devtools_pick_mode && (btn_mask & 1) != 0 {
+                d.br.devtools_pick_mode = false
+                if hit_n >= 0 {
+                    d.br.devtools_inspect_nid = hit_n
+                    d.br.devtools_tab = 1
+                    d.br_devtools_scroll_to_nid(ti_d, hit_n)
+                    d.br_devtools_refresh_computed()
+                    d.show_hud("Inspected element #" + str(hit_n))
+                } else {
+                    d.show_hud("Element picker cancelled")
+                }
+                d.invalidate_win_content(5)
+                << 1
+            }
             if (btn_mask & 2) != 0 {
                 $rh_r := 0
                 $rh_c := 0
@@ -1836,6 +2293,7 @@ fn (d $&AqDesktop) br_mouse_down_viewport(mx int, my int, raw_dbl bool, prev_tar
 }
 
 pub fn (d $&AqDesktop) browser_on_mouse_down_btn(mx int, my int, raw_dbl bool, prev_target int, mods int, btn_mask int) int {
+    d.browser_stop_kinetic_scroll()
     _ := d.browser_run_deferred_js()
     d.browser_ensure_layout()
     d.br.overlay_pointer_down = false
@@ -1855,6 +2313,21 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
     $changed := false
     d.br.last_doc_mx = mx
     d.br.last_doc_my = my
+    if d.br.devtools_resize_drag {
+        if (btns & 7) == 0 {
+            d.br.devtools_resize_drag = false
+            << false
+        }
+        lay_dt := d.br_chrome_layout()
+        max_dth := hcore.aq_clamp_i(lay_dt.vp_bot - lay_dt.vp_top - 80, 150, 520)
+        new_h := hcore.aq_clamp_i(lay_dt.vp_bot - 4 - my, 150, max_dth)
+        if new_h != d.br.devtools_h {
+            d.br.devtools_h = new_h
+            d.invalidate_win_content(5)
+            << true
+        }
+        << false
+    }
     if d.br.overlay_pointer_down { << false }
     w := d.wins[5]
     lay_mv := d.br_chrome_layout()
@@ -1955,13 +2428,20 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
         if dx_t >= 14 || dx_t <= -14 {
             $tgt_ti := -1
             left_inset_td := br_tab_left_inset_for(&d.win_ctrl_policy)
-            for ti_td in 0:d.br.tabs.len {
-                $tx_td := 0
-                $tw_td := 0
-                br_tab_rect_for(&d.br.tabs, w.x, w.w, ti_td, left_inset_td, $&tx_td, $&tw_td)
-                if mx >= tx_td && mx <= tx_td + tw_td {
-                    tgt_ti = ti_td
-                    <-
+            strip_x0_td := w.x + left_inset_td
+            strip_max_r_td := br_tab_strip_max_r(w.x, w.w)
+            tab_sc_td := d.br.tab_scroll_x
+            if mx >= strip_x0_td && mx < strip_max_r_td {
+                for ti_td in 0:d.br.tabs.len {
+                    $raw_tx_td := 0
+                    $tw_td := 0
+                    br_tab_rect_for(&d.br.tabs, w.x, w.w, ti_td, left_inset_td, $&raw_tx_td, $&tw_td)
+                    tx_td := raw_tx_td - tab_sc_td
+                    if tx_td + tw_td <= strip_x0_td || tx_td >= strip_max_r_td { -> }
+                    if mx >= hcore.aq_max_i(strip_x0_td, tx_td) && mx < hcore.aq_min_i(strip_max_r_td, tx_td + tw_td) {
+                        tgt_ti = ti_td
+                        <-
+                    }
                 }
             }
             if tgt_ti >= 0 && tgt_ti != d.br.tab_drag_idx {
@@ -2019,7 +2499,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
             }
         }
     } else if w.vis == 1 {
-        if d.br.cmd_palette_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.select_open || d.br.alert_open {
+        if d.br.cmd_palette_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.ext_menu_open || d.br.select_open || d.br.alert_open {
             changed = d.br_clear_page_hover(mods)
             if d.br.cmd_palette_open {
                 lay_cp_mv := d.br_chrome_layout()
@@ -2094,6 +2574,16 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
         $c := 0
         $href := ""
         $hov_key := ""
+        if d.br.devtools_open && d.br.devtools_pick_mode && d.br.tabs.len > 0 && my >= vp_top && my < vp_bot && mx >= w.x + 8 && mx <= w.x + w.w - 14 {
+            pick_n := d.br_hit_dom_nid(mx, my)
+            if pick_n >= 0 && pick_n != d.br.devtools_inspect_nid {
+                d.br.devtools_inspect_nid = pick_n
+                d.br_devtools_refresh_computed()
+                d.invalidate_win_band(5, vp_top, vp_bot)
+                changed = true
+            }
+            << changed
+        }
         if my >= vp_top && my < vp_bot && mx >= w.x + 8 && mx <= w.x + w.w - 14 {
             _ := d.br_hit_doc_pos(mx, my, $&r, $&c, $&href)
             hov_key = href + ""

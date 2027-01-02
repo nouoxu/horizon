@@ -27,7 +27,7 @@ fn br_load_user_bookmarks() []string {
     lines := strings.split(&raw, "\n")
     for ln in lines {
         tr := strings.trim_space(&ln)
-        if tr.len > 0 && !hcore.aq_starts_with(&tr, "#") && out.len < 16 {
+        if tr.len > 0 && !hcore.aq_starts_with(&tr, "#") && out.len < 256 {
             $dup := false
             for i in 0:out.len {
                 if out[i] == tr {
@@ -163,7 +163,7 @@ pub fn (d $&AqDesktop) br_toggle_bookmark() {
         br_save_user_bookmarks(&d.br.user_bms)
         d.show_hud("Removed bookmark: " + br_short_bm_label(&u))
     } else {
-        if d.br.user_bms.len >= 16 {
+        if d.br.user_bms.len >= 256 {
             $nb := []string{}
             for i in 1:d.br.user_bms.len { nb.push(d.br.user_bms[i] + "") }
             d.br.user_bms = nb
@@ -210,7 +210,7 @@ fn br_contains_ci(hay &string, needle_low &string) bool {
 }
 
 fn br_push_sugg(u &string, tag &string, q_low &string, out_urls $&[]string, out_tags $&[]string) {
-    if out_urls.len >= 6 || u.len == 0 { << }
+    if out_urls.len >= 8 || u.len == 0 { << }
     if !br_contains_ci(u, q_low) { << }
     for i in 0:out_urls.len {
         if out_urls[i] == *u { << }
@@ -253,7 +253,7 @@ pub fn (d $&AqDesktop) br_refresh_history_cache() {
 }
 
 fn br_push_sugg_t(u &string, title &string, tag &string, q_low &string, out_urls $&[]string, out_tags $&[]string) {
-    if out_urls.len >= 6 || u.len == 0 { << }
+    if out_urls.len >= 8 || u.len == 0 { << }
     if !br_contains_ci(u, q_low) && !(title.len > 0 && br_contains_ci(title, q_low)) { << }
     for i in 0:out_urls.len {
         if out_urls[i] == *u { << }
@@ -262,46 +262,353 @@ fn br_push_sugg_t(u &string, title &string, tag &string, q_low &string, out_urls
     out_tags.push(*tag + "")
 }
 
+fn br_lookup_hist_title(d &AqDesktop, u &string) string {
+    if !d.br.hist_cache_valid { << "" }
+    hn := hcore.aq_min_i(d.br.hist_cache_urls.len, d.br.hist_cache_titles.len)
+    for i in 0:hn {
+        if d.br.hist_cache_urls[i] == *u {
+            << d.br.hist_cache_titles[i] + ""
+        }
+    }
+    << ""
+}
+
+fn br_omni_skip_ws(s &string, pos $&int) {
+    while *pos < s.len {
+        c := (*s)[*pos] & 255
+        if c != 32 && c != 9 && c != 10 && c != 13 { <- }
+        *pos += 1
+    }
+}
+
+fn br_omni_parse_num(s &string, pos $&int, out_v $&f64) bool {
+    br_omni_skip_ws(s, pos)
+    if *pos >= s.len { << false }
+    if *pos + 2 <= s.len && ((*s)[*pos] & 255) == 48 {
+        nx := (*s)[*pos + 1] & 255
+        if nx == 120 || nx == 88 {
+            *pos += 2
+            $hv := 0.0
+            $hd := 0
+            while *pos < s.len {
+                c := (*s)[*pos] & 255
+                if c >= 48 && c <= 57 {
+                    hv = hv * 16.0 + f64(c - 48)
+                    hd += 1
+                } else if c >= 97 && c <= 102 {
+                    hv = hv * 16.0 + f64(c - 87)
+                    hd += 1
+                } else if c >= 65 && c <= 70 {
+                    hv = hv * 16.0 + f64(c - 55)
+                    hd += 1
+                } else {
+                    <-
+                }
+                *pos += 1
+            }
+            if hd == 0 { << false }
+            *out_v = hv
+            << true
+        }
+    }
+    $iv := 0.0
+    $fv := 0.0
+    $fdiv := 1.0
+    $digits := 0
+    $has_dot := false
+    while *pos < s.len {
+        c := (*s)[*pos] & 255
+        if c >= 48 && c <= 57 {
+            digits += 1
+            if !has_dot {
+                iv = iv * 10.0 + f64(c - 48)
+            } else {
+                fdiv = fdiv * 10.0
+                fv = fv + f64(c - 48) / fdiv
+            }
+            *pos += 1
+        } else if c == 46 && !has_dot {
+            has_dot = true
+            *pos += 1
+        } else {
+            <-
+        }
+    }
+    if digits == 0 { << false }
+    *out_v = iv + fv
+    << true
+}
+
+fn br_omni_parse_primary(s &string, pos $&int, dep int, out_v $&f64) bool {
+    if dep > 16 { << false }
+    br_omni_skip_ws(s, pos)
+    if *pos >= s.len { << false }
+    c := (*s)[*pos] & 255
+    if c == 43 {
+        *pos += 1
+        << br_omni_parse_primary(s, pos, dep + 1, out_v)
+    }
+    if c == 45 {
+        *pos += 1
+        if !br_omni_parse_primary(s, pos, dep + 1, out_v) { << false }
+        *out_v = -(*out_v)
+        << true
+    }
+    if c == 40 {
+        *pos += 1
+        if !br_omni_parse_expr(s, pos, dep + 1, out_v) { << false }
+        br_omni_skip_ws(s, pos)
+        if *pos >= s.len || ((*s)[*pos] & 255) != 41 { << false }
+        *pos += 1
+        << true
+    }
+    << br_omni_parse_num(s, pos, out_v)
+}
+
+fn br_omni_parse_term(s &string, pos $&int, dep int, out_v $&f64) bool {
+    if !br_omni_parse_primary(s, pos, dep, out_v) { << false }
+    for _ in 0:128 {
+        br_omni_skip_ws(s, pos)
+        if *pos >= s.len { <- }
+        op := (*s)[*pos] & 255
+        if op != 42 && op != 47 && op != 37 { <- }
+        *pos += 1
+        $rhs := 0.0
+        if !br_omni_parse_primary(s, pos, dep, $&rhs) { << false }
+        if op == 42 {
+            *out_v = (*out_v) * rhs
+        } else if op == 47 {
+            if rhs == 0.0 { << false }
+            *out_v = (*out_v) / rhs
+        } else {
+            if rhs == 0.0 { << false }
+            qi := int((*out_v) / rhs)
+            *out_v = (*out_v) - f64(qi) * rhs
+        }
+    }
+    << true
+}
+
+fn br_omni_parse_expr(s &string, pos $&int, dep int, out_v $&f64) bool {
+    if dep > 16 { << false }
+    if !br_omni_parse_term(s, pos, dep, out_v) { << false }
+    for _ in 0:128 {
+        br_omni_skip_ws(s, pos)
+        if *pos >= s.len { <- }
+        op := (*s)[*pos] & 255
+        if op != 43 && op != 45 { <- }
+        *pos += 1
+        $rhs := 0.0
+        if !br_omni_parse_term(s, pos, dep, $&rhs) { << false }
+        if op == 43 { *out_v = (*out_v) + rhs }
+        else { *out_v = (*out_v) - rhs }
+    }
+    << true
+}
+
+fn br_omni_fmt_num(v f64) string {
+    if v != v { << "" }
+    if v > 9007199254740991.0 || v < -9007199254740991.0 { << "" }
+    $neg := false
+    $av := v
+    if av < 0.0 {
+        neg = true
+        av = -av
+    }
+    if av == 0.0 { << "0" }
+    int_p := int(av)
+    frac_p := av - f64(int_p)
+    if frac_p < 0.0000005 {
+        << hcore.aq_sel_s(neg, "-" + str(int_p), str(int_p))
+    }
+    $sc := int(frac_p * 1000000.0 + 0.5)
+    $ip2 := int_p
+    if sc >= 1000000 {
+        ip2 += 1
+        sc = 0
+    }
+    if sc == 0 {
+        << hcore.aq_sel_s(neg, "-" + str(ip2), str(ip2))
+    }
+    $fs := str(sc)
+    while fs.len < 6 { fs = "0" + fs }
+    while fs.len > 0 && (fs[fs.len - 1] & 255) == 48 {
+        fs = fs[0 : fs.len - 1]
+    }
+    pfx := hcore.aq_sel_s(neg, "-", "")
+    << pfx + str(ip2) + "." + fs
+}
+
+pub fn br_omni_try_eval_math(raw &string, out_res $&string) bool {
+    *out_res = ""
+    tr := strings.trim_space(raw)
+    if tr.len < 2 || (tr[0] & 255) != 61 { << false }
+    expr := tr[1 : tr.len]
+    $pos := 0
+    $val := 0.0
+    if !br_omni_parse_expr(&expr, $&pos, 0, $&val) { << false }
+    br_omni_skip_ws(&expr, $&pos)
+    if pos != expr.len { << false }
+    fs := br_omni_fmt_num(val)
+    if fs.len == 0 { << false }
+    *out_res = fs
+    << true
+}
+
+fn br_omni_strip_scope(q_low &string, out_scope $&int, out_q $&string) {
+    *out_scope = 0
+    *out_q = *q_low + ""
+    if q_low.len == 0 || ((*q_low)[0] & 255) != 64 { << }
+    sp_i := hcore.br_index_of(q_low, " ", 0)
+    tok := hcore.aq_sel_s(sp_i >= 0, (*q_low)[0:sp_i], *q_low + "")
+    rest := hcore.aq_sel_s(sp_i >= 0, strings.trim_space(&(*q_low)[sp_i + 1 : q_low.len]), "")
+    if tok == "@tab" || tok == "@tabs" {
+        *out_scope = 1
+        *out_q = rest
+    } else if tok == "@bm" || tok == "@bookmarks" {
+        *out_scope = 2
+        *out_q = rest
+    } else if tok == "@hist" || tok == "@history" {
+        *out_scope = 3
+        *out_q = rest
+    } else if tok == "@ext" || tok == "@extensions" {
+        *out_scope = 4
+        *out_q = rest
+    }
+}
+
+pub fn (d $&AqDesktop) br_omnibox_commit(target string, raw_q string, open_new_tab bool) {
+    d.br.url_focused = false
+    d.br.url_sel_anchor = -1
+    d.br.url_drag = false
+    d.br.url_scroll_x = 0
+    d.br.omni_sel = -1
+    if hcore.aq_starts_with(&target, "= ") {
+        res_v := target[2 : target.len]
+        d.ed_clip = res_v + ""
+        _ := hplat.host_clipboard_set(&d.ed_clip)
+        if d.br.tabs.len > 0 {
+            ti_r := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            d.br.url_buf = d.br.tabs[ti_r].url + ""
+            d.br.url_cur = d.br.url_buf.len
+        }
+        d.show_hud("Copied result: " + res_v)
+        d.invalidate_win_content(5)
+        <<
+    }
+    tr_q := strings.trim_space(&raw_q)
+    $calc_v := ""
+    if hcore.aq_starts_with(&tr_q, "=") && br_omni_try_eval_math(&tr_q, $&calc_v) {
+        d.ed_clip = calc_v + ""
+        _ := hplat.host_clipboard_set(&d.ed_clip)
+        if d.br.tabs.len > 0 {
+            ti_r := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            d.br.url_buf = d.br.tabs[ti_r].url + ""
+            d.br.url_cur = d.br.url_buf.len
+        }
+        d.show_hud("Copied result: " + calc_v)
+        d.invalidate_win_content(5)
+        <<
+    }
+    ql := hcore.br_to_lower_ascii(&tr_q)
+    if !open_new_tab && hcore.aq_starts_with(&ql, "@tab") {
+        for ti in 0:d.br.tabs.len {
+            if d.br.tabs[ti].url == target {
+                d.browser_switch_tab(ti)
+                <<
+            }
+        }
+    }
+    if open_new_tab {
+        d.browser_open_url(target, true)
+    } else {
+        d.browser_navigate(target, true)
+    }
+}
+
 pub fn (d &AqDesktop) br_omnibox_suggestions(out_urls $&[]string, out_tags $&[]string) {
     raw_loc := hplat.locale_native_get()
     loc := hi18n.br_i18n_normalize_locale(&raw_loc)
     q_raw := strings.trim_space(&d.br.url_buf)
     q_low := hcore.br_to_lower_ascii(&q_raw)
+    $calc_s := ""
+    if br_omni_try_eval_math(&q_raw, $&calc_s) {
+        out_urls.push("= " + calc_s)
+        out_tags.push(hi18n.br_i18n_tr(&loc, "omni.calc"))
+        <<
+    }
+    $scope := 0
+    $sub_q := q_low + ""
+    br_omni_strip_scope(&q_low, $&scope, $&sub_q)
+    t_tab := hcore.aq_sel_s(hcore.aq_starts_with(&loc, "zh"), "标签页", "Tab")
     t_bm := hi18n.br_i18n_tr(&loc, "omni.bm")
     t_hist := hi18n.br_i18n_tr(&loc, "omni.hist")
     t_site := hi18n.br_i18n_tr(&loc, "omni.site")
     t_web := hi18n.br_i18n_tr(&loc, "omni.web")
-    for i in 0:d.br.user_bms.len {
-        u := d.br.user_bms[i] + ""
-        br_push_sugg(&u, &t_bm, &q_low, out_urls, out_tags)
-    }
-    if d.br.tabs.len > 0 {
-        ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-        $hi := d.br.tabs[ti].hist.len - 1
-        while hi >= 0 && out_urls.len < 6 {
-            u := d.br.tabs[ti].hist[hi] + ""
-            br_push_sugg(&u, &t_hist, &q_low, out_urls, out_tags)
-            hi -= 1
+    t_ext := hi18n.br_i18n_tr(&loc, "omni.ext")
+    if scope == 0 || scope == 1 {
+        for ti in 0:d.br.tabs.len {
+            if out_urls.len >= 8 { <- }
+            tu := d.br.tabs[ti].url + ""
+            if tu.len == 0 || tu == "about:blank" { -> }
+            tt := d.br.tabs[ti].title + ""
+            br_push_sugg_t(&tu, &tt, &t_tab, &sub_q, out_urls, out_tags)
         }
+        if scope == 1 { << }
     }
-    if out_urls.len < 6 {
-        if d.br.hist_cache_valid {
-            hn := hcore.aq_min_i(d.br.hist_cache_urls.len, d.br.hist_cache_titles.len)
-            $hi := 0
-            while hi < hn && out_urls.len < 6 {
-                br_push_sugg_t(&d.br.hist_cache_urls[hi], &d.br.hist_cache_titles[hi], &t_hist, &q_low, out_urls, out_tags)
-                hi += 1
-            }
-        } else {
-            $tmp_u := []string{}
-            $tmp_t := []string{}
-            br_load_history_cache($&tmp_u, $&tmp_t)
-            $hi := 0
-            while hi < tmp_u.len && out_urls.len < 6 {
-                br_push_sugg_t(&tmp_u[hi], &tmp_t[hi], &t_hist, &q_low, out_urls, out_tags)
-                hi += 1
+    if scope == 0 || scope == 2 {
+        for i in 0:d.br.user_bms.len {
+            if out_urls.len >= 8 { <- }
+            u := d.br.user_bms[i] + ""
+            bt := br_lookup_hist_title(d, &u)
+            br_push_sugg_t(&u, &bt, &t_bm, &sub_q, out_urls, out_tags)
+        }
+        if scope == 2 { << }
+    }
+    if scope == 0 || scope == 3 {
+        if d.br.tabs.len > 0 {
+            ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+            $hi := d.br.tabs[ti].hist.len - 1
+            while hi >= 0 && out_urls.len < 8 {
+                u := d.br.tabs[ti].hist[hi] + ""
+                br_push_sugg(&u, &t_hist, &sub_q, out_urls, out_tags)
+                hi -= 1
             }
         }
+        if out_urls.len < 8 {
+            if d.br.hist_cache_valid {
+                hn := hcore.aq_min_i(d.br.hist_cache_urls.len, d.br.hist_cache_titles.len)
+                $hi := 0
+                while hi < hn && out_urls.len < 8 {
+                    br_push_sugg_t(&d.br.hist_cache_urls[hi], &d.br.hist_cache_titles[hi], &t_hist, &sub_q, out_urls, out_tags)
+                    hi += 1
+                }
+            } else {
+                $tmp_u := []string{}
+                $tmp_t := []string{}
+                br_load_history_cache($&tmp_u, $&tmp_t)
+                $hi := 0
+                while hi < tmp_u.len && out_urls.len < 8 {
+                    br_push_sugg_t(&tmp_u[hi], &tmp_t[hi], &t_hist, &sub_q, out_urls, out_tags)
+                    hi += 1
+                }
+            }
+        }
+        if scope == 3 { << }
+    }
+    if scope == 4 {
+        for ei in 0:d.br.extensions.len {
+            if out_urls.len >= 8 { <- }
+            ex := &d.br.extensions[ei]
+            if ex.enabled && ex.action_popup.len > 0 {
+                enm := hcore.aq_sel_s(ex.action_title.len > 0, ex.action_title + "", ex.name + "")
+                br_push_sugg_t(&ex.action_popup, &enm, &t_ext, &sub_q, out_urls, out_tags)
+            }
+        }
+        ext_u := "horizon://extensions"
+        ext_t := "Extensions"
+        br_push_sugg_t(&ext_u, &ext_t, &t_ext, &sub_q, out_urls, out_tags)
+        <<
     }
     sites := [
         "horizon://home",
@@ -324,7 +631,7 @@ pub fn (d &AqDesktop) br_omnibox_suggestions(out_urls $&[]string, out_tags $&[]s
         su := sites[si] + ""
         br_push_sugg(&su, &t_site, &q_low, out_urls, out_tags)
     }
-    if q_raw.len > 0 && hcore.br_index_of(&q_raw, "://", 0) < 0 && out_urls.len < 6 {
+    if q_raw.len > 0 && hcore.br_index_of(&q_raw, "://", 0) < 0 && out_urls.len < 8 {
         out_urls.push(hnet.br_normalize_input_url_ex(&q_raw, &d.br.search_engine))
         out_tags.push(t_web)
     }

@@ -20,6 +20,7 @@ const KEY_GLYPH_L1 = "horizon.glyph_l1.v1"
 const KEY_TEXT_GAMMA_LUT = "horizon.text_gamma_lut.v1"
 const KEY_SVG_FONT_SLOTS = "horizon.svg_font_slots.v1"
 const KEY_FONT_CAL = "horizon.font_cal.v1"
+const KEY_COLOR_GLYPH_CACHE = "horizon.color_glyph_cache.v1"
 
 const HD_LIVE_CB = 0
 const HD_LIVE_UD = 8
@@ -40,6 +41,8 @@ pub struct HostDesktopWindow {
     pub rgba_valid bool
     pub last_btns int
     pub pending_text []string
+    pub ime_editing_dirty bool
+    pub ime_editing_text string
     pub last_title string
     pub gpu HostGpuPresenter
 }
@@ -122,6 +125,15 @@ pub fn fb_native_query_size(out_w $&int, out_h $&int) bool {
     << false
 }
 
+pub fn xuos_window_map(want_max bool, pref_w int, pref_h int, out_w $&int, out_h $&int) u64 {
+    _ := want_max
+    *out_w = pref_w
+    *out_h = pref_h
+    << u64(0)
+}
+
+pub fn xuos_comp_disconnect() {}
+
 pub fn aq_glyph_l1_base() usize {
     unsafe {
         b := ffi.process_slot_get_or_alloc(&KEY_GLYPH_L1, AQ_GLYPH_L1_SLOTS * AQ_GLYPH_L1_SLOT_BYTES)
@@ -149,6 +161,14 @@ pub fn aq_svg_font_slot_base() usize {
 pub fn aq_font_cal_base() usize {
     unsafe {
         b := ffi.process_slot_get_or_alloc(&KEY_FONT_CAL, AQ_FONT_CAL_BYTES)
+        if ffi.is_null(b) { << usize(0) }
+        << usize(b)
+    }
+}
+
+pub fn aq_color_glyph_cache_base() usize {
+    unsafe {
+        b := ffi.process_slot_get_or_alloc(&KEY_COLOR_GLYPH_CACHE, 64 * 9248)
         if ffi.is_null(b) { << usize(0) }
         << usize(b)
     }
@@ -331,7 +351,7 @@ pub fn br_audio_ctl(cmd int, arg int) int {
 }
 
 pub fn host_desktop_window_empty() HostDesktopWindow {
-    << HostDesktopWindow{active: false, wins: []window.Window{}, rgba: []u8{}, rgba_valid: false, last_btns: 0, pending_text: []string{}, last_title: "", gpu: host_gpu_presenter_empty()}
+    << HostDesktopWindow{active: false, wins: []window.Window{}, rgba: []u8{}, rgba_valid: false, last_btns: 0, pending_text: []string{}, ime_editing_dirty: false, ime_editing_text: "", last_title: "", gpu: host_gpu_presenter_empty()}
 }
 
 fn hd_win_start_text(w &window.Window) {
@@ -417,6 +437,8 @@ pub fn host_desktop_open(h $&HostDesktopWindow, title &string, w int, h_px int) 
     h.rgba = []u8{}
     h.rgba_valid = false
     h.pending_text = []string{}
+    h.ime_editing_dirty = false
+    h.ime_editing_text = ""
     h.last_title = *title + ""
     h.active = true
     sc0 := host_desktop_pixel_scale(h)
@@ -572,6 +594,15 @@ pub fn host_desktop_minimize(h $&HostDesktopWindow) {
     hd_win_minimize(&h.wins[0])
 }
 
+pub fn xuos_minimize_window() bool {
+    << false
+}
+
+pub fn xuos_set_pin_window(on bool) bool {
+    _ := on
+    << false
+}
+
 pub fn host_desktop_is_maximized(h &HostDesktopWindow) bool {
     if !h.active || h.wins.len == 0 { << false }
     $ov := false
@@ -625,6 +656,10 @@ pub fn host_desktop_set_titlebar_drag_macos(h $&HostDesktopWindow, allow bool) {
     _ := hd_win_set_hit_test(&h.wins[0], &ht)
 }
 
+pub fn xuos_begin_window_drag() bool {
+    << false
+}
+
 pub fn host_desktop_set_hit_test_bounds(h $&HostDesktopWindow, w int, h_px int, drag_x0 int, drag_x1 int) {
     _ := h_px
     _ := drag_x0
@@ -672,6 +707,8 @@ pub fn host_desktop_close(h $&HostDesktopWindow) {
     h.rgba = []u8{}
     h.rgba_valid = false
     h.pending_text = []string{}
+    h.ime_editing_dirty = false
+    h.ime_editing_text = ""
 }
 
 pub fn host_desktop_present_rows(h $&HostDesktopWindow, raster $&SwRaster, src_y0 int, src_y1 int) {
@@ -1016,13 +1053,21 @@ pub fn host_desktop_poll_events(h $&HostDesktopWindow, req_exit $&bool) string {
             h.last_btns = btns & (~bb)
             hd_push_ev($&out, 3, px, py, (aq_mods << 16) | bb)
         } else if ev.kind == events.EVENT_WHEEL {
-            $dz := int(math.round(ev.dy * 2.0))
-            if dz == 0 {
-                if ev.dy > 0.0 { dz = 1 }
-                else if ev.dy < 0.0 { dz = -1 }
+            $dq4 := int(math.round(ev.dy * 54.0 * 16.0))
+            if dq4 == 0 {
+                if ev.dy > 0.0 { dq4 = 1 }
+                else if ev.dy < 0.0 { dq4 = -1 }
             }
-            if dz != 0 {
-                hd_push_ev($&out, 7, px, py, dz)
+            if dq4 != 0 {
+                hd_push_ev($&out, 10, px, py, dq4)
+            }
+        } else if ev.kind == events.EVENT_TEXT_EDITING {
+            h.ime_editing_dirty = true
+            h.ime_editing_text = ev.text + ""
+        } else if ev.kind == events.EVENT_FOCUS_LOST || ev.kind == events.EVENT_INPUT_RESET {
+            if h.ime_editing_text.len > 0 || h.ime_editing_dirty {
+                h.ime_editing_dirty = true
+                h.ime_editing_text = ""
             }
         } else if ev.kind == events.EVENT_KEY_DOWN {
             $ch := hd_map_special_key(ev.physical_key)
@@ -1047,6 +1092,10 @@ pub fn host_desktop_poll_events(h $&HostDesktopWindow, req_exit $&bool) string {
             ps := hd_win_pointer_state(&h.wins[0])
             tmods := hd_map_mods(ps.modifiers)
             if (tmods & (hcore.AQ_MOD_CMD | hcore.AQ_MOD_CTRL)) == 0 && ev.text.len > 0 {
+                if h.ime_editing_text.len > 0 || h.ime_editing_dirty {
+                    h.ime_editing_dirty = true
+                    h.ime_editing_text = ""
+                }
                 h.pending_text.push(ev.text + "")
             }
         } else if ev.kind == events.EVENT_RESIZED || ev.kind == events.EVENT_PIXEL_SIZE_CHANGED {

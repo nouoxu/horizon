@@ -21,6 +21,8 @@ pub struct EngineExtensionInfo {
     pub style_count int
     pub route_count int
     pub enabled bool
+    pub action_title string
+    pub action_popup string
 }
 
 pub struct EngineExtensionBundle {
@@ -51,7 +53,9 @@ pub fn eng_clone_ext_info(info &EngineExtensionInfo) EngineExtensionInfo {
         script_count: info.script_count,
         style_count: info.style_count,
         route_count: info.route_count,
-        enabled: info.enabled
+        enabled: info.enabled,
+        action_title: info.action_title + "",
+        action_popup: info.action_popup + ""
     }
 }
 
@@ -65,7 +69,9 @@ pub fn eng_ext_info_json(info &EngineExtensionInfo) string {
         "\"script_count\":" + str(info.script_count) + "," +
         "\"style_count\":" + str(info.style_count) + "," +
         "\"route_count\":" + str(info.route_count) + "," +
-        "\"enabled\":" + en_s + "}"
+        "\"enabled\":" + en_s + "," +
+        "\"action_title\":\"" + eng_json_escape(&info.action_title) + "\"," +
+        "\"action_popup\":\"" + eng_json_escape(&info.action_popup) + "\"}"
 }
 
 fn eng_manifest_node_str(doc &json.Doc, n int, def string) string {
@@ -104,12 +110,263 @@ fn eng_manifest_empty_bundle(dir string) EngineExtensionBundle {
             script_count: 0,
             style_count: 0,
             route_count: 0,
-            enabled: false
+            enabled: false,
+            action_title: "",
+            action_popup: ""
         },
         net_rules: []EngineNetPolicyRule{},
         user_scripts: []EngineUserScript{},
         user_styles: []EngineUserStyle{},
         routes: []EngineRouteRule{}
+    }
+}
+
+fn eng_manifest_slug(name &string) string {
+    $out := ""
+    $prev_dash := true
+    for i in 0:name.len {
+        $c := (*name)[i] & 255
+        if c >= 65 && c <= 90 { c = c + 32 }
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            out.push_byte(c)
+            prev_dash = false
+        } else if !prev_dash && out.len > 0 {
+            out.push_byte(45)
+            prev_dash = true
+        }
+        if out.len >= 48 { <- }
+    }
+    while out.len > 0 && (out[out.len - 1] & 255) == 45 {
+        out = out[0 : out.len - 1]
+    }
+    if out.len == 0 { << "ext" }
+    << out
+}
+
+fn eng_manifest_js_id(slug &string) string {
+    $out := ""
+    for i in 0:slug.len {
+        c := (*slug)[i] & 255
+        if c == 45 { out.push_byte(95) }
+        else { out.push_byte(c) }
+    }
+    << out
+}
+
+fn eng_manifest_load_locale_msgs(tr_dir &string, def_loc &string, out_keys $&[]string, out_vals $&[]string) {
+    $cands := []string{}
+    if def_loc.len > 0 && eng_safe_ext_rel_path(def_loc) {
+        cands.push("_locales/" + *def_loc + "/messages.json")
+    }
+    if *def_loc != "en" {
+        cands.push("_locales/en/messages.json")
+    }
+    $raw := "__MISSING__"
+    for ci in 0:cands.len {
+        fp := eng_join_path(tr_dir, cands[ci] + "")
+        r := hplat.try_read(fp + "", "__MISSING__")
+        if r != "__MISSING__" {
+            raw = r
+            <-
+        }
+    }
+    if raw == "__MISSING__" || raw.len == 0 { << }
+    mdoc := json.parse_max(&raw, 524288)
+    if !mdoc.ok() { << }
+    mroot := mdoc.root()
+    if !mdoc.is_dict(mroot) { << }
+    ks := mdoc.dict_keys(mroot)
+    for ki in 0:ks.len {
+        if out_keys.len >= 256 { <- }
+        kname := ks[ki] + ""
+        entry := mdoc.get(mroot, kname + "")
+        if entry >= 0 && mdoc.is_dict(entry) {
+            msg_s := eng_manifest_str(&mdoc, entry, "message", "")
+            out_keys.push(kname)
+            out_vals.push(msg_s)
+        }
+    }
+}
+
+fn eng_manifest_resolve_msg(s &string, mkeys &[]string, mvals &[]string) string {
+    if mkeys.len == 0 || hcore.br_index_of(s, "__MSG_", 0) < 0 { << *s + "" }
+    $out := ""
+    $pos := 0
+    while pos < s.len {
+        idx := hcore.br_index_of(s, "__MSG_", pos)
+        if idx < 0 {
+            out = out + (*s)[pos : s.len]
+            <-
+        }
+        out = out + (*s)[pos:idx]
+        end_i := hcore.br_index_of(s, "__", idx + 6)
+        if end_i <= idx + 6 {
+            out = out + (*s)[idx : s.len]
+            <-
+        }
+        mkey := (*s)[idx + 6 : end_i]
+        mkey_l := hcore.br_to_lower_ascii(&mkey)
+        $rep := (*s)[idx : end_i + 2]
+        for mi in 0:hcore.aq_min_i(mkeys.len, mvals.len) {
+            if hcore.br_to_lower_ascii(&mkeys[mi]) == mkey_l {
+                rep = mvals[mi] + ""
+                <-
+            }
+        }
+        out = out + rep
+        pos = end_i + 2
+    }
+    << out
+}
+
+fn eng_manifest_build_mv3_shim(
+    ext_id &string,
+    ext_name &string,
+    ext_ver &string,
+    ext_desc &string,
+    mv int,
+    mkeys &[]string,
+    mvals &[]string
+) string {
+    js_id := eng_manifest_js_id(ext_id)
+    $i18n_obj := "{"
+    for mi in 0:hcore.aq_min_i(mkeys.len, mvals.len) {
+        if mi > 0 { i18n_obj = i18n_obj + "," }
+        i18n_obj = i18n_obj + "\"" + eng_js_quote(&mkeys[mi]) + "\":\"" + eng_js_quote(&mvals[mi]) + "\""
+    }
+    i18n_obj = i18n_obj + "}"
+    eid_q := eng_js_quote(ext_id)
+    pfx_q := eng_js_quote(&("__hz_ext_" + *ext_id + ":"))
+    << "(function(){var G=globalThis;if(G.__hzExtInit_" + js_id + ")return;G.__hzExtInit_" + js_id + "=true;" +
+       "var ID=\"" + eid_q + "\";var PFX=\"" + pfx_q + "\";" +
+       "var MAN={manifest_version:" + str(mv) + ",name:\"" + eng_js_quote(ext_name) + "\",version:\"" + eng_js_quote(ext_ver) + "\",description:\"" + eng_js_quote(ext_desc) + "\"};" +
+       "var MSGS=" + i18n_obj + ";" +
+       "function rd(k){try{var r=G.localStorage?G.localStorage.getItem(PFX+k):null;return r===null?undefined:JSON.parse(r);}catch(e){return undefined;}}" +
+       "function wr(k,v){try{if(G.localStorage)G.localStorage.setItem(PFX+k,JSON.stringify(v));}catch(e){}}" +
+       "var stLocal={" +
+       "get:function(keys,cb){var out={};if(keys===null||keys===undefined){try{var ls=G.localStorage;if(ls){for(var i=0;i<ls.length;i++){var fk=ls.key(i);if(fk&&fk.indexOf(PFX)===0){var rk=fk.slice(PFX.length);var rv=rd(rk);if(rv!==undefined)out[rk]=rv;}}}}catch(e){}}" +
+       "else if(typeof keys==='string'){var v1=rd(keys);if(v1!==undefined)out[keys]=v1;}" +
+       "else if(Array.isArray(keys)){for(var j=0;j<keys.length;j++){var vj=rd(String(keys[j]));if(vj!==undefined)out[keys[j]]=vj;}}" +
+       "else if(typeof keys==='object'){var ks=Object.keys(keys);for(var m=0;m<ks.length;m++){var km=ks[m];var vm=rd(km);out[km]=vm!==undefined?vm:keys[km];}}" +
+       "if(typeof cb==='function')cb(out);return Promise.resolve(out);}," +
+       "set:function(items,cb){if(items&&typeof items==='object'){var ks=Object.keys(items);for(var i=0;i<ks.length;i++)wr(ks[i],items[ks[i]]);}if(typeof cb==='function')cb();return Promise.resolve();}," +
+       "remove:function(keys,cb){var arr=Array.isArray(keys)?keys:[keys];try{if(G.localStorage){for(var i=0;i<arr.length;i++)G.localStorage.removeItem(PFX+String(arr[i]));}}catch(e){}if(typeof cb==='function')cb();return Promise.resolve();}," +
+       "clear:function(cb){try{var ls=G.localStorage;if(ls){var rm=[];for(var i=0;i<ls.length;i++){var fk=ls.key(i);if(fk&&fk.indexOf(PFX)===0)rm.push(fk);}for(var j=0;j<rm.length;j++)ls.removeItem(rm[j]);}}catch(e){}if(typeof cb==='function')cb();return Promise.resolve();}" +
+       "};" +
+       "var api={runtime:{id:ID,lastError:null,getManifest:function(){return MAN;},getURL:function(p){var s=String(p||'');while(s.charAt(0)==='/')s=s.slice(1);return 'chrome-extension://'+ID+'/'+s;}}," +
+       "i18n:{getMessage:function(k){return Object.prototype.hasOwnProperty.call(MSGS,k)?MSGS[k]:'';}}," +
+       "storage:{local:stLocal}};" +
+       "if(!G.chrome)G.chrome=api;if(!G.browser)G.browser=G.chrome;})();\n"
+}
+
+fn eng_manifest_has_route(bundle &EngineExtensionBundle, prefix &string) bool {
+    for i in 0:bundle.routes.len {
+        if bundle.routes[i].prefix == *prefix { << true }
+    }
+    << false
+}
+
+fn eng_manifest_push_route_pair(bundle $&EngineExtensionBundle, ext_id &string, rel &string, body &string, owner &string) {
+    $clean_rel := *rel + ""
+    while clean_rel.len > 0 && (clean_rel[0] & 255) == 47 {
+        clean_rel = clean_rel[1 : clean_rel.len]
+    }
+    if clean_rel.len == 0 { << }
+    mime := eng_mime_for_path(&clean_rel)
+    p_ce := "chrome-extension://" + *ext_id + "/" + clean_rel
+    p_ap := "app://" + *ext_id + "/" + clean_rel
+    if bundle.routes.len < ENG_EXT_MAX_ROUTES && !eng_manifest_has_route(bundle, &p_ce) {
+        bundle.routes.push(EngineRouteRule{prefix: p_ce, mime: mime + "", body: *body + "", owner: *owner + ""})
+    }
+    if bundle.routes.len < ENG_EXT_MAX_ROUTES && !eng_manifest_has_route(bundle, &p_ap) {
+        bundle.routes.push(EngineRouteRule{prefix: p_ap, mime: mime + "", body: *body + "", owner: *owner + ""})
+    }
+}
+
+fn eng_manifest_dirname(rel &string) string {
+    $last_sl := -1
+    for i in 0:rel.len {
+        c := (*rel)[i] & 255
+        if c == 47 || c == 92 { last_sl = i }
+    }
+    if last_sl <= 0 { << "" }
+    << (*rel)[0:last_sl]
+}
+
+fn eng_manifest_norm_rel_sub(base_dir &string, raw_ref &string) string {
+    $r := strings.trim_space(raw_ref)
+    q_pos := hcore.br_index_of(&r, "?", 0)
+    if q_pos >= 0 { r = r[0:q_pos] }
+    h_pos := hcore.br_index_of(&r, "#", 0)
+    if h_pos >= 0 { r = r[0:h_pos] }
+    if r.len == 0 || hcore.br_index_of(&r, "://", 0) >= 0 || hcore.aq_starts_with(&r, "data:") || hcore.aq_starts_with(&r, "mailto:") || hcore.aq_starts_with(&r, "//") {
+        << ""
+    }
+    while hcore.aq_starts_with(&r, "./") {
+        r = r[2:r.len]
+    }
+    if r.len == 0 { << "" }
+    if (r[0] & 255) == 47 {
+        r = r[1:r.len]
+        if eng_safe_ext_rel_path(&r) { << r }
+        << ""
+    }
+    joined := hcore.aq_sel_s(base_dir.len > 0, *base_dir + "/" + r, r)
+    if eng_safe_ext_rel_path(&joined) { << joined }
+    << ""
+}
+
+fn eng_manifest_mount_html_subresources(
+    bundle $&EngineExtensionBundle,
+    tr_dir &string,
+    ext_id &string,
+    html_rel &string,
+    html_body &string,
+    owner &string
+) {
+    base_dir := eng_manifest_dirname(html_rel)
+    low := hcore.br_to_lower_ascii(html_body)
+    $mounted := 0
+    $pos := 0
+    while pos < low.len && mounted < 16 && bundle.routes.len < ENG_EXT_MAX_ROUTES {
+        s_pos := hcore.br_index_of(&low, "src=", pos)
+        h_pos := hcore.br_index_of(&low, "href=", pos)
+        $hit := -1
+        $alen := 0
+        if s_pos >= 0 && (h_pos < 0 || s_pos < h_pos) {
+            hit = s_pos
+            alen = 4
+        } else if h_pos >= 0 {
+            hit = h_pos
+            alen = 5
+        } else {
+            <-
+        }
+        $vp := hit + alen
+        if vp >= low.len { <- }
+        qc := (*html_body)[vp] & 255
+        if qc == 34 || qc == 39 {
+            vp += 1
+            $ve := vp
+            while ve < html_body.len && ((*html_body)[ve] & 255) != qc {
+                ve += 1
+            }
+            if ve > vp && ve < html_body.len {
+                raw_ref := (*html_body)[vp:ve]
+                sub_rel := eng_manifest_norm_rel_sub(&base_dir, &raw_ref)
+                if sub_rel.len > 0 {
+                    fp_s := eng_join_path(tr_dir, sub_rel + "")
+                    body_s := hplat.try_read(fp_s + "", "__MISSING__")
+                    if body_s != "__MISSING__" {
+                        eng_manifest_push_route_pair(bundle, ext_id, &sub_rel, &body_s, owner)
+                        mounted += 1
+                    }
+                }
+            }
+            pos = ve + 1
+        } else {
+            pos = vp + 1
+        }
     }
 }
 
@@ -142,17 +399,30 @@ pub fn eng_load_extension_bundle(
         *out_err = "manifest root must be object"
         << bundle
     }
-    name := strings.trim_space(&eng_manifest_str(&doc, root, "name", ""))
-    if name.len == 0 {
+    raw_name := strings.trim_space(&eng_manifest_str(&doc, root, "name", ""))
+    if raw_name.len == 0 {
         *out_err = "manifest missing name"
         << bundle
     }
+    def_loc := strings.trim_space(&eng_manifest_str(&doc, root, "default_locale", ""))
+    $msg_keys := []string{}
+    $msg_vals := []string{}
+    if def_loc.len > 0 || hcore.br_index_of(&raw_name, "__MSG_", 0) >= 0 {
+        eng_manifest_load_locale_msgs(&tr_dir, &def_loc, $&msg_keys, $&msg_vals)
+    }
+    $name := strings.trim_space(&eng_manifest_resolve_msg(&raw_name, &msg_keys, &msg_vals))
+    if name.len == 0 { name = raw_name + "" }
     ver := strings.trim_space(&eng_manifest_str(&doc, root, "version", "0.0.0"))
-    desc := eng_manifest_str(&doc, root, "description", "")
+    raw_desc := eng_manifest_str(&doc, root, "description", "")
+    desc := eng_manifest_resolve_msg(&raw_desc, &msg_keys, &msg_vals)
+    mv_node := doc.get(root, "manifest_version")
+    mv := eng_manifest_node_int(&doc, mv_node, 0)
+    ext_id := eng_manifest_slug(&name)
     bundle.info.name = name + ""
     bundle.info.version = hcore.aq_sel_s(ver.len > 0, ver + "", "0.0.0")
     bundle.info.description = desc + ""
     bundle.info.root_dir = tr_dir + ""
+    shim_js := eng_manifest_build_mv3_shim(&ext_id, &bundle.info.name, &bundle.info.version, &bundle.info.description, hcore.aq_sel_i(mv > 0, mv, 3), &msg_keys, &msg_vals)
 
     cs_arr := doc.get(root, "content_scripts")
     if cs_arr >= 0 && doc.is_list(cs_arr) {
@@ -200,9 +470,10 @@ pub fn eng_load_extension_bundle(
                     }
                     for mi in 0:matches.len {
                         if bundle.user_scripts.len < ENG_EXT_MAX_SCRIPTS {
+                            full_js := hcore.aq_sel_s(mv == 2 || mv == 3, shim_js + body, body + "")
                             bundle.user_scripts.push(EngineUserScript{
                                 pattern: matches[mi] + "",
-                                code: body + "",
+                                code: full_js,
                                 run_at: ra_val,
                                 owner: name + ""
                             })
@@ -275,6 +546,119 @@ pub fn eng_load_extension_bundle(
         }
     }
 
+    dnr_obj := doc.get(root, "declarative_net_request")
+    if dnr_obj >= 0 && doc.is_dict(dnr_obj) {
+        rr_arr := doc.get(dnr_obj, "rule_resources")
+        if rr_arr >= 0 && doc.is_list(rr_arr) {
+            rr_n := doc.count(rr_arr)
+            for rri in 0:rr_n {
+                if bundle.net_rules.len >= ENG_EXT_MAX_RULES { <- }
+                rr_o := doc.at(rr_arr, rri)
+                if rr_o < 0 || !doc.is_dict(rr_o) { -> }
+                en_n := doc.get(rr_o, "enabled")
+                $is_en := true
+                if en_n >= 0 && doc.is_bool(en_n) {
+                    is_en = doc.as_bool(en_n) >>> (err) {
+                        _ := err
+                        << eng_manifest_empty_bundle(dir + "")
+                    }
+                }
+                if !is_en { -> }
+                rel_r := strings.trim_space(&eng_manifest_str(&doc, rr_o, "path", ""))
+                if rel_r.len == 0 || !eng_safe_ext_rel_path(&rel_r) { -> }
+                fp_r := eng_join_path(&tr_dir, rel_r + "")
+                raw_r := hplat.try_read(fp_r + "", "__MISSING__")
+                if raw_r == "__MISSING__" || raw_r.len == 0 { -> }
+                rdoc := json.parse_max(&raw_r, 1048576)
+                if !rdoc.ok() || !rdoc.is_list(rdoc.root()) { -> }
+                rlist := rdoc.root()
+                rn_l := rdoc.count(rlist)
+                for rli in 0:rn_l {
+                    if bundle.net_rules.len >= ENG_EXT_MAX_RULES { <- }
+                    rl_o := rdoc.at(rlist, rli)
+                    if rl_o < 0 || !rdoc.is_dict(rl_o) { -> }
+                    act_o := rdoc.get(rl_o, "action")
+                    cond_o := rdoc.get(rl_o, "condition")
+                    if act_o < 0 || !rdoc.is_dict(act_o) { -> }
+                    act_t := hcore.br_to_lower_ascii(&strings.trim_space(&eng_manifest_str(&rdoc, act_o, "type", "")))
+                    $pat_r := ""
+                    if cond_o >= 0 && rdoc.is_dict(cond_o) {
+                        pat_r = strings.trim_space(&eng_manifest_str(&rdoc, cond_o, "urlFilter", ""))
+                        if pat_r.len == 0 {
+                            rd_arr := rdoc.get(cond_o, "requestDomains")
+                            if rd_arr >= 0 && rdoc.is_list(rd_arr) && rdoc.count(rd_arr) > 0 {
+                                d0 := eng_manifest_node_str(&rdoc, rdoc.at(rd_arr, 0), "")
+                                d0t := strings.trim_space(&d0)
+                                if d0t.len > 0 { pat_r = "||" + d0t + "^" }
+                            }
+                        }
+                    }
+                    if pat_r.len == 0 { pat_r = "*" }
+                    if act_t == "block" {
+                        bundle.net_rules.push(EngineNetPolicyRule{pattern: pat_r, action: ENG_ACT_BLOCK, hdr_name: "", hdr_val: "", owner: name + ""})
+                    } else if act_t == "allow" || act_t == "allowallrequests" {
+                        bundle.net_rules.push(EngineNetPolicyRule{pattern: pat_r, action: ENG_ACT_ALLOW, hdr_name: "", hdr_val: "", owner: name + ""})
+                    } else if act_t == "modifyheaders" {
+                        rh_arr := rdoc.get(act_o, "requestHeaders")
+                        if rh_arr >= 0 && rdoc.is_list(rh_arr) {
+                            for hi in 0:rdoc.count(rh_arr) {
+                                if bundle.net_rules.len >= ENG_EXT_MAX_RULES { <- }
+                                ho := rdoc.at(rh_arr, hi)
+                                if ho < 0 || !rdoc.is_dict(ho) { -> }
+                                op_h := hcore.br_to_lower_ascii(&eng_manifest_str(&rdoc, ho, "operation", "set"))
+                                if op_h == "set" || op_h == "append" {
+                                    hn_r := eng_manifest_str(&rdoc, ho, "header", "")
+                                    hv_r := eng_manifest_str(&rdoc, ho, "value", "")
+                                    if hn_r.len > 0 {
+                                        bundle.net_rules.push(EngineNetPolicyRule{pattern: pat_r + "", action: ENG_ACT_ADD_HEADER, hdr_name: hn_r, hdr_val: hv_r, owner: name + ""})
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    war_arr := doc.get(root, "web_accessible_resources")
+    if war_arr >= 0 && doc.is_list(war_arr) {
+        wn := doc.count(war_arr)
+        for wi in 0:wn {
+            if bundle.routes.len >= ENG_EXT_MAX_ROUTES { <- }
+            we := doc.at(war_arr, wi)
+            if we < 0 { -> }
+            if doc.is_string(we) {
+                rel_w := strings.trim_space(&eng_manifest_node_str(&doc, we, ""))
+                if rel_w.len > 0 && hcore.br_index_of(&rel_w, "*", 0) < 0 && eng_safe_ext_rel_path(&rel_w) {
+                    fp_w := eng_join_path(&tr_dir, rel_w + "")
+                    body_w := hplat.try_read(fp_w + "", "__MISSING__")
+                    if body_w != "__MISSING__" {
+                        eng_manifest_push_route_pair($&bundle, &ext_id, &rel_w, &body_w, &name)
+                    }
+                }
+            } else if doc.is_dict(we) {
+                res_l := doc.get(we, "resources")
+                if res_l >= 0 && doc.is_list(res_l) {
+                    for rsi in 0:doc.count(res_l) {
+                        if bundle.routes.len >= ENG_EXT_MAX_ROUTES { <- }
+                        re_n := doc.at(res_l, rsi)
+                        if re_n >= 0 && doc.is_string(re_n) {
+                            rel_w := strings.trim_space(&eng_manifest_node_str(&doc, re_n, ""))
+                            if rel_w.len > 0 && hcore.br_index_of(&rel_w, "*", 0) < 0 && eng_safe_ext_rel_path(&rel_w) {
+                                fp_w := eng_join_path(&tr_dir, rel_w + "")
+                                body_w := hplat.try_read(fp_w + "", "__MISSING__")
+                                if body_w != "__MISSING__" {
+                                    eng_manifest_push_route_pair($&bundle, &ext_id, &rel_w, &body_w, &name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     rt_arr := doc.get(root, "routes")
     if rt_arr >= 0 && doc.is_list(rt_arr) {
         rt_n := doc.count(rt_arr)
@@ -305,6 +689,30 @@ pub fn eng_load_extension_bundle(
                 body: body + "",
                 owner: name + ""
             })
+        }
+    }
+
+    $act_obj := doc.get(root, "action")
+    if act_obj < 0 || !doc.is_dict(act_obj) {
+        act_obj = doc.get(root, "browser_action")
+    }
+    if act_obj >= 0 && doc.is_dict(act_obj) {
+        raw_at := strings.trim_space(&eng_manifest_str(&doc, act_obj, "default_title", ""))
+        if raw_at.len > 0 {
+            bundle.info.action_title = eng_manifest_resolve_msg(&raw_at, &msg_keys, &msg_vals)
+        }
+        $pop_rel := strings.trim_space(&eng_manifest_str(&doc, act_obj, "default_popup", ""))
+        while pop_rel.len > 0 && (pop_rel[0] & 255) == 47 {
+            pop_rel = pop_rel[1 : pop_rel.len]
+        }
+        if pop_rel.len > 0 && eng_safe_ext_rel_path(&pop_rel) {
+            fp_p := eng_join_path(&tr_dir, pop_rel + "")
+            pop_body := hplat.try_read(fp_p + "", "__MISSING__")
+            if pop_body != "__MISSING__" {
+                eng_manifest_push_route_pair($&bundle, &ext_id, &pop_rel, &pop_body, &name)
+                eng_manifest_mount_html_subresources($&bundle, &tr_dir, &ext_id, &pop_rel, &pop_body, &name)
+                bundle.info.action_popup = "chrome-extension://" + ext_id + "/" + pop_rel
+            }
         }
     }
 

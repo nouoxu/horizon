@@ -988,6 +988,94 @@ fn br_tls_proxy_http_fetch(
     << out_raw.len > 0
 }
 
+fn br_xuos_tls_read_cb(max_n int) string {
+    $chunk := ""
+    rc := hplat.net_native_tcp_read(max_n, $&chunk)
+    if rc > 0 && chunk.len > 0 { << chunk }
+    << ""
+}
+
+fn br_xuos_tls_write_cb(data &string) int {
+    << hplat.net_native_tcp_write(data)
+}
+
+fn br_xuos_tls_close_cb() int {
+    _ := hplat.net_native_tcp_close()
+    << 0
+}
+
+fn br_tls_fetch_xuos_native(
+    clean_host &string,
+    req &string,
+    max_resp int,
+    is_head_req bool,
+    has_pool bool,
+    pool_va u64,
+    out_raw $&string,
+    out_tls_verified $&bool,
+    out_err $&string
+) bool {
+    $cfg := tls.new_config(*clean_host + "")
+    $has_roots := false
+    if has_pool {
+        unsafe {
+            p := (pool_va as *raw BrKeepAlivePool) as $&BrKeepAlivePool
+            cfg.root_cas = br_ka_get_roots(p, $&has_roots)
+        }
+    } else {
+        roots := x509.system_cert_pool()
+        has_roots = roots.certs.len > 0
+        cfg.root_cas = roots
+    }
+    if has_roots {
+        cfg.insecure_skip_verify = false
+        *out_tls_verified = true
+    } else {
+        cfg.insecure_skip_verify = true
+        *out_tls_verified = false
+    }
+    cfg.set_next_protos(["http/1.1"])
+    io_c := tls.CustomConn{
+        read_fn: br_xuos_tls_read_cb,
+        write_fn: br_xuos_tls_write_cb,
+        close_fn: br_xuos_tls_close_cb
+    }
+    $tconn := tls.client_custom(io_c, &cfg) >>> (err) {
+        _ := hplat.net_native_tcp_close()
+        *out_err = "tls:" + err.msg()
+        << false
+    }
+    $w_err2 := ""
+    write_ok := br_tls_write_ok($&tconn, req, $&w_err2)
+    if !write_ok {
+        *out_err = "tls_write:" + w_err2
+        br_close_tls($&tconn)
+        _ := hplat.net_native_tcp_close()
+        << false
+    }
+    $hdr_parsed := false
+    $body_off_p := 0
+    $exp_clen := -1
+    $exp_chunked := false
+    $resp_conn_close := false
+    $tls_read_err := ""
+    for _ in 0:16384 {
+        chunk := tconn.read(32768) >>> (err) {
+            tls_read_err = "tls_read:" + err.msg()
+            <-
+        }
+        if chunk.len <= 0 { <- }
+        out_raw.push_str(chunk)
+        if out_raw.len >= max_resp || br_http_check_done_ex(out_raw, $&hdr_parsed, $&body_off_p, $&exp_clen, $&exp_chunked, is_head_req, $&resp_conn_close) { <- }
+    }
+    if out_raw.len == 0 && tls_read_err.len > 0 {
+        *out_err = tls_read_err
+    }
+    br_close_tls($&tconn)
+    _ := hplat.net_native_tcp_close()
+    << out_raw.len > 0
+}
+
 fn br_tcp_request_with_pool_orig(
     pool_va u64,
     method string,
@@ -1022,7 +1110,7 @@ fn br_tcp_request_with_pool_orig(
     use_proxy := proxy.enabled && xu_target_os() != 6
     has_pool := pool_va != u64(0)
     is_idemp := method == "GET" || method == "HEAD"
-    use_ka := has_pool && is_idemp && !use_proxy
+    use_ka := has_pool && is_idemp && !use_proxy && xu_target_os() != 6
     is_head_req := method == "HEAD"
 
     $host_hdr := clean_host + ""
@@ -1294,19 +1382,7 @@ fn br_tcp_request_with_pool_orig(
                     _ := hplat.net_native_tcp_close()
                 }
             } else {
-                fd := hplat.net_native_tcp_handle()
-                if fd < 0 {
-                    _ := hplat.net_native_tcp_close()
-                    *out_err = str(fd)
-                    << ""
-                }
-                nc_x := net.file_conn(fd) >>> (err) {
-                    _ := err
-                    _ := hplat.net_native_tcp_close()
-                    *out_err = "-5"
-                    << ""
-                }
-                if !br_tls_fetch_fresh(nc_x, &clean_host, &clean_host_low, port, method, &host_hdr, &clean_pq, post_body, &req, max_resp, is_head_req, has_pool, pool_va, use_ka, out_ip, $&raw, $&h2_done, $&h2_body, out_status, out_location, out_set_cookies, out_resp_hdrs, out_tls_verified, out_err) {
+                if !br_tls_fetch_xuos_native(&clean_host, &req, max_resp, is_head_req, has_pool, pool_va, $&raw, out_tls_verified, out_err) {
                     << ""
                 }
             }

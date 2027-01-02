@@ -9,6 +9,7 @@ himg #"github.com/nouoxu/horizon/img"
 hstyle #"github.com/nouoxu/horizon/style"
 hjs #"github.com/nouoxu/horizon/js"
 hengine #"github.com/nouoxu/horizon/engine"
+#time
 #ui/font
 #ui/widgets
 
@@ -80,6 +81,41 @@ pub fn br_tab_strip_end_x_for(tabs &[]AqBrowserTab, wx int, ww int, left_inset i
 
 pub fn br_tab_strip_end_x(tabs &[]AqBrowserTab, wx int, ww int) int {
     << br_tab_strip_end_x_for(tabs, wx, ww, br_tab_left_inset())
+}
+
+pub fn br_tab_strip_max_r(wx int, ww int) int {
+    << wx + ww - hcore.aq_sel_i(br_has_window_controls(), 84, 172)
+}
+
+pub fn br_tab_strip_max_scroll(tabs &[]AqBrowserTab, wx int, ww int, left_inset int) int {
+    << hcore.aq_max_i(0, br_tab_strip_end_x_for(tabs, wx, ww, left_inset) - br_tab_strip_max_r(wx, ww))
+}
+
+pub fn br_tab_plus_x_for(tabs &[]AqBrowserTab, wx int, ww int, left_inset int, scroll_x int) int {
+    << hcore.aq_min_i(br_tab_strip_end_x_for(tabs, wx, ww, left_inset) - scroll_x, br_tab_strip_max_r(wx, ww)) + 2
+}
+
+pub fn (d $&AqDesktop) br_ensure_active_tab_visible() {
+    if d.br.tabs.len == 0 {
+        d.br.tab_scroll_x = 0
+        <<
+    }
+    w := d.wins[5]
+    left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
+    strip_x0 := w.x + left_inset
+    strip_max_r := br_tab_strip_max_r(w.x, w.w)
+    max_sc := br_tab_strip_max_scroll(&d.br.tabs, w.x, w.w, left_inset)
+    $sx := hcore.aq_clamp_i(d.br.tab_scroll_x, 0, max_sc)
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    $raw_tx := 0
+    $tw := 0
+    br_tab_rect_for(&d.br.tabs, w.x, w.w, ti, left_inset, $&raw_tx, $&tw)
+    if raw_tx - sx < strip_x0 {
+        sx = raw_tx - strip_x0
+    } else if raw_tx + tw - sx > strip_max_r {
+        sx = raw_tx + tw - strip_max_r
+    }
+    d.br.tab_scroll_x = hcore.aq_clamp_i(sx, 0, max_sc)
 }
 
 
@@ -154,11 +190,11 @@ fn (d $&AqDesktop) br_draw_window_backdrop(ctx &BrRenderCtx, base *raw u32, fsta
             d.restore_win_glass(base, 5, wx, wy, ww, hcore.aq_min_i(wh, vp_top - wy + 2))
         }
     } else if is_fullwin {
-        chrome_body_h := hcore.aq_max_i(0, hcore.aq_min_i(wh - 38, vp_top - wy - 38))
+        chrome_body_h := hcore.aq_max_i(0, hcore.aq_min_i(wh - 46, vp_top - wy - 46))
         if chrome_body_h > 0 {
-            hgfx.aq_fill_rrect(base, f64(wx), f64(wy + 38), f64(ww), f64(chrome_body_h), 0.0, bg, 255)
+            hgfx.aq_fill_rrect(base, f64(wx), f64(wy + 46), f64(ww), f64(chrome_body_h), 0.0, bg, 255)
         }
-        hgfx.aq_fill_rrect(base, f64(wx), f64(wy), f64(ww), 38.0, 0.0, strip_bg, 255)
+        hgfx.aq_fill_rrect(base, f64(wx), f64(wy), f64(ww), 46.0, 0.0, strip_bg, 255)
         if vp_h > 0 {
             hgfx.aq_fill_rrect(base, f64(wx), f64(vp_top), 2.0, f64(vp_h), 0.0, bg, 255)
             hgfx.aq_fill_rrect(base, f64(wx + ww - 2), f64(vp_top), 2.0, f64(vp_h), 0.0, bg, 255)
@@ -188,8 +224,8 @@ fn (d $&AqDesktop) br_draw_window_backdrop(ctx &BrRenderCtx, base *raw u32, fsta
         } else {
             hgfx.aq_fill_rrect(base, f64(wx), f64(wy), f64(ww), f64(wh), 12.0, bg, bg_a)
         }
-        hgfx.aq_fill_rrect(base, f64(wx), f64(wy), f64(ww), 38.0, 12.0, strip_bg, 252)
-        hgfx.aq_fill_rrect(base, f64(wx), f64(wy + 24), f64(ww), 14.0, 0.0, strip_bg, 252)
+        hgfx.aq_fill_rrect(base, f64(wx), f64(wy), f64(ww), 46.0, 12.0, strip_bg, 252)
+        hgfx.aq_fill_rrect(base, f64(wx), f64(wy + 32), f64(ww), 14.0, 0.0, strip_bg, 252)
         if cache_mode == 1 && !fast_drag {
             d.save_win_glass(base, 5, wx, wy, ww, wh)
         }
@@ -214,7 +250,7 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
     my := ctx.my
     left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
     if br_has_window_controls() {
-        hgfx.aq_draw_win_controls_policy_themed(base, wx, wy, 0, active, th.dark, mx, my, &d.win_ctrl_policy, d.window_pinned, d.window_maximized, &d.logo_img)
+        hgfx.aq_draw_win_controls_policy_touch(base, wx, wy, 0, active, th.dark, mx, my, &d.win_ctrl_policy, d.window_pinned, d.window_maximized, &d.logo_img, d.wc_touch.is_touch_mode() || d.wc_touch.is_popover_open())
     } else {
         min_x := wx + ww - 102
         max_x := wx + ww - 70
@@ -232,17 +268,33 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(cls_x + 8), f64(ctl_y + 5), 13.0, hcore.aq_sel_i(hov_cls, 0xFFFFFF, sub), 245, false, &cls_lbl, cls_x, ctl_y, cls_x + 28, ctl_y + 24)
     }
 
+    strip_x0 := wx + left_inset
+    strip_max_r := br_tab_strip_max_r(wx, ww)
+    max_ts := br_tab_strip_max_scroll(&d.br.tabs, wx, ww, left_inset)
+    d.br.tab_scroll_x = hcore.aq_clamp_i(d.br.tab_scroll_x, 0, max_ts)
+    tab_sc := d.br.tab_scroll_x
+    tab_pal := widgets.chrome_tab_palette(th.dark, th.bg_frame, bar_bg, line_c, th.accent_brand, fg, sub)
+    fb_pw := hplat.aq_fb_phys_w()
+    fb_ph := hplat.aq_fb_phys_h()
+    fb_dpr := hplat.aq_fb_dpr()
+    ty_u := wy + 8
+    th_u := 30
+    cy_u := ty_u + th_u / 2
+
     for ti in 0:d.br.tabs.len {
         if ti == d.br.active_tab { -> }
-        $tx := 0
+        $raw_tx := 0
         $tw := 0
-        br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
-        ty := wy + 6
-        hov_t := mx >= tx && mx <= tx + tw && my >= ty && my <= ty + 30
-        if hov_t {
-            hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 28.0, 7.0, tab_hov_pill, 215)
-        } else if ti + 1 != d.br.active_tab && ti + 1 < d.br.tabs.len {
-            hgfx.aq_fill_rrect(base, f64(tx + tw + 1), f64(wy + 13), 1.0, 14.0, 0.0, line_c, 160)
+        br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&raw_tx, $&tw)
+        tx := raw_tx - tab_sc
+        if tx + tw <= strip_x0 || tx >= strip_max_r { -> }
+        cx0 := hcore.aq_max_i(strip_x0, tx)
+        cx1 := hcore.aq_min_i(strip_max_r, tx + tw)
+        ty := ty_u
+        hov_t := mx >= cx0 && mx < cx1 && my >= ty && my <= ty + th_u
+        widgets.paint_chrome_tab_item_clipped_argb_ptr(base, fb_pw, fb_ph, fb_pw, fb_dpr, tx, ty, tw, th_u, widgets.CHROME_TAB_DEFAULT_RADIUS, false, hov_t, false, &tab_pal, strip_x0, ty, strip_max_r, ty + th_u)
+        if !hov_t && ti + 1 != d.br.active_tab && ti + 1 < d.br.tabs.len && tx + tw + 1 >= strip_x0 && tx + tw + 2 <= strip_max_r {
+            widgets.paint_chrome_tab_divider_argb_ptr(base, fb_pw, fb_ph, fb_pw, fb_dpr, tx + tw + 2, cy_u, 14, &tab_pal)
         }
         tu := d.br.tabs[ti].url + ""
         $tic := 0xE97E
@@ -252,68 +304,70 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
             tic = 0xE9AE
             tic_c = th.sem_warn
         }
-        if d.br.tabs[ti].is_private {
-            ui_draw_horizon_line(base, tx + 8, ty, hcore.aq_max_i(8, tw - 16), 2.0, th.sem_private, 185)
-        }
         tic_s := hcore.br_encode_utf8(tic)
         fav_idx := d.br.tabs[ti].favicon_cidx
         has_fav := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx >= 0 && fav_idx < d.br.img_cache.len && d.br.img_cache[fav_idx].ok && d.br.img_cache[fav_idx].w > 0 && d.br.img_cache[fav_idx].h > 0 && d.br.img_cache[fav_idx].pixels.len >= d.br.img_cache[fav_idx].w * d.br.img_cache[fav_idx].h
         if d.br.tabs[ti].pinned {
             if has_fav {
                 fe := &d.br.img_cache[fav_idx]
-                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, tx + 4, ty, tx + tw - 4, ty + 30, 3)
+                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, hcore.aq_max_i(strip_x0, tx + 4), ty, hcore.aq_min_i(strip_max_r, tx + tw - 4), ty + th_u, 3)
             } else {
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 235, false, &tic_s, tx + 4, ty, tx + tw - 4, ty + 30)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 235, false, &tic_s, hcore.aq_max_i(strip_x0, tx + 4), ty, hcore.aq_min_i(strip_max_r, tx + tw - 4), ty + th_u)
             }
-            hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 220)
+            if tx + tw - 8 >= strip_x0 && tx + tw - 8 < strip_max_r {
+                hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, hcore.aq_sel_i(d.br.tabs[ti].is_private, th.sem_private, th.accent_brand), 220)
+            }
         } else {
             if has_fav {
                 fe := &d.br.img_cache[fav_idx]
-                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 7, 14, 14, tx + 6, ty, tx + 23, ty + 30, 2)
+                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 8, 14, 14, hcore.aq_max_i(strip_x0, tx + 6), ty, hcore.aq_min_i(strip_max_r, tx + 23), ty + th_u, 2)
             } else {
                 inact_ic_c := hcore.aq_sel_i(d.br.tabs[ti].status_code >= 400 || d.br.tabs[ti].is_private, tic_c, sub)
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, inact_ic_c, 235, false, &tic_s, tx + 6, ty, tx + 24, ty + 30)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, inact_ic_c, 235, false, &tic_s, hcore.aq_max_i(strip_x0, tx + 6), ty, hcore.aq_min_i(strip_max_r, tx + 24), ty + th_u)
             }
             is_susp_t := d.br.tabs[ti].is_suspended
-            t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 62, 48))
+            show_aud_in := !d.br.tabs[ti].pinned && tw >= 72 && (d.br.tabs[ti].is_muted || br_tab_is_playing_audio(&d.br.tabs[ti]))
+            t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(show_aud_in, 62, 48))
             t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, hcore.aq_sel_i(hov_t, fg, sub), hcore.aq_sel_i(is_susp_t && !hov_t, 135, 245), false, &t_lbl, tx + 22, ty, tx + tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 38, 26), ty + 30)
-            if d.br.tabs[ti].is_muted {
-                mx_m := tx + tw - 35
-                hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 54)
-                m_g := "M"
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 250, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
+            t_clip_r := hcore.aq_min_i(strip_max_r, tx + tw - hcore.aq_sel_i(show_aud_in, 38, 26))
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, hcore.aq_sel_i(hov_t, fg, sub), hcore.aq_sel_i(is_susp_t && !hov_t, 135, 245), false, &t_lbl, hcore.aq_max_i(strip_x0, tx + 22), ty, t_clip_r, ty + th_u)
+            if show_aud_in {
+                mx_m := tx + tw - 36
+                if mx_m >= strip_x0 && mx_m + 13 <= strip_max_r {
+                    if d.br.tabs[ti].is_muted {
+                        hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 54)
+                        m_g := "M"
+                        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 250, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
+                    } else {
+                        hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.accent_soft, 210)
+                        hgfx.aq_fill_rrect(base, f64(mx_m + 2), f64(ty + 14), 2.0, 5.0, 1.0, th.accent_brand, 245)
+                        hgfx.aq_fill_rrect(base, f64(mx_m + 5), f64(ty + 10), 2.0, 9.0, 1.0, th.accent_brand, 245)
+                        hgfx.aq_fill_rrect(base, f64(mx_m + 8), f64(ty + 12), 2.0, 7.0, 1.0, th.accent_brand, 245)
+                    }
+                }
             }
-            hov_x := mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= wy + 8 && my <= wy + 32
-            if hov_x {
-                hgfx.aq_fill_rrect(base, f64(tx + tw - 21), f64(ty + 7), 14.0, 14.0, 4.0, th.bg_hover, 240)
-            }
-            if hov_t || hov_x {
-                x_s := hcore.br_encode_utf8(0xEA22)
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + tw - 19), f64(ty + 8), 11.5, hcore.aq_sel_i(hov_x, fg, sub), 235, false, &x_s, tx, ty, tx + tw, ty + 30)
+            hov_x := mx >= hcore.aq_max_i(strip_x0, tx + tw - 24) && mx <= hcore.aq_min_i(strip_max_r, tx + tw - 4) && my >= ty && my <= ty + th_u
+            if tx + tw - 14 >= strip_x0 && tx + tw - 4 <= strip_max_r {
+                widgets.paint_chrome_tab_close_argb_ptr(base, fb_pw, fb_ph, fb_pw, fb_dpr, tx + tw - 14, cy_u, hov_t, hov_x, false, &tab_pal)
             }
         }
     }
     if d.br.tabs.len < hcore.BR_MAX_TABS {
-        px := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, left_inset) + 2
-        hov_p := mx >= px && mx <= px + 26 && my >= wy + 8 && my <= wy + 32
-        if hov_p {
-            hgfx.aq_fill_rrect(base, f64(px), f64(wy + 8), 24.0, 24.0, 6.0, hov_pill, 220)
-        }
-        plus_s := hcore.br_encode_utf8(0xEA63)
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(px + 5), f64(wy + 13), 13.5, hcore.aq_sel_i(hov_p, fg, sub), 245, false, &plus_s, px, wy, px + 26, wy + 36)
+        px := br_tab_plus_x_for(&d.br.tabs, wx, ww, left_inset, tab_sc)
+        hov_p := mx >= px && mx <= px + 24 && my >= wy + 11 && my <= wy + 35
+        widgets.paint_chrome_tab_plus_argb_ptr(base, fb_pw, fb_ph, fb_pw, fb_dpr, px, wy + 11, 24, hov_p, &tab_pal)
     }
 
     // Top-right About button (unified across Xu ecosystem)
     ab_x := lay.b_about_x
-    ab_y := wy + 7
+    ab_y := wy + 11
     ab_act := false
     $ab_is_act := ab_act
     if has_tab {
         ti_ab := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
         ab_is_act = hcore.aq_starts_with(&d.br.tabs[ti_ab].url, "horizon://about")
     }
-    hov_ab := mx >= ab_x && mx <= ab_x + 28 && my >= wy + 6 && my <= wy + 35
+    hov_ab := mx >= ab_x && mx <= ab_x + 28 && my >= wy + 8 && my <= wy + 42
     if ab_is_act || hov_ab {
         hgfx.aq_fill_rrect(base, f64(ab_x), f64(ab_y), 28.0, 24.0, 6.0, hov_pill, 225)
     }
@@ -325,55 +379,67 @@ fn (d $&AqDesktop) br_draw_tab_strip(ctx &BrRenderCtx, base *raw u32, fstack &fo
 
     if has_tab {
         ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
-        $tx := 0
+        $raw_tx := 0
         $tw := 0
-        br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&tx, $&tw)
-        ty := wy + 6
-        hgfx.aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), 33.0, 8.0, bar_bg, 255)
-        hgfx.aq_fill_rrect(base, f64(tx), f64(wy + 31), f64(tw), 8.0, 0.0, bar_bg, 255)
-        hgfx.aq_stroke_rrect_clipped(base, f64(tx), f64(ty), f64(tw), 34.0, 8.0, 1.0, line_c, 225, tx, ty, tx + tw, wy + 38)
-        ui_draw_horizon_line(base, tx + 10, ty, hcore.aq_max_i(8, tw - 20), 2.0, th.accent_brand, 240)
-        tu := d.br.tabs[ti].url + ""
-        $tic := 0xE97E
-        $tic_c := th.accent_brand
-        br_internal_icon_for_url(&tu, d.br.tabs[ti].is_private, d.br.tabs[ti].is_source, d.br.tabs[ti].is_reader, d.dark_mode, $&tic, $&tic_c)
-        if d.br.tabs[ti].status_code >= 400 {
-            tic = 0xE9AE
-            tic_c = th.sem_warn
-        }
-        tic_s := hcore.br_encode_utf8(tic)
-        fav_idx_a := d.br.tabs[ti].favicon_cidx
-        has_fav_a := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx_a >= 0 && fav_idx_a < d.br.img_cache.len && d.br.img_cache[fav_idx_a].ok && d.br.img_cache[fav_idx_a].w > 0 && d.br.img_cache[fav_idx_a].h > 0 && d.br.img_cache[fav_idx_a].pixels.len >= d.br.img_cache[fav_idx_a].w * d.br.img_cache[fav_idx_a].h
-        if d.br.tabs[ti].pinned {
-            if has_fav_a {
-                fe := &d.br.img_cache[fav_idx_a]
-                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, tx + 4, ty, tx + tw - 4, ty + 30, 3)
+        br_tab_rect_for(&d.br.tabs, wx, ww, ti, left_inset, $&raw_tx, $&tw)
+        tx := raw_tx - tab_sc
+        if tx + tw > strip_x0 && tx < strip_max_r {
+            cx0 := hcore.aq_max_i(strip_x0, tx)
+            cx1 := hcore.aq_min_i(strip_max_r, tx + tw)
+            ty := ty_u
+            widgets.paint_chrome_tab_item_clipped_argb_ptr(base, fb_pw, fb_ph, fb_pw, fb_dpr, tx, ty, tw, th_u, widgets.CHROME_TAB_DEFAULT_RADIUS, true, false, false, &tab_pal, strip_x0, ty, strip_max_r, ty + th_u)
+            tu := d.br.tabs[ti].url + ""
+            $tic := 0xE97E
+            $tic_c := th.accent_brand
+            br_internal_icon_for_url(&tu, d.br.tabs[ti].is_private, d.br.tabs[ti].is_source, d.br.tabs[ti].is_reader, d.dark_mode, $&tic, $&tic_c)
+            if d.br.tabs[ti].status_code >= 400 {
+                tic = 0xE9AE
+                tic_c = th.sem_warn
+            }
+            tic_s := hcore.br_encode_utf8(tic)
+            fav_idx_a := d.br.tabs[ti].favicon_cidx
+            has_fav_a := !d.br.tabs[ti].is_private && !d.br.tabs[ti].is_source && !d.br.tabs[ti].is_reader && d.br.tabs[ti].status_code < 400 && !hcore.aq_starts_with(&tu, "horizon://") && fav_idx_a >= 0 && fav_idx_a < d.br.img_cache.len && d.br.img_cache[fav_idx_a].ok && d.br.img_cache[fav_idx_a].w > 0 && d.br.img_cache[fav_idx_a].h > 0 && d.br.img_cache[fav_idx_a].pixels.len >= d.br.img_cache[fav_idx_a].w * d.br.img_cache[fav_idx_a].h
+            if d.br.tabs[ti].pinned {
+                if has_fav_a {
+                    fe := &d.br.img_cache[fav_idx_a]
+                    himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 13, ty + 7, 15, 15, hcore.aq_max_i(strip_x0, tx + 4), ty, hcore.aq_min_i(strip_max_r, tx + tw - 4), ty + th_u, 3)
+                } else {
+                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 255, false, &tic_s, hcore.aq_max_i(strip_x0, tx + 4), ty, hcore.aq_min_i(strip_max_r, tx + tw - 4), ty + th_u)
+                }
+                if tx + tw - 8 >= strip_x0 && tx + tw - 8 < strip_max_r {
+                    hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 240)
+                }
             } else {
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 14), f64(ty + 9), 13.0, tic_c, 255, false, &tic_s, tx + 4, ty, tx + tw - 4, ty + 30)
+                if has_fav_a {
+                    fe := &d.br.img_cache[fav_idx_a]
+                    himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 8, 14, 14, hcore.aq_max_i(strip_x0, tx + 6), ty, hcore.aq_min_i(strip_max_r, tx + 23), ty + th_u, 2)
+                } else {
+                    hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, tic_c, 255, false, &tic_s, hcore.aq_max_i(strip_x0, tx + 6), ty, hcore.aq_min_i(strip_max_r, tx + 24), ty + th_u)
+                }
+                show_aud_a := !d.br.tabs[ti].pinned && tw >= 72 && (d.br.tabs[ti].is_muted || br_tab_is_playing_audio(&d.br.tabs[ti]))
+                t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(show_aud_a, 62, 48))
+                t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, fg, 255, true, &t_lbl, hcore.aq_max_i(strip_x0, tx + 22), ty, hcore.aq_min_i(strip_max_r, tx + tw - hcore.aq_sel_i(show_aud_a, 38, 26)), ty + th_u)
+                if show_aud_a {
+                    mx_m := tx + tw - 36
+                    if mx_m >= strip_x0 && mx_m + 13 <= strip_max_r {
+                        if d.br.tabs[ti].is_muted {
+                            hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 62)
+                            m_g := "M"
+                            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 255, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
+                        } else {
+                            hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.accent_soft, 230)
+                            hgfx.aq_fill_rrect(base, f64(mx_m + 2), f64(ty + 14), 2.0, 5.0, 1.0, th.accent_brand, 255)
+                            hgfx.aq_fill_rrect(base, f64(mx_m + 5), f64(ty + 10), 2.0, 9.0, 1.0, th.accent_brand, 255)
+                            hgfx.aq_fill_rrect(base, f64(mx_m + 8), f64(ty + 12), 2.0, 7.0, 1.0, th.accent_brand, 255)
+                        }
+                    }
+                }
+                hov_x := mx >= hcore.aq_max_i(strip_x0, tx + tw - 24) && mx <= hcore.aq_min_i(strip_max_r, tx + tw - 4) && my >= ty && my <= ty + th_u
+                if tx + tw - 14 >= strip_x0 && tx + tw - 4 <= strip_max_r {
+                    widgets.paint_chrome_tab_close_argb_ptr(base, fb_pw, fb_ph, fb_pw, fb_dpr, tx + tw - 14, cy_u, true, hov_x, false, &tab_pal)
+                }
             }
-            hgfx.aq_fill_circle(base, f64(tx + tw - 8), f64(ty + 8), 2.5, th.accent_brand, 240)
-        } else {
-            if has_fav_a {
-                fe := &d.br.img_cache[fav_idx_a]
-                himg.aq_blit_rgba_sprite_scaled_clipped_r(base, &fe.pixels, fe.w, fe.h, tx + 7, ty + 7, 14, 14, tx + 6, ty, tx + 23, ty + 30, 2)
-            } else {
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 9), 12.0, tic_c, 255, false, &tic_s, tx + 6, ty, tx + 24, ty + 30)
-            }
-            t_max_w := hcore.aq_max_i(12, tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 62, 48))
-            t_lbl := br_ellipsize_text(fstack, atl, 12.0, &d.br.tabs[ti].title, t_max_w)
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + 24), f64(ty + 7), 12.0, fg, 255, true, &t_lbl, tx + 22, ty, tx + tw - hcore.aq_sel_i(d.br.tabs[ti].is_muted, 38, 26), ty + 30)
-            if d.br.tabs[ti].is_muted {
-                mx_m := tx + tw - 35
-                hgfx.aq_fill_rrect(base, f64(mx_m), f64(ty + 8), 13.0, 13.0, 3.0, th.sem_warn, 62)
-                m_g := "M"
-                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(mx_m + 3), f64(ty + 9), 9.0, th.sem_warn, 255, true, &m_g, mx_m, ty + 7, mx_m + 14, ty + 22)
-            }
-            hov_x := mx >= tx + tw - 24 && mx <= tx + tw - 4 && my >= wy + 8 && my <= wy + 32
-            if hov_x {
-                hgfx.aq_fill_rrect(base, f64(tx + tw - 21), f64(ty + 7), 14.0, 14.0, 4.0, th.bg_hover, 240)
-            }
-            x_s := hcore.br_encode_utf8(0xEA22)
-            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tx + tw - 19), f64(ty + 8), 11.5, hcore.aq_sel_i(hov_x, fg, sub), 245, false, &x_s, tx, ty, tx + tw, ty + 30)
         }
     }
 }
@@ -395,6 +461,8 @@ fn (d $&AqDesktop) br_draw_toolbar_omnibox(ctx &BrRenderCtx, base *raw u32, fsta
     $is_src := false
     $is_rdr := false
     $is_tls_ok := false
+    $is_loading_tab := false
+    $load_start_ms := 0
     if has_tab {
         cti0 := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
         ct := &d.br.tabs[cti0]
@@ -403,9 +471,11 @@ fn (d $&AqDesktop) br_draw_toolbar_omnibox(ctx &BrRenderCtx, base *raw u32, fsta
         is_src = ct.is_source
         is_rdr = ct.is_reader
         is_tls_ok = ct.tls_verified
+        is_loading_tab = ct.is_loading
+        load_start_ms = ct.load_start_ms
     }
 
-    nav_cps := [0xEA16, 0xEA17, 0xE960, 0xEA03]
+    nav_cps := [0xEA16, 0xEA17, hcore.aq_sel_i(is_loading_tab, 0xEA22, 0xE960), 0xEA03]
     nav_en := [can_b, can_f, true, true]
     nav_dis_c := hcore.aq_sel_i(th.dark, 0x524C66, 0xB8B1A3)
     for ni in 0:4 {
@@ -563,10 +633,34 @@ fn (d $&AqDesktop) br_draw_toolbar_omnibox(ctx &BrRenderCtx, base *raw u32, fsta
             _ := hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_f, f64(ub_y + 5), 12.0, sub, 230, false, &path_u, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
         }
     } else {
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.text_x0 - d.br.url_scroll_x), f64(ub_y + 5), 12.0, fg, 255, false, &url_disp, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+        if d.br.url_focused && d.br.ime_composing && d.br.ime_preedit.len > 0 {
+            pre_s := url_disp[0:c_pos_u]
+            post_s := url_disp[c_pos_u:url_disp.len]
+            ime_s := d.br.ime_preedit + ""
+            $ux_ime := f64(lay.text_x0 - d.br.url_scroll_x)
+            ux_ime = hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_ime, f64(ub_y + 5), 12.0, fg, 255, false, &pre_s, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+            ime_x0 := ux_ime
+            ux_ime = hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_ime, f64(ub_y + 5), 12.0, fg, 255, false, &ime_s, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+            if ux_ime > ime_x0 {
+                ul_x0 := hcore.aq_max_i(lay.text_x0 - 2, int(ime_x0))
+                ul_x1 := hcore.aq_min_i(url_clip_r, int(ux_ime + 0.5))
+                if ul_x1 > ul_x0 {
+                    hgfx.aq_fill_rrect(base, f64(ul_x0), f64(ub_y + 20), f64(ul_x1 - ul_x0), 1.5, 0.5, th.accent_brand, 240)
+                }
+            }
+            if post_s.len > 0 && int(ux_ime) < url_clip_r {
+                _ := hgfx.aq_draw_text_span_clipped(base, fstack, atl, ux_ime, f64(ub_y + 5), 12.0, fg, 255, false, &post_s, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+            }
+        } else {
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(lay.text_x0 - d.br.url_scroll_x), f64(ub_y + 5), 12.0, fg, 255, false, &url_disp, lay.text_x0 - 2, ub_y, url_clip_r, ub_y + lay.ub_h)
+        }
     }
     if d.br.url_focused && active && !has_url_sel {
-        cx_u := hcore.aq_clamp_i(lay.text_x0 + cw_u - d.br.url_scroll_x, lay.text_x0, url_clip_r)
+        $ime_adv := 0
+        if d.br.ime_composing && d.br.ime_preedit.len > 0 {
+            ime_adv = int(hgfx.aq_text_width(fstack, atl, 12.0, &d.br.ime_preedit) + 0.5)
+        }
+        cx_u := hcore.aq_clamp_i(lay.text_x0 + cw_u + ime_adv - d.br.url_scroll_x, lay.text_x0, url_clip_r)
         hgfx.aq_fill_rrect(base, f64(cx_u), f64(ub_y + 5), 1.6, 16.0, 0.5, th.accent_brand, 255)
     }
     if d.br.zoom_pct != 100 && ub_w >= 210 {
@@ -590,12 +684,26 @@ fn (d $&AqDesktop) br_draw_toolbar_omnibox(ctx &BrRenderCtx, base *raw u32, fsta
     hgfx.aq_draw_text_clipped(base, fstack, atl, f64(star_x + 4), f64(ub_y + 6), 14.0, hcore.aq_sel_i(cur_starred, th.sem_warn, hcore.aq_sel_i(hov_star, fg, sub)), 245, false, &star_s, star_x, ub_y, ub_x + ub_w, ub_y + lay.ub_h)
 
     btn_y := lay.btn_y
+    if lay.has_ext_btn {
+        hov_ext := mx >= lay.b_ext_x && mx <= lay.b_ext_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
+        ui_draw_icon_btn(base, fstack, atl, lay.b_ext_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xE9F0, 13.5, hcore.aq_sel_i(d.br.ext_menu_open && hov_ext, 0xFFFFFF, hcore.aq_sel_i(d.br.ext_menu_open, th.accent_brand, hcore.aq_sel_i(hov_ext, fg, sub))), hov_pill, hov_ext, d.br.ext_menu_open, th.accent_brand)
+    }
     b_src_x := lay.b_aux_x
     b_dot_x := lay.b_menu_x
     hov_src := mx >= b_src_x && mx <= b_src_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
     hov_dot := mx >= b_dot_x && mx <= b_dot_x + lay.btn_w && my >= btn_y && my <= btn_y + lay.btn_h
     ui_draw_icon_btn(base, fstack, atl, b_src_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xEA34, 14.0, hcore.aq_sel_i(d.br.cmd_palette_open && hov_src, 0xFFFFFF, hcore.aq_sel_i(d.br.cmd_palette_open, th.accent_brand, hcore.aq_sel_i(hov_src, fg, sub))), hov_pill, hov_src, d.br.cmd_palette_open, th.accent_brand)
     ui_draw_icon_btn(base, fstack, atl, b_dot_x, btn_y, lay.btn_w, lay.btn_h, 6.0, 0xEA06, 14.0, hcore.aq_sel_i(d.br.chrome_menu_open && hov_dot, 0xFFFFFF, hcore.aq_sel_i(hov_dot || d.br.chrome_menu_open, fg, sub)), hov_pill, hov_dot, d.br.chrome_menu_open, th.accent_brand)
+
+    if is_loading_tab {
+        $pct := 0.22
+        if load_start_ms > 0 {
+            prog_ms := hcore.aq_max_i(16, d.br.anim_tick - load_start_ms)
+            pct = 0.15 + 0.73 * (1.0 - (1.0 / (1.0 + f64(prog_ms) / 650.0)))
+        }
+        pw_bar := hcore.aq_clamp_i(int(f64(lay.ww) * pct + 0.5), 24, lay.ww)
+        hgfx.aq_fill_rrect(base, f64(lay.wx), f64(lay.nav_y + lay.nav_h - 2), f64(pw_bar), 2.0, 0.0, th.accent_brand, 240)
+    }
 
 }
 
@@ -871,6 +979,28 @@ fn (d $&AqDesktop) br_draw_viewport_content(ctx &BrRenderCtx, base *raw u32, fst
                 $max_sc := 0
                 br_scrollbar_metrics(vp_top, vp_h, content_h_now, scroll_now, $&th_y, $&th_h, $&max_sc)
                 hgfx.aq_fill_rrect(base, f64(sb_x), f64(th_y), 6.0, f64(th_h), 3.0, thumb_c, thumb_a)
+                if d.br.find_open && d.br.find_q.len > 0 && d.br.find_matches.len > 0 && d.br.tabs.len > 0 {
+                    ti_fm := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+                    lines_n := d.br.tabs[ti_fm].lines.len
+                    track_h := hcore.aq_max_i(1, vp_h - 8)
+                    max_ticks := hcore.aq_min_i(64, d.br.find_matches.len)
+                    denom_ch := hcore.aq_max_i(1, content_h_now)
+                    if max_ticks > 0 && denom_ch > 0 {
+                        for mi in 0:max_ticks {
+                            f_idx := (mi * d.br.find_matches.len) / max_ticks
+                            li_m := d.br.find_matches[f_idx]
+                            if li_m >= 0 && li_m < lines_n {
+                                ly_m := d.br.tabs[ti_fm].lines[li_m].y
+                                frac_y := hcore.aq_clamp_i((ly_m * track_h) / denom_ch, 0, hcore.aq_max_i(0, track_h - 3))
+                                if f_idx == d.br.find_idx {
+                                    hgfx.aq_fill_rrect(base, f64(sb_x - 1), f64(vp_top + 4 + frac_y), 8.0, 3.0, 1.0, th.accent_brand, 255)
+                                } else {
+                                    hgfx.aq_fill_rrect(base, f64(sb_x), f64(vp_top + 4 + frac_y), 6.0, 2.0, 0.5, 0xF59E0B, 215)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -957,8 +1087,27 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         f_srch := hcore.br_encode_utf8(0xEA34)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + 10), f64(fy + 9), 12.0, th.ink_muted, 235, false, &f_srch, fx + 6, fy, fx + 26, fy + fh)
         $fq_disp := d.br.find_q + ""
-        if fq_disp.len == 0 { fq_disp = hi18n.br_i18n_tr(&fn_loc, "find.placeholder") }
-        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + 27), f64(fy + 8), 11.5, hcore.aq_sel_i(d.br.find_q.len > 0, fg, th.ink_muted), 255, false, &fq_disp, fx + 25, fy, fx + fw - 150, fy + fh)
+        if d.br.ime_composing && d.br.ime_preedit.len > 0 {
+            $fx_p := f64(fx + 27)
+            if fq_disp.len > 0 {
+                fx_p = hgfx.aq_draw_text_span_clipped(base, fstack, atl, fx_p, f64(fy + 8), 11.5, fg, 255, false, &fq_disp, fx + 25, fy, fx + fw - 150, fy + fh)
+            }
+            ime_f := d.br.ime_preedit + ""
+            ime_fx0 := fx_p
+            fx_p = hgfx.aq_draw_text_span_clipped(base, fstack, atl, fx_p, f64(fy + 8), 11.5, fg, 255, false, &ime_f, fx + 25, fy, fx + fw - 150, fy + fh)
+            if fx_p > ime_fx0 {
+                ful0 := hcore.aq_max_i(fx + 25, int(ime_fx0))
+                ful1 := hcore.aq_min_i(fx + fw - 150, int(fx_p + 0.5))
+                if ful1 > ful0 {
+                    hgfx.aq_fill_rrect(base, f64(ful0), f64(fy + 22), f64(ful1 - ful0), 1.5, 0.5, th.accent_brand, 240)
+                }
+            }
+            fcx := hcore.aq_clamp_i(int(fx_p + 0.5), fx + 27, fx + fw - 151)
+            hgfx.aq_fill_rrect(base, f64(fcx), f64(fy + 8), 1.5, 14.0, 0.5, th.accent_brand, 245)
+        } else {
+            if fq_disp.len == 0 { fq_disp = hi18n.br_i18n_tr(&fn_loc, "find.placeholder") }
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(fx + 27), f64(fy + 8), 11.5, hcore.aq_sel_i(d.br.find_q.len > 0, fg, th.ink_muted), 255, false, &fq_disp, fx + 25, fy, fx + fw - 150, fy + fh)
+        }
         cnt_s := hcore.aq_sel_s(d.br.find_matches.len > 0, str(d.br.find_idx + 1) + "/" + str(d.br.find_matches.len), "0/0")
         cnt_c := hcore.aq_sel_i(d.br.find_matches.len > 0, th.sem_ok, hcore.aq_sel_i(d.br.find_q.len > 0, th.sem_warn, sub))
         cnt_tw := int(hgfx.aq_text_width(fstack, atl, 10.5, &cnt_s) + 0.5)
@@ -1310,7 +1459,50 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         }
     }
 
-    if d.br.url_focused && !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open {
+    if d.br.ext_menu_open {
+        raw_em_loc := hplat.locale_native_get()
+        em_loc := hi18n.br_i18n_normalize_locale(&raw_em_loc)
+        $ex_x := 0
+        $ex_y := 0
+        $ex_w := 0
+        $ex_h := 0
+        d.br_ext_menu_rect_ex($&ex_x, $&ex_y, $&ex_w, $&ex_h)
+        ui_draw_surface_card(base, ex_x, ex_y, ex_w, ex_h, 12.0, th.bg_elevated, th.border_strong, th.popover_alpha, th.shadow_alpha)
+        em_hdr := hi18n.br_i18n_tr(&em_loc, "ext.title") + " (" + str(d.br.extensions.len) + ")"
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ex_x + 14), f64(ex_y + 11), 12.0, fg, 255, true, &em_hdr, ex_x + 12, ex_y + 8, ex_x + ex_w - 12, ex_y + 30)
+        hgfx.aq_fill_rrect(base, f64(ex_x + 12), f64(ex_y + 32), f64(ex_w - 24), 1.0, 0.0, th.border_hairline, 200)
+        vis_n := hcore.aq_min_i(6, d.br.extensions.len)
+        for ei in 0:vis_n {
+            ex := &d.br.extensions[ei]
+            ry := ex_y + 38 + ei * 30
+            en_nm := br_ellipsize_text(fstack, atl, 11.5, &ex.name, ex_w - 128)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ex_x + 14), f64(ry + 5), 11.5, hcore.aq_sel_i(ex.enabled, fg, sub), 255, ex.enabled, &en_nm, ex_x + 12, ry, ex_x + ex_w - 114, ry + 26)
+            if ex.enabled && ex.action_popup.len > 0 {
+                pop_x := ex_x + ex_w - 108
+                hov_pp := mx >= pop_x && mx < pop_x + 50 && my >= ry && my < ry + 26
+                hgfx.aq_fill_rrect(base, f64(pop_x), f64(ry + 3), 48.0, 20.0, 5.0, hcore.aq_sel_i(hov_pp, th.accent_brand, th.accent_soft), 240)
+                pop_lbl := hi18n.br_i18n_tr(&em_loc, "ext.open_popup")
+                pw_t := int(hgfx.aq_text_width(fstack, atl, 10.0, &pop_lbl) + 0.5)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(pop_x + hcore.aq_max_i(3, (48 - pw_t) / 2)), f64(ry + 6), 10.0, hcore.aq_sel_i(hov_pp, 0xFFFFFF, th.accent_brand), 255, true, &pop_lbl, pop_x, ry, pop_x + 48, ry + 26)
+            }
+            tg_x := ex_x + ex_w - 52
+            hov_tg := mx >= tg_x && mx <= ex_x + ex_w - 10 && my >= ry && my < ry + 26
+            tg_bg := hcore.aq_sel_i(ex.enabled, th.sem_ok, th.bg_subtle)
+            tg_lbl := hcore.aq_sel_s(ex.enabled, "On", "Off")
+            hgfx.aq_fill_rrect(base, f64(tg_x), f64(ry + 3), 40.0, 20.0, 5.0, tg_bg, hcore.aq_sel_i(ex.enabled, hcore.aq_sel_i(hov_tg, 95, 58), hcore.aq_sel_i(hov_tg, 255, 220)))
+            tw_t := int(hgfx.aq_text_width(fstack, atl, 10.0, &tg_lbl) + 0.5)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(tg_x + hcore.aq_max_i(3, (40 - tw_t) / 2)), f64(ry + 6), 10.0, hcore.aq_sel_i(ex.enabled, th.sem_ok, sub), 255, true, &tg_lbl, tg_x, ry, tg_x + 40, ry + 26)
+        }
+        fy_e := ex_y + ex_h - 32
+        hov_fm := mx >= ex_x + 12 && mx <= ex_x + ex_w - 12 && my >= fy_e && my <= fy_e + 24
+        hgfx.aq_fill_rrect(base, f64(ex_x + 12), f64(fy_e), f64(ex_w - 24), 24.0, 6.0, hcore.aq_sel_i(hov_fm, th.bg_hover, th.bg_subtle), 240)
+        hgfx.aq_stroke_rrect(base, f64(ex_x + 12), f64(fy_e), f64(ex_w - 24), 24.0, 6.0, 1.0, th.border_hairline, 230)
+        mg_lbl := hi18n.br_i18n_tr(&em_loc, "ext.title") + " (horizon://extensions)"
+        mw_t := int(hgfx.aq_text_width(fstack, atl, 11.0, &mg_lbl) + 0.5)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ex_x + 12 + hcore.aq_max_i(4, (ex_w - 24 - mw_t) / 2)), f64(fy_e + 5), 11.0, fg, 255, false, &mg_lbl, ex_x + 14, fy_e, ex_x + ex_w - 14, fy_e + 24)
+    }
+
+    if d.br.url_focused && !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open {
         $s_urls := []string{}
         $s_tags := []string{}
         d.br_omnibox_suggestions($&s_urls, $&s_tags)
@@ -1355,8 +1547,8 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         $ah := 0
         d.br_alert_modal_rect_ex($&ax, $&ay, $&aw, $&ah)
         ui_draw_surface_card(base, ax, ay, aw, ah, 12.0, th.bg_elevated, th.border_strong, th.popover_alpha, th.shadow_alpha)
-        cl_hov := mx >= ax + 10 && mx <= ax + 32 && my >= ay + 8 && my <= ay + 30
-        widgets.paint_modal_close_argb_ptr(base, hplat.aq_fb_phys_w(), hplat.aq_fb_phys_h(), hplat.aq_fb_phys_w(), hplat.aq_fb_dpr(), ax + 10, ay + 8, th.dark, cl_hov)
+        cl_hov := widgets.modal_close_hit_ex(ax + 10, ay + 8, mx, my, d.wc_touch.is_touch_mode())
+        widgets.paint_modal_close_touch_argb_ptr(base, hplat.aq_fb_phys_w(), hplat.aq_fb_phys_h(), hplat.aq_fb_phys_w(), hplat.aq_fb_dpr(), ax + 10, ay + 8, th.dark, cl_hov, d.wc_touch.is_touch_mode())
         al_hdr := hi18n.br_i18n_tr(&al_loc, "alert.title")
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + 40), f64(ay + 12), 13.0, th.ink_primary, 255, true, &al_hdr, ax + 38, ay + 8, ax + aw - 12, ay + 32)
         al_max_w := hcore.aq_max_i(120, aw - 32)
@@ -1388,62 +1580,58 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(ax + aw - 88 + hcore.aq_max_i(4, (74 - ok_w) / 2)), f64(ay + ah - 31), 11.5, 0xFFFFFF, 255, true, &ok_lbl, ax + aw - 86, ay + ah - 36, ax + aw - 16, ay + ah - 12)
     }
 
-    if need_chrome && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && !d.br.cmd_palette_open && !d.br.url_focused && my >= wy && my < vp_top {
+    if need_chrome && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open && !d.br.cmd_palette_open && !d.br.url_focused && my >= wy && my < vp_top {
         raw_tt_loc := hplat.locale_native_get()
         tt_loc := hi18n.br_i18n_normalize_locale(&raw_tt_loc)
-        if my >= wy && my <= wy + 36 && d.br.tabs.len > 0 {
+        $tip_key := -1
+        $tip_tab_ti := -1
+        $tip_ax := 0
+        $tip_y := 0
+        $tip_txt := ""
+        if my >= wy && my <= wy + 44 && d.br.tabs.len > 0 {
             tt_left_inset := br_tab_left_inset_for(&d.win_ctrl_policy)
-            if br_has_window_controls() {
-                wbtn := hplat.win_ctrl_hit_btn(&d.win_ctrl_policy, wx, wy, mx, my)
-                if wbtn >= 0 {
-                    slots := hplat.win_ctrl_slots(&d.win_ctrl_policy)
-                    $wc_ax := wx + 16
-                    $wc_ay := wy + 16
-                    for si in 0:slots.len {
-                        if slots[si] == wbtn {
-                            hplat.win_ctrl_slot_center(slots.len, si, wx, wy, $&wc_ax, $&wc_ay)
-                        }
+            tt_strip_x0 := wx + tt_left_inset
+            tt_strip_max_r := br_tab_strip_max_r(wx, ww)
+            tt_tab_sc := d.br.tab_scroll_x
+            if mx >= tt_strip_x0 && mx < tt_strip_max_r {
+                for ti in 0:d.br.tabs.len {
+                    $raw_tx_t := 0
+                    $tw_t := 0
+                    br_tab_rect_for(&d.br.tabs, wx, ww, ti, tt_left_inset, $&raw_tx_t, $&tw_t)
+                    tx_t := raw_tx_t - tt_tab_sc
+                    if tx_t + tw_t <= tt_strip_x0 || tx_t >= tt_strip_max_r { -> }
+                    if d.br.tabs[ti].pinned && mx >= tx_t && mx <= tx_t + tw_t && my >= wy + 8 && my <= wy + 38 {
+                        tip_key = 1000 + ti
+                        tip_tab_ti = ti
+                        tip_ax = hcore.aq_clamp_i(tx_t, tt_strip_x0, tt_strip_max_r)
+                        tip_y = wy + 44
+                        tip_txt = d.br.tabs[ti].title + " (" + hi18n.br_i18n_tr(&tt_loc, "tt.pinned") + ")"
+                    } else if !d.br.tabs[ti].pinned && mx >= tx_t + tw_t - 24 && mx <= tx_t + tw_t - 4 && my >= wy + 8 && my <= wy + 38 {
+                        tip_key = 2000 + ti
+                        tip_tab_ti = -1
+                        tip_ax = hcore.aq_clamp_i(tx_t + tw_t - 14, tt_strip_x0, tt_strip_max_r)
+                        tip_y = wy + 48
+                        tip_txt = hi18n.br_i18n_tr(&tt_loc, "m.close_tab") + " (" + hplat.platform_shortcut("W") + ")"
+                    } else if !d.br.tabs[ti].pinned && mx >= tx_t && mx < tx_t + tw_t - 24 && my >= wy + 8 && my <= wy + 38 {
+                        tip_key = 3000 + ti
+                        tip_tab_ti = ti
+                        tip_ax = hcore.aq_clamp_i(tx_t, tt_strip_x0, tt_strip_max_r)
+                        tip_y = wy + 44
+                        tip_txt = d.br.tabs[ti].title + hcore.aq_sel_s(d.br.tabs[ti].url.len > 0, " — " + d.br.tabs[ti].url, "")
                     }
-                    if wbtn == hplat.WIN_BTN_CLOSE {
-                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.close_win"), wx + 8, wx + ww - 8, d.dark_mode)
-                    } else if wbtn == hplat.WIN_BTN_MIN {
-                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.min_win"), wx + 8, wx + ww - 8, d.dark_mode)
-                    } else if wbtn == hplat.WIN_BTN_MAX {
-                        mk := hcore.aq_sel_s(d.window_maximized, "tt.restore_win", "tt.max_win")
-                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, mk), wx + 8, wx + ww - 8, d.dark_mode)
-                    } else if wbtn == hplat.WIN_BTN_PIN {
-                        pk := hcore.aq_sel_s(d.window_pinned, "tt.unpin_win", "tt.pin_win")
-                        hgfx.aq_draw_tooltip(base, fstack, atl, wc_ax, wy + 40, hi18n.br_i18n_tr(&tt_loc, pk), wx + 8, wx + ww - 8, d.dark_mode)
-                    }
-                }
-            } else if !br_has_window_controls() && my >= wy + 6 && my <= wy + 34 {
-                if mx >= wx + ww - 102 && mx <= wx + ww - 72 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, wx + ww - 88, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.min_win"), wx + 8, wx + ww - 8, d.dark_mode)
-                } else if mx >= wx + ww - 70 && mx <= wx + ww - 40 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, wx + ww - 56, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.max_win"), wx + 8, wx + ww - 8, d.dark_mode)
-                } else if mx >= wx + ww - 38 && mx <= wx + ww - 8 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, wx + ww - 24, wy + 40, hi18n.br_i18n_tr(&tt_loc, "tt.close_win"), wx + 8, wx + ww - 8, d.dark_mode)
                 }
             }
-            for ti in 0:d.br.tabs.len {
-                $tx_t := 0
-                $tw_t := 0
-                br_tab_rect_for(&d.br.tabs, wx, ww, ti, tt_left_inset, $&tx_t, $&tw_t)
-                if d.br.tabs[ti].pinned && mx >= tx_t && mx <= tx_t + tw_t && my >= wy + 8 && my <= wy + 32 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, tx_t + tw_t / 2, wy + 40, d.br.tabs[ti].title + " (" + hi18n.br_i18n_tr(&tt_loc, "tt.pinned") + ")", wx + 8, wx + ww - 8, d.dark_mode)
-                } else if !d.br.tabs[ti].pinned && mx >= tx_t + tw_t - 24 && mx <= tx_t + tw_t - 4 && my >= wy + 8 && my <= wy + 32 {
-                    hgfx.aq_draw_tooltip(base, fstack, atl, tx_t + tw_t - 14, wy + 40, hi18n.br_i18n_tr(&tt_loc, "m.close_tab") + " (" + hplat.platform_shortcut("W") + ")", wx + 8, wx + ww - 8, d.dark_mode)
-                } else if !d.br.tabs[ti].pinned && mx >= tx_t && mx < tx_t + tw_t - 24 && my >= wy + 8 && my <= wy + 32 {
-                    tb_tt := d.br.tabs[ti].title + hcore.aq_sel_s(d.br.tabs[ti].url.len > 0, " — " + d.br.tabs[ti].url, "")
-                    hgfx.aq_draw_tooltip(base, fstack, atl, tx_t + tw_t / 2, wy + 40, tb_tt, wx + 8, wx + ww - 8, d.dark_mode)
-                }
-            }
-            px_t := br_tab_strip_end_x_for(&d.br.tabs, wx, ww, tt_left_inset) + 2
-            if d.br.tabs.len < hcore.BR_MAX_TABS && mx >= px_t && mx <= px_t + 26 && my >= wy + 8 && my <= wy + 32 {
-                hgfx.aq_draw_tooltip(base, fstack, atl, px_t + 12, wy + 40, hi18n.br_i18n_tr(&tt_loc, "m.new_tab") + " (" + hplat.platform_shortcut("T") + ")", wx + 8, wx + ww - 8, d.dark_mode)
-            } else if mx >= lay.b_about_x && mx <= lay.b_about_x + 28 && my >= wy + 6 && my <= wy + 35 {
-                ab_tt := hcore.aq_sel_s(hcore.aq_starts_with(&tt_loc, "zh"), "关于 Horizon", "About Horizon")
-                hgfx.aq_draw_tooltip(base, fstack, atl, lay.b_about_x + 14, wy + 40, ab_tt, wx + 8, wx + ww - 8, d.dark_mode)
+            px_t := br_tab_plus_x_for(&d.br.tabs, wx, ww, tt_left_inset, tt_tab_sc)
+            if tip_key < 0 && d.br.tabs.len < hcore.BR_MAX_TABS && mx >= px_t && mx <= px_t + 26 && my >= wy + 8 && my <= wy + 38 {
+                tip_key = 4000
+                tip_ax = px_t + 12
+                tip_y = wy + 48
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "m.new_tab") + " (" + hplat.platform_shortcut("T") + ")"
+            } else if tip_key < 0 && mx >= lay.b_about_x && mx <= lay.b_about_x + 28 && my >= wy + 6 && my <= wy + 38 {
+                tip_key = 4001
+                tip_ax = lay.b_about_x + 14
+                tip_y = wy + 48
+                tip_txt = hcore.aq_sel_s(hcore.aq_starts_with(&tt_loc, "zh"), "关于 Horizon", "About Horizon")
             }
         } else if my >= lay.nav_btn_y && my <= lay.nav_btn_y + lay.nav_btn_h {
             tt_y := lay.nav_y + lay.nav_h - 4
@@ -1451,23 +1639,55 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
             b_src_t := lay.b_aux_x
             b_dot_t := lay.b_menu_x
             if mx >= lay.nav_btn_x0 && mx <= lay.nav_btn_x0 + lay.nav_btn_w {
-                hgfx.aq_draw_tooltip(base, fstack, atl, lay.nav_btn_x0 + 13, tt_y, hi18n.br_i18n_tr(&tt_loc, "m.back") + " (" + hplat.platform_shortcut("[") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5000
+                tip_ax = lay.nav_btn_x0 + 13
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "m.back") + " (" + hplat.platform_shortcut("[") + ")"
             } else if mx >= lay.nav_btn_x0 + lay.nav_btn_step && mx <= lay.nav_btn_x0 + lay.nav_btn_step + lay.nav_btn_w {
-                hgfx.aq_draw_tooltip(base, fstack, atl, lay.nav_btn_x0 + lay.nav_btn_step + 13, tt_y, hi18n.br_i18n_tr(&tt_loc, "m.forward") + " (" + hplat.platform_shortcut("]") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5001
+                tip_ax = lay.nav_btn_x0 + lay.nav_btn_step + 13
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "m.forward") + " (" + hplat.platform_shortcut("]") + ")"
             } else if mx >= lay.nav_btn_x0 + 2 * lay.nav_btn_step && mx <= lay.nav_btn_x0 + 2 * lay.nav_btn_step + lay.nav_btn_w {
-                hgfx.aq_draw_tooltip(base, fstack, atl, lay.nav_btn_x0 + 2 * lay.nav_btn_step + 13, tt_y, hi18n.br_i18n_tr(&tt_loc, "m.reload") + " (" + hplat.platform_shortcut("R") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5002
+                tip_ax = lay.nav_btn_x0 + 2 * lay.nav_btn_step + 13
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "m.reload") + " (" + hplat.platform_shortcut("R") + ")"
             } else if mx >= lay.nav_btn_x0 + 3 * lay.nav_btn_step && mx <= lay.nav_btn_x0 + 3 * lay.nav_btn_step + lay.nav_btn_w {
-                hgfx.aq_draw_tooltip(base, fstack, atl, lay.nav_btn_x0 + 3 * lay.nav_btn_step + 13, tt_y, hi18n.br_i18n_tr(&tt_loc, "tt.home") + " (" + hplat.platform_shortcut("H") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5003
+                tip_ax = lay.nav_btn_x0 + 3 * lay.nav_btn_step + 13
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.home") + " (" + hplat.platform_shortcut("H") + ")"
             } else if mx >= lay.badge_x0 && mx <= lay.badge_x1 {
-                hgfx.aq_draw_tooltip(base, fstack, atl, (lay.badge_x0 + lay.badge_x1) / 2, tt_y, hi18n.br_i18n_tr(&tt_loc, "tt.capsule"), wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5004
+                tip_ax = (lay.badge_x0 + lay.badge_x1) / 2
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.capsule")
             } else if d.br.zoom_pct != 100 && lay.ub_w >= 210 && mx >= lay.zoom_x && mx < star_x_t - 2 {
-                hgfx.aq_draw_tooltip(base, fstack, atl, star_x_t - 24, tt_y, hi18n.br_i18n_tr(&tt_loc, "tt.reset_zoom") + " (" + hplat.platform_shortcut("0") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5005
+                tip_ax = star_x_t - 24
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.reset_zoom") + " (" + hplat.platform_shortcut("0") + ")"
             } else if mx >= star_x_t && mx <= lay.ub_r {
-                hgfx.aq_draw_tooltip(base, fstack, atl, star_x_t + 11, tt_y, hi18n.br_i18n_tr(&tt_loc, "tt.bookmark") + " (" + hplat.platform_shortcut("D") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5006
+                tip_ax = star_x_t + 11
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.bookmark") + " (" + hplat.platform_shortcut("D") + ")"
+            } else if lay.has_ext_btn && mx >= lay.b_ext_x && mx <= lay.b_ext_x + lay.btn_w {
+                tip_key = 5009
+                tip_ax = lay.b_ext_x + 14
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "ext.title")
             } else if mx >= b_src_t && mx <= b_src_t + lay.btn_w {
-                hgfx.aq_draw_tooltip(base, fstack, atl, b_src_t + 14, tt_y, hi18n.br_i18n_tr(&tt_loc, "tt.palette") + " (" + hplat.platform_shortcut("K") + ")", wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5007
+                tip_ax = b_src_t + 14
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.palette") + " (" + hplat.platform_shortcut("K") + ")"
             } else if mx >= b_dot_t && mx <= b_dot_t + lay.btn_w {
-                hgfx.aq_draw_tooltip(base, fstack, atl, b_dot_t + 14, tt_y, hi18n.br_i18n_tr(&tt_loc, "tt.more"), wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 5008
+                tip_ax = b_dot_t + 14
+                tip_y = tt_y
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.more")
             }
         } else if lay.bm_visible && my >= lay.bm_y && my < vp_top {
             $bm_xs_t := []int{}
@@ -1476,18 +1696,54 @@ fn (d $&AqDesktop) br_draw_status_and_overlays(ctx &BrRenderCtx, base *raw u32, 
             $mgr_wt := 0
             br_bm_bar_layout(wx, ww, &d.br.user_bms, &tt_loc, $&bm_xs_t, $&bm_ws_t, $&mgr_xt, $&mgr_wt)
             if mx >= mgr_xt && mx <= mgr_xt + mgr_wt {
-                hgfx.aq_draw_tooltip(base, fstack, atl, mgr_xt + mgr_wt / 2, vp_top + 1, hi18n.br_i18n_tr(&tt_loc, "tt.manage_bm"), wx + 8, wx + ww - 8, d.dark_mode)
+                tip_key = 6000
+                tip_ax = mgr_xt + mgr_wt / 2
+                tip_y = vp_top + 1
+                tip_txt = hi18n.br_i18n_tr(&tt_loc, "tt.manage_bm")
             } else {
                 for bi in 0:bm_xs_t.len {
                     bx_t := bm_xs_t[bi]
                     bw_t := bm_ws_t[bi]
                     if mx >= bx_t && mx <= bx_t + bw_t && bi < d.br.user_bms.len {
-                        hgfx.aq_draw_tooltip(base, fstack, atl, bx_t + bw_t / 2, vp_top + 1, d.br.user_bms[bi] + "", wx + 8, wx + ww - 8, d.dark_mode)
+                        tip_key = 6100 + bi
+                        tip_ax = bx_t + bw_t / 2
+                        tip_y = vp_top + 1
+                        tip_txt = d.br.user_bms[bi] + ""
                         <-
                     }
                 }
             }
         }
+        if d.br.tt_tracker.should_show(tip_key, i64(time.now() / 1000000)) {
+            if tip_tab_ti >= 0 && tip_tab_ti < d.br.tabs.len {
+                tb_pv := &d.br.tabs[tip_tab_ti]
+                $pv_st := ""
+                if tb_pv.is_muted { pv_st = " · Muted" }
+                else if br_tab_is_playing_audio(tb_pv) { pv_st = " · Audio" }
+                else if tb_pv.pinned { pv_st = " · Pinned" }
+                pv_t1_raw := tb_pv.title + pv_st
+                pv_t1 := br_ellipsize_text(fstack, atl, 11.5, &pv_t1_raw, 312)
+                $pv_u := hcore.br_host_from_url(&tb_pv.url)
+                if pv_u.len == 0 || hcore.aq_starts_with(&tb_pv.url, "horizon://") || hcore.aq_starts_with(&tb_pv.url, "chrome-extension://") {
+                    pv_u = tb_pv.url + ""
+                }
+                if tb_pv.is_suspended { pv_u = pv_u + " · Memory Saver" }
+                pv_t2 := br_ellipsize_text(fstack, atl, 10.5, &pv_u, 312)
+                tw1 := int(hgfx.aq_text_width(fstack, atl, 11.5, &pv_t1) + 0.5)
+                tw2 := int(hgfx.aq_text_width(fstack, atl, 10.5, &pv_t2) + 0.5)
+                card_w := hcore.aq_clamp_i(hcore.aq_max_i(tw1, tw2) + 28, 200, 340)
+                card_h := 46
+                card_x := hcore.aq_clamp_i(tip_ax, wx + 8, hcore.aq_max_i(wx + 8, wx + ww - card_w - 8))
+                card_y := wy + 44
+                ui_draw_surface_card(base, card_x, card_y, card_w, card_h, 8.0, th.bg_elevated, th.border_strong, th.popover_alpha, th.shadow_alpha)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(card_x + 12), f64(card_y + 8), 11.5, fg, 255, true, &pv_t1, card_x + 10, card_y + 4, card_x + card_w - 10, card_y + 24)
+                hgfx.aq_draw_text_clipped(base, fstack, atl, f64(card_x + 12), f64(card_y + 25), 10.5, sub, 235, false, &pv_t2, card_x + 10, card_y + 22, card_x + card_w - 10, card_y + 42)
+            } else {
+                hgfx.aq_draw_tooltip(base, fstack, atl, tip_ax, tip_y, tip_txt, wx + 8, wx + ww - 8, d.dark_mode)
+            }
+        }
+    } else if need_chrome {
+        d.br.tt_tracker.reset()
     }
 }
 
@@ -1561,6 +1817,15 @@ pub fn (d $&AqDesktop) render_xu_browser(base *raw u32, fstack &font.FontStack, 
     }
     d.br_draw_viewport_content(&ctx, base, fstack, atl, mfstack, matl)
     d.br_draw_status_and_overlays(&ctx, base, fstack, atl, mfstack, matl)
+    if d.wc_touch.is_popover_open() {
+        $ppx := 0
+        $ppy := 0
+        $ppw := 0
+        $pph := 0
+        d.wc_touch.popover_bounds($&ppx, $&ppy, $&ppw, $&pph)
+        wp_pop := widgets.WindowControlPolicy{show_min: d.win_ctrl_policy.show_min, show_max: d.win_ctrl_policy.show_max, show_pin: d.win_ctrl_policy.show_pin}
+        widgets.paint_window_controls_popover_argb_ptr(base, hplat.aq_fb_phys_w(), hplat.aq_fb_phys_h(), hplat.aq_fb_phys_w(), hplat.aq_fb_dpr(), ppx, ppy, th.dark, mx, my, &wp_pop, d.window_pinned, d.window_maximized, d.wc_touch.active_btn)
+    }
     if !is_fullwin && (!is_partial || need_chrome || need_status) {
         hgfx.aq_stroke_rrect(base, f64(wx), f64(wy), f64(ww), f64(wh), 12.0, 1.0, hcore.aq_sel_i(active, th.border_strong, line_c), hcore.aq_sel_i(active, 210, 195))
     } else if is_fullwin && xu_target_os() != 6 && !is_partial {

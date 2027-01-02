@@ -1346,7 +1346,7 @@ fn js_call_val(vm $&JsVm, fn_v JsVal, this_v JsVal, args &[]JsVal) JsVal {
     f_uses_args := vm.funcs[fn_v.id].uses_args
     f_uses_nt := vm.funcs[fn_v.id].uses_new_target
     f_uses_this := vm.funcs[fn_v.id].uses_this
-    if vm.bc_enabled && !f_gen && !f_async && f_body >= 0 && f_sp < 0 && f_sc < 0 && !has_fields && f_sn.len == 0 && !f_uses_args && !f_uses_nt {
+    if vm.bc_enabled && !f_gen && !f_async && f_body >= 0 && f_sp < 0 && f_sc < 0 && !has_fields && f_sn.len == 0 {
         if vm.funcs[fn_v.id].bc_state == 0 {
             js_bc_compile_func(vm, fn_v.id)
         }
@@ -3589,6 +3589,14 @@ pub fn js_eval_ast(vm $&JsVm, ast JsAst, src_url string) JsVal {
     if !ast_pinned {
         for fri in 0:vm.frames.len {
             if vm.frames[fri].ast_idx == ast_idx {
+                ast_pinned = true
+                <-
+            }
+        }
+    }
+    if !ast_pinned {
+        for bci in 0:vm.bc_chunks.len {
+            if vm.bc_chunks[bci].ast_idx == ast_idx {
                 ast_pinned = true
                 <-
             }

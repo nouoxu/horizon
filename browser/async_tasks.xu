@@ -1,0 +1,789 @@
+@"github.com/nouoxu/horizon/browser"
+
+hcore #"github.com/nouoxu/horizon/core"
+hi18n #"github.com/nouoxu/horizon/i18n"
+hplat #"github.com/nouoxu/horizon/platform"
+hdom #"github.com/nouoxu/horizon/dom"
+himg #"github.com/nouoxu/horizon/img"
+hwasm #"github.com/nouoxu/horizon/wasm"
+hnet #"github.com/nouoxu/horizon/net"
+hstyle #"github.com/nouoxu/horizon/style"
+hjs #"github.com/nouoxu/horizon/js"
+hengine #"github.com/nouoxu/horizon/engine"
+#strings
+
+pub struct BrAsyncNavEvent {
+    pub req_id int
+    pub tab_uid int
+    pub push_hist bool
+    pub req_url string
+    pub is_post bool
+    pub pdark bool
+    pub fr hengine.EngFetchResult
+    pub cookies []hcore.AqHttpCookie
+    pub net_log []hcore.AqNetLogEntry
+    pub preload_urls []string
+    pub preload_bodies []string
+}
+
+pub struct BrAsyncDownloadEvent {
+    pub dl_id int
+    pub res_url string
+    pub dst_path string
+    pub bytes int
+    pub wrote_ok bool
+    pub err string
+}
+
+fn br_pk_u32(out $&string, v int) {
+    out.push_byte(v & 255)
+    out.push_byte((v >> 8) & 255)
+    out.push_byte((v >> 16) & 255)
+    out.push_byte((v >> 24) & 255)
+}
+
+fn br_upk_u32(s &string, pos $&int, ok $&bool) int {
+    if *pos + 4 > (*s).len {
+        *ok = false
+        << 0
+    }
+    p := *pos
+    *pos = p + 4
+    << ((*s)[p] & 255) |
+       (((*s)[p + 1] & 255) << 8) |
+       (((*s)[p + 2] & 255) << 16) |
+       (((*s)[p + 3] & 255) << 24)
+}
+
+fn br_pk_i64(out $&string, v i64) {
+    br_pk_u32(out, int(v & i64(0xFFFFFFFF)))
+    br_pk_u32(out, int((v >> i64(32)) & i64(0xFFFFFFFF)))
+}
+
+fn br_upk_i64(s &string, pos $&int, ok $&bool) i64 {
+    lo := i64(br_upk_u32(s, pos, ok)) & i64(0xFFFFFFFF)
+    hi := i64(br_upk_u32(s, pos, ok)) & i64(0xFFFFFFFF)
+    << lo | (hi << i64(32))
+}
+
+fn br_pk_str(out $&string, s &string) {
+    br_pk_u32(out, (*s).len)
+    if (*s).len > 0 { out.push_str(*s) }
+}
+
+fn br_upk_str(s &string, pos $&int, ok $&bool) string {
+    ln := br_upk_u32(s, pos, ok)
+    if !*ok || ln < 0 || *pos + ln > (*s).len {
+        *ok = false
+        << ""
+    }
+    if ln == 0 { << "" }
+    p := *pos
+    *pos = p + ln
+    << (*s)[p : p + ln]
+}
+
+pub fn br_pack_nav_event(ev &BrAsyncNavEvent) string {
+    $out := ""
+    br_pk_u32($&out, ev.req_id)
+    br_pk_u32($&out, ev.tab_uid)
+    $flags := 0
+    if ev.push_hist { flags = flags | 1 }
+    if ev.is_post { flags = flags | 2 }
+    if ev.pdark { flags = flags | 4 }
+    if ev.fr.ok { flags = flags | 8 }
+    if ev.fr.tls_verified { flags = flags | 16 }
+    if ev.fr.is_wasm { flags = flags | 32 }
+    if ev.fr.has_auth { flags = flags | 64 }
+    br_pk_u32($&out, flags)
+    br_pk_str($&out, &ev.req_url)
+    br_pk_u32($&out, ev.fr.status)
+    br_pk_str($&out, &ev.fr.final_url)
+    br_pk_str($&out, &ev.fr.remote_ip)
+    br_pk_str($&out, &ev.fr.body)
+    br_pk_str($&out, &ev.fr.resp_hdrs)
+    br_pk_str($&out, &ev.fr.content_type)
+    br_pk_str($&out, &ev.fr.charset)
+    br_pk_str($&out, &ev.fr.csp)
+    br_pk_str($&out, &ev.fr.err_code)
+    br_pk_u32($&out, ev.fr.hops)
+    br_pk_u32($&out, ev.fr.blocked_kind)
+    br_pk_u32($&out, ev.fr.set_ck_cnt)
+    br_pk_u32($&out, ev.cookies.len)
+    for i in 0:ev.cookies.len {
+        ck := &ev.cookies[i]
+        br_pk_str($&out, &ck.domain)
+        br_pk_str($&out, &ck.path)
+        br_pk_str($&out, &ck.name)
+        br_pk_str($&out, &ck.val)
+        $cf := 0
+        if ck.secure { cf = cf | 1 }
+        if ck.http_only { cf = cf | 2 }
+        if ck.host_only { cf = cf | 4 }
+        br_pk_u32($&out, cf)
+        br_pk_i64($&out, ck.expires_ms)
+        br_pk_u32($&out, ck.same_site)
+    }
+    br_pk_u32($&out, ev.net_log.len)
+    for i in 0:ev.net_log.len {
+        nl := &ev.net_log[i]
+        br_pk_str($&out, &nl.method)
+        br_pk_str($&out, &nl.url)
+        br_pk_u32($&out, nl.status)
+        br_pk_str($&out, &nl.remote_ip)
+        br_pk_u32($&out, nl.bytes)
+        br_pk_u32($&out, nl.hops)
+        br_pk_u32($&out, nl.set_ck_cnt)
+        $nf := 0
+        if nl.has_auth { nf = nf | 1 }
+        if nl.tls_verified { nf = nf | 2 }
+        br_pk_u32($&out, nf)
+    }
+    pf_n := hcore.aq_min_i(ev.preload_urls.len, ev.preload_bodies.len)
+    br_pk_u32($&out, pf_n)
+    for i in 0:pf_n {
+        br_pk_str($&out, &ev.preload_urls[i])
+        br_pk_str($&out, &ev.preload_bodies[i])
+    }
+    << out
+}
+
+pub fn br_unpack_nav_event(pkt &string, out_ok $&bool) BrAsyncNavEvent {
+    $pos := 0
+    *out_ok = true
+    req_id := br_upk_u32(pkt, $&pos, out_ok)
+    tab_uid := br_upk_u32(pkt, $&pos, out_ok)
+    flags := br_upk_u32(pkt, $&pos, out_ok)
+    req_url := br_upk_str(pkt, $&pos, out_ok)
+    fr_status := br_upk_u32(pkt, $&pos, out_ok)
+    fr_final_url := br_upk_str(pkt, $&pos, out_ok)
+    fr_remote_ip := br_upk_str(pkt, $&pos, out_ok)
+    fr_body := br_upk_str(pkt, $&pos, out_ok)
+    fr_hdrs := br_upk_str(pkt, $&pos, out_ok)
+    fr_ct := br_upk_str(pkt, $&pos, out_ok)
+    fr_cs := br_upk_str(pkt, $&pos, out_ok)
+    fr_csp := br_upk_str(pkt, $&pos, out_ok)
+    fr_err := br_upk_str(pkt, $&pos, out_ok)
+    fr_hops := br_upk_u32(pkt, $&pos, out_ok)
+    fr_blk := br_upk_u32(pkt, $&pos, out_ok)
+    fr_sck := br_upk_u32(pkt, $&pos, out_ok)
+    $cks := []hcore.AqHttpCookie{}
+    ck_n := br_upk_u32(pkt, $&pos, out_ok)
+    if *out_ok && ck_n >= 0 && ck_n <= 1024 {
+        for _ in 0:ck_n {
+            dom := br_upk_str(pkt, $&pos, out_ok)
+            pth := br_upk_str(pkt, $&pos, out_ok)
+            nm := br_upk_str(pkt, $&pos, out_ok)
+            vl := br_upk_str(pkt, $&pos, out_ok)
+            cf := br_upk_u32(pkt, $&pos, out_ok)
+            exp := br_upk_i64(pkt, $&pos, out_ok)
+            ss := br_upk_u32(pkt, $&pos, out_ok)
+            if !*out_ok { <- }
+            cks.push(hcore.AqHttpCookie{
+                domain: dom, path: pth, name: nm, val: vl,
+                secure: (cf & 1) != 0, http_only: (cf & 2) != 0, host_only: (cf & 4) != 0,
+                expires_ms: exp, same_site: ss
+            })
+        }
+    } else {
+        *out_ok = false
+    }
+    $nlog := []hcore.AqNetLogEntry{}
+    nl_n := br_upk_u32(pkt, $&pos, out_ok)
+    if *out_ok && nl_n >= 0 && nl_n <= 512 {
+        for _ in 0:nl_n {
+            lm := br_upk_str(pkt, $&pos, out_ok)
+            lu := br_upk_str(pkt, $&pos, out_ok)
+            lst := br_upk_u32(pkt, $&pos, out_ok)
+            lip := br_upk_str(pkt, $&pos, out_ok)
+            lb := br_upk_u32(pkt, $&pos, out_ok)
+            lh := br_upk_u32(pkt, $&pos, out_ok)
+            lsck := br_upk_u32(pkt, $&pos, out_ok)
+            nf := br_upk_u32(pkt, $&pos, out_ok)
+            if !*out_ok { <- }
+            nlog.push(hcore.AqNetLogEntry{
+                method: lm, url: lu, status: lst, remote_ip: lip,
+                bytes: lb, hops: lh, set_ck_cnt: lsck,
+                has_auth: (nf & 1) != 0, tls_verified: (nf & 2) != 0
+            })
+        }
+    } else {
+        *out_ok = false
+    }
+    $pf_u := []string{}
+    $pf_b := []string{}
+    pf_n := br_upk_u32(pkt, $&pos, out_ok)
+    if *out_ok && pf_n >= 0 && pf_n <= 64 {
+        for _ in 0:pf_n {
+            pu := br_upk_str(pkt, $&pos, out_ok)
+            pb := br_upk_str(pkt, $&pos, out_ok)
+            if !*out_ok { <- }
+            pf_u.push(pu)
+            pf_b.push(pb)
+        }
+    } else {
+        *out_ok = false
+    }
+    << BrAsyncNavEvent{
+        req_id: req_id,
+        tab_uid: tab_uid,
+        push_hist: (flags & 1) != 0,
+        req_url: req_url,
+        is_post: (flags & 2) != 0,
+        pdark: (flags & 4) != 0,
+        fr: hengine.EngFetchResult{
+            ok: (flags & 8) != 0,
+            status: fr_status,
+            final_url: fr_final_url,
+            remote_ip: fr_remote_ip,
+            tls_verified: (flags & 16) != 0,
+            body: fr_body,
+            resp_hdrs: fr_hdrs,
+            content_type: fr_ct,
+            charset: fr_cs,
+            csp: fr_csp,
+            is_wasm: (flags & 32) != 0,
+            err_code: fr_err,
+            hops: fr_hops,
+            blocked_kind: fr_blk,
+            set_ck_cnt: fr_sck,
+            has_auth: (flags & 64) != 0
+        },
+        cookies: cks,
+        net_log: nlog,
+        preload_urls: pf_u,
+        preload_bodies: pf_b
+    }
+}
+
+fn br_pack_dl_event(ev &BrAsyncDownloadEvent) string {
+    $out := ""
+    br_pk_u32($&out, ev.dl_id)
+    br_pk_str($&out, &ev.res_url)
+    br_pk_str($&out, &ev.dst_path)
+    br_pk_u32($&out, ev.bytes)
+    br_pk_u32($&out, hcore.aq_sel_i(ev.wrote_ok, 1, 0))
+    br_pk_str($&out, &ev.err)
+    << out
+}
+
+fn br_unpack_dl_event(pkt &string, out_ok $&bool) BrAsyncDownloadEvent {
+    $pos := 0
+    *out_ok = true
+    dl_id := br_upk_u32(pkt, $&pos, out_ok)
+    res_url := br_upk_str(pkt, $&pos, out_ok)
+    dst_path := br_upk_str(pkt, $&pos, out_ok)
+    bytes := br_upk_u32(pkt, $&pos, out_ok)
+    wf := br_upk_u32(pkt, $&pos, out_ok)
+    err := br_upk_str(pkt, $&pos, out_ok)
+    << BrAsyncDownloadEvent{
+        dl_id: dl_id, res_url: res_url, dst_path: dst_path,
+        bytes: bytes, wrote_ok: wf != 0, err: err
+    }
+}
+
+pub fn (br &AqBrowserState) has_loading_tab() bool {
+    for i in 0:br.tabs.len {
+        if br.tabs[i].is_loading { << true }
+    }
+    << false
+}
+
+fn br_find_tab_by_uid(tabs &[]AqBrowserTab, tab_uid int) int {
+    if tab_uid <= 0 { << -1 }
+    for i in 0:tabs.len {
+        if tabs[i].tab_uid == tab_uid { << i }
+    }
+    << -1
+}
+
+fn br_should_async_nav(d &AqDesktop, url &string) bool {
+    if !d.async_nav_enabled || d.br.offline_mode { << false }
+    if !hcore.br_is_remote_url(url) { << false }
+    $frag := ""
+    clean := hcore.br_split_frag(url, $&frag)
+    if hengine.eng_match_route(&d.br.routes, &clean) >= 0 { << false }
+    << true
+}
+
+fn br_async_nav_worker(
+    req_id int,
+    tab_uid int,
+    push_hist bool,
+    url string,
+    dm_nav bool,
+    use_cache bool,
+    is_private bool,
+    offline_mode bool,
+    custom_ua string,
+    cookies_in []hcore.AqHttpCookie,
+    net_rules []hengine.EngineNetPolicyRule,
+    ev_ch chan string
+) {
+    $cks := cookies_in
+    $nlog := []hcore.AqNetLogEntry{}
+    $hc := hnet.br_http_cache_new(1, 1024)
+    fopts := hengine.EngFetchOpts{
+        enable_net: true,
+        offline_mode: offline_mode,
+        enable_http_cache: false,
+        is_private: is_private,
+        store_cookies: true,
+        block_private_net: false,
+        allow_file_urls: true,
+        max_redirects: 10,
+        custom_ua: custom_ua + "",
+        method: "GET",
+        content_type: "",
+        post_body: "",
+        log_policy_blocks: true
+    }
+    _ := use_cache
+    fr := hengine.eng_http_fetch_doc(&url, &fopts, $&cks, $&nlog, $&hc, &net_rules)
+    $pdark := dm_nav
+    $pf_urls := []string{}
+    $pf_bodies := []string{}
+    if fr.ok && fr.status >= 200 && fr.status < 400 && fr.body.len > 0 && !fr.is_wasm {
+        pdark = hcore.br_detect_page_dark(&fr.body, &fr.final_url, dm_nav)
+        if !offline_mode && hcore.br_is_remote_url(&fr.final_url) {
+            cands := hnet.br_scan_preload_same_origin_urls(&fr.body, &fr.final_url, pdark, false)
+            $cap_cands := []string{}
+            for ci in 0:hcore.aq_min_i(cands.len, 12) {
+                cap_cands.push(cands[ci] + "")
+            }
+            if cap_cands.len > 0 {
+                res_pf := hnet.br_fetch_batch_coroutines(&fr.final_url, &cap_cands, 6)
+                for ri in 0:res_pf.len {
+                    if res_pf[ri].body.len > 0 {
+                        pf_urls.push(res_pf[ri].url + "")
+                        pf_bodies.push(res_pf[ri].body + "")
+                    }
+                }
+            }
+        }
+    }
+    ev := BrAsyncNavEvent{
+        req_id: req_id,
+        tab_uid: tab_uid,
+        push_hist: push_hist,
+        req_url: url + "",
+        is_post: false,
+        pdark: pdark,
+        fr: fr,
+        cookies: cks,
+        net_log: nlog,
+        preload_urls: pf_urls,
+        preload_bodies: pf_bodies
+    }
+    pkt := br_pack_nav_event(&ev)
+    select {
+        ev_ch <- pkt {}
+        else {}
+    }
+}
+
+fn br_async_download_worker(
+    dl_id int,
+    cur_u string,
+    res_u string,
+    dst string,
+    ev_ch chan string
+) {
+    $dl_st := 0
+    $dl_err := ""
+    payload := hnet.br_fetch_binary_asset_for(&cur_u, &res_u, $&dl_st, $&dl_err)
+    wrote_ok := payload.len > 0 && hplat.atomic_write_file(dst + "", payload + "")
+    $err_out := dl_err + ""
+    if !wrote_ok && err_out.len == 0 {
+        err_out = "write failed"
+    }
+    ev := BrAsyncDownloadEvent{
+        dl_id: dl_id,
+        res_url: res_u + "",
+        dst_path: dst + "",
+        bytes: payload.len,
+        wrote_ok: wrote_ok,
+        err: err_out
+    }
+    pkt := br_pack_dl_event(&ev)
+    select {
+        ev_ch <- pkt {}
+        else {}
+    }
+}
+
+pub fn (d $&AqDesktop) br_start_async_nav(ti int, url string, push_hist bool, use_cache bool) {
+    if ti < 0 || ti >= d.br.tabs.len { << }
+    if d.br.tabs[ti].tab_uid <= 0 {
+        d.br.next_tab_uid += 1
+        d.br.tabs[ti].tab_uid = d.br.next_tab_uid
+    }
+    d.br.next_nav_req_id += 1
+    req_id := d.br.next_nav_req_id
+    tab_uid := d.br.tabs[ti].tab_uid
+    now_ms := hcore.aq_max_i(1, d.br.anim_tick)
+    is_priv := d.br.tabs[ti].is_private
+    d.br.tabs[ti].is_loading = true
+    d.br.tabs[ti].load_req_id = req_id
+    d.br.tabs[ti].load_start_ms = now_ms
+    d.br.tabs[ti].load_pending_url = url + ""
+    if ti == hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1) {
+        d.br.url_buf = url + ""
+        d.br.url_cur = url.len
+        d.br.url_focused = false
+        d.br.url_sel_anchor = -1
+        d.br.url_drag = false
+        d.br.url_scroll_x = 0
+        d.br.select_open = false
+        d.br.alert_open = false
+        d.br.hov_href = ""
+    }
+    $cks_copy := []hcore.AqHttpCookie{}
+    if is_priv {
+        cks_copy = hnet.br_clone_cookies(&d.br.tabs[ti].private_cookies)
+    } else {
+        cks_copy = hnet.br_clone_cookies(&d.br.cookies)
+    }
+    rules_copy := hengine.eng_clone_net_rules(&d.br.net_rules)
+    dm_nav := d.dark_mode
+    off_nav := d.br.offline_mode
+    cua_nav := d.br.custom_ua + ""
+    xu br_async_nav_worker(req_id, tab_uid, push_hist, url + "", dm_nav, use_cache, is_priv, off_nav, cua_nav, cks_copy, rules_copy, d.br.nav_ev_ch)
+    d.invalidate_win_content(5)
+}
+
+pub fn (d $&AqDesktop) browser_stop_loading() bool {
+    if d.br.tabs.len == 0 { << false }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if !d.br.tabs[ti].is_loading { << false }
+    d.br.tabs[ti].is_loading = false
+    d.br.tabs[ti].load_req_id = -1
+    d.br.tabs[ti].load_pending_url = ""
+    cur_u := d.br.tabs[ti].url + ""
+    if cur_u.len > 0 {
+        d.br.url_buf = cur_u + ""
+        d.br.url_cur = cur_u.len
+        d.br.url_sel_anchor = -1
+        d.br.url_scroll_x = 0
+    }
+    d.show_hud("Stopped loading")
+    d.invalidate_win_content(5)
+    << true
+}
+
+pub fn (d $&AqDesktop) br_record_dl_item(id int, url string, path string, status int, bytes int, err string) {
+    if id > 0 {
+        for i in 0:d.br.dl_items.len {
+            if d.br.dl_items[i].id == id {
+                d.br.dl_items[i].url = url + ""
+                d.br.dl_items[i].path = path + ""
+                d.br.dl_items[i].status = status
+                d.br.dl_items[i].bytes = bytes
+                d.br.dl_items[i].err = err + ""
+                <<
+            }
+        }
+    }
+    if d.br.dl_items.len >= 64 {
+        $kept := []BrDownloadItem{}
+        for i in 1:d.br.dl_items.len {
+            it := &d.br.dl_items[i]
+            kept.push(BrDownloadItem{id: it.id, url: it.url + "", path: it.path + "", status: it.status, bytes: it.bytes, err: it.err + ""})
+        }
+        d.br.dl_items = kept
+    }
+    d.br.dl_items.push(BrDownloadItem{id: id, url: url + "", path: path + "", status: status, bytes: bytes, err: err + ""})
+}
+
+pub fn (d $&AqDesktop) br_start_async_download(cur_u string, res_u string, dst string) {
+    d.br.active_downloads += 1
+    dl_id := d.br.dl_items.len + d.br.active_downloads + 1000
+    d.br_record_dl_item(dl_id, res_u + "", dst + "", 0, 0, "")
+    d.show_hud("Downloading -> " + dst + " ...")
+    xu br_async_download_worker(dl_id, cur_u + "", res_u + "", dst + "", d.br.dl_ev_ch)
+    if d.br.tabs.len > 0 {
+        ti_dl := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+        if d.br.tabs[ti_dl].url == "horizon://downloads" {
+            d.browser_navigate_ex("horizon://downloads", false, false)
+        }
+    }
+}
+
+fn br_format_async_fetch_doc(fr &hengine.EngFetchResult, out_final_url $&string, out_status $&int, out_ip $&string, out_title $&string, out_cs $&string, out_csp $&string) string {
+    *out_final_url = fr.final_url + ""
+    *out_cs = "UTF-8"
+    *out_csp = ""
+    if fr.blocked_kind == hengine.ENG_FETCH_BLOCK_POLICY {
+        *out_status = 403
+        *out_ip = "policy-blocked"
+        *out_title = "Blocked by Policy"
+        raw_bloc := hplat.locale_native_get()
+        bloc := hi18n.br_i18n_normalize_locale(&raw_bloc)
+        cu_blk := hcore.br_html_escape(&fr.final_url)
+        blk_acts := hcore.br_link("horizon://extensions", hi18n.br_i18n_tr(&bloc, "err.ext")) +
+            hcore.br_link("horizon://home", hi18n.br_i18n_tr(&bloc, "err.start"))
+        << hz_render_notice_shell("Blocked by Policy", "403 · POLICY BLOCKED", hi18n.br_i18n_tr(&bloc, "err.blocked_h"), cu_blk, blk_acts)
+    }
+    if fr.blocked_kind == hengine.ENG_FETCH_BLOCK_OFFLINE {
+        *out_status = 503
+        *out_ip = "offline-mode"
+        *out_title = "Offline Mode"
+        raw_oloc := hplat.locale_native_get()
+        oloc := hi18n.br_i18n_normalize_locale(&raw_oloc)
+        cu_off := hcore.br_html_escape(&fr.final_url)
+        off_acts := hcore.br_link("horizon://net?offline=0", hi18n.br_i18n_tr(&oloc, "err.disable_offline")) +
+            hcore.br_link("horizon://home", hi18n.br_i18n_tr(&oloc, "err.start"))
+        << hz_render_notice_shell("Offline Mode", "503 · OFFLINE MODE", hi18n.br_i18n_tr(&oloc, "err.offline_h"), hi18n.br_i18n_tr(&oloc, "err.offline_d") + cu_off, off_acts)
+    }
+    if fr.ok {
+        *out_status = fr.status
+        *out_ip = fr.remote_ip + ""
+        *out_title = fr.final_url + ""
+        if fr.is_wasm {
+            << hwasm.br_render_wasm_inspector_html(&fr.final_url, &fr.body)
+        }
+        *out_cs = fr.charset + ""
+        *out_csp = fr.csp + ""
+        << fr.body + ""
+    }
+    cur_u := fr.final_url + ""
+    last_ip := fr.remote_ip + ""
+    last_err := fr.err_code + ""
+    *out_ip = last_ip + ""
+    *out_status = 502
+    *out_title = "Connection Diagnostic"
+    raw_cloc := hplat.locale_native_get()
+    cloc := hi18n.br_i18n_normalize_locale(&raw_cloc)
+    cu_esc := hcore.br_html_escape(&cur_u)
+    $reason := "Unable to establish a secure connection to this site (" + hcore.br_html_escape(&last_err) + ")."
+    if last_err == "-2" { reason = "Could not find the server address for " + cu_esc + "." }
+    else if last_err == "-3" { reason = "No network route is available right now." }
+    else if last_err == "-4" { reason = "The server refused the connection." }
+    err_acts := hcore.br_link(cur_u + "", hi18n.br_i18n_tr(&cloc, "err.retry")) +
+        hcore.br_link("horizon://home", hi18n.br_i18n_tr(&cloc, "err.start")) +
+        hcore.br_link("horizon://net", hi18n.br_i18n_tr(&cloc, "err.net"))
+    << hz_render_notice_shell(hi18n.br_i18n_tr(&cloc, "err.conn_h"), "502 · CONNECTION", hi18n.br_i18n_tr(&cloc, "err.conn_h"), reason + " " + cu_esc, err_acts)
+}
+
+pub fn (d $&AqDesktop) br_apply_async_nav_event(ev &BrAsyncNavEvent) bool {
+    ti := br_find_tab_by_uid(&d.br.tabs, ev.tab_uid)
+    if ti < 0 { << false }
+    if !d.br.tabs[ti].is_loading || d.br.tabs[ti].load_req_id != ev.req_id {
+        << false
+    }
+    d.br.tabs[ti].is_loading = false
+    d.br.tabs[ti].load_req_id = -1
+    d.br.tabs[ti].load_pending_url = ""
+    if ti == hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1) {
+        d.browser_stop_kinetic_scroll()
+    }
+    for pfi in 0:hcore.aq_min_i(ev.preload_urls.len, ev.preload_bodies.len) {
+        himg.br_cache_store_raw($&d.br.img_cache, "raw:" + ev.preload_urls[pfi], ev.preload_bodies[pfi] + "")
+    }
+    is_priv_nav := d.br.tabs[ti].is_private
+    if !is_priv_nav {
+        for ni in 0:ev.net_log.len {
+            nl := &ev.net_log[ni]
+            hnet.br_push_net_log($&d.br.net_log, hcore.AqNetLogEntry{
+                method: nl.method + "", url: nl.url + "", status: nl.status,
+                remote_ip: nl.remote_ip + "", bytes: nl.bytes, hops: nl.hops,
+                set_ck_cnt: nl.set_ck_cnt, has_auth: nl.has_auth, tls_verified: nl.tls_verified
+            })
+        }
+    }
+    $cks_nav := hnet.br_clone_cookies(&ev.cookies)
+    $nlog_nav := hnet.br_clone_net_log(&d.br.net_log)
+    $final_u := ev.req_url + ""
+    $st := 200
+    $ip := ""
+    $fb_ttl := final_u + ""
+    $f_cs := "UTF-8"
+    $f_csp := ""
+    raw := br_format_async_fetch_doc(&ev.fr, $&final_u, $&st, $&ip, $&fb_ttl, $&f_cs, $&f_csp)
+    $pdark := hcore.br_detect_page_dark(&raw, &final_u, d.dark_mode)
+    vw := hcore.aq_max_i(320, d.wins[5].w - 16)
+    vp_h := d.br_vp_h()
+    is_s := d.br.tabs[ti].is_source
+    prev_sc := d.br.tabs[ti].scroll_y
+    prev_url := d.br.tabs[ti].url + ""
+    next_host := hcore.br_host_from_url(&final_u)
+    br_release_tab_resources($&d.br.tabs[ti])
+    d.br.tabs[ti].url = ""
+    d.br.css_cache = hstyle.br_css_cache_new()
+    if ti == hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1) {
+        d.br.has_vis_anim = false
+        d.br.dom_input_nid = -1
+        d.br.dom_canvas_nid = -1
+        d.br.hov_canvas_nid = -1
+    }
+    br_gc_browser_resources($&d.br, &next_host)
+    rules_nav := hengine.eng_clone_net_rules(&d.br.net_rules)
+    us_nav := hengine.eng_clone_user_scripts(&d.br.user_scripts)
+    ust_nav := hengine.eng_clone_user_styles(&d.br.user_styles)
+    routes_nav := hengine.eng_clone_routes(&d.br.routes)
+    off_nav := d.br.offline_mode
+    cua_nav := d.br.custom_ua + ""
+    $carry_u := []string{}
+    $carry_a := []hjs.JsAst{}
+    $dom_h := "__LIVE_DOM__"
+    $vm := br_init_page_js_priv_ha_meta(&final_u, &raw, pdark, true, is_priv_nav, off_nav, &cua_nav, &f_cs, &f_csp, $&d.br.img_cache, $&cks_nav, $&nlog_nav, &rules_nav, &us_nav, &ust_nav, &routes_nav, $&carry_u, $&carry_a, $&dom_h)
+    if is_priv_nav {
+        unsafe {
+            hcore.wasm_swap_desc((&d.br.tabs[ti].private_cookies) as *raw u64, (&cks_nav) as *raw u64)
+        }
+    } else {
+        unsafe {
+            hcore.wasm_swap_desc((&d.br.cookies) as *raw u64, (&cks_nav) as *raw u64)
+            hcore.wasm_swap_desc((&d.br.net_log) as *raw u64, (&nlog_nav) as *raw u64)
+        }
+    }
+    if vm.dom.html_id >= 0 {
+        dt := hdom.js_dom_get_attr(&vm.dom, vm.dom.html_id, "data-theme")
+        if dt == "dark" { pdark = true }
+        else if dt == "light" { pdark = false }
+    }
+    d.br.tabs[ti].url = final_u + ""
+    d.br.tabs[ti].is_reader = false
+    d.br.tabs[ti].title = fb_ttl + ""
+    d.br.tabs[ti].status_code = st
+    d.br.tabs[ti].remote_ip = ip
+    d.br.tabs[ti].tls_verified = ev.fr.tls_verified
+    d.br.tabs[ti].dom_html = hcore.aq_sel_s(is_s, raw + "", dom_h + "")
+    d.br.tabs[ti].raw_html = raw
+    d.br.tabs[ti].js_vm = vm
+    d.br.tabs[ti].page_dark = pdark
+    d.br.tabs[ti].theme_inited = true
+    d.br.tabs[ti].health = hengine.engine_health_new()
+    d.br.tabs[ti].hover_nid = -1
+    d.br.tabs[ti].active_nid = -1
+    d.br.tabs[ti].focus_nid = -1
+    br_apply_tab_layout(d, ti, vw, vp_h, true, true)
+    $eff_frag := ""
+    _ := hcore.br_split_frag(&final_u, $&eff_frag)
+    max_sc := hcore.aq_max_i(0, d.br.tabs[ti].content_h - vp_h)
+    init_sc := hcore.aq_clamp_i(br_find_anchor_y(&d.br.tabs[ti].anchor_ids, &d.br.tabs[ti].anchor_ys, &eff_frag), 0, max_sc)
+    if ev.push_hist {
+        $nh := []string{}
+        $nhsc := []int{}
+        hp := d.br.tabs[ti].hist_pos
+        for hi in 0:(hp + 1) {
+            if hi < d.br.tabs[ti].hist.len {
+                $hu := d.br.tabs[ti].hist[hi] + ""
+                if hi == 0 && prev_url == "about:blank" && d.br.tabs[ti].hist.len == 1 {
+                    ->
+                }
+                nh.push(hu)
+                $sv := 0
+                if hi == hp { sv = prev_sc }
+                else if hi < d.br.tabs[ti].hist_scrolls.len { sv = d.br.tabs[ti].hist_scrolls[hi] }
+                nhsc.push(sv)
+            }
+        }
+        if nh.len == 0 || nh[nh.len - 1] != final_u {
+            nh.push(final_u + "")
+            nhsc.push(init_sc)
+        }
+        nh_pos := nh.len - 1
+        d.br.tabs[ti].hist = nh
+        d.br.tabs[ti].hist_scrolls = nhsc
+        d.br.tabs[ti].hist_pos = nh_pos
+    }
+    d.br.tabs[ti].scroll_y = init_sc
+    d.br.nav_seq += 1
+    d.br.tabs[ti].anim_nav_seq = d.br.nav_seq
+    final_host := hcore.br_host_from_url(&final_u)
+    br_gc_browser_resources($&d.br, &final_host)
+    if ti == hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1) {
+        d.br.url_buf = final_u + ""
+        d.br.url_cur = final_u.len
+        d.br.url_focused = false
+        d.br.url_sel_anchor = -1
+        d.br.url_drag = false
+        d.br.url_scroll_x = 0
+        d.br.select_open = false
+        d.br.select_scroll = 0
+        d.br.devtools_scroll = 0
+        d.br.alert_open = false
+        d.br.sel_active = false
+        d.br.drag_sel = false
+        d.br.hov_href = ""
+        d.br.scroll_blit_dy = 0
+        d.br_recall_zoom_for_url(&final_u)
+        if d.br.find_open { d.browser_update_find_matches() }
+        if d.br.tabs[ti].js_vm.pending_alert.len > 0 {
+            amsg := d.br.tabs[ti].js_vm.pending_alert + ""
+            d.br.tabs[ti].js_vm.pending_alert = ""
+            d.br.alert_msg = amsg + ""
+            d.br.alert_open = true
+            d.show_hud("Page alert: " + amsg)
+        }
+    }
+    if final_u.len > 0 && !is_priv_nav && !hcore.aq_starts_with(&final_u, "horizon://history") && !hcore.aq_starts_with(&final_u, "horizon://downloads") && !hcore.aq_starts_with(&final_u, "horizon://bookmarks") {
+        ttl_s := d.br.tabs[ti].title + ""
+        d.br.hist_ipc_req = "hist_add=" + final_u
+        br_append_history_entry(&final_u, &ttl_s)
+        d.br_refresh_history_cache()
+    }
+    d.browser_save_session()
+    d.invalidate_win_content(5)
+    << true
+}
+
+pub fn (d $&AqDesktop) br_poll_async_tasks() bool {
+    $changed := false
+    for _ in 0:8 {
+        $got_nav := false
+        select {
+            pkt := <- d.br.nav_ev_ch {
+                got_nav = true
+                $ok_u := false
+                ev := br_unpack_nav_event(&pkt, $&ok_u)
+                if ok_u && d.br_apply_async_nav_event(&ev) {
+                    changed = true
+                }
+            }
+            else {}
+        }
+        if !got_nav { <- }
+    }
+    for _ in 0:8 {
+        $got_dl := false
+        select {
+            pkt_d := <- d.br.dl_ev_ch {
+                got_dl = true
+                if d.br.active_downloads > 0 { d.br.active_downloads -= 1 }
+                $ok_d := false
+                dev := br_unpack_dl_event(&pkt_d, $&ok_d)
+                if ok_d && dev.wrote_ok {
+                    d.br_record_dl_item(dev.dl_id, dev.res_url + "", dev.dst_path + "", 1, dev.bytes, "")
+                    dl_p := hnet.br_tmp_path("downloads.txt")
+                    old_dl := hplat.try_read(dl_p + "", "")
+                    $disp_u := dev.res_url + ""
+                    if disp_u.len > 96 { disp_u = disp_u[0:96] + "..." }
+                    _ := br_try_write_file(dl_p, old_dl + dev.dst_path + "|" + disp_u + "|" + str(dev.bytes) + "\n")
+                    d.reload_files()
+                    d.show_hud("Downloaded (" + str(dev.bytes) + " B) -> " + dev.dst_path)
+                    if d.br.tabs.len > 0 {
+                        ti_dl := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+                        if d.br.tabs[ti_dl].url == "horizon://downloads" {
+                            d.browser_navigate_ex("horizon://downloads", false, false)
+                        }
+                    }
+                } else if ok_d {
+                    d.br_record_dl_item(dev.dl_id, dev.res_url + "", dev.dst_path + "", 2, 0, dev.err + "")
+                    d.show_hud("Download failed: " + dev.dst_path)
+                    if d.br.tabs.len > 0 {
+                        ti_dl := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+                        if d.br.tabs[ti_dl].url == "horizon://downloads" {
+                            d.browser_navigate_ex("horizon://downloads", false, false)
+                        }
+                    }
+                }
+                changed = true
+            }
+            else {}
+        }
+        if !got_dl { <- }
+    }
+    << changed
+}

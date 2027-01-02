@@ -13,6 +13,8 @@ pub struct HostDesktopWindow {
     pub active bool
     pub rgba_valid bool
     pub pending_text []string
+    pub ime_editing_dirty bool
+    pub ime_editing_text string
 }
 
 static $g_br_ka_pool_va u64 = u64(0)
@@ -30,6 +32,39 @@ static $g_fb_w int = hcore.AQ_W
 static $g_fb_h int = hcore.AQ_H
 
 fn fb_zerocopy_map() u64 {
+    << xuos_ring_fb_map()
+}
+
+pub fn xuos_window_map(want_max bool, pref_w int, pref_h int, out_w $&int, out_h $&int) u64 {
+    $sw := 1280
+    $sh := 800
+    _ := xuos_fb_query_size($&sw, $&sh)
+    work_w := hcore.aq_max_i(1, sw - XUOS_DOCK_W)
+    work_h := hcore.aq_max_i(1, sh - XUOS_MENUBAR_H)
+    $tw := pref_w
+    $th := pref_h
+    $tx := XUOS_DOCK_W
+    $ty := XUOS_MENUBAR_H
+    if want_max {
+        tw = work_w
+        th = work_h
+    } else {
+        if tw > work_w { tw = work_w }
+        if th > work_h { th = work_h }
+        if tw < 64 { tw = work_w }
+        if th < 64 { th = work_h }
+        tx = XUOS_DOCK_W + hcore.aq_max_i(0, (work_w - tw) / 2)
+        ty = XUOS_MENUBAR_H + hcore.aq_max_i(0, (work_h - th) / 2)
+    }
+    xuos_comp_disconnect()
+    va := xuos_comp_try_connect_rect(tx, ty, tw, th)
+    if va != u64(0) {
+        *out_w = tw
+        *out_h = th
+        << va
+    }
+    *out_w = sw
+    *out_h = sh
     << xuos_ring_fb_map()
 }
 
@@ -131,7 +166,7 @@ pub fn host_desktop_audio_close(a $&HostDesktopAudio) {
 }
 
 pub fn host_desktop_window_empty() HostDesktopWindow {
-    << HostDesktopWindow{active: false, rgba_valid: false, pending_text: []string{}}
+    << HostDesktopWindow{active: false, rgba_valid: false, pending_text: []string{}, ime_editing_dirty: false, ime_editing_text: ""}
 }
 
 pub fn host_desktop_open(h $&HostDesktopWindow, title &string, w int, h_px int) bool {
@@ -246,6 +281,10 @@ pub fn aq_font_cal_base() usize {
     }
 }
 
+pub fn aq_color_glyph_cache_base() usize {
+    << usize(0)
+}
+
 pub fn host_desktop_pixel_scale(h &HostDesktopWindow) int {
     _ := h
     << 1
@@ -309,6 +348,7 @@ pub fn host_desktop_clear_ime_area(h &HostDesktopWindow) {
 
 pub fn host_desktop_minimize(h $&HostDesktopWindow) {
     _ := h
+    _ := xuos_comp_minimize()
 }
 
 pub fn host_desktop_toggle_maximize(h $&HostDesktopWindow) bool {
@@ -337,6 +377,18 @@ pub fn host_desktop_set_titlebar_drag_macos(h $&HostDesktopWindow, allow bool) {
     _ := allow
 }
 
+pub fn xuos_begin_window_drag() bool {
+    << xuos_comp_begin_drag()
+}
+
+pub fn xuos_minimize_window() bool {
+    << xuos_comp_minimize()
+}
+
+pub fn xuos_set_pin_window(on bool) bool {
+    << xuos_comp_set_pin(on)
+}
+
 pub fn host_desktop_set_hit_test_bounds(h $&HostDesktopWindow, w int, h_px int, drag_x0 int, drag_x1 int) {
     _ := h
     _ := w
@@ -360,7 +412,13 @@ pub fn host_stdio_write(data string) bool {
 }
 
 pub fn platform_load_logo_image() AppLogoImage {
-    raw := try_read(platform_find_asset("logo.png"), "")
+    $raw := try_read("/apps/XuBrowser.xapp/logo.png", "")
+    if raw.len < 24 {
+        raw = embedded_logo_png_bytes()
+    }
+    if raw.len < 24 {
+        raw = try_read(platform_find_asset("logo.png"), "")
+    }
     if raw.len < 24 { << app_logo_empty() }
     img := png.decode_rgba8_string(&raw) >>> (err) {
         _ := err

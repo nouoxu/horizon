@@ -11,7 +11,7 @@ hbrowser #"github.com/nouoxu/horizon/browser"
 #strings
 
 fn print_version() {
-    println("Horizon 0.21.5")
+    println("Horizon 0.25.0")
 }
 
 fn cli_file_exists(path string) bool {
@@ -115,13 +115,13 @@ fn main() int {
     }
     defer_init := !cli.is_smoke && start_url.len > 0 && start_url != "horizon://home"
 
+    $fb_va := u64(0)
     if is_xuos {
-        $qw := win_w
-        $qh := win_h
-        if hplat.fb_native_query_size($&qw, $&qh) {
-            win_w = qw
-            win_h = qh
-        }
+        $ww := 1100
+        $wh := 692
+        fb_va = hplat.xuos_window_map(false, 1100, 692, $&ww, $&wh)
+        win_w = ww
+        win_h = wh
     }
     hplat.aq_set_fb_size(win_w, win_h)
     eff_init_dpr := hcore.aq_sel_i(!is_xuos && (cli.is_headless || cli.shot_path.len > 0), cli.cli_dpr, 1)
@@ -130,8 +130,13 @@ fn main() int {
         << run_viewport_headless(&cli, $&fonts, &start_url, eff_init_dpr)
     }
 
-    $raster := hplat.sw_raster_new(win_w * eff_init_dpr, win_h * eff_init_dpr)
-    $d := hbrowser.br_host_new_ex(defer_init, start_url + "", !is_xuos, win_w, win_h)
+    $raster := hplat.SwRaster{width: 0, height: 0, pixels: "", fb_va: u64(0), dirty_x0: 0, dirty_y0: 0, dirty_x1: 0, dirty_y1: 0}
+    if is_xuos {
+        raster = hplat.sw_raster_from_va(win_w, win_h, fb_va)
+    } else {
+        raster = hplat.sw_raster_new(win_w * eff_init_dpr, win_h * eff_init_dpr)
+    }
+    $d := hbrowser.br_host_new_ex(defer_init, start_url + "", true, win_w, win_h)
     d.br_set_offline(cli.cli_offline)
     if cli.cli_ua.len > 0 {
         d.br_set_custom_ua(cli.cli_ua + "")

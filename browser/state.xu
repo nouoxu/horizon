@@ -10,6 +10,7 @@ hstyle #"github.com/nouoxu/horizon/style"
 hjs #"github.com/nouoxu/horizon/js"
 hengine #"github.com/nouoxu/horizon/engine"
 #time
+#ui/widgets
 
 pub struct AqTabIframe {
     pub wv hengine.WebView
@@ -86,6 +87,20 @@ pub struct AqBrowserTab {
     pub favicon_cidx int
     pub iframes []AqTabIframe
     pub active_iframe int
+    pub tab_uid int
+    pub is_loading bool
+    pub load_req_id int
+    pub load_start_ms int
+    pub load_pending_url string
+}
+
+pub struct BrDownloadItem {
+    pub id int
+    pub url string
+    pub path string
+    pub status int // 0 = downloading, 1 = completed, 2 = failed
+    pub bytes int
+    pub err string
 }
 
 pub struct AqBrowserState {
@@ -148,6 +163,10 @@ pub struct AqBrowserState {
     pub ctx_menu_href string
     pub ctx_menu_nid int
     pub devtools_inspect_nid int
+    pub devtools_pick_mode bool
+    pub devtools_cs_nid int
+    pub devtools_cs_lines []string
+    pub devtools_collapsed []int
     pub devtools_net_sel int
     pub alert_msg string
     pub alert_open bool
@@ -155,6 +174,7 @@ pub struct AqBrowserState {
     pub sb_drag bool
     pub sb_drag_off int
     pub site_info_open bool
+    pub ext_menu_open bool
     pub ctx_menu_img_src string
     pub search_engine string
     pub hist_ipc_req string
@@ -195,6 +215,8 @@ pub struct AqBrowserState {
     pub devtools_hist []string
     pub devtools_hist_idx int
     pub devtools_tab int
+    pub devtools_h int
+    pub devtools_resize_drag bool
     pub last_vis_boxes int
     pub last_vis_lines int
     pub render_frames int
@@ -217,9 +239,23 @@ pub struct AqBrowserState {
     pub idle_restore_count int
     pub ime_composing bool
     pub ime_preedit string
+    pub scroll_vel_y f64
+    pub scroll_frac_y f64
+    pub scroll_target_nid int
     pub hist_cache_urls []string
     pub hist_cache_titles []string
     pub hist_cache_valid bool
+    pub next_tab_uid int
+    pub next_nav_req_id int
+    pub nav_ev_ch chan string
+    pub active_downloads int
+    pub dl_ev_ch chan string
+    pub tab_scroll_x int
+    pub dl_items []BrDownloadItem
+    pub paint_fast_hits int
+    pub paint_fast_y0 int
+    pub paint_fast_y1 int
+    pub tt_tracker widgets.TooltipHoverTracker
 }
 
 pub struct AqDesktop {
@@ -227,6 +263,7 @@ pub struct AqDesktop {
     pub br AqBrowserState
     pub dark_mode bool
     pub win_ctrl_policy hplat.WindowControlPolicy
+    pub wc_touch widgets.WindowControlTouchState
     pub logo_img hplat.AppLogoImage
     pub window_pinned bool
     pub window_maximized bool
@@ -247,6 +284,7 @@ pub struct AqDesktop {
     pub upd_info hplat.UpdateInfo
     pub upd_result hplat.UpdateApplyResult
     pub upd_msg string
+    pub async_nav_enabled bool
 }
 
 pub fn br_close_tab_iframes(tab $&AqBrowserTab) {
@@ -293,6 +331,7 @@ pub fn br_host_new_ex(defer_tabs bool, init_url string, full_bleed bool, win_w i
         br: br,
         dark_mode: true,
         win_ctrl_policy: hplat.platform_win_ctrl_policy(),
+        wc_touch: widgets.window_control_touch_state_new(hplat.platform_window_input_mode()),
         logo_img: hplat.platform_load_logo_image(),
         window_pinned: false,
         window_maximized: false,
@@ -312,7 +351,8 @@ pub fn br_host_new_ex(defer_tabs bool, init_url string, full_bleed bool, win_w i
         upd_state: HZ_UPD_IDLE,
         upd_info: hplat.empty_update_info(),
         upd_result: hplat.empty_update_apply_result(),
-        upd_msg: ""
+        upd_msg: "",
+        async_nav_enabled: false
     }
 }
 
@@ -330,8 +370,8 @@ pub fn (d $&AqDesktop) restore_win_glass(base *raw u32, id int, x int, y int, w 
     }
     strip_bg := br_theme_resolve(d.dark_mode, active_priv).bg_frame
     rad := hcore.aq_sel_f(xu_target_os() == 6, 12.0, 0.0)
-    hgfx.aq_fill_rrect(base, f64(x), f64(y), f64(w), 38.0, rad, strip_bg, 255)
-    hgfx.aq_fill_rrect(base, f64(x), f64(y + 24), f64(w), 14.0, 0.0, strip_bg, 255)
+    hgfx.aq_fill_rrect(base, f64(x), f64(y), f64(w), 46.0, rad, strip_bg, 255)
+    hgfx.aq_fill_rrect(base, f64(x), f64(y + 32), f64(w), 14.0, 0.0, strip_bg, 255)
 }
 
 pub fn (d $&AqDesktop) save_win_glass(base *raw u32, id int, x int, y int, w int, h int) {

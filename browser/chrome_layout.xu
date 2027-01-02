@@ -30,6 +30,8 @@ pub struct ChromeLayout {
     pub zoom_x int
     pub url_clip_r int
     pub b_about_x int
+    pub has_ext_btn bool
+    pub b_ext_x int
     pub b_aux_x int
     pub b_menu_x int
     pub btn_y int
@@ -86,30 +88,32 @@ pub fn br_capsule_state(
     *out_kind = 0
 }
 
-pub fn br_compute_chrome_layout(
+pub fn br_compute_chrome_layout_ex(
     w &hcore.AqWin,
     bm_mode int,
     n_bms int,
     show_status bool,
     zoom_pct int,
-    badge_w_in int
+    badge_w_in int,
+    n_exts int
 ) ChromeLayout {
     wx := w.x
     wy := w.y
     ww := w.w
     wh := w.h
     tab_y := wy
-    tab_h := 38
-    nav_y := wy + 38
+    tab_h := 46
+    nav_y := wy + 46
     nav_h := 36
     nav_btn_x0 := wx + 10
-    nav_btn_y := wy + 43
+    nav_btn_y := wy + 51
     nav_btn_w := 26
     nav_btn_h := 24
     nav_btn_step := 30
+    has_ext := n_exts > 0 && ww >= 420
     ub_x := wx + 134
-    ub_y := wy + 42
-    ub_w := hcore.aq_max_i(80, ww - 210)
+    ub_y := wy + 50
+    ub_w := hcore.aq_max_i(80, ww - hcore.aq_sel_i(has_ext, 242, 210))
     ub_h := 26
     ub_r := ub_x + ub_w
     bw := hcore.aq_clamp_i(badge_w_in, 24, hcore.aq_max_i(24, ub_w - 84))
@@ -120,6 +124,7 @@ pub fn br_compute_chrome_layout(
     zoom_x := star_x - 44
     url_clip_r := hcore.aq_sel_i(zoom_pct != 100 && ub_w >= 210, zoom_x - 4, ub_r - 30)
     b_about_x := hcore.aq_sel_i(br_has_window_controls(), wx + ww - 36, wx + ww - 134)
+    b_ext_x := hcore.aq_sel_i(has_ext, wx + ww - 102, -100)
     b_aux_x := wx + ww - 70
     b_menu_x := wx + ww - 38
     bm_vis := (bm_mode == HZ_BM_MODE_ALWAYS) || (bm_mode == HZ_BM_MODE_AUTO && n_bms > 0)
@@ -138,12 +143,23 @@ pub fn br_compute_chrome_layout(
         ub_x: ub_x, ub_y: ub_y, ub_w: ub_w, ub_h: ub_h, ub_r: ub_r,
         badge_x0: badge_x0, badge_w: bw, badge_x1: badge_x1, text_x0: text_x0,
         star_x: star_x, zoom_x: zoom_x, url_clip_r: url_clip_r,
-        b_about_x: b_about_x, b_aux_x: b_aux_x, b_menu_x: b_menu_x,
+        b_about_x: b_about_x, has_ext_btn: has_ext, b_ext_x: b_ext_x, b_aux_x: b_aux_x, b_menu_x: b_menu_x,
         btn_y: nav_btn_y, btn_w: 28, btn_h: 24,
         bm_visible: bm_vis, bm_y: bm_y, bm_h: bm_h,
         status_visible: show_status, status_y: vp_bot, status_h: st_h,
         vp_top: vp_top, vp_bot: vp_bot, vp_h: vp_h
     }
+}
+
+pub fn br_compute_chrome_layout(
+    w &hcore.AqWin,
+    bm_mode int,
+    n_bms int,
+    show_status bool,
+    zoom_pct int,
+    badge_w_in int
+) ChromeLayout {
+    << br_compute_chrome_layout_ex(w, bm_mode, n_bms, show_status, zoom_pct, badge_w_in, 0)
 }
 
 pub fn (d &AqDesktop) br_chrome_layout() ChromeLayout {
@@ -165,7 +181,7 @@ pub fn (d &AqDesktop) br_chrome_layout() ChromeLayout {
         if d.br.extensions[ei].enabled { ext_en += 1 }
     }
     br_capsule_state(d.br.offline_mode, is_trip, is_priv, ext_en, &cur_u, $&cap_lbl, $&bw, $&cap_k)
-    << br_compute_chrome_layout(&w, d.br.bookmarks_bar_mode, d.br.user_bms.len, d.br.show_status_bar, d.br.zoom_pct, bw)
+    << br_compute_chrome_layout_ex(&w, d.br.bookmarks_bar_mode, d.br.user_bms.len, d.br.show_status_bar, d.br.zoom_pct, bw, d.br.extensions.len)
 }
 
 pub fn (d &AqDesktop) br_vp_top() int {

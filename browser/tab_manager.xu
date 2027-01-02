@@ -10,6 +10,7 @@ hstyle #"github.com/nouoxu/horizon/style"
 hjs #"github.com/nouoxu/horizon/js"
 hengine #"github.com/nouoxu/horizon/engine"
 #strings
+widgets #ui/widgets
 
 fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, is_private bool, offline_mode bool, custom_ua &string, img_cache $&[]himg.AqImgCacheEntry, cookies $&[]hcore.AqHttpCookie, net_log $&[]hcore.AqNetLogEntry, http_cache $&hnet.BrHttpCache, net_rules &[]hengine.EngineNetPolicyRule, user_scripts &[]hengine.EngineUserScript, user_styles &[]hengine.EngineUserStyle, routes &[]hengine.EngineRouteRule) AqBrowserTab {
     $st := 200
@@ -82,7 +83,12 @@ fn br_make_tab_priv_ha(url string, vw int, os_dark bool, defer_post_paint bool, 
         last_active_seq: 0, is_suspended: false, suspended_count: 0,
         favicon_cidx: fav_cidx,
         iframes: []AqTabIframe{},
-        active_iframe: -1
+        active_iframe: -1,
+        tab_uid: 0,
+        is_loading: false,
+        load_req_id: -1,
+        load_start_ms: 0,
+        load_pending_url: ""
     }
     tab_new.js_vm.dom.dirty = false
     br_sync_layout_rects_to_vm($&tab_new, &tab_css.dom, use_live)
@@ -180,8 +186,8 @@ fn aq_browser_state_init_base(
         chrome_menu_open: false, overlay_pointer_down: false, user_bms: br_load_user_bookmarks(), bm_ipc_req: "",
         find_open: false, find_q: "", find_matches: []int{}, find_idx: 0,
         find_case_sens: false, ctx_menu_open: false, ctx_menu_kind: 0, ctx_menu_x: 0, ctx_menu_y: 0,
-        ctx_menu_tab: -1, ctx_menu_href: "", ctx_menu_nid: -1, devtools_inspect_nid: -1, alert_msg: "", alert_open: false, ua_preset: prefs.ua_preset,
-        sb_drag: false, sb_drag_off: 0, site_info_open: false, ctx_menu_img_src: "", search_engine: prefs.search_engine,
+        ctx_menu_tab: -1, ctx_menu_href: "", ctx_menu_nid: -1, devtools_inspect_nid: -1, devtools_pick_mode: false, devtools_cs_nid: -1, devtools_cs_lines: []string{}, devtools_collapsed: []int{}, alert_msg: "", alert_open: false, ua_preset: prefs.ua_preset,
+        sb_drag: false, sb_drag_off: 0, site_info_open: false, ext_menu_open: false, ctx_menu_img_src: "", search_engine: prefs.search_engine,
         hist_ipc_req: "", omni_sel: -1,
         scroll_blit_dy: 0,
         zoom_pct: init_zoom,
@@ -219,6 +225,8 @@ fn aq_browser_state_init_base(
         devtools_hist: []string{},
         devtools_hist_idx: -1,
         devtools_tab: 0,
+        devtools_h: 194,
+        devtools_resize_drag: false,
         devtools_net_sel: -1,
         last_vis_boxes: 0,
         last_vis_lines: 0,
@@ -242,9 +250,23 @@ fn aq_browser_state_init_base(
         idle_restore_count: 0,
         ime_composing: false,
         ime_preedit: "",
+        scroll_vel_y: 0.0,
+        scroll_frac_y: 0.0,
+        scroll_target_nid: -1,
         hist_cache_urls: hc_u,
         hist_cache_titles: hc_t,
-        hist_cache_valid: true
+        hist_cache_valid: true,
+        next_tab_uid: 100,
+        next_nav_req_id: 1,
+        nav_ev_ch: chan string{cap: 16},
+        active_downloads: 0,
+        dl_ev_ch: chan string{cap: 16},
+        tab_scroll_x: 0,
+        dl_items: []BrDownloadItem{},
+        paint_fast_hits: 0,
+        paint_fast_y0: 0,
+        paint_fast_y1: 0,
+        tt_tracker: widgets.tooltip_hover_tracker_new(widgets.TOOLTIP_DEFAULT_DELAY_MS)
     }
 }
 
@@ -276,7 +298,12 @@ pub fn aq_browser_state_new_loading(init_url string) AqBrowserState {
         last_active_seq: 1, is_suspended: false, suspended_count: 0,
         favicon_cidx: -1,
         iframes: []AqTabIframe{},
-        active_iframe: -1
+        active_iframe: -1,
+        tab_uid: 0,
+        is_loading: false,
+        load_req_id: -1,
+        load_start_ms: 0,
+        load_pending_url: ""
     })
     << aq_browser_state_init_base(tabs, init_url, cache, css_c, cookies, net_log)
 }
@@ -527,7 +554,12 @@ fn br_empty_tab() AqBrowserTab {
         last_active_seq: 0, is_suspended: false, suspended_count: 0,
         favicon_cidx: -1,
         iframes: []AqTabIframe{},
-        active_iframe: -1
+        active_iframe: -1,
+        tab_uid: 0,
+        is_loading: false,
+        load_req_id: -1,
+        load_start_ms: 0,
+        load_pending_url: ""
     }
 }
 
@@ -622,7 +654,12 @@ fn br_clone_tab(src &AqBrowserTab) AqBrowserTab {
         last_active_seq: src.last_active_seq, is_suspended: src.is_suspended, suspended_count: src.suspended_count,
         favicon_cidx: src.favicon_cidx,
         iframes: []AqTabIframe{},
-        active_iframe: -1
+        active_iframe: -1,
+        tab_uid: 0,
+        is_loading: false,
+        load_req_id: -1,
+        load_start_ms: 0,
+        load_pending_url: ""
     }
     br_build_tab_display_list($&tab_c)
     << tab_c
@@ -786,6 +823,28 @@ pub fn (d $&AqDesktop) browser_open_url(raw_url string, in_new_tab bool) {
     }
     url := hnet.br_normalize_input_url_ex(&raw_url, &d.br.search_engine)
     if in_new_tab && d.br.tabs.len < hcore.BR_MAX_TABS {
+        if br_should_async_nav(d, &url) {
+            vw_a := hcore.aq_max_i(320, d.wins[5].w - 16)
+            dm_a := d.dark_mode
+            br_ra := $&d.br
+            $cks_a := hnet.br_clone_cookies(&br_ra.cookies)
+            $nlog_a := hnet.br_clone_net_log(&br_ra.net_log)
+            $hc_a := hnet.br_http_cache_new(1, 1024)
+            rules_a := hengine.eng_clone_net_rules(&br_ra.net_rules)
+            us_a := hengine.eng_clone_user_scripts(&br_ra.user_scripts)
+            ust_a := hengine.eng_clone_user_styles(&br_ra.user_styles)
+            routes_a := hengine.eng_clone_routes(&br_ra.routes)
+            cua_a := br_ra.custom_ua + ""
+            $nt_a := br_make_tab_priv_ha("about:blank", vw_a, dm_a, false, false, false, &cua_a, $&br_ra.img_cache, $&cks_a, $&nlog_a, $&hc_a, &rules_a, &us_a, &ust_a, &routes_a)
+            nt_a.title = "Loading..."
+            d.br.tabs.push(nt_a)
+            new_ti_a := d.br.tabs.len - 1
+            d.br.active_tab = new_ti_a
+            d.br_ensure_active_tab_visible()
+            d.br_start_async_nav(new_ti_a, url + "", true, true)
+            d.invalidate_scene()
+            <<
+        }
         vw := hcore.aq_max_i(320, d.wins[5].w - 16)
         dm := d.dark_mode
         br_ref := $&d.br
@@ -806,6 +865,7 @@ pub fn (d $&AqDesktop) browser_open_url(raw_url string, in_new_tab bool) {
         eff_u := nt.url + ""
         d.br.tabs.push(nt)
         d.br.active_tab = d.br.tabs.len - 1
+        d.br_ensure_active_tab_visible()
         d.br.url_buf = eff_u + ""
         d.br.url_cur = eff_u.len
         d.br.url_focused = false
@@ -835,6 +895,29 @@ pub fn (d $&AqDesktop) browser_new_tab(raw_url string) {
         d.browser_navigate(url, true)
         <<
     }
+    if br_should_async_nav(d, &url) {
+        vw_a := hcore.aq_max_i(320, d.wins[5].w - 16)
+        dm_a := d.dark_mode
+        br_ra := $&d.br
+        $cks_a := hnet.br_clone_cookies(&br_ra.cookies)
+        $nlog_a := hnet.br_clone_net_log(&br_ra.net_log)
+        $hc_a := hnet.br_http_cache_new(1, 1024)
+        rules_a := hengine.eng_clone_net_rules(&br_ra.net_rules)
+        us_a := hengine.eng_clone_user_scripts(&br_ra.user_scripts)
+        ust_a := hengine.eng_clone_user_styles(&br_ra.user_styles)
+        routes_a := hengine.eng_clone_routes(&br_ra.routes)
+        cua_a := br_ra.custom_ua + ""
+        $nt_a := br_make_tab_priv_ha("about:blank", vw_a, dm_a, false, false, false, &cua_a, $&br_ra.img_cache, $&cks_a, $&nlog_a, $&hc_a, &rules_a, &us_a, &ust_a, &routes_a)
+        nt_a.title = "Loading..."
+        d.br.tabs.push(nt_a)
+        new_ti_a := d.br.tabs.len - 1
+        d.br.active_tab = new_ti_a
+        d.br_ensure_active_tab_visible()
+        d.br_start_async_nav(new_ti_a, url + "", true, true)
+        _ := d.br_trim_idle_tabs()
+        d.invalidate_win_content(5)
+        <<
+    }
     vw := hcore.aq_max_i(320, d.wins[5].w - 16)
     dm := d.dark_mode
     br_ref := $&d.br
@@ -855,6 +938,7 @@ pub fn (d $&AqDesktop) browser_new_tab(raw_url string) {
     eff_u := nt.url + ""
     d.br.tabs.push(nt)
     d.br.active_tab = d.br.tabs.len - 1
+    d.br_ensure_active_tab_visible()
     d.br.url_buf = eff_u + ""
     d.br.url_cur = eff_u.len
     d.br.url_focused = true
@@ -870,6 +954,7 @@ pub fn (d $&AqDesktop) browser_new_tab(raw_url string) {
     d.br.chrome_menu_open = false
     d.br.ctx_menu_open = false
     d.br.site_info_open = false
+    d.br.ext_menu_open = false
     d.br.select_open = false
     d.br.tab_drag_idx = -1
     d.br.sel_active = false
@@ -909,6 +994,7 @@ pub fn (d $&AqDesktop) browser_new_private_tab(raw_url string) {
     eff_u := nt.url + ""
     d.br.tabs.push(nt)
     d.br.active_tab = d.br.tabs.len - 1
+    d.br_ensure_active_tab_visible()
     d.br.url_buf = eff_u + ""
     d.br.url_cur = eff_u.len
     d.br.url_focused = true
@@ -924,6 +1010,7 @@ pub fn (d $&AqDesktop) browser_new_private_tab(raw_url string) {
     d.br.chrome_menu_open = false
     d.br.ctx_menu_open = false
     d.br.site_info_open = false
+    d.br.ext_menu_open = false
     d.br.select_open = false
     d.br.tab_drag_idx = -1
     d.br.sel_active = false
@@ -1005,6 +1092,16 @@ pub fn (d $&AqDesktop) browser_reopen_closed_tab() {
     d.br.url_drag = false
     d.br.url_scroll_x = 0
     d.show_hud("Reopened tab: " + br_short_bm_label(&last_u))
+}
+
+pub fn br_tab_is_playing_audio(tab &AqBrowserTab) bool {
+    for mi in 0:tab.js_vm.media_players.len {
+        mp := &tab.js_vm.media_players[mi]
+        if !mp.paused && !mp.ended && !mp.muted {
+            << true
+        }
+    }
+    << false
 }
 
 pub fn (d $&AqDesktop) browser_toggle_mute_tab(idx int) {
@@ -1092,6 +1189,7 @@ pub fn (d $&AqDesktop) browser_close_tab(idx int) {
     br_gc_browser_resources($&d.br, &"")
     if d.br.active_tab >= nt_len { d.br.active_tab = nt_len - 1 }
     else if idx < d.br.active_tab { d.br.active_tab -= 1 }
+    d.br_ensure_active_tab_visible()
     cur_u := d.br.tabs[d.br.active_tab].url + ""
     d.br.url_cur = cur_u.len
     d.br.url_buf = cur_u
@@ -1380,6 +1478,8 @@ pub fn (d $&AqDesktop) br_restore_tab_if_suspended(ti int) bool {
 pub fn (d $&AqDesktop) browser_switch_tab(idx int) {
     if idx < 0 || idx >= d.br.tabs.len { << }
     d.br.active_tab = idx
+    d.br_ensure_active_tab_visible()
+    d.browser_stop_kinetic_scroll()
     d.br.tab_activity_seq += 1
     d.br.tabs[idx].last_active_seq = d.br.tab_activity_seq
     u := d.br.tabs[idx].url + ""
@@ -1393,10 +1493,15 @@ pub fn (d $&AqDesktop) browser_switch_tab(idx int) {
     d.br.dom_input_nid = -1
     d.br.dom_canvas_nid = -1
     d.br.devtools_inspect_nid = -1
+    d.br.devtools_pick_mode = false
+    d.br.devtools_cs_nid = -1
+    d.br.devtools_cs_lines = []string{}
+    d.br.devtools_collapsed = []int{}
     d.br.devtools_focused = false
     d.br.chrome_menu_open = false
     d.br.ctx_menu_open = false
     d.br.site_info_open = false
+    d.br.ext_menu_open = false
     d.br.select_open = false
     d.br.select_scroll = 0
     d.br.devtools_scroll = 0
@@ -1598,6 +1703,10 @@ pub fn (d $&AqDesktop) browser_download_url(raw_url string, suggested_name strin
         dst = br_download_filename_for_url(&res_u)
     }
     res_low := hcore.br_to_lower_ascii(&res_u)
+    if d.async_nav_enabled && !d.br.offline_mode && (hcore.aq_starts_with(&res_low, "http://") || hcore.aq_starts_with(&res_low, "https://")) {
+        d.br_start_async_download(cur_u, res_u, dst)
+        << true
+    }
     $payload := ""
     if hcore.aq_starts_with(&res_low, "data:") {
         payload = hnet.br_decode_data_uri_asset(&res_u)
@@ -1629,6 +1738,7 @@ pub fn (d $&AqDesktop) browser_download_url(raw_url string, suggested_name strin
         payload = hnet.br_fetch_binary_asset_for(&cur_u, &res_u, $&dl_st, $&dl_err)
     }
     if !br_try_write_file(dst + "", payload + "") {
+        d.br_record_dl_item(0, res_u + "", dst + "", 2, 0, "write failed")
         if xu_target_os() == 6 {
             d.br.bm_ipc_req = "dl_save=" + res_u
             d.show_hud("Queued download via Lattice IPC -> " + dst)
@@ -1642,6 +1752,7 @@ pub fn (d $&AqDesktop) browser_download_url(raw_url string, suggested_name strin
     $disp_u := res_u + ""
     if res_u.len > 96 { disp_u = res_u[0:96] + "..." }
     _ := br_try_write_file(dl_p, old_dl + dst + "|" + disp_u + "|" + str(payload.len) + "\n")
+    d.br_record_dl_item(0, res_u + "", dst + "", 1, payload.len, "")
     d.reload_files()
     d.show_hud("Downloaded (" + str(payload.len) + " B) -> " + dst)
     << true

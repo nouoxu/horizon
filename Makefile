@@ -45,8 +45,8 @@ screenshot: $(HOST_BIN)
 	./$(HOST_BIN) --headless --screenshot $(OUT) $(URL)
 
 test: xuui-test
-	$(XU) run tests/browser_test.xu
-	$(XU) run tests/updater_test.xu
+	HORIZON_LOCALE=en-US $(XU) run tests/browser_test.xu
+	HORIZON_LOCALE=en-US $(XU) run tests/updater_test.xu
 
 xuui-test:
 	$(XU) check examples/xuui_webview.xu

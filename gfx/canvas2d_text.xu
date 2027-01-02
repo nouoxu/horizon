@@ -11,8 +11,23 @@ pub fn aq_utf8_cp(text &string, pos int) int {
     << utf8.decode(text, pos) >>> (err) { << 63 }
 }
 
+pub fn aq_is_combining_mark(cp int) bool {
+    << (cp >= 0x0300 && cp <= 0x036F) ||
+       (cp >= 0x1AB0 && cp <= 0x1AFF) ||
+       (cp >= 0x1DC0 && cp <= 0x1DFF) ||
+       (cp >= 0x20D0 && cp <= 0x20FF) ||
+       (cp >= 0xFE20 && cp <= 0xFE2F)
+}
+
 pub fn aq_norm_text_cp(cp int) int {
-    if cp == 0x00AD || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) || cp == 0x2060 || cp == 0xFEFF {
+    if cp == 0x00AD || cp == 0x034F || cp == 0x061C || cp == 0x180E ||
+       (cp >= 0x200B && cp <= 0x200F) ||
+       (cp >= 0x202A && cp <= 0x202E) ||
+       (cp >= 0x2060 && cp <= 0x2069) ||
+       (cp >= 0xFE00 && cp <= 0xFE0F) ||
+       cp == 0xFEFF ||
+       (cp >= 0xE0000 && cp <= 0xE007F) ||
+       (cp >= 0xE0100 && cp <= 0xE01EF) {
         << -1
     }
     if cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F {
@@ -501,28 +516,429 @@ fn aq_draw_pua_icon_clipped(
     }
 }
 
+fn aq_is_proportional_stack(stack &font.FontStack) bool {
+    if stack.faces.len == 0 { << false }
+    ri := stack.resolve(105) >>> (err) {
+        _ := err
+        << false
+    }
+    rw := stack.resolve(87) >>> (err) {
+        _ := err
+        << false
+    }
+    if ri.glyph_id <= 0 || rw.glyph_id <= 0 { << false }
+    ai := stack.advance_px(ri, 16.0) >>> (err) {
+        _ := err
+        << false
+    }
+    aw := stack.advance_px(rw, 16.0) >>> (err) {
+        _ := err
+        << false
+    }
+    << (aw - ai) > 2.0
+}
+
+fn aq_stack_face_idx_for_id(stack &font.FontStack, font_id int) int {
+    for i in 0:stack.faces.len {
+        if stack.faces[i].id == font_id { << i }
+    }
+    << -1
+}
+
+fn aq_resolve_glyph_for_kern(primary &font.FontStack, fallback &font.FontStack, same_stack bool, cp int, entry &font.AtlasEntry, out_src $&int) font.ResolvedGlyph {
+    if entry.glyph_id <= 0 {
+        *out_src = 0
+        << font.ResolvedGlyph{face_index: -1, font_id: 0, glyph_id: 0}
+    }
+    if primary.faces.len > 0 {
+        fi := aq_stack_face_idx_for_id(primary, entry.font_id)
+        if fi >= 0 {
+            if same_stack || primary.faces[fi].glyph_index(cp) == entry.glyph_id {
+                *out_src = 1
+                << font.ResolvedGlyph{face_index: fi, font_id: entry.font_id, glyph_id: entry.glyph_id}
+            }
+        }
+    }
+    if !same_stack && fallback.faces.len > 0 {
+        fi2 := aq_stack_face_idx_for_id(fallback, entry.font_id)
+        if fi2 >= 0 {
+            *out_src = 2
+            << font.ResolvedGlyph{face_index: fi2, font_id: entry.font_id, glyph_id: entry.glyph_id}
+        }
+    }
+    *out_src = 0
+    << font.ResolvedGlyph{face_index: -1, font_id: 0, glyph_id: 0}
+}
+
+fn aq_pair_kern_px(primary &font.FontStack, fallback &font.FontStack, prev_src int, prev_rg font.ResolvedGlyph, cur_src int, cur_rg font.ResolvedGlyph, px_size f64) f64 {
+    if prev_src == 0 || prev_src != cur_src || prev_rg.face_index != cur_rg.face_index || prev_rg.glyph_id <= 0 || cur_rg.glyph_id <= 0 {
+        << 0.0
+    }
+    $k := 0.0
+    if cur_src == 1 {
+        k = primary.kerning_px(prev_rg, cur_rg, px_size)
+    } else {
+        k = fallback.kerning_px(prev_rg, cur_rg, px_size)
+    }
+    lim := px_size * 0.22
+    << hcore.aq_clamp_f(k, -lim, lim)
+}
+
+fn aq_blit_color_bitmap_clipped(
+    base *raw u32,
+    cbmp &font.ColorBitmap,
+    gx0 int,
+    gy0 int,
+    alpha int,
+    lx0 int,
+    ly0 int,
+    lx1 int,
+    ly1 int,
+    fb_w int
+) {
+    if cbmp.width <= 0 || cbmp.height <= 0 || cbmp.pixels.len < cbmp.width * cbmp.height * 4 || alpha <= 0 { << }
+    gy_s := hcore.aq_max_i(0, ly0 - gy0)
+    gy_e := hcore.aq_min_i(cbmp.height, ly1 - gy0)
+    gx_s := hcore.aq_max_i(0, lx0 - gx0)
+    gx_e := hcore.aq_min_i(cbmp.width, lx1 - gx0)
+    if gy_s >= gy_e || gx_s >= gx_e { << }
+    base_u := base as usize
+    $gy := gy_s
+    while gy < gy_e {
+        $gx := gx_s
+        while gx < gx_e {
+            off := (gy * cbmp.width + gx) * 4
+            $sa := int(cbmp.pixels[off + 3])
+            if sa > 0 {
+                if alpha < 255 { sa = (sa * alpha + 127) >> 8 }
+                if sa > 0 {
+                    sr := int(cbmp.pixels[off])
+                    sg := int(cbmp.pixels[off + 1])
+                    sb := int(cbmp.pixels[off + 2])
+                    pu := base_u + usize(((gy0 + gy) * fb_w + gx0 + gx) * 4)
+                    unsafe {
+                        p := pu as *raw u32
+                        if sa >= 255 {
+                            *p = u32(0xFF000000) | u32(sr << 16) | u32(sg << 8) | u32(sb)
+                        } else {
+                            dst := *p
+                            dr := int((dst >> u32(16)) & u32(255))
+                            dg := int((dst >> u32(8)) & u32(255))
+                            db := int(dst & u32(255))
+                            ia := 255 - sa
+                            rr := (sr * sa + dr * ia + 127) >> 8
+                            gg := (sg * sa + dg * ia + 127) >> 8
+                            bb := (sb * sa + db * ia + 127) >> 8
+                            *p = u32(0xFF000000) | u32(rr << 16) | u32(gg << 8) | u32(bb)
+                        }
+                    }
+                }
+            }
+            gx += 1
+        }
+        gy += 1
+    }
+}
+
+fn aq_blit_color_ptr_clipped(
+    base *raw u32,
+    pix_u usize,
+    cw int,
+    ch int,
+    gx0 int,
+    gy0 int,
+    alpha int,
+    lx0 int,
+    ly0 int,
+    lx1 int,
+    ly1 int,
+    fb_w int
+) {
+    if pix_u == usize(0) || cw <= 0 || ch <= 0 || alpha <= 0 { << }
+    gy_s := hcore.aq_max_i(0, ly0 - gy0)
+    gy_e := hcore.aq_min_i(ch, ly1 - gy0)
+    gx_s := hcore.aq_max_i(0, lx0 - gx0)
+    gx_e := hcore.aq_min_i(cw, lx1 - gx0)
+    if gy_s >= gy_e || gx_s >= gx_e { << }
+    base_u := base as usize
+    $gy := gy_s
+    while gy < gy_e {
+        $gx := gx_s
+        while gx < gx_e {
+            off := (gy * cw + gx) * 4
+            unsafe {
+                sp_u := pix_u + usize(off)
+                $sa := int(*((sp_u + usize(3)) as *raw u8))
+                if sa > 0 {
+                    if alpha < 255 { sa = (sa * alpha + 127) >> 8 }
+                    if sa > 0 {
+                        sr := int(*(sp_u as *raw u8))
+                        sg := int(*((sp_u + usize(1)) as *raw u8))
+                        sb := int(*((sp_u + usize(2)) as *raw u8))
+                        p := (base_u + usize(((gy0 + gy) * fb_w + gx0 + gx) * 4)) as *raw u32
+                        if sa >= 255 {
+                            *p = u32(0xFF000000) | u32(sr << 16) | u32(sg << 8) | u32(sb)
+                        } else {
+                            dst := *p
+                            dr := int((dst >> u32(16)) & u32(255))
+                            dg := int((dst >> u32(8)) & u32(255))
+                            db := int(dst & u32(255))
+                            ia := 255 - sa
+                            rr := (sr * sa + dr * ia + 127) >> 8
+                            gg := (sg * sa + dg * ia + 127) >> 8
+                            bb := (sb * sa + db * ia + 127) >> 8
+                            *p = u32(0xFF000000) | u32(rr << 16) | u32(gg << 8) | u32(bb)
+                        }
+                    }
+                }
+            }
+            gx += 1
+        }
+        gy += 1
+    }
+}
+
+fn aq_try_draw_color_glyph(
+    base *raw u32,
+    stack &font.FontStack,
+    rg font.ResolvedGlyph,
+    size_p f64,
+    fg font.ColorRgba,
+    pen_x f64,
+    base_y_i int,
+    alpha int,
+    lx0 int,
+    ly0 int,
+    lx1 int,
+    ly1 int,
+    fb_w int
+) bool {
+    if !stack.has_color_glyph(rg) { << false }
+    px_q := aq_quant_px_q(size_p)
+    fg_rgb := (int(fg.r) << 16) | (int(fg.g) << 8) | int(fg.b)
+    key := (u64(rg.font_id & 0xFFFF) << u64(48)) | (u64(rg.glyph_id & 0xFFFF) << u64(32)) | (u64(px_q & 0xFF) << u64(24)) | u64(fg_rgb & 0xFFFFFF)
+    cbase := hplat.aq_color_glyph_cache_base()
+    $slot_u := usize(0)
+    if cbase != usize(0) {
+        slot_idx := int((key ^ (key >> u64(16)) ^ (key >> u64(32))) & u64(63))
+        slot_u = cbase + usize(slot_idx * 9248)
+        unsafe {
+            if *(slot_u as *raw u64) == key && *((slot_u + usize(8)) as *raw u32) == u32(0x43474C31) {
+                cw := int(*((slot_u + usize(12)) as *raw i32))
+                ch := int(*((slot_u + usize(16)) as *raw i32))
+                ox := int(*((slot_u + usize(20)) as *raw i32))
+                oy := int(*((slot_u + usize(24)) as *raw i32))
+                if cw > 0 && ch > 0 && cw <= 48 && ch <= 48 {
+                    aq_blit_color_ptr_clipped(base, slot_u + usize(32), cw, ch, int(pen_x + 0.5) + ox, base_y_i + oy, alpha, lx0, ly0, lx1, ly1, fb_w)
+                    << true
+                }
+            }
+        }
+    }
+    cbmp := stack.rasterize_color(rg, size_p, 0, fg) >>> (err) {
+        _ := err
+        << false
+    }
+    if cbmp.width > 0 && cbmp.height > 0 && cbmp.pixels.len >= cbmp.width * cbmp.height * 4 {
+        if slot_u != usize(0) && cbmp.width <= 48 && cbmp.height <= 48 {
+            nbytes := cbmp.width * cbmp.height * 4
+            unsafe {
+                *(slot_u as *raw u64) = key
+                *((slot_u + usize(8)) as *raw u32) = u32(0x43474C31)
+                *((slot_u + usize(12)) as *raw i32) = i32(cbmp.width)
+                *((slot_u + usize(16)) as *raw i32) = i32(cbmp.height)
+                *((slot_u + usize(20)) as *raw i32) = i32(cbmp.offset_x)
+                *((slot_u + usize(24)) as *raw i32) = i32(cbmp.offset_y)
+                dst_u := slot_u + usize(32)
+                for bi in 0:nbytes {
+                    *((dst_u + usize(bi)) as *raw u8) = cbmp.pixels[bi]
+                }
+            }
+        }
+        aq_blit_color_bitmap_clipped(base, &cbmp, int(pen_x + 0.5) + cbmp.offset_x, base_y_i + cbmp.offset_y, alpha, lx0, ly0, lx1, ly1, fb_w)
+        << true
+    }
+    << false
+}
+
+fn aq_try_match_ascii_ligature(
+    primary &font.FontStack,
+    fallback &font.FontStack,
+    same_stack bool,
+    is_prop bool,
+    text &string,
+    pos int,
+    out_fi $&int,
+    out_fid $&int,
+    out_gid $&int,
+    out_src $&int
+) int {
+    if !is_prop || pos + 1 >= text.len { << 0 }
+    b0 := (*text)[pos] & 255
+    if b0 != 102 { << 0 }
+    b1 := (*text)[pos + 1] & 255
+    if b1 < 33 || b1 >= 127 { << 0 }
+    rg0 := primary.resolve(b0) >>> (err) {
+        _ := err
+        << 0
+    }
+    $src0 := 0
+    $fi0 := -1
+    if rg0.glyph_id > 0 && rg0.face_index >= 0 && rg0.face_index < primary.faces.len {
+        src0 = 1
+        fi0 = rg0.face_index
+    } else if !same_stack {
+        rg0b := fallback.resolve(b0) >>> (err) {
+            _ := err
+            << 0
+        }
+        if rg0b.glyph_id > 0 && rg0b.face_index >= 0 && rg0b.face_index < fallback.faces.len {
+            src0 = 2
+            fi0 = rg0b.face_index
+        }
+    }
+    if src0 == 0 || fi0 < 0 { << 0 }
+    $gids := []int{}
+    if src0 == 1 {
+        g0 := primary.faces[fi0].glyph_index(b0)
+        g1 := primary.faces[fi0].glyph_index(b1)
+        if g0 <= 0 || g1 <= 0 { << 0 }
+        gids.push(g0)
+        gids.push(g1)
+        if pos + 2 < text.len {
+            b2 := (*text)[pos + 2] & 255
+            if b2 >= 33 && b2 < 127 {
+                g2 := primary.faces[fi0].glyph_index(b2)
+                if g2 > 0 { gids.push(g2) }
+            }
+        }
+        m := primary.match_ligature(fi0, &gids, 0)
+        if m.matched && m.consumed >= 2 && m.ligature_gid > 0 {
+            *out_fi = fi0
+            *out_fid = primary.faces[fi0].id
+            *out_gid = m.ligature_gid
+            *out_src = 1
+            << m.consumed
+        }
+        << 0
+    }
+    g0b := fallback.faces[fi0].glyph_index(b0)
+    g1b := fallback.faces[fi0].glyph_index(b1)
+    if g0b <= 0 || g1b <= 0 { << 0 }
+    gids.push(g0b)
+    gids.push(g1b)
+    if pos + 2 < text.len {
+        b2 := (*text)[pos + 2] & 255
+        if b2 >= 33 && b2 < 127 {
+            g2b := fallback.faces[fi0].glyph_index(b2)
+            if g2b > 0 { gids.push(g2b) }
+        }
+    }
+    mb := fallback.match_ligature(fi0, &gids, 0)
+    if mb.matched && mb.consumed >= 2 && mb.ligature_gid > 0 {
+        *out_fi = fi0
+        *out_fid = fallback.faces[fi0].id
+        *out_gid = mb.ligature_gid
+        *out_src = 2
+        << mb.consumed
+    }
+    << 0
+}
+
+fn aq_empty_atlas_entry() font.AtlasEntry {
+    << font.AtlasEntry{
+        font_id: 0, glyph_id: 0, px_size_q: 0, x: 0, y: 0, w: 0, h: 0,
+        offset_x: 0, offset_y: 0, advance_x: 0.0, u0: 0.0, v0: 0.0, u1: 0.0, v1: 0.0, has_ink: false
+    }
+}
+
+fn aq_try_get_lig_entry(
+    primary &font.FontStack,
+    fallback &font.FontStack,
+    atl $&font.GlyphAtlas,
+    lig_src int,
+    lig_rg font.ResolvedGlyph,
+    size f64,
+    out_ok $&bool
+) font.AtlasEntry {
+    *out_ok = false
+    if lig_src == 1 {
+        e := atl.get_or_rasterize(primary, lig_rg, size) >>> (err) {
+            _ := err
+            << aq_empty_atlas_entry()
+        }
+        *out_ok = true
+        << e
+    }
+    if lig_src == 2 {
+        e2 := atl.get_or_rasterize(fallback, lig_rg, size) >>> (err) {
+            _ := err
+            << aq_empty_atlas_entry()
+        }
+        *out_ok = true
+        << e2
+    }
+    << aq_empty_atlas_entry()
+}
+
 pub fn aq_text_width_fb(primary &font.FontStack, fallback &font.FontStack, atl $&font.GlyphAtlas, size f64, text &string) f64 {
     if text.len == 0 || size <= 0.0 { << 0.0 }
     l1_base := hplat.aq_glyph_l1_base()
     atl_u := (atl as *raw font.GlyphAtlas) as usize
     prim_sig := aq_font_stack_sig(primary)
+    same_stack := ((primary as *raw font.FontStack) as usize) == ((fallback as *raw font.FontStack) as usize)
     $fb_sig := prim_sig
-    if ((primary as *raw font.FontStack) as usize) != ((fallback as *raw font.FontStack) as usize) {
+    if !same_stack {
         fb_sig = aq_font_stack_sig(fallback)
     }
+    $is_prop := false
+    if primary.faces.len > 0 { is_prop = aq_is_proportional_stack(primary) }
+    else { is_prop = aq_is_proportional_stack(fallback) }
     px_q := aq_quant_px_q(size)
     $l1_hit := false
     $w := 0.0
+    $prev_src := 0
+    $prev_rg := font.ResolvedGlyph{face_index: -1, font_id: 0, glyph_id: 0}
     $pos := 0
     while pos < text.len {
         b0 := (*text)[pos] & 255
         if b0 >= 32 && b0 < 127 {
+            if b0 == 102 && is_prop {
+                $lig_fi := -1
+                $lig_fid := 0
+                $lig_gid := 0
+                $lig_src := 0
+                lig_n := aq_try_match_ascii_ligature(primary, fallback, same_stack, is_prop, text, pos, $&lig_fi, $&lig_fid, $&lig_gid, $&lig_src)
+                if lig_n >= 2 {
+                    lig_rg := font.ResolvedGlyph{face_index: lig_fi, font_id: lig_fid, glyph_id: lig_gid}
+                    $lig_ok := false
+                    lig_e := aq_try_get_lig_entry(primary, fallback, atl, lig_src, lig_rg, size, $&lig_ok)
+                    if lig_ok {
+                        w += aq_pair_kern_px(primary, fallback, prev_src, prev_rg, lig_src, lig_rg, size)
+                        w += lig_e.advance_x
+                        prev_src = lig_src
+                        prev_rg = lig_rg
+                        pos += lig_n
+                        ->
+                    }
+                }
+            }
             entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, b0, size, $&l1_hit) >>> (err) {
                 _ := err
+                prev_src = 0
                 pos += 1
                 ->
             }
-            w += entry.advance_x
+            $cur_src := 0
+            cur_rg := aq_resolve_glyph_for_kern(primary, fallback, same_stack, b0, &entry, $&cur_src)
+            w += aq_pair_kern_px(primary, fallback, prev_src, prev_rg, cur_src, cur_rg, size)
+            $adv := entry.advance_x
+            if b0 == 32 && is_prop && adv < size * 0.245 {
+                adv = size * 0.245
+            }
+            w += adv
+            prev_src = cur_src
+            prev_rg = cur_rg
             pos += 1
             ->
         }
@@ -534,23 +950,41 @@ pub fn aq_text_width_fb(primary &font.FontStack, fallback &font.FontStack, atl $
             if step < 1 { step = 1 }
         }
         cp = aq_norm_text_cp(cp)
+        if cp < 0 {
+            pos += step
+            ->
+        }
         if cp == 9 {
             w = aq_tab_advance(fallback, atl, size, w)
+            prev_src = 0
+        } else if cp >= 0x0300 && aq_is_combining_mark(cp) {
+            pos += step
+            ->
         } else if cp >= 0xE000 && cp <= 0xF8FF && !aq_has_real_glyph(primary, fallback, cp) {
             w += size
+            prev_src = 0
         } else if aq_is_ui_symbol_fallback(cp) && !aq_has_real_glyph(primary, fallback, cp) {
             if cp == 0x2318 { w += size * 0.92 }
             else if cp >= 0x25B2 && cp <= 0x25C4 { w += size * 0.56 }
             else if cp == 0x2022 { w += size * 0.42 }
             else if cp >= 0x2190 && cp <= 0x2199 { w += size * 0.85 }
             else { w += size * 0.72 }
+            prev_src = 0
         } else if cp >= 32 {
             entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size, $&l1_hit) >>> (err) {
                 _ := err
+                prev_src = 0
                 pos += step
                 ->
             }
+            $cur_src := 0
+            cur_rg := aq_resolve_glyph_for_kern(primary, fallback, same_stack, cp, &entry, $&cur_src)
+            w += aq_pair_kern_px(primary, fallback, prev_src, prev_rg, cur_src, cur_rg, size)
             w += entry.advance_x
+            prev_src = cur_src
+            prev_rg = cur_rg
+        } else {
+            prev_src = 0
         }
         pos += step
     }
@@ -671,10 +1105,14 @@ pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, f
     l1_base := hplat.aq_glyph_l1_base()
     atl_u := (atl as *raw font.GlyphAtlas) as usize
     prim_sig := aq_font_stack_sig(primary)
+    same_stack := ((primary as *raw font.FontStack) as usize) == ((fallback as *raw font.FontStack) as usize)
     $fb_sig := prim_sig
-    if ((primary as *raw font.FontStack) as usize) != ((fallback as *raw font.FontStack) as usize) {
+    if !same_stack {
         fb_sig = aq_font_stack_sig(fallback)
     }
+    $is_prop := false
+    if primary.faces.len > 0 { is_prop = aq_is_proportional_stack(primary) }
+    else { is_prop = aq_is_proportional_stack(fallback) }
     px_q := aq_quant_px_q(size_p)
     $atl_w := atl.width
     $atl_h := atl.height
@@ -682,6 +1120,9 @@ pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, f
     $atl_pix_u := usize(0)
     unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
     $l1_hit := false
+    $prev_src := 0
+    $prev_rg := font.ResolvedGlyph{face_index: -1, font_id: 0, glyph_id: 0}
+    $last_base_adv := 0.0
 
     $pos := 0
     while pos < text.len {
@@ -695,23 +1136,33 @@ pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, f
             if step < 1 { step = 1 }
             if cp == 9 {
                 pen_x = x_p + aq_tab_advance(fallback, atl, size, (pen_x - x_p) / dpr_f) * dpr_f
+                prev_src = 0
+                last_base_adv = 0.0
                 pos += step
                 ->
             }
             cp = aq_norm_text_cp(cp)
+            if cp < 0 {
+                pos += step
+                ->
+            }
             if cp < 32 {
+                prev_src = 0
+                last_base_adv = 0.0
                 pos += step
                 ->
             }
             if cp >= 0xE000 && cp <= 0xF8FF && !aq_has_real_glyph(primary, fallback, cp) {
                 aq_draw_pua_icon_clipped(base, pen_x / dpr_f, y, size, rgb, alpha, cp, cx0, cy0, cx1, cy1)
                 pen_x += size_p
+                prev_src = 0
                 pos += step
                 ->
             }
             if aq_is_ui_symbol_fallback(cp) && !aq_has_real_glyph(primary, fallback, cp) {
                 nx := aq_draw_ui_symbol_clipped(base, pen_x / dpr_f, y, size, rgb, alpha, cp, cx0, cy0, cx1, cy1)
                 pen_x = nx * dpr_f
+                prev_src = 0
                 pos += step
                 ->
             }
@@ -719,32 +1170,166 @@ pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, f
             if b0 == 9 {
                 pen_x = x_p + aq_tab_advance(fallback, atl, size, (pen_x - x_p) / dpr_f) * dpr_f
             }
+            prev_src = 0
             pos += 1
             ->
         }
-        entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size_p, $&l1_hit) >>> (err) {
-            _ := err
-            pos += step
-            ->
+        $entry := aq_empty_atlas_entry()
+        $cur_src := 0
+        $cur_rg := font.ResolvedGlyph{face_index: -1, font_id: 0, glyph_id: 0}
+        $got_lig := false
+        if b0 == 102 && is_prop && letter_sp == 0.0 {
+            $lig_fi := -1
+            $lig_fid := 0
+            $lig_gid := 0
+            $lig_src := 0
+            lig_n := aq_try_match_ascii_ligature(primary, fallback, same_stack, is_prop, text, pos, $&lig_fi, $&lig_fid, $&lig_gid, $&lig_src)
+            if lig_n >= 2 {
+                lig_rg := font.ResolvedGlyph{face_index: lig_fi, font_id: lig_fid, glyph_id: lig_gid}
+                $lig_ok := false
+                lig_e := aq_try_get_lig_entry(primary, fallback, atl, lig_src, lig_rg, size_p, $&lig_ok)
+                if lig_ok {
+                    entry = lig_e
+                    got_lig = true
+                    step = lig_n
+                    cur_src = lig_src
+                    cur_rg = lig_rg
+                    atl_w = atl.width
+                    atl_h = atl.height
+                    atl_plen = atl.pixels.len
+                    unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+                }
+            }
         }
-        if !l1_hit {
-            atl_w = atl.width
-            atl_h = atl.height
-            atl_plen = atl.pixels.len
-            unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+        if !got_lig {
+            entry = aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size_p, $&l1_hit) >>> (err) {
+                _ := err
+                prev_src = 0
+                pos += step
+                ->
+            }
+            if !l1_hit {
+                atl_w = atl.width
+                atl_h = atl.height
+                atl_plen = atl.pixels.len
+                unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
+            }
+            cur_rg = aq_resolve_glyph_for_kern(primary, fallback, same_stack, cp, &entry, $&cur_src)
         }
-        if entry.has_ink {
-            gx0 := int(pen_x + 0.5) + entry.offset_x
+        is_comb := cp >= 0x0300 && aq_is_combining_mark(cp)
+        if !is_comb {
+            pen_x += aq_pair_kern_px(primary, fallback, prev_src, prev_rg, cur_src, cur_rg, size_p)
+        }
+        $draw_pen_x := pen_x
+        if is_comb {
+            if entry.advance_x <= 0.0 && entry.offset_x < 0 {
+                draw_pen_x = pen_x
+            } else if entry.has_ink {
+                draw_pen_x = pen_x - last_base_adv * 0.5 - (f64(entry.offset_x) + f64(entry.w) * 0.5)
+            } else {
+                draw_pen_x = pen_x - last_base_adv * 0.5 - entry.advance_x * 0.5
+            }
+        }
+        $drew_color := false
+        if !bold && !italic && cur_src != 0 && cp >= 0x2000 && (cp < 0x3400 || cp > 0x9FFF) && (cp < 0xAC00 || cp > 0xD7AF) {
+            fg_rgba := font.ColorRgba{r: u8(sr), g: u8(sg), b: u8(sb), a: u8(alpha)}
+            if cur_src == 1 {
+                drew_color = aq_try_draw_color_glyph(base, primary, cur_rg, size_p, fg_rgba, draw_pen_x, base_y_i, alpha, lx0, ly0, lx1, ly1, fb_w)
+            } else if cur_src == 2 {
+                drew_color = aq_try_draw_color_glyph(base, fallback, cur_rg, size_p, fg_rgba, draw_pen_x, base_y_i, alpha, lx0, ly0, lx1, ly1, fb_w)
+            }
+        }
+        if !drew_color && entry.has_ink {
+            pen_floor := int(math.floor(draw_pen_x))
+            frac := int((draw_pen_x - f64(pen_floor)) * 256.0 + 0.5)
+            $gx0 := int(draw_pen_x + 0.5) + entry.offset_x
+            $sub_frac := 0
+            if !bold && !italic && size_p <= 32.0 {
+                gx0 = pen_floor + entry.offset_x
+                if frac >= 240 {
+                    gx0 += 1
+                } else if frac > 16 {
+                    sub_frac = frac
+                }
+            }
             gy0 := base_y_i + entry.offset_y
             $bw_lim := entry.w
-            if bold { bw_lim = entry.w + 1 }
+            if bold || sub_frac > 0 { bw_lim = entry.w + 1 }
             if italic { bw_lim += int(f64(entry.h) * 0.25) + 2 }
             if gx0 + bw_lim > lx0 && gx0 < lx1 && gy0 + entry.h > ly0 && gy0 < ly1 &&
                entry.x >= 0 && entry.y >= 0 && entry.x + entry.w <= atl_w && entry.y + entry.h <= atl_h &&
                atl_plen >= atl_w * atl_h {
                 gy_s := hcore.aq_max_i(0, ly0 - gy0)
                 gy_e := hcore.aq_min_i(entry.h, ly1 - gy0)
-                if !bold && !italic {
+                if !bold && !italic && sub_frac > 0 {
+                    inv_f := 256 - sub_frac
+                    gx_s := hcore.aq_max_i(0, lx0 - gx0)
+                    gx_e := hcore.aq_min_i(entry.w + 1, lx1 - gx0)
+                    $gy := gy_s
+                    while gy < gy_e {
+                        $pu := base_u + usize(((gy0 + gy) * fb_w + gx0 + gx_s) * 4)
+                        row_au := atl_pix_u + usize((entry.y + gy) * atl_w + entry.x)
+                        $gx := gx_s
+                        unsafe {
+                            while gx < gx_e {
+                                $c_cur := 0
+                                if gx < entry.w {
+                                    c_cur = int(*((row_au + usize(gx)) as *raw u8))
+                                }
+                                $c_lft := 0
+                                if gx > 0 {
+                                    c_lft = int(*((row_au + usize(gx - 1)) as *raw u8))
+                                }
+                                $cov := (c_cur * inv_f + c_lft * sub_frac + 128) >> 8
+                                if cov > 0 {
+                                    if use_stem && stem_u != usize(0) {
+                                        cov = int(*((stem_u + usize(cov)) as *raw u8))
+                                    }
+                                    if dark_ink && cov > 0 && cov < 255 {
+                                        cov += (cov * (255 - cov)) >> 9
+                                        if cov > 255 { cov = 255 }
+                                    }
+                                    $ea := cov
+                                    if alpha < 255 {
+                                        ea = (cov * alpha + 127) >> 8
+                                    }
+                                    if ea > 0 {
+                                        p := pu as *raw u32
+                                        if ea >= 255 {
+                                            *p = packed
+                                        } else if lut_u != usize(0) {
+                                            dst := *p
+                                            dr_l := int(*((lut_u + usize(((dst >> u32(16)) & u32(255)) * u32(2))) as *raw u16))
+                                            dg_l := int(*((lut_u + usize(((dst >> u32(8)) & u32(255)) * u32(2))) as *raw u16))
+                                            db_l := int(*((lut_u + usize((dst & u32(255)) * u32(2))) as *raw u16))
+                                            ia := 255 - ea
+                                            $or_l := ((sr_l * ea + dr_l * ia) * 257 + 32768) >> 16
+                                            $og_l := ((sg_l * ea + dg_l * ia) * 257 + 32768) >> 16
+                                            $ob_l := ((sb_l * ea + db_l * ia) * 257 + 32768) >> 16
+                                            if or_l > 4095 { or_l = 4095 }
+                                            if og_l > 4095 { og_l = 4095 }
+                                            if ob_l > 4095 { ob_l = 4095 }
+                                            rr := u32(*((lin2s_u + usize(or_l)) as *raw u8))
+                                            gg := u32(*((lin2s_u + usize(og_l)) as *raw u8))
+                                            bb := u32(*((lin2s_u + usize(ob_l)) as *raw u8))
+                                            *p = u32(0xFF000000) | (rr << u32(16)) | (gg << u32(8)) | bb
+                                        } else {
+                                            dst := *p
+                                            ia := u32(255 - ea)
+                                            ev := u32(ea)
+                                            rb := ((s_rb * ev + (dst & u32(0x00FF00FF)) * ia + u32(0x007F007F)) >> u32(8)) & u32(0x00FF00FF)
+                                            g := (sg_u * ev + ((dst >> u32(8)) & u32(255)) * ia + u32(127)) & u32(0x0000FF00)
+                                            *p = u32(0xFF000000) | rb | g
+                                        }
+                                    }
+                                }
+                                gx += 1
+                                pu += usize(4)
+                            }
+                        }
+                        gy += 1
+                    }
+                } else if !bold && !italic {
                     gx_s := hcore.aq_max_i(0, lx0 - gx0)
                     gx_e := hcore.aq_min_i(entry.w, lx1 - gx0)
                     $gy := gy_s
@@ -891,10 +1476,16 @@ pub fn aq_draw_text_span_clipped_fb_ex(base *raw u32, primary &font.FontStack, f
                 }
             }
         }
-        $adv := entry.advance_x
-        if bold { adv += 0.45 * dpr_f }
-        if letter_sp != 0.0 { adv += letter_sp * dpr_f }
-        pen_x += adv
+        if !is_comb {
+            $adv := entry.advance_x
+            if cp == 32 && is_prop && adv < size_p * 0.245 { adv = size_p * 0.245 }
+            if bold { adv += 0.45 * dpr_f }
+            if letter_sp != 0.0 { adv += letter_sp * dpr_f }
+            last_base_adv = adv
+            pen_x += adv
+            prev_src = cur_src
+            prev_rg = cur_rg
+        }
         pos += step
     }
     << pen_x / dpr_f
@@ -965,10 +1556,14 @@ pub fn aq_draw_text_span_affine_clipped(
     l1_base := hplat.aq_glyph_l1_base()
     atl_u := (atl as *raw font.GlyphAtlas) as usize
     prim_sig := aq_font_stack_sig(primary)
+    same_stack := ((primary as *raw font.FontStack) as usize) == ((fallback as *raw font.FontStack) as usize)
     $fb_sig := prim_sig
-    if ((primary as *raw font.FontStack) as usize) != ((fallback as *raw font.FontStack) as usize) {
+    if !same_stack {
         fb_sig = aq_font_stack_sig(fallback)
     }
+    $is_prop := false
+    if primary.faces.len > 0 { is_prop = aq_is_proportional_stack(primary) }
+    else { is_prop = aq_is_proportional_stack(fallback) }
     px_q := aq_quant_px_q(size)
     $atl_w := atl.width
     $atl_h := atl.height
@@ -976,6 +1571,9 @@ pub fn aq_draw_text_span_affine_clipped(
     $atl_pix_u := usize(0)
     unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
     $l1_hit := false
+    $prev_src := 0
+    $prev_rg := font.ResolvedGlyph{face_index: -1, font_id: 0, glyph_id: 0}
+    $last_base_adv := 0.0
     base_u := base as usize
     $pos := 0
     while pos < text.len {
@@ -987,16 +1585,25 @@ pub fn aq_draw_text_span_affine_clipped(
             step = aq_utf8_w(text, pos)
             if step < 1 { step = 1 }
             cp = aq_norm_text_cp(cp)
+            if cp < 0 {
+                pos += step
+                ->
+            }
             if cp < 32 {
+                prev_src = 0
+                last_base_adv = 0.0
                 pos += step
                 ->
             }
         } else if b0 < 32 || b0 == 127 {
+            prev_src = 0
+            last_base_adv = 0.0
             pos += 1
             ->
         }
         entry := aq_get_cp_l1(primary, fallback, atl, l1_base, atl_u, prim_sig, fb_sig, px_q, cp, size, $&l1_hit) >>> (err) {
             _ := err
+            prev_src = 0
             pos += step
             ->
         }
@@ -1006,8 +1613,24 @@ pub fn aq_draw_text_span_affine_clipped(
             atl_plen = atl.pixels.len
             unsafe { atl_pix_u = usize(*((&atl.pixels) as *raw u64)) }
         }
+        $cur_src := 0
+        cur_rg := aq_resolve_glyph_for_kern(primary, fallback, same_stack, cp, &entry, $&cur_src)
+        is_comb := cp >= 0x0300 && aq_is_combining_mark(cp)
+        if !is_comb {
+            pen_x += aq_pair_kern_px(primary, fallback, prev_src, prev_rg, cur_src, cur_rg, size)
+        }
+        $draw_pen_x := pen_x
+        if is_comb {
+            if entry.advance_x <= 0.0 && entry.offset_x < 0 {
+                draw_pen_x = pen_x
+            } else if entry.has_ink {
+                draw_pen_x = pen_x - last_base_adv * 0.5 - (f64(entry.offset_x) + f64(entry.w) * 0.5)
+            } else {
+                draw_pen_x = pen_x - last_base_adv * 0.5 - entry.advance_x * 0.5
+            }
+        }
         if entry.has_ink && entry.x >= 0 && entry.y >= 0 && entry.x + entry.w <= atl_w && entry.y + entry.h <= atl_h && atl_plen >= atl_w * atl_h {
-            gx0_l := pen_x + f64(entry.offset_x)
+            gx0_l := draw_pen_x + f64(entry.offset_x)
             gy0_l := base_y_l + f64(entry.offset_y)
             for gy in 0:entry.h {
                 shear_x := hcore.aq_sel_f(italic, f64(entry.h - 1 - gy) * 0.214, 0.0)
@@ -1029,10 +1652,16 @@ pub fn aq_draw_text_span_affine_clipped(
                 }
             }
         }
-        $adv := entry.advance_x
-        if bold { adv += 0.45 }
-        adv += letter_sp
-        pen_x += adv
+        if !is_comb {
+            $adv := entry.advance_x
+            if cp == 32 && is_prop && adv < size * 0.245 { adv = size * 0.245 }
+            if bold { adv += 0.45 }
+            adv += letter_sp
+            last_base_adv = adv
+            pen_x += adv
+            prev_src = cur_src
+            prev_rg = cur_rg
+        }
         pos += step
     }
     << pen_x
@@ -1044,12 +1673,9 @@ pub fn aq_draw_tooltip(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAt
     th := 24
     tx := hcore.aq_clamp_i(ax - tw / 2, min_x, hcore.aq_max_i(min_x, max_x - tw))
     ty := ay
-    bg := hcore.aq_sel_i(dark, 0x1E1B2B, 0x18181B)
-    bdr := hcore.aq_sel_i(dark, 0x3F3B54, 0x3F3F46)
-    aq_drop_shadow(base, f64(tx), f64(ty + 2), f64(tw), f64(th), 6.0, 8.0, 90)
-    aq_fill_rrect(base, f64(tx), f64(ty), f64(tw), f64(th), 6.0, bg, 248)
-    aq_stroke_rrect(base, f64(tx), f64(ty), f64(tw), f64(th), 6.0, 1.0, bdr, 235)
-    aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 5), 11.2, 0xF8FAFC, 255, false, &txt, tx + 2, ty, tx + tw - 2, ty + th)
+    widgets.paint_tooltip_box_argb_ptr(base, hplat.aq_fb_phys_w(), hplat.aq_fb_phys_h(), hplat.aq_fb_phys_w(), hplat.aq_fb_dpr(), tx, ty, tw, th, dark, -1, -1)
+    fg := hcore.aq_sel_i(dark, 0xF8FAFC, 0x0F172A)
+    aq_draw_text_clipped(base, fstack, atl, f64(tx + 8), f64(ty + 5), 11.2, fg, 255, false, &txt, tx + 2, ty, tx + tw - 2, ty + th)
 }
 
 pub fn aq_draw_text_clipped(base *raw u32, fstack &font.FontStack, atl $&font.GlyphAtlas,
@@ -1147,14 +1773,14 @@ fn aq_blit_rgba_corner(base *raw u32, rgba &[]u8, sw int, sh int, dx int, dy int
     }
 }
 
-pub fn aq_draw_win_controls_policy_themed(base *raw u32, wx int, wy int, cy_off int, active bool, dark bool, mx int, my int, policy &hplat.WindowControlPolicy, pinned bool, maximized bool, logo_img &hplat.AppLogoImage) {
+pub fn aq_draw_win_controls_policy_touch(base *raw u32, wx int, wy int, cy_off int, active bool, dark bool, mx int, my int, policy &hplat.WindowControlPolicy, pinned bool, maximized bool, logo_img &hplat.AppLogoImage, suppress_hover bool) {
     _ := cy_off
     $x0 := 0
     $y0 := 0
     $x1 := 0
     $y1 := 0
     hplat.win_ctrl_cluster_bounds(policy, wx, wy, $&x0, $&y0, $&x1, $&y1)
-    hov := mx >= x0 && mx <= x1 && my >= y0 && my <= y1
+    hov := !suppress_hover && mx >= x0 && mx <= x1 && my >= y0 && my <= y1
     if !hov && logo_img.width == 0 {
         aq_fill_quad_tile(base, f64(x0), f64(y0), 32.0, 32.0, 8.0, 15, 0x09090B)
         brand_c := hcore.aq_sel_i(active, 0x38BDF8, 0x64748B)
@@ -1171,6 +1797,10 @@ pub fn aq_draw_win_controls_policy_themed(base *raw u32, wx int, wy int, cy_off 
     }
     wp := widgets.WindowControlPolicy{show_min: policy.show_min, show_max: policy.show_max, show_pin: policy.show_pin}
     widgets.paint_window_controls_argb_ptr(base, hplat.aq_fb_phys_w(), hplat.aq_fb_phys_h(), hplat.aq_fb_phys_w(), hplat.aq_fb_dpr(), x0, y0, dark, active, hov, mx, my, &wp, pinned, maximized, &logo_img.rgba, logo_img.width, logo_img.height)
+}
+
+pub fn aq_draw_win_controls_policy_themed(base *raw u32, wx int, wy int, cy_off int, active bool, dark bool, mx int, my int, policy &hplat.WindowControlPolicy, pinned bool, maximized bool, logo_img &hplat.AppLogoImage) {
+    aq_draw_win_controls_policy_touch(base, wx, wy, cy_off, active, dark, mx, my, policy, pinned, maximized, logo_img, false)
 }
 
 pub fn aq_draw_win_controls_policy(base *raw u32, wx int, wy int, cy_off int, active bool, mx int, my int, policy &hplat.WindowControlPolicy, pinned bool, maximized bool, logo_img &hplat.AppLogoImage) {

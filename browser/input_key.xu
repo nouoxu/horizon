@@ -34,12 +34,15 @@ fn (d $&AqDesktop) br_clear_chrome_overlays() {
     d.br.chrome_menu_open = false
     d.br.ctx_menu_open = false
     d.br.site_info_open = false
+    d.br.ext_menu_open = false
     d.br.select_open = false
     d.br.cmd_palette_open = false
 }
 
 pub fn (d $&AqDesktop) browser_on_text_input(txt &string) bool {
     if d.br.cmd_palette_open {
+        d.br.ime_composing = false
+        d.br.ime_preedit = ""
         clean_cp := br_filter_printable_utf8(txt)
         if clean_cp.len > 0 && d.br.cmd_palette_q.len + clean_cp.len <= 64 {
             d.br.cmd_palette_q = d.br.cmd_palette_q + clean_cp
@@ -48,10 +51,12 @@ pub fn (d $&AqDesktop) browser_on_text_input(txt &string) bool {
         }
         << true
     }
-    if d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.select_open || d.br.alert_open { << true }
+    if d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.ext_menu_open || d.br.select_open || d.br.alert_open { << true }
     clean := br_filter_printable_utf8(txt)
     if clean.len == 0 { << false }
     if d.br.devtools_open && d.br.devtools_focused {
+        d.br.ime_composing = false
+        d.br.ime_preedit = ""
         if d.br.devtools_input.len + clean.len <= 256 {
             d.br.devtools_input = d.br.devtools_input + clean
             d.invalidate_win_content(5)
@@ -59,6 +64,8 @@ pub fn (d $&AqDesktop) browser_on_text_input(txt &string) bool {
         << true
     }
     if d.br.url_focused {
+        d.br.ime_composing = false
+        d.br.ime_preedit = ""
         _ := br_url_delete_sel(d)
         if d.br.url_buf.len + clean.len <= 512 {
             c := hstyle.br_utf8_safe_cut(&d.br.url_buf, hcore.aq_clamp_i(d.br.url_cur, 0, d.br.url_buf.len))
@@ -71,6 +78,8 @@ pub fn (d $&AqDesktop) browser_on_text_input(txt &string) bool {
         << true
     }
     if d.br.find_open {
+        d.br.ime_composing = false
+        d.br.ime_preedit = ""
         if d.br.find_q.len + clean.len <= 96 {
             d.br.find_q = d.br.find_q + clean
             d.browser_update_find_matches()
@@ -79,12 +88,16 @@ pub fn (d $&AqDesktop) browser_on_text_input(txt &string) bool {
         << true
     }
     if d.br.dom_canvas_nid >= 0 && d.br.tabs.len > 0 {
+        d.br.ime_composing = false
+        d.br.ime_preedit = ""
         if clean.len == 1 && (clean[0] & 255) >= 32 && (clean[0] & 255) < 127 {
             << d.browser_on_key(clean[0] & 255, 0, false)
         }
         << true
     }
     if d.br.dom_input_nid >= 0 && d.br.tabs.len > 0 {
+        d.br.ime_composing = false
+        d.br.ime_preedit = ""
         ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
         in_nid := d.br.dom_input_nid
         br_ref := $&d.br
@@ -266,15 +279,28 @@ fn (d $&AqDesktop) br_key_overlays(key int, mods int, has_cmd bool, handled $&bo
         d.br.chrome_menu_open = false
         d.invalidate_win_content(5)
     }
+    if d.br.ext_menu_open {
+        if key == 27 || !has_cmd {
+            if key == 27 {
+                d.br.ext_menu_open = false
+                d.invalidate_win_content(5)
+            }
+            << true
+        }
+        d.br.ext_menu_open = false
+        d.invalidate_win_content(5)
+    }
     if d.br.site_info_open {
         if key == 27 || !has_cmd {
             if key == 27 {
                 d.br.site_info_open = false
+    d.br.ext_menu_open = false
                 d.invalidate_win_content(5)
             }
             << true
         }
         d.br.site_info_open = false
+    d.br.ext_menu_open = false
         d.invalidate_win_content(5)
     }
     if d.br.select_open {
@@ -314,7 +340,12 @@ fn (d $&AqDesktop) br_key_overlays(key int, mods int, has_cmd bool, handled $&bo
 fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, handled $&bool) bool {
     *handled = true
     if d.br.devtools_open && !d.br.find_open && !d.br.url_focused && key == 27 {
-        d.br.devtools_open = false
+        if d.br.devtools_pick_mode {
+            d.br.devtools_pick_mode = false
+            d.show_hud("Element picker cancelled")
+        } else {
+            d.br.devtools_open = false
+        }
         d.invalidate_win_content(5)
         << true
     }
@@ -324,6 +355,7 @@ fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, hand
     }
     if key == hcore.AQ_KEY_F12 {
         d.br.devtools_open = !d.br.devtools_open
+        if !d.br.devtools_open { d.br.devtools_pick_mode = false } else { d.br_devtools_refresh_computed() }
         d.br.chrome_menu_open = false
         d.show_hud(hcore.aq_sel_s(d.br.devtools_open, "DevTools Console opened", "DevTools Console closed"))
         d.invalidate_win_content(5)
@@ -373,6 +405,7 @@ fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, hand
         if key == 105 || key == 73 {
             if (mods & (hcore.AQ_MOD_ALT | hcore.AQ_MOD_SHIFT)) != 0 {
                 d.br.devtools_open = !d.br.devtools_open
+                if !d.br.devtools_open { d.br.devtools_pick_mode = false } else { d.br_devtools_refresh_computed() }
                 d.br.chrome_menu_open = false
                 d.show_hud(hcore.aq_sel_s(d.br.devtools_open, "DevTools Console opened", "DevTools Console closed"))
                 d.invalidate_win_content(5)
@@ -387,6 +420,7 @@ fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, hand
         if key == 106 || key == 74 {
             if (mods & hcore.AQ_MOD_SHIFT) != 0 {
                 d.br.devtools_open = !d.br.devtools_open
+                if !d.br.devtools_open { d.br.devtools_pick_mode = false } else { d.br_devtools_refresh_computed() }
                 d.br.chrome_menu_open = false
                 d.show_hud(hcore.aq_sel_s(d.br.devtools_open, "DevTools Console opened", "DevTools Console closed"))
                 d.invalidate_win_content(5)
@@ -532,6 +566,18 @@ fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, hand
         }
         if key == 99 || key == 67 {
             if (mods & hcore.AQ_MOD_SHIFT) != 0 && d.br.tabs.len > 0 {
+                if d.br.devtools_open {
+                    next_pick := !d.br.devtools_pick_mode
+                    d.br.devtools_pick_mode = next_pick
+                    if next_pick {
+                        d.br.devtools_tab = 1
+                        d.br_devtools_refresh_computed()
+                    }
+                    d.br.chrome_menu_open = false
+                    d.show_hud(hcore.aq_sel_s(next_pick, "Element picker enabled (Esc to cancel)", "Element picker cancelled"))
+                    d.invalidate_win_content(5)
+                    << true
+                }
                 cu_cp := d.br.tabs[hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)].url + ""
                 d.ed_clip = cu_cp + ""
                 _ := hplat.host_clipboard_set(&d.ed_clip)
@@ -540,7 +586,7 @@ fn (d $&AqDesktop) br_key_global_shortcuts(key int, mods int, has_cmd bool, hand
             }
             << d.browser_copy_selection()
         }
-        if (key == 109 || key == 77) && (mods & hcore.AQ_MOD_SHIFT) != 0 {
+        if (key == 109 || key == 77) && (xu_target_os() != 0 || (mods & hcore.AQ_MOD_SHIFT) != 0) {
             d.browser_toggle_mute_tab(d.br.active_tab)
             << true
         }
@@ -712,7 +758,8 @@ fn (d $&AqDesktop) br_key_chrome_inputs(key int, mods int, has_cmd bool, handled
 
     if d.br.url_focused {
         if key == 13 || key == 10 {
-            $target := d.br.url_buf + ""
+            raw_q := d.br.url_buf + ""
+            $target := raw_q + ""
             if d.br.omni_sel >= 0 {
                 $su := []string{}
                 $st := []string{}
@@ -721,15 +768,7 @@ fn (d $&AqDesktop) br_key_chrome_inputs(key int, mods int, has_cmd bool, handled
                     target = su[d.br.omni_sel] + ""
                 }
             }
-            d.br.omni_sel = -1
-            d.br.url_sel_anchor = -1
-            d.br.url_drag = false
-            d.br.url_scroll_x = 0
-            if (mods & hcore.AQ_MOD_SHIFT) != 0 {
-                d.browser_open_url(target, true)
-            } else {
-                d.browser_navigate(target, true)
-            }
+            d.br_omnibox_commit(target, raw_q, (mods & hcore.AQ_MOD_SHIFT) != 0)
             << true
         }
         if key == 27 {
@@ -1232,6 +1271,9 @@ fn (d $&AqDesktop) br_key_viewport_dom(key int, mods int, has_cmd bool) bool {
             d.invalidate_win_content(5)
             << true
         }
+        if d.browser_stop_loading() {
+            << true
+        }
     }
 
     if (!has_cmd && key == 47) && !d.br.url_focused && !d.br.find_open && !d.br.devtools_focused && d.br.dom_input_nid < 0 && d.br.tabs.len > 0 {
@@ -1361,7 +1403,7 @@ fn br_dom_key_name(key int) string {
 
 pub fn (d $&AqDesktop) browser_on_key_up(key int, mods int) bool {
     if d.br.tabs.len == 0 { << false }
-    if d.br.url_focused || d.br.find_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.select_open || d.br.alert_open || d.br.cmd_palette_open {
+    if d.br.url_focused || d.br.find_open || d.br.chrome_menu_open || d.br.ctx_menu_open || d.br.site_info_open || d.br.ext_menu_open || d.br.select_open || d.br.alert_open || d.br.cmd_palette_open {
         << false
     }
     kname := br_dom_key_name(key)
@@ -1393,6 +1435,13 @@ pub fn (d $&AqDesktop) browser_on_key_up(key int, mods int) bool {
 }
 
 pub fn (d $&AqDesktop) browser_ime_update(preedit string) bool {
+    if d.br.cmd_palette_open || d.br.url_focused || d.br.find_open || (d.br.devtools_open && d.br.devtools_focused) {
+        clean_p := br_filter_printable_utf8(&preedit)
+        d.br.ime_composing = clean_p.len > 0
+        d.br.ime_preedit = clean_p
+        d.invalidate_win_content(5)
+        << true
+    }
     if d.br.tabs.len == 0 { << false }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
     if d.br.dom_input_nid >= 0 { d.br.tabs[ti].js_vm.dom.focus_nid = d.br.dom_input_nid }
@@ -1421,8 +1470,13 @@ pub fn (d $&AqDesktop) browser_ime_commit(committed string) bool {
 }
 
 pub fn (d $&AqDesktop) browser_ime_cancel() bool {
+    was_comp := d.br.ime_composing || d.br.ime_preedit.len > 0
     d.br.ime_composing = false
     d.br.ime_preedit = ""
+    if d.br.cmd_palette_open || d.br.url_focused || d.br.find_open || (d.br.devtools_open && d.br.devtools_focused) {
+        if was_comp { d.invalidate_win_content(5) }
+        << was_comp
+    }
     if d.br.tabs.len == 0 { << false }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
     ok := hjs.js_ime_cancel($&d.br.tabs[ti].js_vm)

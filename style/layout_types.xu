@@ -65,7 +65,7 @@ const BR_SANS_ADV [128]f64 = [128]f64{
     0.5400, 1.2500, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
     0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
     0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400, 0.5400,
-    0.1930, 0.3430, 0.3970, 0.5800, 0.5800, 0.7860, 0.7030, 0.2300,
+    0.2500, 0.3430, 0.3970, 0.5800, 0.5800, 0.7860, 0.7030, 0.2300,
     0.3000, 0.3000, 0.4000, 0.5800, 0.2120, 0.3470, 0.2120, 0.3730,
     0.5800, 0.5800, 0.5800, 0.5800, 0.5800, 0.5800, 0.5800, 0.5800,
     0.5800, 0.5800, 0.2520, 0.2520, 0.5800, 0.5800, 0.5800, 0.3980,
@@ -386,7 +386,8 @@ pub fn br_calibrate_font_metrics(fstack &font.FontStack, atl $&font.GlyphAtlas, 
         }
         for bi in 32:127 {
             ch := hcore.aq_ascii_char(bi)
-            cw := hgfx.aq_text_width(fstack, atl, 20.0, &ch) / 20.0
+            $cw := hgfx.aq_text_width(fstack, atl, 20.0, &ch) / 20.0
+            if bi == 32 && cw < 0.245 { cw = 0.245 }
             if cw >= 0.12 && cw <= 1.35 {
                 *((base + usize((3 + bi) * 8)) as *raw u64) = u64(int(cw * 10000.0 + 0.5))
             }
@@ -776,6 +777,10 @@ fn br_lay_text_width(text &string, font_sz f64, bold bool, is_mono bool, letter_
             else if (b & 248) == 240 { step = 4 }
             ncp := hgfx.aq_norm_text_cp(hgfx.aq_utf8_cp(text, i))
             if ncp < 0 {
+                i += step
+                ->
+            }
+            if ncp >= 0x0300 && hgfx.aq_is_combining_mark(ncp) {
                 i += step
                 ->
             }

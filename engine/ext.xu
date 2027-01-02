@@ -90,6 +90,52 @@ pub fn eng_url_matches_pattern(pat &string, target &string) bool {
     p_low := hcore.br_to_lower_ascii(&strings.trim_space(pat))
     t_low := hcore.br_to_lower_ascii(target)
     if p_low == "*" { << true }
+    if p_low == "<all_urls>" {
+        << hcore.aq_starts_with(&t_low, "http://") ||
+           hcore.aq_starts_with(&t_low, "https://") ||
+           hcore.aq_starts_with(&t_low, "file://") ||
+           hcore.aq_starts_with(&t_low, "app://") ||
+           hcore.aq_starts_with(&t_low, "chrome-extension://") ||
+           hcore.aq_starts_with(&t_low, "ws://") ||
+           hcore.aq_starts_with(&t_low, "wss://")
+    }
+    if hcore.aq_starts_with(&p_low, "||") {
+        rest := p_low[2 : p_low.len]
+        $dom_end := rest.len
+        for di in 0:rest.len {
+            dc := rest[di] & 255
+            if dc == 47 || dc == 94 || dc == 63 || dc == 58 {
+                dom_end = di
+                <-
+            }
+        }
+        dom := rest[0:dom_end]
+        if dom.len == 0 { << false }
+        $t_host := hcore.br_host_from_url(&t_low)
+        col_i := hcore.br_index_of(&t_host, ":", 0)
+        if col_i > 0 { t_host = t_host[0:col_i] }
+        if t_host != dom && !hcore.aq_ends_with(&t_host, "." + dom) {
+            << false
+        }
+        if dom_end >= rest.len { << true }
+        $after := rest[dom_end : rest.len]
+        if hcore.aq_starts_with(&after, "^") {
+            if after.len == 1 { << true }
+            after = after[1 : after.len]
+        }
+        if after.len > 0 && hcore.aq_ends_with(&after, "^") {
+            after = after[0 : after.len - 1]
+        }
+        if after.len == 0 { << true }
+        sch_i := hcore.br_index_of(&t_low, "://", 0)
+        $path_part := t_low + ""
+        if sch_i >= 0 {
+            sl_i := hcore.br_index_of(&t_low, "/", sch_i + 3)
+            if sl_i >= 0 { path_part = t_low[sl_i : t_low.len] }
+            else { path_part = "/" }
+        }
+        << hcore.aq_starts_with(&path_part, after + "") || hcore.br_index_of(&path_part, after + "", 0) >= 0
+    }
     if hcore.br_index_of(&p_low, "*", 0) < 0 {
         << hcore.br_index_of(&t_low, p_low + "", 0) >= 0
     }

@@ -1812,3 +1812,309 @@ pub fn suite_m31_js_bytecode_vm(fails $&int) {
     hjs.js_vm_release($&vm_b_ast)
     hjs.js_vm_release($&vm_b_bc)
 }
+
+pub fn suite_v022_bc_es2020(fails $&int) {
+    src := "let se = 0;\n" +
+        "function bump(v) { se++; return v; }\n" +
+        "const fnOk = function(x) { return x + 5; };\n" +
+        "const obj = { v: 30, add(d) { return this.v + d; }, missing: undefined };\n" +
+        "function testOptChain(o1, o2, fnNil, fnRef, oRef) {\n" +
+        "  const r1 = o1?.b?.c;\n" +
+        "  const r2 = o2?.b?.c;\n" +
+        "  const r3 = (null)?.b?.c;\n" +
+        "  const r4 = (undefined)?.[bump('k')];\n" +
+        "  const r5 = ({ k: 7 })?.[bump('k')];\n" +
+        "  const r6 = fnNil?.(bump(1));\n" +
+        "  const r7 = fnRef?.(bump(10));\n" +
+        "  const r8 = oRef.add?.(12);\n" +
+        "  const r9 = oRef.missing?.(bump(99));\n" +
+        "  const r10 = (null)?.m(bump(77));\n" +
+        "  let threw = false;\n" +
+        "  try { ({})?.m(bump(55)); } catch (e) { threw = true; }\n" +
+        "  return [r1, String(r2), String(r3), String(r4), r5, String(r6), r7, r8, String(r9), String(r10), threw, se].join('|');\n" +
+        "}\n" +
+        "var gVal = null;\n" +
+        "let sets = 0;\n" +
+        "const box = { _x: 11, _y: null, get x() { return this._x; }, set x(v) { sets++; this._x = v; }, get y() { return this._y; }, set y(v) { sets++; this._y = v; } };\n" +
+        "function testLogAssign(bRef) {\n" +
+        "  let a = null; a ??= 10; a ??= bump(99);\n" +
+        "  let b = 0; b ||= 7; b ||= bump(88);\n" +
+        "  let c = 1; c &&= 5; let d0 = 0; d0 &&= bump(77);\n" +
+        "  gVal ??= 3; gVal ??= bump(66);\n" +
+        "  const r1 = (bRef.x ??= bump(1));\n" +
+        "  const r2 = (bRef.y ??= 22);\n" +
+        "  const r3 = (bRef.x ||= bump(2));\n" +
+        "  const r4 = (bRef.y &&= 33);\n" +
+        "  const k1 = 'x'; const k2 = 'y';\n" +
+        "  const r5 = (bRef[k1] ??= bump(3));\n" +
+        "  const r6 = (bRef[k2] &&= 44);\n" +
+        "  return [a, b, c, d0, gVal, r1, r2, r3, r4, r5, r6, sets, se].join('|');\n" +
+        "}\n" +
+        "const out1 = testOptChain({ b: { c: 42 } }, { b: null }, null, fnOk, obj);\n" +
+        "se = 0; gVal = null; sets = 0;\n" +
+        "const out2 = testLogAssign(box);\n" +
+        "out1 + '##' + out2;"
+
+    $vm_bc := hjs.js_vm_new("https://v022.test/bc", &"", false)
+    r_bc := hjs.js_to_str(&vm_bc, &hjs.js_eval_script($&vm_bc, &src))
+    bc_cnt := vm_bc.bc_exec_cnt
+    $all_compiled := true
+    for fi in 0:vm_bc.funcs.len {
+        fn_n := &vm_bc.funcs[fi].name
+        if *fn_n == "testOptChain" || *fn_n == "testLogAssign" {
+            if vm_bc.funcs[fi].bc_state != 1 { all_compiled = false }
+        }
+    }
+    hjs.js_vm_release($&vm_bc)
+
+    $vm_ast := hjs.js_vm_new("https://v022.test/ast", &"", false)
+    vm_ast.bc_enabled = false
+    r_ast := hjs.js_to_str(&vm_ast, &hjs.js_eval_script($&vm_ast, &src))
+    hjs.js_vm_release($&vm_ast)
+
+    want := "42|undefined|undefined|undefined|7|undefined|15|42|undefined|undefined|true|3##10|7|5|0|3|11|22|11|33|11|44|3|0"
+    ok := r_bc == want && r_ast == want && all_compiled && bc_cnt >= 2
+    if !ok {
+        println("[DIAG v022.bc] bc=" + r_bc + " ast=" + r_ast + " compiled=" + str(all_compiled) + " exec=" + str(bc_cnt))
+    }
+    t_check("v022.bc_es2020_opt_chain_and_logical_assign", ok, fails)
+}
+
+pub fn suite_v023_bc_es6_spread_destructure_closures(fails $&int) {
+    src := "function sumAll(a, b, c, d) { return a + b + c + d; }\n" +
+        "function PairBox(x, y) { this.x = x; this.y = y; }\n" +
+        "function testEs6SpreadAndDestr() {\n" +
+        "  const a = [2, 3];\n" +
+        "  const b = [5, 6];\n" +
+        "  const arr = [1, ...a, , ...b, 9];\n" +
+        "  const holeOk = !(3 in arr) && arr.length === 7;\n" +
+        "  const src = { x: 10, y: 20, z: 30 };\n" +
+        "  const k = 2;\n" +
+        "  const obj = { a: 1, ...src, ['k' + k]: 42 };\n" +
+        "  const pair = [20, 30];\n" +
+        "  const callSum = sumAll(10, ...pair, 99);\n" +
+        "  const nilObj = null;\n" +
+        "  const optSkip = nilObj?.m(...pair);\n" +
+        "  const bx = new PairBox(...pair);\n" +
+        "  const { x, y: yVal, ...rest } = { x: 4, y: 5, p: 6, q: 7 };\n" +
+        "  const [u, v = 7] = [8, undefined];\n" +
+        "  let p1 = 100; let q1 = 200; [p1, q1] = [q1, p1];\n" +
+        "  const mapped = [1, 2, 3, 4].map(n => n * 3).filter(n => n > 5);\n" +
+        "  return [arr.join(','), holeOk, obj.a, obj.x, obj.k2, callSum, String(optSkip), bx.x + ':' + bx.y, x, yVal, rest.p + ':' + rest.q, u, v, p1 + ':' + q1, mapped.join(',')].join('|');\n" +
+        "}\n" +
+        "function testCapturingFallback() {\n" +
+        "  let k = 5;\n" +
+        "  return [1, 2].map(v => v + k).join(',');\n" +
+        "}\n" +
+        "testEs6SpreadAndDestr() + '##' + testCapturingFallback();"
+
+    $vm_bc := hjs.js_vm_new("https://v023.test/bc", &"", false)
+    r_bc := hjs.js_to_str(&vm_bc, &hjs.js_eval_script($&vm_bc, &src))
+    bc_cnt := vm_bc.bc_exec_cnt
+    $outer_compiled := false
+    $inner_compiled := 0
+    for fi in 0:vm_bc.funcs.len {
+        fn_n := &vm_bc.funcs[fi].name
+        if *fn_n == "testEs6SpreadAndDestr" {
+            outer_compiled = vm_bc.funcs[fi].bc_state == 1
+        } else if vm_bc.funcs[fi].bc_state == 1 && vm_bc.funcs[fi].params.len == 1 {
+            inner_compiled += 1
+        }
+    }
+    hjs.js_vm_release($&vm_bc)
+
+    $vm_ast := hjs.js_vm_new("https://v023.test/ast", &"", false)
+    vm_ast.bc_enabled = false
+    r_ast := hjs.js_to_str(&vm_ast, &hjs.js_eval_script($&vm_ast, &src))
+    hjs.js_vm_release($&vm_ast)
+
+    want := "1,2,3,,5,6,9|true|1|10|42|159|undefined|20:30|4|5|6:7|8|7|200:100|6,9,12##6,7"
+    ok := r_bc == want && r_ast == want && outer_compiled && inner_compiled >= 2 && bc_cnt >= 4
+    if !ok {
+        println("[DIAG v023.bc] bc=" + r_bc + " ast=" + r_ast + " outer=" + str(outer_compiled) + " inner=" + str(inner_compiled) + " exec=" + str(bc_cnt))
+    }
+    t_check("v023.bc_es6_spread_destructure_closures", ok, fails)
+}
+
+pub fn suite_v024_bc_closures_params_forof(fails $&int) {
+    src := "function makeCounter(start = 10, step = 2) {\n" +
+        "  let n = start;\n" +
+        "  return {\n" +
+        "    inc: (...deltas) => {\n" +
+        "      if (deltas.length === 0) { n += step; } else { for (const d of deltas) { n += d; } }\n" +
+        "      return n;\n" +
+        "    },\n" +
+        "    get: () => n\n" +
+        "  };\n" +
+        "}\n" +
+        "function testThisAndForIn() {\n" +
+        "  const obj = {\n" +
+        "    base: 100,\n" +
+        "    add(a = 5, ...rest) {\n" +
+        "      const sum = () => {\n" +
+        "        let t = this.base + a;\n" +
+        "        for (const x of rest) { t += x; }\n" +
+        "        return t;\n" +
+        "      };\n" +
+        "      return sum();\n" +
+        "    }\n" +
+        "  };\n" +
+        "  const keys = [];\n" +
+        "  for (const k in {alpha: 1, beta: 2}) { keys.push(k); }\n" +
+        "  return obj.add(undefined, 1, 2, 3) + '|' + keys.join(',');\n" +
+        "}\n" +
+        "function testIterClose() {\n" +
+        "  let closed = 0;\n" +
+        "  const it = {\n" +
+        "    [Symbol.iterator]() {\n" +
+        "      let i = 0;\n" +
+        "      return {\n" +
+        "        next() { i += 1; return i <= 5 ? {value: i, done: false} : {done: true}; },\n" +
+        "        return() { closed += 1; return {done: true}; }\n" +
+        "      };\n" +
+        "    }\n" +
+        "  };\n" +
+        "  let acc = 0;\n" +
+        "  for (const v of it) { acc += v; if (v === 2) break; }\n" +
+        "  const chars = [];\n" +
+        "  for (const ch of 'hi') { chars.push(ch); }\n" +
+        "  return acc + ':' + closed + ':' + chars.join('-');\n" +
+        "}\n" +
+        "const c1 = makeCounter();\n" +
+        "const c2 = makeCounter(100, 5);\n" +
+        "[c1.inc(), c1.inc(1, 3), c2.inc(), c1.get(), c2.get(), testThisAndForIn(), testIterClose()].join('#');"
+
+    $vm_bc := hjs.js_vm_new("https://v024.test/bc", &"", false)
+    r_bc := hjs.js_to_str(&vm_bc, &hjs.js_eval_script($&vm_bc, &src))
+    $mc_bc := false
+    $ti_bc := false
+    $ic_bc := false
+    for fi in 0:vm_bc.funcs.len {
+        fn_n := &vm_bc.funcs[fi].name
+        if *fn_n == "makeCounter" { mc_bc = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testThisAndForIn" { ti_bc = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testIterClose" { ic_bc = vm_bc.funcs[fi].bc_state == 1 }
+    }
+    bc_exec := vm_bc.bc_exec_cnt
+    hjs.js_vm_release($&vm_bc)
+
+    $vm_ast := hjs.js_vm_new("https://v024.test/ast", &"", false)
+    vm_ast.bc_enabled = false
+    r_ast := hjs.js_to_str(&vm_ast, &hjs.js_eval_script($&vm_ast, &src))
+    hjs.js_vm_release($&vm_ast)
+
+    want := "12#16#105#16#105#111|alpha,beta#3:1:h-i"
+    ok := r_bc == want && r_ast == want && mc_bc && ti_bc && ic_bc && bc_exec >= 6
+    if !ok {
+        println("[DIAG v024.bc] bc=" + r_bc + " ast=" + r_ast + " mc=" + str(mc_bc) + " ti=" + str(ti_bc) + " ic=" + str(ic_bc) + " exec=" + str(bc_exec))
+    }
+    t_check("v024.bc_closures_params_forof", ok, fails)
+}
+
+pub fn suite_v025_bc_finally_args_newtarget_tagged(fails $&int) {
+    src := "function testFinRet(x) {\n" +
+        "  const log = [];\n" +
+        "  const inner = function() {\n" +
+        "    try {\n" +
+        "      log.push('t');\n" +
+        "      if (x > 0) return 'fromTry';\n" +
+        "      throw 'boom';\n" +
+        "    } catch (e) {\n" +
+        "      log.push('c:' + e);\n" +
+        "      return 'fromCatch';\n" +
+        "    } finally {\n" +
+        "      log.push('f');\n" +
+        "    }\n" +
+        "  }\n" +
+        "  return inner() + ':' + log.join(',');\n" +
+        "}\n" +
+        "function testFinBreak() {\n" +
+        "  let closed = 0;\n" +
+        "  const log = [];\n" +
+        "  const it = {\n" +
+        "    [Symbol.iterator]() {\n" +
+        "      let i = 0;\n" +
+        "      return {\n" +
+        "        next() { i += 1; return i <= 3 ? { value: i, done: false } : { done: true }; },\n" +
+        "        return() { closed += 1; log.push('close'); return { done: true }; }\n" +
+        "      };\n" +
+        "    }\n" +
+        "  };\n" +
+        "  for (const v of it) {\n" +
+        "    try {\n" +
+        "      log.push('v' + v);\n" +
+        "      if (v === 2) break;\n" +
+        "    } finally {\n" +
+        "      log.push('fin' + v);\n" +
+        "    }\n" +
+        "  }\n" +
+        "  return closed + ':' + log.join(',');\n" +
+        "}\n" +
+        "function testFinOverrideAndRethrow() {\n" +
+        "  const ov = function() { try { return 1; } finally { return 2; } }\n" +
+        "  const reth = function() {\n" +
+        "    const log = [];\n" +
+        "    try {\n" +
+        "      try { throw 'err1'; } finally { log.push('innerF'); }\n" +
+        "    } catch (e) {\n" +
+        "      log.push('caught:' + e);\n" +
+        "    }\n" +
+        "    return log.join(',');\n" +
+        "  }\n" +
+        "  return ov() + ':' + reth();\n" +
+        "}\n" +
+        "function testArgsAndNewTarget() {\n" +
+        "  const sumArgs = function(a) {\n" +
+        "    const cap = () => arguments[1];\n" +
+        "    return arguments.length + ':' + arguments[0] + ':' + cap() + ':' + a;\n" +
+        "  }\n" +
+        "  const Ctor = function() {\n" +
+        "    const nt = () => new.target;\n" +
+        "    return nt() === Ctor;\n" +
+        "  }\n" +
+        "  const asNew = new Ctor();\n" +
+        "  const asCall = Ctor();\n" +
+        "  return sumArgs(10, 25, 30) + '|' + (asNew === Ctor ? 'obj' : String(asNew)) + '|' + String(asCall);\n" +
+        "}\n" +
+        "function testTaggedTemplates() {\n" +
+        "  const tag = function(s, a, b) {\n" +
+        "    return s.join('|') + '#' + s.raw.join('|') + '#' + (a + b);\n" +
+        "  }\n" +
+        "  const obj = {\n" +
+        "    pfx: 'HI:',\n" +
+        "    fmt(s, v) { return this.pfx + s[0] + v + s[1]; }\n" +
+        "  };\n" +
+        "  return tag`A\\n" + "$" + "{3}B" + "$" + "{4}C` + '!' + obj.fmt`[" + "$" + "{9}]`;\n" +
+        "}\n" +
+        "[testFinRet(1), testFinRet(0), testFinBreak(), testFinOverrideAndRethrow(), testArgsAndNewTarget(), testTaggedTemplates()].join(' || ');"
+
+    $vm_bc := hjs.js_vm_new("https://v025.test/bc", &"", false)
+    r_bc := hjs.js_to_str(&vm_bc, &hjs.js_eval_script($&vm_bc, &src))
+    $f1 := false
+    $f2 := false
+    $f3 := false
+    $f4 := false
+    $f5 := false
+    for fi in 0:vm_bc.funcs.len {
+        fn_n := &vm_bc.funcs[fi].name
+        if *fn_n == "testFinRet" { f1 = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testFinBreak" { f2 = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testFinOverrideAndRethrow" { f3 = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testArgsAndNewTarget" { f4 = vm_bc.funcs[fi].bc_state == 1 }
+        if *fn_n == "testTaggedTemplates" { f5 = vm_bc.funcs[fi].bc_state == 1 }
+    }
+    bc_exec := vm_bc.bc_exec_cnt
+    hjs.js_vm_release($&vm_bc)
+
+    $vm_ast := hjs.js_vm_new("https://v025.test/ast", &"", false)
+    vm_ast.bc_enabled = false
+    r_ast := hjs.js_to_str(&vm_ast, &hjs.js_eval_script($&vm_ast, &src))
+    hjs.js_vm_release($&vm_ast)
+
+    all_bc := f1 && f2 && f3 && f4 && f5
+    ok := r_bc.len > 0 && r_bc == r_ast && all_bc && bc_exec >= 5
+    if !ok {
+        println("[DIAG v025.bc] bc=" + r_bc + " ast=" + r_ast + " f=" + str(f1) + "," + str(f2) + "," + str(f3) + "," + str(f4) + "," + str(f5) + " exec=" + str(bc_exec))
+    }
+    t_check("v025.bc_finally_args_newtarget_tagged", ok, fails)
+}

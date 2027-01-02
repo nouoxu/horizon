@@ -685,6 +685,7 @@ pub fn js_dom_append_child(doc $&JsDomDoc, parent_id int, child_id int) int {
         for i in 0:kids.len {
             _ := js_dom_append_child(doc, parent_id, kids[i])
         }
+        js_dom_mark_dirty(doc, parent_id, DOM_DIRTY_STYLE | DOM_DIRTY_LAYOUT | DOM_DIRTY_PAINT)
         doc.dirty = true
         << child_id
     }
@@ -716,6 +717,7 @@ pub fn js_dom_insert_before(doc $&JsDomDoc, parent_id int, new_id int, ref_id in
         for i in 0:kids.len {
             _ := js_dom_insert_before(doc, parent_id, kids[i], ref_id)
         }
+        js_dom_mark_dirty(doc, parent_id, DOM_DIRTY_STYLE | DOM_DIRTY_LAYOUT | DOM_DIRTY_PAINT)
         doc.dirty = true
         << new_id
     }
@@ -771,6 +773,7 @@ pub fn js_dom_remove_child(doc $&JsDomDoc, parent_id int, child_id int) int {
     }
     if doc.nodes[child_id].parent == parent_id {
         js_dom_detach(doc, child_id)
+        js_dom_mark_dirty(doc, parent_id, DOM_DIRTY_STYLE | DOM_DIRTY_LAYOUT | DOM_DIRTY_PAINT)
         doc.dirty = true
     }
     << child_id
@@ -1252,6 +1255,7 @@ pub fn js_dom_clone_node(doc $&JsDomDoc, nid int, deep bool, depth int) int {
             }
         }
     }
+    doc.doc_dirty_mask = doc.doc_dirty_mask | DOM_DIRTY_LAYOUT
     doc.dirty = true
     << new_id
 }
@@ -1273,7 +1277,10 @@ pub fn js_dom_add_listener_ex(doc $&JsDomDoc, nid int, ev string, fn_idx int, fl
     doc.nodes[nid].ev_names.push(ev)
     doc.nodes[nid].ev_fns.push(fn_idx)
     doc.nodes[nid].ev_flags.push(flags)
-    if is_hit_ev { doc.dirty = true }
+    if is_hit_ev {
+        doc.doc_dirty_mask = doc.doc_dirty_mask | DOM_DIRTY_LAYOUT
+        doc.dirty = true
+    }
 }
 
 pub fn js_dom_add_listener(doc $&JsDomDoc, nid int, ev string, fn_idx int) {

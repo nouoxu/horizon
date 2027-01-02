@@ -10,25 +10,169 @@ hjs #"github.com/nouoxu/horizon/js"
 #ui/font
 hgfx #"github.com/nouoxu/horizon/gfx"
 
-fn (d &AqDesktop) br_devtools_rect_ex(ox $&int, oy $&int, ow $&int, oh $&int) {
+pub fn (d &AqDesktop) br_devtools_eff_h() int {
     lay := d.br_chrome_layout()
-    dt_h := 194
+    max_dth := hcore.aq_clamp_i(lay.vp_bot - lay.vp_top - 80, 150, 520)
+    raw_h := hcore.aq_sel_i(d.br.devtools_h > 0, d.br.devtools_h, 194)
+    << hcore.aq_clamp_i(raw_h, 150, max_dth)
+}
+
+pub fn (d &AqDesktop) br_devtools_vis_rows() int {
+    << hcore.aq_max_i(4, (d.br_devtools_eff_h() - 84) / 17)
+}
+
+pub fn (d &AqDesktop) br_devtools_rect_ex(ox $&int, oy $&int, ow $&int, oh $&int) {
+    lay := d.br_chrome_layout()
+    dt_h := d.br_devtools_eff_h()
     *ox = lay.wx + 8
     *ow = lay.ww - 16
     *oy = lay.vp_bot - dt_h - 4
     *oh = dt_h
 }
 
+fn br_devtools_styles_nid(dom &hdom.JsDomDoc, insp_nid int) int {
+    if insp_nid >= 0 && insp_nid < dom.nodes.len && !dom.nodes[insp_nid].is_text { << insp_nid }
+    if dom.body_id >= 0 && dom.body_id < dom.nodes.len { << dom.body_id }
+    if dom.html_id >= 0 && dom.html_id < dom.nodes.len { << dom.html_id }
+    << -1
+}
+
+pub fn (d $&AqDesktop) br_devtools_refresh_computed() {
+    if d.br.tabs.len == 0 {
+        d.br.devtools_cs_nid = -1
+        d.br.devtools_cs_lines = []string{}
+        <<
+    }
+    ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    st_nid := br_devtools_styles_nid(&d.br.tabs[ti].js_vm.dom, d.br.devtools_inspect_nid)
+    if st_nid < 0 {
+        d.br.devtools_cs_nid = -1
+        d.br.devtools_cs_lines = []string{}
+        <<
+    }
+    $lines := []string{}
+    if true {
+        tab_r := $&d.br.tabs[ti]
+        vm_r := $&tab_r.js_vm
+        cs_disp := hjs.js_compute_style_prop(vm_r, st_nid, &"display")
+        cs_pos := hjs.js_compute_style_prop(vm_r, st_nid, &"position")
+        cs_zi := hjs.js_compute_style_prop(vm_r, st_nid, &"z-index")
+        cs_fg := hjs.js_compute_style_prop(vm_r, st_nid, &"color")
+        cs_bg := hjs.js_compute_style_prop(vm_r, st_nid, &"background-color")
+        cs_fs := hjs.js_compute_style_prop(vm_r, st_nid, &"font-size")
+        cs_fw := hjs.js_compute_style_prop(vm_r, st_nid, &"font-weight")
+        cs_op := hjs.js_compute_style_prop(vm_r, st_nid, &"opacity")
+        cs_br := hjs.js_compute_style_prop(vm_r, st_nid, &"border-radius")
+        cs_bw := hjs.js_compute_style_prop(vm_r, st_nid, &"border-width")
+        cs_pd := hjs.js_compute_style_prop(vm_r, st_nid, &"padding")
+        lines.push("display: " + cs_disp + " · pos: " + cs_pos + " · z: " + cs_zi)
+        lines.push("color: " + cs_fg + " · bg: " + cs_bg)
+        lines.push("font: " + cs_fs + " w=" + cs_fw + " · opacity: " + cs_op)
+        lines.push("radius: " + cs_br + " · border-w: " + cs_bw + " · pad: " + cs_pd)
+    }
+    d.br.devtools_cs_nid = st_nid
+    d.br.devtools_cs_lines = lines
+}
+
+fn br_devtools_inline_decls(dom &hdom.JsDomDoc, nid int) []string {
+    $out := []string{}
+    if nid < 0 || nid >= dom.nodes.len { << out }
+    nd := &dom.nodes[nid]
+    if nd.inline_parsed {
+        cnt := hcore.aq_min_i(nd.inline_keys.len, nd.inline_vals.len)
+        for i in 0:cnt {
+            out.push(nd.inline_keys[i] + ": " + nd.inline_vals[i])
+        }
+        << out
+    }
+    raw_s := hdom.js_dom_get_attr(dom, nid, "style")
+    if raw_s.len == 0 { << out }
+    parts := strings.split(&raw_s, ";")
+    for pi in 0:parts.len {
+        tr := strings.trim_space(&parts[pi])
+        if tr.len > 0 { out.push(tr + "") }
+    }
+    << out
+}
+
+fn br_dt_hex6(rgb int) string {
+    hex := "0123456789ABCDEF"
+    $out := "#"
+    $shift := 20
+    while shift >= 0 {
+        nib := (rgb >> shift) & 15
+        out = out + hex[nib : nib + 1]
+        shift -= 4
+    }
+    << out
+}
+
+pub fn br_devtools_node_has_elem_child(dom &hdom.JsDomDoc, nid int) bool {
+    if nid < 0 || nid >= dom.nodes.len { << false }
+    nd := &dom.nodes[nid]
+    for ci in 0:nd.children.len {
+        cid := nd.children[ci]
+        if cid >= 0 && cid < dom.nodes.len && !dom.nodes[cid].is_text && dom.nodes[cid].tag.len > 0 {
+            << true
+        }
+    }
+    << false
+}
+
+pub fn br_devtools_is_collapsed(collapsed &[]int, nid int) bool {
+    for i in 0:collapsed.len {
+        if collapsed[i] == nid { << true }
+    }
+    << false
+}
+
+pub fn br_devtools_toggle_collapse(collapsed $&[]int, nid int) {
+    $found := false
+    $next := []int{}
+    for i in 0:collapsed.len {
+        if collapsed[i] == nid {
+            found = true
+        } else {
+            next.push(collapsed[i])
+        }
+    }
+    if !found {
+        next.push(nid)
+    }
+    unsafe {
+        hcore.wasm_swap_desc(collapsed as *raw u64, (&next) as *raw u64)
+    }
+}
+
+pub fn br_devtools_visible_dom_nids(dom &hdom.JsDomDoc, collapsed &[]int) []int {
+    $out := []int{}
+    dom_n := dom.nodes.len
+    for dni in 1:dom_n {
+        dn := &dom.nodes[dni]
+        if dn.is_text || dn.tag.len == 0 { -> }
+        $hidden := false
+        $cur := dn.parent
+        $steps := 0
+        while cur >= 0 && cur < dom_n && steps < 64 {
+            if br_devtools_is_collapsed(collapsed, cur) {
+                hidden = true
+                <-
+            }
+            cur = dom.nodes[cur].parent
+            steps += 1
+        }
+        if !hidden { out.push(dni) }
+    }
+    << out
+}
+
 fn br_devtools_max_scroll(d &AqDesktop) int {
     if d.br.tabs.len == 0 { << 0 }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    vis_rows := d.br_devtools_vis_rows()
     if d.br.devtools_tab == 1 {
-        $el_n := 0
-        for i in 1:d.br.tabs[ti].js_vm.dom.nodes.len {
-            dn := &d.br.tabs[ti].js_vm.dom.nodes[i]
-            if !dn.is_text && dn.tag.len > 0 { el_n += 1 }
-        }
-        << hcore.aq_max_i(0, el_n - 6)
+        vis_nids := br_devtools_visible_dom_nids(&d.br.tabs[ti].js_vm.dom, &d.br.devtools_collapsed)
+        << hcore.aq_max_i(0, vis_nids.len - vis_rows)
     }
     if d.br.devtools_tab == 2 {
         $ck_n := 0
@@ -42,12 +186,17 @@ fn br_devtools_max_scroll(d &AqDesktop) int {
             }
         }
         ls_n := d.br.tabs[ti].js_vm.ls_keys.len
-        << hcore.aq_max_i(0, hcore.aq_max_i(ck_n, ls_n) - 6)
+        << hcore.aq_max_i(0, hcore.aq_max_i(ck_n, ls_n) - vis_rows)
     }
     if d.br.devtools_tab == 3 {
-        << hcore.aq_max_i(0, d.br.net_log.len - 7)
+        << hcore.aq_max_i(0, d.br.net_log.len - hcore.aq_max_i(3, vis_rows - 1))
     }
-    << hcore.aq_max_i(0, d.br.tabs[ti].js_vm.console_logs.len - 6)
+    if d.br.devtools_tab == 4 {
+        st_nid := br_devtools_styles_nid(&d.br.tabs[ti].js_vm.dom, d.br.devtools_inspect_nid)
+        decls := br_devtools_inline_decls(&d.br.tabs[ti].js_vm.dom, st_nid)
+        << hcore.aq_max_i(0, decls.len - vis_rows)
+    }
+    << hcore.aq_max_i(0, d.br.tabs[ti].js_vm.console_logs.len - vis_rows)
 }
 
 pub fn (d $&AqDesktop) br_devtools_scroll_to_nid(ti int, target_nid int) {
@@ -60,10 +209,13 @@ pub fn (d $&AqDesktop) br_devtools_scroll_to_nid(ti int, target_nid int) {
         d.br.devtools_scroll = 0
         <<
     }
+    vis_nids := br_devtools_visible_dom_nids(&d.br.tabs[ti].js_vm.dom, &d.br.devtools_collapsed)
     $row := 0
-    for dni in 1:target_nid {
-        dn := &d.br.tabs[ti].js_vm.dom.nodes[dni]
-        if !dn.is_text && dn.tag.len > 0 { row += 1 }
+    for vi in 0:vis_nids.len {
+        if vis_nids[vi] == target_nid {
+            row = vi
+            <-
+        }
     }
     d.br.devtools_scroll = hcore.aq_max_i(0, row - 2)
 }
@@ -80,6 +232,7 @@ fn br_devtools_tab_complete(src &string) string {
     tok := (*src)[start : src.len]
     if tok.len == 0 { << *src + "" }
     cands := [
+        "$0", "$(", "$$(", "copy(", "clear()",
         "document.", "document.title", "document.cookie", "document.body",
         "document.getElementById(", "document.querySelector(", "document.querySelectorAll(",
         "window.", "window.location",
@@ -110,10 +263,60 @@ pub fn (d $&AqDesktop) browser_devtools_eval(code_raw string) {
         }
     }
     ti := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
+    if code == "clear()" {
+        d.br.tabs[ti].js_vm.console_logs = []string{}
+        d.br.tabs[ti].js_vm.last_err = ""
+        d.br.devtools_scroll = 0
+        d.invalidate_win_content(5)
+        <<
+    }
+    if d.br.devtools_tab == 4 && hcore.br_index_of(&code, ":", 0) > 0 &&
+       !hcore.aq_starts_with(&code, "js:") &&
+       !hcore.aq_starts_with(&code, "document.") &&
+       !hcore.aq_starts_with(&code, "window.") {
+        st_nid := br_devtools_styles_nid(&d.br.tabs[ti].js_vm.dom, d.br.devtools_inspect_nid)
+        if st_nid >= 0 {
+            decls := strings.split(&code, ";")
+            $applied := 0
+            for di in 0:decls.len {
+                dc := strings.trim_space(&decls[di])
+                if dc.len == 0 { -> }
+                col_i := hcore.br_index_of(&dc, ":", 0)
+                if col_i <= 0 { -> }
+                k_raw := dc[0:col_i]
+                v_raw := dc[col_i + 1 : dc.len]
+                dk := strings.trim_space(&k_raw)
+                dv := strings.trim_space(&v_raw)
+                if dk.len > 0 {
+                    hdom.js_dom_style_set($&d.br.tabs[ti].js_vm.dom, st_nid, dk, dv)
+                    hdom.js_dom_flush_node_inline_style($&d.br.tabs[ti].js_vm.dom, st_nid)
+                    applied += 1
+                }
+            }
+            if applied > 0 {
+                d.br.tabs[ti].js_vm.console_logs.push("[Styles] #" + str(st_nid) + " <- " + code)
+                if d.br.tabs[ti].js_vm.dom.dirty && !d.br_try_patch_paint_only(ti) {
+                    if d.br.tabs[ti].dom_html.len > 0 && d.br.tabs[ti].dom_html != "__LIVE_DOM__" {
+                        d.br.tabs[ti].dom_html = hdom.js_dom_serialize(&d.br.tabs[ti].js_vm.dom)
+                    }
+                    d.br.tabs[ti].layout_w = -1
+                    d.br.tabs[ti].layout_h = -1
+                }
+                d.br.devtools_tab = 4
+                d.br_devtools_refresh_computed()
+                d.invalidate_win_content(5)
+                <<
+            }
+        }
+    }
     cur_u_tab := d.br.tabs[ti].url + ""
+    insp_dt := d.br.devtools_inspect_nid
+    $dt_did_copy := false
+    $dt_copied_s := ""
     $p_cks := []string{}
     $p_http_cks := []string{}
     $p_nlogs := []hcore.AqNetLogEntry{}
+    $dt_need_layout := false
     if true {
         br_ref := $&d.br
         tab_ref := $&br_ref.tabs[ti]
@@ -125,8 +328,28 @@ pub fn (d $&AqDesktop) browser_devtools_eval(code_raw string) {
         tab_ref.js_vm.pending_net_logs = []hcore.AqNetLogEntry{}
         tab_ref.js_vm.clip_text = d.ed_clip + ""
         vm_eval := $&tab_ref.js_vm
+        if insp_dt >= 0 && insp_dt < vm_eval.dom.nodes.len {
+            hjs.js_obj_set_internal(vm_eval, vm_eval.window_obj, "$0", hjs.jv_dom(insp_dt))
+        } else {
+            hjs.js_obj_set_internal(vm_eval, vm_eval.window_obj, "$0", hjs.jv_null())
+        }
+        init_dt := hjs.js_obj_get(vm_eval, vm_eval.window_obj, &"__hz_dt_init")
+        if init_dt.kind == hjs.JS_UNDEF {
+            boot_dt := "window.__hz_dt_init=true;" +
+                "if(typeof window.$==='undefined'){window.$=function(s,r){return (r||document).querySelector(s);};}" +
+                "if(typeof window.$$==='undefined'){window.$$=function(s,r){return Array.from((r||document).querySelectorAll(s));};}" +
+                "if(typeof window.copy==='undefined'){window.copy=function(v){window.__hz_dt_copy=(typeof v==='string')?v:JSON.stringify(v);return window.__hz_dt_copy;};}"
+            _ := hjs.js_eval_script(vm_eval, &boot_dt)
+            vm_eval.last_err = ""
+        }
         res_v := hjs.js_eval_script(vm_eval, &code)
         _ := hjs.js_drain_timers_budget(vm_eval, 16.0, 16)
+        cp_v := hjs.js_obj_get(vm_eval, vm_eval.window_obj, &"__hz_dt_copy")
+        if cp_v.kind == hjs.JS_STR {
+            dt_did_copy = true
+            dt_copied_s = cp_v.s + ""
+            hjs.js_obj_set_internal(vm_eval, vm_eval.window_obj, "__hz_dt_copy", hjs.jv_undef())
+        }
         res_s := hjs.js_to_str(vm_eval, &res_v)
         if tab_ref.js_vm.last_err.len == 0 {
             tab_ref.js_vm.console_logs.push("<= " + res_s)
@@ -145,12 +368,15 @@ pub fn (d $&AqDesktop) browser_devtools_eval(code_raw string) {
         }
         tab_ref.js_vm.pending_net_logs = []hcore.AqNetLogEntry{}
         if tab_ref.js_vm.dom.dirty {
-            if tab_ref.dom_html.len > 0 {
-                tab_ref.dom_html = hdom.js_dom_serialize(&tab_ref.js_vm.dom)
-            }
-            tab_ref.layout_w = -1
-            tab_ref.layout_h = -1
+            dt_need_layout = true
         }
+    }
+    if dt_need_layout && !d.br_try_patch_paint_only(ti) {
+        if d.br.tabs[ti].dom_html.len > 0 && d.br.tabs[ti].dom_html != "__LIVE_DOM__" {
+            d.br.tabs[ti].dom_html = hdom.js_dom_serialize(&d.br.tabs[ti].js_vm.dom)
+        }
+        d.br.tabs[ti].layout_w = -1
+        d.br.tabs[ti].layout_h = -1
     }
     if p_cks.len > 0 || p_http_cks.len > 0 {
         $ck_tls := false
@@ -194,13 +420,19 @@ pub fn (d $&AqDesktop) browser_devtools_eval(code_raw string) {
         }
         d.br.net_log = nlog_dt
     }
+    if dt_did_copy {
+        d.ed_clip = dt_copied_s + ""
+        _ := hplat.host_clipboard_set(&d.ed_clip)
+        d.show_hud("Copied from DevTools Console")
+    }
     d.br.devtools_tab = 0
     d.br.devtools_scroll = 0
+    d.br_devtools_refresh_computed()
     d.invalidate_win_content(5)
 }
 
 fn (d &AqDesktop) br_render_devtools_overlay(base *raw u32, mfstack &font.FontStack, matl $&font.GlyphAtlas, wx int, ww int, vp_top int, vp_bot int, vp_h int) {
-    if !d.br.devtools_open || d.br.devtools_tab != 1 || d.br.tabs.len == 0 || vp_h <= 20 { << }
+    if !d.br.devtools_open || (!d.br.devtools_pick_mode && d.br.devtools_tab != 1 && d.br.devtools_tab != 4) || d.br.tabs.len == 0 || vp_h <= 20 { << }
         vti_hl := hcore.aq_clamp_i(d.br.active_tab, 0, d.br.tabs.len - 1)
         insp_hl := d.br.devtools_inspect_nid
         if insp_hl >= 0 && insp_hl < d.br.tabs[vti_hl].js_vm.dom.nodes.len {
@@ -251,6 +483,9 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
         d.br_devtools_rect_ex($&dt_x, $&dt_y, $&dt_w, $&dt_h)
         ui_draw_surface_card(base, dt_x, dt_y, dt_w, dt_h, 8.0, th.bg_surface, th.border_strong, th.popover_alpha, th.shadow_alpha)
         hgfx.aq_fill_rrect(base, f64(dt_x + 1), f64(dt_y + 1), f64(dt_w - 2), 23.0, 7.0, th.bg_subtle, 250)
+        hgfx.aq_fill_rrect(base, f64(dt_x + dt_w / 2 - 18), f64(dt_y + 2), 36.0, 2.0, 1.0, line_c, 190)
+        vis_rows := d.br_devtools_vis_rows()
+        net_rows := hcore.aq_max_i(3, vis_rows - 1)
         raw_loc_dt := hplat.locale_native_get()
         loc_dt := hi18n.br_i18n_normalize_locale(&raw_loc_dt)
         dom_n := d.br.tabs[vti_dt].js_vm.dom.nodes.len
@@ -264,10 +499,12 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
         t1_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.dom")
         t2_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.storage")
         t3_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.network")
+        t4_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.styles")
         t0_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t0_lbl) + 0.5)
         t1_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t1_lbl) + 0.5)
         t2_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t2_lbl) + 0.5)
         t3_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t3_lbl) + 0.5)
+        t4_w := int(hgfx.aq_text_width(fstack, atl, 10.5, &t4_lbl) + 0.5)
         if d.br.devtools_tab == 0 {
             hgfx.aq_fill_rrect(base, f64(dt_x + 74), f64(dt_y + 3), 56.0, 18.0, 5.0, th.accent_soft, 240)
             hgfx.aq_stroke_rrect(base, f64(dt_x + 74), f64(dt_y + 3), 56.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
@@ -284,12 +521,24 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
             hgfx.aq_fill_rrect(base, f64(dt_x + 240), f64(dt_y + 3), 58.0, 18.0, 5.0, th.accent_soft, 240)
             hgfx.aq_stroke_rrect(base, f64(dt_x + 240), f64(dt_y + 3), 58.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
         }
+        if d.br.devtools_tab == 4 {
+            hgfx.aq_fill_rrect(base, f64(dt_x + 302), f64(dt_y + 3), 54.0, 18.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(dt_x + 302), f64(dt_y + 3), 54.0, 18.0, 5.0, 1.0, th.accent_brand, 140)
+        }
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 74 + hcore.aq_max_i(2, (56 - t0_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 0, th.accent_brand, sub), 255, d.br.devtools_tab == 0, &t0_lbl, dt_x + 74, dt_y, dt_x + 130, dt_y + 24)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 134 + hcore.aq_max_i(2, (40 - t1_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 1, th.accent_brand, sub), 255, d.br.devtools_tab == 1, &t1_lbl, dt_x + 134, dt_y, dt_x + 174, dt_y + 24)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 178 + hcore.aq_max_i(2, (56 - t2_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 2, th.accent_brand, sub), 255, d.br.devtools_tab == 2, &t2_lbl, dt_x + 178, dt_y, dt_x + 234, dt_y + 24)
         hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 240 + hcore.aq_max_i(2, (58 - t3_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 3, th.accent_brand, sub), 255, d.br.devtools_tab == 3, &t3_lbl, dt_x + 240, dt_y, dt_x + 298, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 302 + hcore.aq_max_i(2, (54 - t4_w) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_tab == 4, th.accent_brand, sub), 255, d.br.devtools_tab == 4, &t4_lbl, dt_x + 302, dt_y, dt_x + 356, dt_y + 24)
         dt_stat := "DOM=" + str(dom_n) + " · JS=" + str(sc_n) + " · CK=" + str(ck_n) + " · Net=" + str(nl_n)
-        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 306), f64(dt_y + 5), 10.0, sub, 230, false, &dt_stat, dt_x + 304, dt_y, dt_x + dt_w - 126, dt_y + 24)
+        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 364), f64(dt_y + 5), 10.0, sub, 230, false, &dt_stat, dt_x + 362, dt_y, dt_x + dt_w - 170, dt_y + 24)
+        btn_pick_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.pick")
+        if d.br.devtools_pick_mode {
+            hgfx.aq_fill_rrect(base, f64(dt_x + dt_w - 166), f64(dt_y + 3), 40.0, 18.0, 5.0, th.accent_soft, 240)
+            hgfx.aq_stroke_rrect(base, f64(dt_x + dt_w - 166), f64(dt_y + 3), 40.0, 18.0, 5.0, 1.0, th.accent_brand, 180)
+        }
+        bp_tw := int(hgfx.aq_text_width(fstack, atl, 10.5, &btn_pick_lbl) + 0.5)
+        hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + dt_w - 166 + hcore.aq_max_i(2, (40 - bp_tw) / 2)), f64(dt_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_pick_mode, th.accent_brand, th.sem_info), 255, true, &btn_pick_lbl, dt_x + dt_w - 166, dt_y, dt_x + dt_w - 126, dt_y + 24)
         btn_net_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.full_log")
         btn_clr_lbl := hi18n.br_i18n_tr(&loc_dt, "dt.clear")
         btn_x_lbl := hcore.br_encode_utf8(0xEA22)
@@ -307,12 +556,12 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                 empty_ni := hi18n.br_i18n_tr(&loc_dt, "dt.no_net")
                 hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dt_y + 48), 10.0, sub, 210, false, &empty_ni, dt_x + 8, dt_y + 44, dt_x + dt_w - 8, dt_y + dt_h - 32)
             } else {
-                nl_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, nl_n - 6))
+                nl_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, nl_n - net_rows))
                 sel_ni := hcore.aq_sel_i(d.br.devtools_net_sel >= 0 && d.br.devtools_net_sel < nl_n, d.br.devtools_net_sel, nl_n - 1)
                 $ny_dt3 := dt_y + 46
                 $ni_dt3 := nl_n - 1 - nl_sc
                 $shown_nl3 := 0
-                while ni_dt3 >= 0 && shown_nl3 < 6 {
+                while ni_dt3 >= 0 && shown_nl3 < net_rows {
                     ne3 := &d.br.net_log[ni_dt3]
                     if ni_dt3 == sel_ni {
                         hgfx.aq_fill_rrect(base, f64(dt_x + 6), f64(ny_dt3 - 1), f64(dt_w - 14), 16.0, 4.0, th.accent_brand, 36)
@@ -325,7 +574,7 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                     ni_dt3 -= 1
                     shown_nl3 += 1
                 }
-                det_y := dt_y + 149
+                det_y := dt_y + dt_h - 45
                 hgfx.aq_fill_rrect(base, f64(dt_x + 8), f64(det_y - 2), f64(dt_w - 16), 1.0, 0.0, line_c, 180)
                 sel_e := &d.br.net_log[sel_ni]
                 det_s := "[#" + str(sel_ni) + "] " + sel_e.method + " " + str(sel_e.status) + " · " + str(sel_e.bytes) + " bytes · hops=" + str(sel_e.hops) + " · TLS=" + hcore.aq_sel_s(sel_e.tls_verified, "verified", "plain") + " · IP=" + sel_e.remote_ip + " · " + sel_e.url
@@ -339,35 +588,33 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
             hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &d_lbl, dt_x + 8, dt_y + 26, split_x - 6, dt_y + 44)
             hgfx.aq_draw_text_clipped(base, fstack, atl, f64(split_x + 8), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &m_lbl, split_x + 6, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
             $dy_dt := dt_y + 46
-            $shown_d := 0
-            $seen_d := 0
-            sc_d := hcore.aq_max_i(0, d.br.devtools_scroll)
-            for dni in 1:dom_n {
-                if shown_d >= 6 { <- }
+            vis_nids := br_devtools_visible_dom_nids(&d.br.tabs[vti_dt].js_vm.dom, &d.br.devtools_collapsed)
+            sc_d := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, vis_nids.len - vis_rows))
+            end_d := hcore.aq_min_i(vis_nids.len, sc_d + vis_rows)
+            for vi in sc_d:end_d {
+                dni := vis_nids[vi]
                 dn := &d.br.tabs[vti_dt].js_vm.dom.nodes[dni]
-                if !dn.is_text && dn.tag.len > 0 {
-                    if seen_d >= sc_d {
-                        dep := br_dom_node_depth(&d.br.tabs[vti_dt].js_vm.dom, dni)
-                        $indent := ""
-                        for _ in 0:dep { indent = indent + "  " }
-                        id_a := hdom.js_dom_get_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "id")
-                        cls_a := hdom.js_dom_get_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "class")
-                        is_hid := hdom.js_dom_has_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "hidden")
-                        $desc := indent + "#" + str(dni) + " <" + dn.tag
-                        if id_a.len > 0 { desc = desc + " id=\"" + id_a + "\"" }
-                        if cls_a.len > 0 { desc = desc + " class=\"" + cls_a + "\"" }
-                        desc = desc + "> (" + str(dn.children.len) + ")"
-                        if is_hid { desc = desc + " [hidden]" }
-                        is_hl_d := has_insp && dni == insp_nid
-                        if is_hl_d {
-                            hgfx.aq_fill_rrect(base, f64(dt_x + 6), f64(dy_dt - 1), f64(split_x - dt_x - 12), 16.0, 4.0, th.accent_brand, 38)
-                        }
-                        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dy_dt), 10.0, hcore.aq_sel_i(is_hl_d, th.accent_brand, fg), 240, is_hl_d, &desc, dt_x + 8, dy_dt - 2, split_x - 6, dy_dt + 16)
-                        dy_dt += 17
-                        shown_d += 1
-                    }
-                    seen_d += 1
+                dep := br_dom_node_depth(&d.br.tabs[vti_dt].js_vm.dom, dni)
+                $indent := ""
+                for _ in 0:dep { indent = indent + "  " }
+                has_ec := br_devtools_node_has_elem_child(&d.br.tabs[vti_dt].js_vm.dom, dni)
+                is_col := has_ec && br_devtools_is_collapsed(&d.br.devtools_collapsed, dni)
+                twisty := hcore.aq_sel_s(has_ec, hcore.aq_sel_s(is_col, "▸ ", "▾ "), "  ")
+                id_a := hdom.js_dom_get_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "id")
+                cls_a := hdom.js_dom_get_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "class")
+                is_hid := hdom.js_dom_has_attr(&d.br.tabs[vti_dt].js_vm.dom, dni, "hidden")
+                $desc := indent + twisty + "#" + str(dni) + " <" + dn.tag
+                if id_a.len > 0 { desc = desc + " id=\"" + id_a + "\"" }
+                if cls_a.len > 0 { desc = desc + " class=\"" + cls_a + "\"" }
+                desc = desc + "> (" + str(dn.children.len) + ")"
+                if is_col { desc = desc + " (…)" }
+                if is_hid { desc = desc + " [hidden]" }
+                is_hl_d := has_insp && dni == insp_nid
+                if is_hl_d {
+                    hgfx.aq_fill_rrect(base, f64(dt_x + 6), f64(dy_dt - 1), f64(split_x - dt_x - 12), 16.0, 4.0, th.accent_brand, 38)
                 }
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dy_dt), 10.0, hcore.aq_sel_i(is_hl_d, th.accent_brand, fg), 240, is_hl_d, &desc, dt_x + 8, dy_dt - 2, split_x - 6, dy_dt + 16)
+                dy_dt += 17
             }
             if has_insp {
                 in_dom := &d.br.tabs[vti_dt].js_vm.dom
@@ -426,7 +673,7 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                 cks_ref := hcore.aq_sel_i(is_priv_dt, 1, 0)
                 if cks_ref == 1 {
                     for cki in 0:d.br.tabs[vti_dt].private_cookies.len {
-                        if shown_ck >= 6 { <- }
+                        if shown_ck >= vis_rows { <- }
                         c_it := &d.br.tabs[vti_dt].private_cookies[cki]
                         if c_it.domain.len > 0 && c_it.name.len > 0 {
                             if seen_ck >= sc_st {
@@ -440,7 +687,7 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                     }
                 } else {
                     for cki in 0:d.br.cookies.len {
-                        if shown_ck >= 6 { <- }
+                        if shown_ck >= vis_rows { <- }
                         c_it := &d.br.cookies[cki]
                         if c_it.domain.len > 0 && c_it.name.len > 0 {
                             if seen_ck >= sc_st {
@@ -459,12 +706,78 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                 hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, sub, 210, false, &empty_ls, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + dt_h - 32)
             } else {
                 $ly_dt := dt_y + 46
-                ls_st := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, ls_len_dt - 6))
-                ls_end := hcore.aq_min_i(ls_len_dt, ls_st + 6)
+                ls_st := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, ls_len_dt - vis_rows))
+                ls_end := hcore.aq_min_i(ls_len_dt, ls_st + vis_rows)
                 for lsi in ls_st:ls_end {
                     ls_s := d.br.tabs[vti_dt].js_vm.ls_keys[lsi] + " = " + d.br.tabs[vti_dt].js_vm.ls_vals[lsi]
                     hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(ly_dt), 10.0, th.sem_ok, 240, false, &ls_s, split_x + 6, ly_dt - 2, dt_x + dt_w - 8, ly_dt + 16)
                     ly_dt += 17
+                }
+            }
+        } else if d.br.devtools_tab == 4 {
+            st_dom := &d.br.tabs[vti_dt].js_vm.dom
+            st_nid := br_devtools_styles_nid(st_dom, d.br.devtools_inspect_nid)
+            $st_tag := "document"
+            if st_nid >= 0 && st_nid < dom_n { st_tag = st_dom.nodes[st_nid].tag + "" }
+            s_lbl := "Inline style (#" + str(st_nid) + " <" + st_tag + ">)"
+            c_sum_lbl := "Computed CSS Summary"
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(dt_x + 10), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &s_lbl, dt_x + 8, dt_y + 26, split_x - 6, dt_y + 44)
+            hgfx.aq_draw_text_clipped(base, fstack, atl, f64(split_x + 8), f64(dt_y + 28), 10.5, th.sem_info, 240, true, &c_sum_lbl, split_x + 6, dt_y + 26, dt_x + dt_w - 8, dt_y + 44)
+            decls := br_devtools_inline_decls(st_dom, st_nid)
+            if decls.len == 0 {
+                empty_st := "(no inline declarations — type prop: value below)"
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dt_y + 46), 10.0, sub, 210, false, &empty_st, dt_x + 8, dt_y + 44, split_x - 6, dt_y + dt_h - 32)
+            } else {
+                st_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, decls.len - vis_rows))
+                st_end := hcore.aq_min_i(decls.len, st_sc + vis_rows)
+                $sy_dt := dt_y + 46
+                for si in st_sc:st_end {
+                    ds := decls[si] + ""
+                    hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(sy_dt), 10.0, th.sem_ok, 245, false, &ds, dt_x + 8, sy_dt - 2, split_x - 6, sy_dt + 16)
+                    sy_dt += 17
+                }
+            }
+            $b_found := -1
+            for bi in 0:d.br.tabs[vti_dt].boxes.len {
+                if d.br.tabs[vti_dt].boxes[bi].dom_nid == st_nid {
+                    b_found = bi
+                    <-
+                }
+            }
+            if b_found >= 0 {
+                bx := &d.br.tabs[vti_dt].boxes[b_found]
+                s_id := hdom.js_dom_get_attr(st_dom, st_nid, "id")
+                s_cls := hdom.js_dom_get_attr(st_dom, st_nid, "class")
+                sr1 := "box: " + str(bx.x) + "," + str(bx.y) + " " + str(bx.w) + "×" + str(bx.h) + " · z=" + str(bx.z_index) + " · a=" + str(bx.alpha)
+                sr2 := hcore.aq_sel_s(bx.has_bg, "bg: " + br_dt_hex6(bx.bg) + " (alpha=" + str(bx.bg_alpha) + ")", "bg: transparent")
+                sr3 := hcore.aq_sel_s(bx.has_border || bx.has_border_t || bx.has_border_l || bx.has_border_b || bx.has_border_r, "border: " + br_dt_hex6(bx.border) + " (radius=" + str(bx.radius) + "px)", "border: none (radius=" + str(bx.radius) + "px)")
+                sr4 := "id=" + hcore.aq_sel_s(s_id.len > 0, "#" + s_id, "(none)") + " · class=" + hcore.aq_sel_s(s_cls.len > 0, s_cls, "(none)")
+                sr5 := "paint-fast hits: " + str(d.br.paint_fast_hits)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, fg, 240, false, &sr1, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + 62)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 63), 10.0, th.sem_ok, 240, false, &sr2, split_x + 6, dt_y + 61, dt_x + dt_w - 8, dt_y + 79)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 80), 10.0, fg, 240, false, &sr3, split_x + 6, dt_y + 78, dt_x + dt_w - 8, dt_y + 96)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 97), 10.0, sub, 240, false, &sr4, split_x + 6, dt_y + 95, dt_x + dt_w - 8, dt_y + 113)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 114), 10.0, sub, 240, false, &sr5, split_x + 6, dt_y + 112, dt_x + dt_w - 8, dt_y + 130)
+                $cs_y := dt_y + 131
+                if d.br.devtools_cs_nid == st_nid && d.br.devtools_cs_lines.len > 0 {
+                    for csi in 0:d.br.devtools_cs_lines.len {
+                        if cs_y + 14 >= dt_y + dt_h - 32 { <- }
+                        csl := d.br.devtools_cs_lines[csi] + ""
+                        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(cs_y), 10.0, th.sem_info, 235, false, &csl, split_x + 6, cs_y - 2, dt_x + dt_w - 8, cs_y + 16)
+                        cs_y += 17
+                    }
+                }
+            } else {
+                no_bx := "No matched layout box for #" + str(st_nid) + " · paint-fast hits: " + str(d.br.paint_fast_hits)
+                hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(dt_y + 46), 10.0, sub, 220, false, &no_bx, split_x + 6, dt_y + 44, dt_x + dt_w - 8, dt_y + 64)
+                $cs_y := dt_y + 65
+                if d.br.devtools_cs_nid == st_nid && d.br.devtools_cs_lines.len > 0 {
+                    for csi in 0:d.br.devtools_cs_lines.len {
+                        if cs_y + 14 >= dt_y + dt_h - 32 { <- }
+                        csl := d.br.devtools_cs_lines[csi] + ""
+                        hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(split_x + 8), f64(cs_y), 10.0, th.sem_info, 235, false, &csl, split_x + 6, cs_y - 2, dt_x + dt_w - 8, cs_y + 16)
+                        cs_y += 17
+                    }
                 }
             }
         } else {
@@ -477,9 +790,9 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                 empty_cl := hi18n.br_i18n_tr(&loc_dt, "dt.no_console")
                 hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 10), f64(dt_y + 46), 10.0, sub, 210, false, &empty_cl, dt_x + 8, dt_y + 44, split_x - 6, dt_y + dt_h - 32)
             } else {
-                c_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, cl_len - 6))
+                c_sc := hcore.aq_clamp_i(d.br.devtools_scroll, 0, hcore.aq_max_i(0, cl_len - vis_rows))
                 c_end := cl_len - c_sc
-                $c_start := hcore.aq_max_i(0, c_end - 6)
+                $c_start := hcore.aq_max_i(0, c_end - vis_rows)
                 $cy_dt := dt_y + 46
                 for cli in c_start:c_end {
                     cl_s := d.br.tabs[vti_dt].js_vm.console_logs[cli] + ""
@@ -498,7 +811,7 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
                 $ny_dt := dt_y + 46
                 $ni_dt := nl_n - 1
                 $shown_nl := 0
-                while ni_dt >= 0 && shown_nl < 6 {
+                while ni_dt >= 0 && shown_nl < vis_rows {
                     ne := &d.br.net_log[ni_dt]
                     nl_s := ne.method + " " + str(ne.status) + " " + ne.url + " (" + str(ne.bytes) + "B)"
                     st_c := hcore.aq_sel_i(ne.status >= 200 && ne.status < 400, th.sem_ok, th.sem_danger)
@@ -514,7 +827,7 @@ fn (d &AqDesktop) br_render_devtools_panel(base *raw u32, fstack &font.FontStack
         hgfx.aq_stroke_rrect(base, f64(dt_x + 6), f64(in_y), f64(dt_w - 12), 22.0, 5.0, 1.0, hcore.aq_sel_i(d.br.devtools_focused, th.accent_brand, line_c), 230)
         $in_disp := "> " + d.br.devtools_input
         if !d.br.devtools_focused && d.br.devtools_input.len == 0 {
-            in_disp = hi18n.br_i18n_tr(&loc_dt, "dt.prompt")
+            in_disp = hi18n.br_i18n_tr(&loc_dt, hcore.aq_sel_s(d.br.devtools_tab == 4, "dt.styles_prompt", "dt.prompt"))
         }
         hgfx.aq_draw_text_clipped(base, mfstack, matl, f64(dt_x + 12), f64(in_y + 5), 10.5, hcore.aq_sel_i(d.br.devtools_focused || d.br.devtools_input.len > 0, fg, sub), 255, false, &in_disp, dt_x + 10, in_y, dt_x + dt_w - 10, in_y + 22)
         if d.br.devtools_focused {
