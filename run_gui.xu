@@ -624,6 +624,7 @@ fn run_gui_loop(
                     d.br.cmd_palette_open = false
                     d.br.ctx_menu_open = false
                     d.br.site_info_open = false
+                    d.br.ext_menu_open = false
                     d.br.select_open = false
                     d.br.dom_canvas_drag = false
                     d.br.drag_sel = false
@@ -631,7 +632,7 @@ fn run_gui_loop(
                     _ := d.br_clear_page_hover(cur_mods)
                     d.invalidate_win_content(5)
                 } else {
-                    d.invalidate_win_band(5, d.wins[5].y, d.wins[5].y + 42)
+                    d.invalidate_win_band(5, d.wins[5].y, d.wins[5].y + 46)
                 }
             }
             if dwin.ime_editing_dirty {
@@ -699,7 +700,7 @@ fn run_gui_loop(
                     left_inset_m := hbrowser.br_tab_left_inset_for(&d.win_ctrl_policy)
                     dx0_m := hcore.aq_sel_i(n_tabs_m < hcore.BR_MAX_TABS, hbrowser.br_tab_plus_x_for(&d.br.tabs, w_mv.x, w_mv.w, left_inset_m, d.br.tab_scroll_x) + 28, hcore.aq_min_i(hbrowser.br_tab_strip_end_x_for(&d.br.tabs, w_mv.x, w_mv.w, left_inset_m) - d.br.tab_scroll_x, hbrowser.br_tab_strip_max_r(w_mv.x, w_mv.w)) + 6)
                     dx1_m := hcore.aq_sel_i(hbrowser.br_has_window_controls(), w_mv.w - 6, w_mv.w - 106)
-                    allow_m := !d.window_maximized && !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && mx >= dx0_m && mx < dx1_m && my >= 0 && my < 46
+                    allow_m := !d.window_maximized && !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open && mx >= dx0_m && mx < dx1_m && my >= 0 && my < 46
                     hplat.host_desktop_set_titlebar_drag_macos($&dwin, allow_m)
                 }
                 hov_now := d.browser_hover_id(mx, my)
@@ -722,7 +723,7 @@ fn run_gui_loop(
                 ev_mods := (eval >> 16) & 0x0F
                 cur_mods = ev_mods
                 w := d.wins[5]
-                no_modal_wc := !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open
+                no_modal_wc := !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open
                 if (is_xuos || hbrowser.br_has_window_controls()) && (btns & 1) != 0 && (d.wc_touch.is_popover_open() || (no_modal_wc && my >= w.y && my <= w.y + 46)) {
                     $wcx0 := 0
                     $wcy0 := 0
@@ -745,7 +746,7 @@ fn run_gui_loop(
                         ->
                     }
                 }
-                if !is_xuos && !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && (btns & 1) != 0 && my >= w.y && my <= w.y + 46 {
+                if !is_xuos && !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open && (btns & 1) != 0 && my >= w.y && my <= w.y + 46 {
                     if !hbrowser.br_has_window_controls() {
                         if mx >= w.x + w.w - 38 && mx <= w.x + w.w - 8 {
                             d.request_exit = true
@@ -765,7 +766,7 @@ fn run_gui_loop(
                         }
                     }
                 }
-                if !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && (btns & 4) != 0 {
+                if !d.br.cmd_palette_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open && (btns & 4) != 0 {
                     if d.browser_close_tab_at(mx, my) {
                         if d.wins[5].vis == 0 { d.request_exit = true }
                         d.dirty = true
@@ -835,7 +836,7 @@ fn run_gui_loop(
                     d.dirty = true
                     ->
                 }
-                if is_xuos && ch == 27 && !d.br.cmd_palette_open && !d.br.url_focused && !d.br.find_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.select_open && !d.br.alert_open && !d.br.devtools_open && d.br.dom_input_nid < 0 {
+                if is_xuos && ch == 27 && !d.br.cmd_palette_open && !d.br.url_focused && !d.br.find_open && !d.br.chrome_menu_open && !d.br.ctx_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.select_open && !d.br.alert_open && !d.br.devtools_open && d.br.dom_input_nid < 0 {
                     d.request_exit = true
                     <-
                 }
@@ -946,7 +947,7 @@ fn run_gui_loop(
             blit_top := vp_top + sticky_h
             blit_h := vp_bot - blit_top
             sticky_ok := !non_hdr_sticky && (sticky_h == 0 || (sc_now >= sticky_min_sc && sc_now - sdy >= sticky_min_sc))
-            can_blit_scroll := sdy != 0 && sticky_ok && blit_h > 48 && abs_sdy < blit_h - 32 && d.win_glass_valid[5] && d.hud_msg.len == 0 && !d.br.find_open && !d.br.devtools_open && !d.br.chrome_menu_open && !d.br.site_info_open && !d.br.cmd_palette_open && d.br.hov_href.len == 0 && !d.br.url_focused && d.dirty_y0 >= vp_top && d.dirty_y1 <= vp_bot
+            can_blit_scroll := sdy != 0 && sticky_ok && blit_h > 48 && abs_sdy < blit_h - 32 && d.win_glass_valid[5] && d.hud_msg.len == 0 && !d.br.find_open && !d.br.devtools_open && !d.br.chrome_menu_open && !d.br.site_info_open && !d.br.ext_menu_open && !d.br.cmd_palette_open && d.br.hov_href.len == 0 && !d.br.url_focused && d.dirty_y0 >= vp_top && d.dirty_y1 <= vp_bot
             if can_blit_scroll {
                 br_blit_scroll_viewport(base, w_v.x + 1, blit_top, w_v.w - 14, blit_h, sdy)
                 if sdy > 0 {

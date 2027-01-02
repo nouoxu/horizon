@@ -175,11 +175,12 @@ pub fn (d $&AqDesktop) browser_on_wheel_at(mx int, my int, dz int, mods int) boo
         d.br_omnibox_suggestions($&su, $&st)
         nsu := su.len
         if nsu > 0 {
-            dd_x := w.x + 134
-            dd_w := hcore.aq_max_i(160, w.w - 210)
-            dd_y := w.y + 69
+            lay_dd := d.br_chrome_layout()
+            dd_x := lay_dd.ub_x
+            dd_w := lay_dd.ub_w
+            dd_y := lay_dd.nav_y + lay_dd.nav_h - 3
             dd_h := 8 + nsu * 24
-            in_dd := mx < 0 || my < 0 || (mx >= dd_x && mx <= dd_x + dd_w && my >= w.y + 40 && my <= dd_y + dd_h)
+            in_dd := mx < 0 || my < 0 || (mx >= dd_x && mx <= dd_x + dd_w && my >= lay_dd.ub_y && my <= dd_y + dd_h)
             if in_dd {
                 if dz < 0 {
                     d.br.omni_sel = (d.br.omni_sel + 1) % nsu
@@ -502,7 +503,7 @@ pub fn (d $&AqDesktop) browser_on_wheel_px_at(mx int, my int, dy_q4 int, mods in
             $ow := 0
             $oh := 0
             if d.br_omnibox_dropdown_rect($&ox, $&oy, $&ow, $&oh) > 0 {
-                over_ov = mx < 0 || my < 0 || (mx >= ox && mx <= ox + ow && my >= w.y + 40 && my <= oy + oh)
+                over_ov = mx < 0 || my < 0 || (mx >= ox && mx <= ox + ow && my >= lay_ov.ub_y && my <= oy + oh)
             }
         }
         if !over_ov && d.br.find_open {
@@ -1302,6 +1303,8 @@ fn (d $&AqDesktop) br_mouse_down_chrome_bars(mx int, my int, raw_dbl bool, prev_
         d.br.url_drag = false
         d.br.url_scroll_x = 0
         d.br.chrome_menu_open = false
+        d.br.site_info_open = false
+        d.br.ext_menu_open = false
         d.invalidate_win_content(5)
         << 1
     }
@@ -2039,6 +2042,7 @@ fn (d $&AqDesktop) br_mouse_down_viewport(mx int, my int, raw_dbl bool, prev_tar
                                 br_ref.chrome_menu_open = false
                                 br_ref.ctx_menu_open = false
                                 br_ref.site_info_open = false
+                                br_ref.ext_menu_open = false
                                 br_ref.overlay_pointer_down = true
                                 br_ref.dom_canvas_drag = false
                                 br_ref.drag_sel = false
@@ -2480,7 +2484,7 @@ pub fn (d $&AqDesktop) browser_on_mouse_move_ex(mx int, my int, btns int, mods i
         if d.br.url_sel_anchor < 0 { d.br.url_sel_anchor = d.br.url_cur }
         if new_c != d.br.url_cur || old_sx_d != d.br.url_scroll_x {
             d.br.url_cur = new_c
-            d.invalidate_win_band(5, w.y + 38, w.y + 72)
+            d.invalidate_win_band(5, lay_mv.nav_y, lay_mv.nav_y + lay_mv.nav_h)
             << true
         }
         << false

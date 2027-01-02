@@ -8984,6 +8984,14 @@ pub fn suite_v025_paint_devtools_omni_extpopover(fails $&int) {
     }
     d.browser_devtools_eval("copy($0.id)")
     copy_ok := d.ed_clip == "box"
+    d.br.devtools_inspect_nid = 0
+    d.browser_devtools_eval("String($0)")
+    $null0_ok := false
+    for cli in 0:d.br.tabs[0].js_vm.console_logs.len {
+        if d.br.tabs[0].js_vm.console_logs[cli] == "null" || strings.contains(&d.br.tabs[0].js_vm.console_logs[cli], "null") {
+            null0_ok = true
+        }
+    }
     d.browser_devtools_eval("clear()")
     clear_ok := d.br.tabs[0].js_vm.console_logs.len == 0
 
@@ -8997,9 +9005,9 @@ pub fn suite_v025_paint_devtools_omni_extpopover(fails $&int) {
     }
     hbrowser.br_devtools_toggle_collapse($&d.br.devtools_collapsed, body_nid)
     vis2 := hbrowser.br_devtools_visible_dom_nids(&d.br.tabs[0].js_vm.dom, &d.br.devtools_collapsed)
-    dt_ok := eval_res_ok && copy_ok && clear_ok && body_nid > 0 && vis1.len < vis0.len && box_hidden && vis2.len == vis0.len
+    dt_ok := eval_res_ok && copy_ok && null0_ok && clear_ok && body_nid > 0 && vis1.len < vis0.len && box_hidden && vis2.len == vis0.len
     if !dt_ok {
-        println("[DIAG v025.dt] eval=" + str(eval_res_ok) + " copy=" + str(copy_ok) + "(" + d.ed_clip + ") clr=" + str(clear_ok) + " vis=" + str(vis0.len) + "," + str(vis1.len) + "," + str(vis2.len) + " hid=" + str(box_hidden))
+        println("[DIAG v025.dt] eval=" + str(eval_res_ok) + " copy=" + str(copy_ok) + "(" + d.ed_clip + ") null0=" + str(null0_ok) + " clr=" + str(clear_ok) + " vis=" + str(vis0.len) + "," + str(vis1.len) + "," + str(vis2.len) + " hid=" + str(box_hidden))
     }
     t_check("v025.devtools_console_dollar0_helpers_and_dom_collapse", dt_ok, fails)
 
@@ -9062,17 +9070,24 @@ pub fn suite_v025_paint_devtools_omni_extpopover(fails $&int) {
     _ := d.browser_on_mouse_down_btn(ex_x + ex_w - 84, ex_y + 48, false, 0, 0, 1)
     pop_click_ok := !d.br.ext_menu_open && d.br.tabs[0].url == pop_url
 
+    d.browser_new_tab("horizon://home")
+    li_t2 := hbrowser.br_tab_left_inset_for(&d.win_ctrl_policy)
+    $t2_x := 0
+    $t2_w := 0
+    hbrowser.br_tab_rect_for(&d.br.tabs, d.wins[5].x, d.wins[5].w, 1, li_t2, $&t2_x, $&t2_w)
+    mid_close_ok := d.br.tabs.len == 2 && d.browser_close_tab_at(t2_x + 20, d.wins[5].y + 40) && d.br.tabs.len == 1
+
     _ := m2_rm_quiet(ext_dir + "/popup/p.html")
     _ := m2_rm_quiet(ext_dir + "/popup")
     _ := m2_rm_quiet(ext_dir + "/manifest.json")
     _ := m2_rm_quiet(ext_dir + "")
 
     omni_pop_ok := math_ok && calc_sugg_ok && calc_commit_ok && no_ext_btn_ok &&
-        scope_ext_ok && scope_tab_ok && scope_bm_ok && ext_btn_ok && pop_open_ok && pop_click_ok
+        scope_ext_ok && scope_tab_ok && scope_bm_ok && ext_btn_ok && pop_open_ok && pop_click_ok && mid_close_ok
     if !omni_pop_ok {
         println("[DIAG v025.omni] math=" + str(math_ok) + "(" + calc_out + ") sugg=" + str(calc_sugg_ok) + " com=" + str(calc_commit_ok) +
             " noExt=" + str(no_ext_btn_ok) + " sExt=" + str(scope_ext_ok) + " sTab=" + str(scope_tab_ok) + " sBm=" + str(scope_bm_ok) +
-            " btn=" + str(ext_btn_ok) + " open=" + str(pop_open_ok) + " clk=" + str(pop_click_ok) + " url=" + d.br.tabs[0].url)
+            " btn=" + str(ext_btn_ok) + " open=" + str(pop_open_ok) + " clk=" + str(pop_click_ok) + " mid=" + str(mid_close_ok) + " url=" + d.br.tabs[0].url)
     }
     t_check("v025.omnibox_scopes_calc_and_ext_toolbar_popover", omni_pop_ok, fails)
 
